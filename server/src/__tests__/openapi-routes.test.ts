@@ -379,6 +379,18 @@ describe("openapi routes", () => {
     }
   });
 
+  it.each([
+    ["get", "/api/agents/{id}/runtime-state"],
+    ["post", "/api/agents/{id}/runtime-state/reset-session"],
+    ["get", "/api/agents/{id}/task-sessions"],
+  ])("documents %s %s as board-only", (method, path) => {
+    const { spec } = loadSpecRoutes();
+    const operation = spec.paths[path][method];
+    expect(operation.security).toEqual([{ BoardSessionAuth: [] }, { BoardApiKeyAuth: [] }]);
+    expect(operation["x-paperclip-authorization"]).toEqual({ actor: "board" });
+    expect(operation.responses["403"]).toBeDefined();
+  });
+
   it("documents the stalled review decision as board only", () => {
     const { spec } = loadSpecRoutes();
     const operation = spec.paths["/api/issues/{id}/stalled-review-decision"].post;
