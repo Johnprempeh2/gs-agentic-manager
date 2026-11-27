@@ -2736,7 +2736,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         details: { reasonCode: "github_review_superseded", retryable: false, requestedCommit: "b".repeat(40),
           currentCommit: "c".repeat(40), newerReviewQueued: true },
       });
-      await expect(superseded).rejects.toThrow(/older pull request head.*newer automatic review for that commit is already queued.*Stop this review/s);
+      await expect(superseded).rejects.toThrow(/older pull request head.*newer automatic review for that commit is already queued.*leave the task open for the queued review/s);
       await f.service.handleWebhook(f.endpoint.publicId, "github", signedGitHubWebhookRequest({
         event: "pull_request", delivery: randomUUID(), webhookSecret: f.webhookSecret,
         payload: { ...payload, action: "synchronize", before: "c".repeat(40),
@@ -2759,7 +2759,17 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         status: 409,
         details: { reasonCode: "github_review_superseded", currentCommit: "e".repeat(40), newerReviewQueued: false },
       });
-      await expect(unqueued).rejects.toThrow(/no newer automatic review is queued.*Stop this review/s);
+      await expect(unqueued).rejects.toThrow(/no newer automatic review is queued.*finish the task as done/s);
+      await expect(unqueued).rejects.not.toThrow(/authorized person can request/);
+      f.setSupplementalProviderFetch(async (input) => String(input).endsWith("/pulls/81")
+        ? Response.json({ ...payload.pull_request, state: "closed", head: { sha: "b".repeat(40) } })
+        : undefined);
+      const closed = githubChatReviewService(db, f.providerFetch).execute(staleSession, "read_pull_request", { section: "metadata" });
+      await expect(closed).rejects.toMatchObject({
+        status: 409,
+        details: { reasonCode: "github_review_superseded", pullRequestClosed: true, newerReviewQueued: false },
+      });
+      await expect(closed).rejects.toThrow(/already merged or closed.*finish the task as done/s);
     });
     it("supersedes a late review projection after its check already rejected the old head", async () => {
       const f = await reviewBotFixture();
