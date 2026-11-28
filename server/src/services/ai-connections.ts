@@ -39,7 +39,7 @@ import { secretService } from "./secrets.js";
 import { checkAiCredential, type AiCredentialChecker } from "./ai-credential-check.js";
 
 /** Same human audience displayed by the existing Connections identity controls. */
-function canUseCredential(
+export function canUseCredential(
   grant: { kind: string; subjectUserId: string | null },
   userId: string | null,
   audience: { subjectType: string; subjectId: string }[],
@@ -49,6 +49,16 @@ function canUseCredential(
   return grant.kind === "organization" && (
     audience.length === 0 || audience.some((member) => member.subjectType === "user" && member.subjectId === userId)
   );
+}
+
+/** 0: named on the account. 1: through a team. 2: shared with everyone (empty audience). */
+export function sharingRank(
+  audience: { subjectType: string; subjectId: string; source?: string | null }[],
+  userId: string,
+): 0 | 1 | 2 {
+  if (audience.length === 0) return 2;
+  const row = audience.find((member) => member.subjectType === "user" && member.subjectId === userId);
+  return row?.source === "team" ? 1 : 0;
 }
 
 /** Short fingerprint of a credential value; runs record it in their AI connection identity. */
@@ -293,10 +303,15 @@ export function aiConnectionService(
         ),
       )),
     ]);
-    return candidates.find(({ connection, grant }) =>
-      canUseCredential(grant, input.userId, audience.filter((member) => member.grantId === grant.id)) &&
-      (input.allowUninstalledShared || installs.some((install) => install.connectionId === connection.id)),
-    )?.grant.id;
+    // Most specific sharing wins: named on the account, then through a team,
+    // then shared with everyone. Within a level the order above applies.
+    const ranked = candidates.flatMap(({ connection, grant }) => {
+      const grantAudience = audience.filter((member) => member.grantId === grant.id);
+      if (!canUseCredential(grant, input.userId, grantAudience)) return [];
+      if (!input.allowUninstalledShared && !installs.some((install) => install.connectionId === connection.id)) return [];
+      return [{ grantId: grant.id, rank: sharingRank(grantAudience, input.userId) }];
+    });
+    return ranked.sort((a, b) => a.rank - b.rank)[0]?.grantId;
   }
   async function select(input: {
     companyId: string;

@@ -39,7 +39,10 @@ and caller-supplied validation URLs are rejected.
   When that user has no personal default for the provider, the run falls back
   to a company-shared account of that provider: active and healthy, shared
   with that user (every member, or a named audience that includes them), and
-  permitted for the agent. The marked company default wins, then the oldest.
+  permitted for the agent. The most specific sharing wins: an account shared
+  with the person by name, then one shared with a team they are in, then one
+  shared with everyone. Within a level the marked company default wins, then
+  the oldest.
   This lets a newly onboarded member prompt agents from first sign-in once an
   admin has connected a shared account in Apps; nobody sends them a key. The
   key stays in company secrets, is never shown to members, and the run is
@@ -51,6 +54,14 @@ and caller-supplied validation URLs are rejected.
 - `delegated`: retained only to read legacy bindings. It cannot bypass human
   access; a personal credential remains available only for its owner's tasks.
   New configuration offers personal defaults or shared accounts.
+
+Teams of people (`member_teams`) let an admin share a company account with a
+group. Sharing writes the team's active people into the grant audience as
+rows with `source = 'team'`, and changing a team rewrites those rows, so every
+existing audience check works unchanged. Any change that would leave a
+team-shared account with no rows (which means everyone) is refused. Owners and
+admins manage teams, and see which account each person's runs use, under
+Organisation members, "Teams and AI access" (`GET /companies/:id/ai-access`).
 
 “Which humans can use this credential?” is the sole permission for whose work
 can use the account. “Just me” means the personal owner; shared accounts allow

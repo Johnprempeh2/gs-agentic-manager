@@ -37,6 +37,7 @@ import { PageTabBar } from "@/components/PageTabBar";
 import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { InvitesSection } from "@/components/access/InvitesSection";
+import { AiAccessSection } from "@/components/access/AiAccessSection";
 import { MemberHandoverDialog } from "@/components/access/MemberHandoverDialog";
 import { MemberOnboardingProgress } from "@/components/access/MemberOnboardingProgress";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
@@ -69,14 +70,14 @@ export function CompanyAccess() {
   // tab while `company.members` (the route gate) hides the whole page.
   const { hidden: hiddenSettings } = useHiddenSettings();
   const hideInvitesTab = hidesCompanyPage(hiddenSettings, "company.invites");
-  const requestedTab = searchParams.get("tab") === "invites" ? "invites" : "members";
-  const activeTab = hideInvitesTab ? "members" : requestedTab;
+  const tabParam = searchParams.get("tab");
+  const requestedTab = tabParam === "invites" || tabParam === "ai-access" ? tabParam : "members";
   const handleTabChange = (value: string) => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (value === "invites") {
-          next.set("tab", "invites");
+        if (value === "invites" || value === "ai-access") {
+          next.set("tab", value);
         } else {
           next.delete("tab");
         }
@@ -297,6 +298,15 @@ export function CompanyAccess() {
     ? primaryOwner?.principalId ?? null
     : currentUserPrincipalId;
 
+  // Teams and AI access are for owners and admins; the server enforces it too.
+  const canManageAiAccess = access?.currentUserRole === "owner" || access?.currentUserRole === "admin";
+  const tabItems = [
+    { value: "members", label: "Members" },
+    ...(!hideInvitesTab ? [{ value: "invites", label: "Invites" }] : []),
+    ...(canManageAiAccess ? [{ value: "ai-access", label: "Teams and AI access" }] : []),
+  ];
+  const activeTab = tabItems.some((item) => item.value === requestedTab) ? requestedTab : "members";
+
   return (
     <div className="max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,12 +322,9 @@ export function CompanyAccess() {
       </div>
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="flex flex-col gap-4">
-        {!hideInvitesTab && (
+        {tabItems.length > 1 && (
           <PageTabBar
-            items={[
-              { value: "members", label: "Members" },
-              { value: "invites", label: "Invites" },
-            ]}
+            items={tabItems}
             align="start"
             value={activeTab}
             onValueChange={handleTabChange}
@@ -670,6 +677,11 @@ export function CompanyAccess() {
         {!hideInvitesTab && (
           <TabsContent value="invites">
             <InvitesSection />
+          </TabsContent>
+        )}
+        {canManageAiAccess && selectedCompanyId && (
+          <TabsContent value="ai-access">
+            <AiAccessSection companyId={selectedCompanyId} />
           </TabsContent>
         )}
       </Tabs>

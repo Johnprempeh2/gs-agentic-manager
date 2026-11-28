@@ -32,6 +32,7 @@ import {
   agents,
   chatEndpoints,
   connectionGrantMembers,
+  connectionGrantTeams,
   connectionGrantDelegations,
   connectionGrants,
   connectionTokenIssuances,
@@ -192,6 +193,7 @@ import {
   unprocessable,
 } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
+import { assertCompanyTeams, syncGrantTeamAudience } from "./member-teams.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { isSlackMcpAccessDisabledResponse } from "./slack-mcp-error.js";
@@ -18076,6 +18078,13 @@ export function toolAccessService(
           desc(connectionGrants.updatedAt),
         );
       const grantIds = grants.map((grant) => grant.id);
+      const grantTeams = grantIds.length === 0 ? [] : await db
+        .select()
+        .from(connectionGrantTeams)
+        .where(and(
+          eq(connectionGrantTeams.companyId, connection.companyId),
+          inArray(connectionGrantTeams.grantId, grantIds),
+        ));
       const [members, delegations] =
         grantIds.length === 0
           ? [[], []]
@@ -18107,6 +18116,7 @@ export function toolAccessService(
         grants: grants.map((grant) => ({
           ...toConnectionGrant(grant),
           members: members.filter((member) => member.grantId === grant.id),
+          teamIds: grantTeams.filter((row) => row.grantId === grant.id).map((row) => row.teamId),
           delegations: delegations.filter(
             (delegation) => delegation.grantId === grant.id,
           ),
@@ -18167,6 +18177,7 @@ export function toolAccessService(
       grantId: string,
       memberUserIds: string[],
       actor?: ActorInfo,
+      teamIds?: string[],
     ) => {
       const connection = await getConnectionRow(idOrUid);
       const [grant] = await db
@@ -18190,7 +18201,19 @@ export function toolAccessService(
         ...new Set(memberUserIds.map((id) => id.trim()).filter(Boolean)),
       ];
       const binding = actorBinding(actor);
+      const requestedTeams = teamIds === undefined ? undefined : [...new Set(teamIds)];
+      let willHaveTeams = false;
       const members = await db.transaction(async (tx) => {
+        const currentTeams = await tx
+          .select({ teamId: connectionGrantTeams.teamId })
+          .from(connectionGrantTeams)
+          .where(and(
+            eq(connectionGrantTeams.companyId, connection.companyId),
+            eq(connectionGrantTeams.grantId, grant.id),
+          ));
+        const finalTeams = requestedTeams ?? currentTeams.map((row) => row.teamId);
+        willHaveTeams = finalTeams.length > 0;
+        await assertCompanyTeams(tx, connection.companyId, finalTeams);
         // Serialize replacements before taking the current audience snapshot.
         // Otherwise a second replacement could read the old rows, wait behind
         // an in-flight replacement, and then miss locking a newly-added member.
@@ -18259,7 +18282,7 @@ export function toolAccessService(
           const inactiveExisting = existingUserIds.filter(
             (id) => !active.has(id),
           );
-          if (requested.length === 0 && inactiveExisting.length > 0) {
+          if (requested.length === 0 && !willHaveTeams && inactiveExisting.length > 0) {
             throw conflict(
               "Replace inactive audience members before widening access to the whole company",
               {
@@ -18288,14 +18311,34 @@ export function toolAccessService(
                     grantId: grant.id,
                     subjectType: "user" as const,
                     subjectId,
+                    source: "direct" as const,
                   })),
                 )
                 .returning();
+        if (requestedTeams !== undefined) {
+          await tx.delete(connectionGrantTeams).where(and(
+            eq(connectionGrantTeams.companyId, connection.companyId),
+            eq(connectionGrantTeams.grantId, grant.id),
+          ));
+          if (requestedTeams.length)
+            await tx.insert(connectionGrantTeams).values(requestedTeams.map((teamId) => ({
+              companyId: connection.companyId, grantId: grant.id, teamId,
+            })));
+        }
+        // Team people join as "team" rows. An audience shared only with teams
+        // that have no active people is refused: zero rows means everyone.
+        await syncGrantTeamAudience(tx, connection.companyId, grant.id, { accountLabel: connection.name });
         await tx
           .update(connectionGrants)
           .set({ updatedAt: new Date() })
           .where(eq(connectionGrants.id, grant.id));
-        return inserted;
+        return tx
+          .select()
+          .from(connectionGrantMembers)
+          .where(and(
+            eq(connectionGrantMembers.companyId, connection.companyId),
+            eq(connectionGrantMembers.grantId, grant.id),
+          ));
       });
       await db.insert(toolAccessAuditEvents).values({
         companyId: connection.companyId,
@@ -18309,6 +18352,7 @@ export function toolAccessService(
           grantId: grant.id,
           memberCount: members.length,
           memberUserIds: requested,
+          ...(requestedTeams !== undefined ? { teamIds: requestedTeams } : {}),
         },
       });
       return { ...toConnectionGrant(grant), members };
