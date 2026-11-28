@@ -129,8 +129,9 @@ export function audienceSummary(grant: Pick<ConnectionGrant, "members"> | null):
 }
 
 export function audienceUserIds(grant: Pick<ConnectionGrant, "members"> | null): Set<string> {
+  // People present only through a shared team are not part of the named selection.
   return new Set((grant?.members ?? [])
-    .filter((member) => member.subjectType === "user")
+    .filter((member) => member.subjectType === "user" && member.source !== "team")
     .map((member) => member.subjectId));
 }
 

@@ -633,11 +633,12 @@ describe("CompanyAccess invites tab", () => {
     return root;
   }
 
-  it("shows Members and Invites tabs with Members active by default", async () => {
+  const tabLabels = () => [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+
+  it("shows Members, Invites, and Teams and AI access tabs to an owner, with Members active by default", async () => {
     const root = await renderPage();
 
-    const tabLabels = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-    expect(tabLabels).toEqual(["Members", "Invites"]);
+    expect(tabLabels()).toEqual(["Members", "Invites", "Teams and AI access"]);
     expect(container.textContent).toContain("Organisation members");
     expect(container.textContent).not.toContain("Invite a person");
     expect(container.textContent).not.toContain("Invite people");
@@ -660,13 +661,29 @@ describe("CompanyAccess invites tab", () => {
     });
   });
 
+  it("keeps Teams and AI access for owners and admins only", async () => {
+    listMembersMock.mockResolvedValue({
+      members: [],
+      access: { currentUserRole: "operator", canApproveJoinRequests: false },
+    });
+    mockSearchParamsState.current = new URLSearchParams("tab=ai-access");
+    const root = await renderPage();
+
+    expect(tabLabels()).toEqual(["Members", "Invites"]);
+    expect(container.textContent).not.toContain("Who uses which AI key");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("hides the Invites tab when the operator hides company.invites", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(["health"], { hiddenSettings: ["company.invites"] } as never);
     mockSearchParamsState.current = new URLSearchParams("tab=invites");
     const root = await renderPage(client);
 
-    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(tabLabels()).toEqual(["Members", "Teams and AI access"]);
     expect(container.textContent).not.toContain("Invite a person");
     expect(container.textContent).toContain("Organisation members");
     expect(listInvitesMock).not.toHaveBeenCalled();
@@ -697,7 +714,7 @@ describe("CompanyAccess invites tab", () => {
     const invite = [...container.querySelectorAll("a")].find((link) => link.textContent === "Invite people");
     expect(invite?.getAttribute("href")).toBe("https://cloud.example.test/workspaces/current-team/settings?section=people");
     expect(invite?.getAttribute("target")).toBeNull();
-    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(tabLabels()).not.toContain("Invites");
     expect(listInvitesMock).not.toHaveBeenCalled();
 
     await act(async () => root.unmount());
