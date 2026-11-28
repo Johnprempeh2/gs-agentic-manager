@@ -113,7 +113,7 @@ function AvatarChoiceGrid<T extends string>({ legend, options, value, label, pre
             <input type="radio" name={name} value={option} checked={value === option} onChange={() => onChange(option)} aria-label={label(option)} className="peer sr-only" />
             <span className="flex w-full flex-col items-center gap-0.5 rounded-md border-2 border-transparent p-0.5 transition-colors hover:bg-accent/60 peer-checked:border-primary peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background peer-disabled:cursor-not-allowed">
               <AgentAvatar appearance={preview(option)} size={size} />
-              {showLabels ? <span className="text-[11px] leading-tight text-muted-foreground">{label(option)}</span> : null}
+              {showLabels ? <span className="text-xs leading-tight text-muted-foreground">{label(option)}</span> : null}
             </span>
             <span aria-hidden="true" className="absolute right-0 top-0 hidden size-4 items-center justify-center rounded-full bg-primary text-primary-foreground peer-checked:flex">
               <Check className="size-3" strokeWidth={3} />
