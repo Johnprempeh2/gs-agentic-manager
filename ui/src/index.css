@@ -918,8 +918,11 @@
   [data-status-icon-trigger],
   [data-row-chevron],
   [data-tap-dot],
-  button[data-size="xs"],
-  button[data-size="icon-xs"] {
+  button[data-size="xs"]:not(.absolute),
+  button[data-size="icon-xs"]:not(.absolute) {
+    /* An absolutely placed button (the sidebar's row "..." menus) keeps its
+       place; it already anchors its own tap layer. Forcing it relative on
+       touch screens dropped Recent's menus onto a line of their own. */
     position: relative;
   }
   /* Task rows on a phone: [tree guides] chevron, 4px, status, 8px,

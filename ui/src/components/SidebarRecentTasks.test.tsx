@@ -141,7 +141,7 @@ describe("SidebarRecentTasks", () => {
     expect(container.textContent).not.toContain("Open or create a task");
   });
 
-  it("lists the tasks opened last, newest first, with live state and no status icon", async () => {
+  it("lists the tasks opened last, newest first, each with a status dot and live state", async () => {
     serveRecent([
       { id: "issue-1", title: "Opened just now", identifier: "PAP-1" },
       { id: "issue-2", title: "Opened earlier", identifier: "PAP-2" },
@@ -155,14 +155,35 @@ describe("SidebarRecentTasks", () => {
     expect(order).toEqual(["/issues/PAP-1", "/issues/PAP-2"]);
     const link = container.querySelector('a[href="/issues/PAP-1"]');
     expect(link?.textContent).toContain("Opened just now");
-    expect(link?.textContent).toContain("1 live");
-    expect(link?.querySelector('[data-slot="sidebar-nav-icon"]')).toBeNull();
-    expect(link?.firstElementChild?.textContent).toBe("Opened just now");
+    expect(link?.textContent).toContain("working now");
+    expect(link?.textContent).not.toContain("1 live");
+    expect(link?.querySelector('[data-slot="recent-task-dot"]')?.getAttribute("data-live")).toBe("true");
+    const earlier = container.querySelector('a[href="/issues/PAP-2"]');
+    expect(earlier?.querySelector('[data-slot="recent-task-dot"]')?.getAttribute("data-live")).toBeNull();
     const actions = container.querySelector<HTMLButtonElement>(
       'button[aria-label="More actions for Opened just now"]',
     );
     expect(actions).not.toBeNull();
     expect(actions?.className).toContain("opacity-0");
+  });
+
+  it("shows five tasks until Show more, then all of them", async () => {
+    serveRecent(Array.from({ length: 8 }, (_, index) => ({
+      id: `issue-${index + 1}`,
+      title: `Task ${index + 1}`,
+      identifier: `PAP-${index + 1}`,
+    })));
+
+    await render();
+
+    expect(container.querySelectorAll('a[href^="/issues/"]')).toHaveLength(5);
+    const more = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Show 3 more");
+    expect(more).toBeDefined();
+    await act(async () => {
+      more!.click();
+    });
+    expect(container.querySelectorAll('a[href^="/issues/"]')).toHaveLength(8);
+    expect(container.textContent).toContain("Show fewer");
   });
 
   it("opens the compact task actions menu from the ellipsis button", async () => {
