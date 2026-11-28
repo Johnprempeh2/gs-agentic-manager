@@ -406,6 +406,12 @@ import {
   REVIEW_OVERRIDE_PERMISSION,
 } from "../services/review-override.js";
 import { prepareReviewLoopNotice } from "../services/review-loop-notice.js";
+import {
+  REVIEWER_CHAT_AGENT_HOP_LIMIT,
+  actorMatchesExecutionParticipant,
+  reviewerCommentWorkOwnerAgentId,
+  trailingAgentCommentCount,
+} from "../services/reviewer-comment-recipient.js";
 import { parseIssueExecutionWorkspaceSettings } from "../services/execution-workspace-policy.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 import {
@@ -2238,21 +2244,6 @@ function executionPrincipalsEqual(
     : left.userId === right.userId;
 }
 
-function actorMatchesExecutionParticipant(
-  actor: { actorType: "user" | "agent"; actorId: string },
-  participant: ParsedExecutionState["currentParticipant"] | null,
-  actorUserIdAliases?: readonly string[],
-) {
-  if (!participant) return false;
-  // Require the actor kind to match the participant kind before comparing ids. Without this
-  // an agent and a user that happen to share an id value would falsely satisfy participant
-  // gating on the auto-approval path.
-  if (participant.type !== actor.actorType) return false;
-  if (participant.type === "agent") return participant.agentId === actor.actorId;
-  return participant.userId === actor.actorId ||
-    Boolean(participant.userId && actorUserIdAliases?.includes(participant.userId));
-}
-
 /**
  * The stage participant a signed-in user also answers for: an active owner
  * of the company stands in for the legacy `local-board` user (one rule, in
@@ -2298,6 +2289,45 @@ async function stageParticipantAliasesForActor(
   return (await userMatchesPrincipal(db, companyId, actor.actorId, participantUserId))
     ? [participantUserId]
     : undefined;
+}
+
+/**
+ * The work owner a reviewer's plain comment wakes (GRE-6542), or null. Two
+ * agents can answer each other forever, so an agent reviewer stops waking
+ * the owner after a run of agent-only comments; it still holds the stage.
+ */
+async function reviewerCommentWakeTarget(input: {
+  db: Db;
+  issue: { id: string; companyId: string; status: string; executionState: unknown };
+  actor: { actorType: "user" | "agent"; actorId: string };
+  listRecentComments: (issueId: string) => Promise<Array<{
+    authorType?: string | null;
+    authorAgentId?: string | null;
+    authorUserId?: string | null;
+  }>>;
+}): Promise<string | null> {
+  if (input.issue.status !== "in_review") return null;
+  const workOwnerAgentId = reviewerCommentWorkOwnerAgentId({
+    issueStatus: input.issue.status,
+    executionState: input.issue.executionState,
+    actor: input.actor,
+    actorUserIdAliases: await stageParticipantAliasesForActor(
+      input.db,
+      input.issue.companyId,
+      input.actor,
+      input.issue.executionState,
+    ),
+  });
+  if (!workOwnerAgentId || input.actor.actorType !== "agent") return workOwnerAgentId;
+  const recent = await input.listRecentComments(input.issue.id);
+  if (trailingAgentCommentCount(recent) > REVIEWER_CHAT_AGENT_HOP_LIMIT) {
+    logger.info(
+      { issueId: input.issue.id, reviewerAgentId: input.actor.actorId, workOwnerAgentId },
+      "reviewer comment did not wake the work owner: agent-only chat hop limit reached",
+    );
+    return null;
+  }
+  return workOwnerAgentId;
 }
 
 // Negation/rejection markers that invalidate an otherwise approval-looking heading.
@@ -16814,6 +16844,46 @@ export function issueRoutes(
             });
           }
 
+          // The reviewer's message goes to the work owner (GRE-6542).
+          const reviewWorkOwnerAgentId = await reviewerCommentWakeTarget({
+            db,
+            issue,
+            actor,
+            listRecentComments: (issueId) =>
+              svc.listComments(issueId, { order: "desc", limit: REVIEWER_CHAT_AGENT_HOP_LIMIT + 4 }),
+          }).catch((err) => {
+            logger.warn({ err, issueId: id }, "failed to resolve the reviewer comment work owner");
+            return null;
+          });
+          if (
+            reviewWorkOwnerAgentId &&
+            reviewWorkOwnerAgentId !== assigneeId &&
+            !(interruptRequested && correctionTargetRun)
+          ) {
+            addWakeup(reviewWorkOwnerAgentId, {
+              source: "automation",
+              triggerDetail: "system",
+              reason: "issue_commented",
+              payload: {
+                issueId: id,
+                commentId: comment.id,
+                mutation: "comment",
+                reviewerComment: true,
+              },
+              requestedByActorType: actor.actorType,
+              requestedByActorId: actor.actorId,
+              contextSnapshot: {
+                issueId: id,
+                taskId: id,
+                commentId: comment.id,
+                wakeCommentId: comment.id,
+                source: "issue.comment",
+                wakeReason: "issue_commented",
+                reviewerComment: true,
+              },
+            });
+          }
+
           let mentionedIds: string[] = [];
           try {
             mentionedIds = await svc.findMentionedAgents(
@@ -20904,6 +20974,43 @@ export function issueRoutes(
               },
             });
           }
+        }
+
+        // The reviewer's message goes to the work owner, not back to the
+        // reviewer the task is assigned to (GRE-6542).
+        const reviewWorkOwnerAgentId = await reviewerCommentWakeTarget({
+          db,
+          issue: wakeIssueSnapshot,
+          actor,
+          listRecentComments: (issueId) =>
+            svc.listComments(issueId, { order: "desc", limit: REVIEWER_CHAT_AGENT_HOP_LIMIT + 4 }),
+        }).catch((err) => {
+          logger.warn({ err, issueId: currentIssue.id }, "failed to resolve the reviewer comment work owner");
+          return null;
+        });
+        if (reviewWorkOwnerAgentId && reviewWorkOwnerAgentId !== assigneeId && !(interruptRequested && correctionTargetRun)) {
+          addWakeup(reviewWorkOwnerAgentId, {
+            source: "automation",
+            triggerDetail: "system",
+            reason: "issue_commented",
+            payload: {
+              issueId: currentIssue.id,
+              commentId: comment.id,
+              mutation: "comment",
+              reviewerComment: true,
+            },
+            requestedByActorType: actor.actorType,
+            requestedByActorId: actor.actorId,
+            contextSnapshot: {
+              issueId: currentIssue.id,
+              taskId: currentIssue.id,
+              commentId: comment.id,
+              wakeCommentId: comment.id,
+              source: "issue.comment",
+              wakeReason: "issue_commented",
+              reviewerComment: true,
+            },
+          });
         }
 
         let mentionedIds: string[] = [];
