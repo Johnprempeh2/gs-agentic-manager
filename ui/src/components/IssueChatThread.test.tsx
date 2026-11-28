@@ -4080,6 +4080,73 @@ describe("IssueChatThread", () => {
     });
   });
 
+  it("sends the reviewer's reply to the work owner without reassigning the task (GRE-6542)", async () => {
+    const root = createRoot(container);
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <IssueChatThread
+            comments={[]}
+            linkedRuns={[]}
+            timelineEvents={[]}
+            liveRuns={[]}
+            onAdd={onAdd}
+            enableReassign
+            reassignOptions={[
+              { id: "agent:agent-ridge", label: "Ridge" },
+              { id: "user:user-john", label: "Me" },
+            ]}
+            currentUserId="user-john"
+            issueStatus="in_review"
+            currentAssigneeValue="user:user-john"
+            suggestedAssigneeValue="user:user-john"
+            reviewRecipientValue="agent:agent-ridge"
+            agentMap={new Map([["agent-ridge", { id: "agent-ridge", name: "Ridge" } as Agent]])}
+            enableLiveTranscriptPolling={false}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    const editor = container.querySelector(
+      'textarea[aria-label="Issue chat editor"]',
+    ) as HTMLTextAreaElement | null;
+    const submitButton = Array.from(container.querySelectorAll("button")).find(
+      (element) => element.textContent === "Send",
+    ) as HTMLButtonElement | undefined;
+    expect(editor).not.toBeNull();
+    expect(submitButton).toBeDefined();
+
+    act(() => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(editor, "Please shorten the intro.");
+      editor?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // The recipient is the work owner, not the reviewer themselves.
+    const composerDock = container.querySelector('[data-testid="issue-chat-composer-dock"]');
+    expect(composerDock?.textContent).toMatch(/Send to(Agent )?Ridge/);
+    expect(composerDock?.textContent).toContain("the review stays with you");
+    expect(composerDock?.textContent).not.toContain("Hand off to");
+
+    await act(async () => {
+      submitButton?.click();
+    });
+
+    // A plain message: no reassignment and no reopen, so the review stage stays open.
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith("Please shorten the intro.", undefined, undefined, undefined, expect.any(String));
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
   it("opens a warning dialog before sending a reply with no assignee selected and posts on Send anyway", async () => {
     const root = createRoot(container);
     const onAdd = vi.fn().mockResolvedValue(undefined);

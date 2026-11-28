@@ -16,6 +16,7 @@ const mockIssueService = vi.hoisted(() => ({
   listUnresolvedBlockerIssueIds: vi.fn(),
   getCurrentScheduledRetry: vi.fn(),
   findMentionedAgents: vi.fn(),
+  listComments: vi.fn(async () => []),
   listWakeableBlockedDependents: vi.fn(),
   listOpenBlockedDependents: vi.fn(async () => []),
   getWakeableParentAfterChildCompletion: vi.fn(),
@@ -3191,6 +3192,195 @@ describe.sequential("issue comment reopen routes", () => {
         body: "Approved for ship",
       }),
     );
+  });
+
+  describe("reviewer chat goes to the work owner (GRE-6542)", () => {
+    const workOwnerAgentId = "22222222-2222-4222-8222-222222222222";
+    const reviewerAgentId = "33333333-3333-4333-8333-333333333333";
+
+    async function reviewIssue(reviewer: { type: "user"; userId: string } | { type: "agent"; agentId: string }) {
+      const policy = await normalizePolicy({
+        stages: [
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            type: "review",
+            participants: [reviewer],
+          },
+        ],
+      })!;
+      return {
+        ...makeIssue("in_review"),
+        assigneeAgentId: reviewer.type === "agent" ? reviewer.agentId : null,
+        assigneeUserId: reviewer.type === "user" ? reviewer.userId : null,
+        executionPolicy: policy,
+        executionState: {
+          status: "pending",
+          currentStageId: policy.stages[0].id,
+          currentStageIndex: 0,
+          currentStageType: "review",
+          currentParticipant: reviewer,
+          returnAssignee: { type: "agent", agentId: workOwnerAgentId },
+          completedStageIds: [],
+          lastDecisionId: null,
+          lastDecisionOutcome: null,
+        },
+      };
+    }
+
+    function agentActor(agentId: string) {
+      return {
+        type: "agent",
+        agentId,
+        companyId: "company-1",
+        source: "agent_key",
+        runId: "run-review-chat-1",
+      };
+    }
+
+    function expectWorkOwnerWake(commentId: string) {
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
+        workOwnerAgentId,
+        expect.objectContaining({
+          reason: "issue_commented",
+          payload: expect.objectContaining({ commentId, reviewerComment: true }),
+          contextSnapshot: expect.objectContaining({
+            wakeCommentId: commentId,
+            source: "issue.comment",
+            wakeReason: "issue_commented",
+          }),
+        }),
+      );
+    }
+
+    it("wakes the work owner when the user reviewer posts a plain comment, and leaves the stage open", async () => {
+      const issue = await reviewIssue({ type: "user", userId: "local-board" });
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.addComment.mockResolvedValue({
+        id: "comment-review-chat-user",
+        issueId: issue.id,
+        companyId: issue.companyId,
+        body: "Can you shorten the second paragraph?",
+        authorUserId: "local-board",
+        authorAgentId: null,
+      });
+
+      const res = await request(await installActor(createApp()))
+        .post("/api/issues/11111111-1111-4111-8111-111111111111/comments")
+        .send({ body: "Can you shorten the second paragraph?" });
+
+      expect(res.status).toBe(201);
+      await waitForWakeup(() => expectWorkOwnerWake("comment-review-chat-user"));
+      expect(mockHeartbeatService.wakeup).toHaveBeenCalledTimes(1);
+      // A plain comment is not a decision: no status change, no decision row.
+      expect(mockIssueService.update).not.toHaveBeenCalled();
+      expect(mockTxInsertValues).not.toHaveBeenCalled();
+    });
+
+    it("wakes the work owner when the agent reviewer posts a plain comment on the task it reviews", async () => {
+      const issue = await reviewIssue({ type: "agent", agentId: reviewerAgentId });
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.addComment.mockResolvedValue({
+        id: "comment-review-chat-agent",
+        issueId: issue.id,
+        companyId: issue.companyId,
+        body: "Which test covers the retry limit?",
+        authorAgentId: reviewerAgentId,
+        authorUserId: null,
+        createdByRunId: "run-review-chat-1",
+      });
+
+      const res = await request(await installActor(createApp(), agentActor(reviewerAgentId)))
+        .post("/api/issues/11111111-1111-4111-8111-111111111111/comments")
+        .send({ body: "Which test covers the retry limit?" });
+
+      expect(res.status).toBe(201);
+      await waitForWakeup(() => expectWorkOwnerWake("comment-review-chat-agent"));
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalledWith(reviewerAgentId, expect.anything());
+      expect(mockIssueService.update).not.toHaveBeenCalled();
+    });
+
+    it("stops waking the work owner after a long agent-only exchange", async () => {
+      const issue = await reviewIssue({ type: "agent", agentId: reviewerAgentId });
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.addComment.mockResolvedValue({
+        id: "comment-review-chat-loop",
+        issueId: issue.id,
+        companyId: issue.companyId,
+        body: "Thanks.",
+        authorAgentId: reviewerAgentId,
+        authorUserId: null,
+        createdByRunId: "run-review-chat-1",
+      });
+      mockIssueService.listComments.mockResolvedValue(
+        Array.from({ length: 7 }, (_, index) => ({
+          authorType: "agent",
+          authorAgentId: index % 2 === 0 ? reviewerAgentId : workOwnerAgentId,
+          authorUserId: null,
+        })),
+      );
+
+      const res = await request(await installActor(createApp(), agentActor(reviewerAgentId)))
+        .post("/api/issues/11111111-1111-4111-8111-111111111111/comments")
+        .send({ body: "Thanks." });
+
+      expect(res.status).toBe(201);
+      await waitForWakeup(() => expect(mockIssueService.listComments).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalledWith(workOwnerAgentId, expect.anything());
+    });
+
+    it("does not reroute a comment from someone who is not the active reviewer", async () => {
+      const issue = await reviewIssue({ type: "agent", agentId: reviewerAgentId });
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.addComment.mockResolvedValue({
+        id: "comment-review-chat-owner",
+        issueId: issue.id,
+        companyId: issue.companyId,
+        body: "Ready when you are.",
+        authorAgentId: workOwnerAgentId,
+        authorUserId: null,
+        createdByRunId: "run-review-chat-1",
+      });
+
+      const res = await request(await installActor(createApp(), agentActor(workOwnerAgentId)))
+        .post("/api/issues/11111111-1111-4111-8111-111111111111/comments")
+        .send({ body: "Ready when you are." });
+
+      expect(res.status).toBe(201);
+      // The owner's own message still goes to the reviewer it is assigned to.
+      await waitForWakeup(() =>
+        expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
+          reviewerAgentId,
+          expect.objectContaining({ reason: "issue_commented" }),
+        ),
+      );
+      expect(mockHeartbeatService.wakeup).not.toHaveBeenCalledWith(workOwnerAgentId, expect.anything());
+    });
+
+    it("wakes the work owner when the user reviewer comments through the PATCH path", async () => {
+      const issue = await reviewIssue({ type: "user", userId: "local-board" });
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.update.mockImplementation(
+        async (_id: string, patch: Record<string, unknown>) => ({ ...issue, ...patch, updatedAt: new Date() }),
+      );
+      mockIssueService.addComment.mockResolvedValue({
+        id: "comment-review-chat-patch",
+        issueId: issue.id,
+        companyId: issue.companyId,
+        body: "One more screenshot at 390 wide, please.",
+        authorUserId: "local-board",
+        authorAgentId: null,
+      });
+
+      const res = await request(await installActor(createApp()))
+        .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+        .send({ comment: "One more screenshot at 390 wide, please." });
+
+      expect(res.status).toBe(200);
+      await waitForWakeup(() => expectWorkOwnerWake("comment-review-chat-patch"));
+      const patch = mockIssueService.update.mock.calls[0]?.[1] as Record<string, unknown> | undefined;
+      expect(patch?.status).toBeUndefined();
+    });
   });
 
   it("auto-approves a reviewer comment with the APPROVED review marker", async () => {

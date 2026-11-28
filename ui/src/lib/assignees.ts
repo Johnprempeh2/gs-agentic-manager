@@ -46,6 +46,38 @@ export function suggestedCommentAssigneeValue(
   return assigneeValueFromSelection(issue);
 }
 
+interface ReviewRecipientPrincipal {
+  type: "agent" | "user";
+  agentId?: string | null;
+  userId?: string | null;
+}
+
+interface ReviewRecipientIssue {
+  status?: string | null;
+  executionState?: {
+    status?: string | null;
+    currentParticipant?: ReviewRecipientPrincipal | null;
+    returnAssignee?: ReviewRecipientPrincipal | null;
+  } | null;
+}
+
+/**
+ * Who the viewer's message goes to while a task waits on the viewer's review
+ * (GRE-6542): the agent that sent it for review, not the viewer themselves.
+ */
+export function reviewerChatRecipientValue(
+  issue: ReviewRecipientIssue,
+  currentUserId: string | null | undefined,
+): string | null {
+  const state = issue.executionState;
+  if (!currentUserId || issue.status !== "in_review" || state?.status !== "pending") return null;
+  const reviewer = state.currentParticipant;
+  if (reviewer?.type !== "user" || reviewer.userId !== currentUserId) return null;
+  const owner = state.returnAssignee;
+  if (owner?.type !== "agent" || !owner.agentId) return null;
+  return assigneeValueFromSelection({ assigneeAgentId: owner.agentId });
+}
+
 export function parseAssigneeValue(value: string): AssigneeSelection {
   if (!value) {
     return { assigneeAgentId: null, assigneeUserId: null };
