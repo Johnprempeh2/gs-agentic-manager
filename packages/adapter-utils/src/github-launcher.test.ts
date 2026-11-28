@@ -196,7 +196,7 @@ process.stdout.write(JSON.stringify({identity, token:process.env.GH_TOKEN ?? nul
   // GRE-6168: the broker's policy narrows a token that reaches every repository.
   describe("repository policy", () => {
     const repositories = ["johnprempeh2/gs-agentic-manager", "johnprempeh2/greatstone-website"];
-    async function setup(policy: unknown) {
+    async function setup(policy: unknown, options: { head?: string } = {}) {
       const root = await mkdtemp(path.join(os.tmpdir(), "paperclip-github-policy-"));
       cleanups.push(() => rm(root, { recursive: true, force: true }));
       const bin = path.join(root, "managed"), realBin = path.join(root, "real"), log = path.join(root, "ran.log");
@@ -208,10 +208,11 @@ process.stdout.write(JSON.stringify({identity, token:process.env.GH_TOKEN ?? nul
 const fs = require('node:fs'), a = process.argv.slice(2);
 while (a[0] === '-C') a.splice(0, 2);
 const remotes = { origin: 'https://github.com/Johnprempeh2/gs-agentic-manager.git', web: 'git@github.com:Johnprempeh2/greatstone-website.git',
-  client: 'git@github.com:Johnprempeh2/client-portal.git', local: '/srv/backup.git' };
+  client: 'git@github.com:Johnprempeh2/client-portal.git', local: '/srv/backup.git',
+  indago: 'https://github.com/Johnprempeh2/greatstone-indago-platform.git' };
 if (a[0] === 'remote' && a[1] === 'get-url') { const u = remotes[a[a.length - 1]]; if (!u) process.exit(2); console.log(u); process.exit(0); }
 if (a[0] === 'ls-remote') { console.log(a[a.length - 1]); process.exit(0); }
-if (a[0] === 'symbolic-ref') { console.log('feature'); process.exit(0); }
+if (a[0] === 'symbolic-ref') { console.log(${JSON.stringify(options.head ?? "feature")}); process.exit(0); }
 if (a[0] === 'config') process.exit(1);
 if (a[0] === 'show-ref') process.exit(a[a.length - 1] === 'refs/tags/rc-2026-11-24.1' ? 0 : 1);
 const config = {};
@@ -312,6 +313,70 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ progr
       expect(await run("git", "push", "origin", "rc-2026-11-24.1")).toEqual({ code: 0, stderr: "" });
       expect((await run("git", "push", "client", "--tags")).stderr).toContain("client-portal");
       expect((await ran()).map(entry => entry.args)).toEqual([["push", "origin", "rc-2026-11-24.1"]]);
+    });
+
+    // GRE-6578: agents push branches to the Indago repo; John merges.
+    describe("branch-only repository", () => {
+      const indago = "johnprempeh2/greatstone-indago-platform";
+      const branchOnly = { repositories: [...repositories, indago], branchOnlyRepositories: [indago], allowTagPush: false };
+
+      it("allows branch pushes and pull requests", async () => {
+        const { run, ran } = await setup(branchOnly);
+        for (const args of [
+          ["push", "indago", "GRE-6516-cice-demo"],
+          ["push", "-u", "indago", "HEAD"],
+          ["push", "indago", "feature:GRE-6516-cice-demo"],
+          ["push", "indago"],
+        ]) expect(await run("git", ...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
+        for (const args of [
+          ["pr", "create", "-R", "Johnprempeh2/greatstone-indago-platform", "--base", "main", "--title", "Demo"],
+          ["api", "repos/Johnprempeh2/greatstone-indago-platform/issues/1/comments", "-f", "body=hi"],
+          ["pr", "merge", "1240", "-R", "Johnprempeh2/gs-agentic-manager"],
+        ]) expect(await run("gh", ...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
+        expect(await ran()).toHaveLength(7);
+      });
+
+      it.each([
+        ["git", ["push", "indago", "main"], "git push to main is not allowed"],
+        ["git", ["push", "indago", "HEAD:main"], "git push to main is not allowed"],
+        ["git", ["push", "indago", "feature:refs/heads/master"], "git push to master is not allowed"],
+        ["git", ["push", "--force", "indago", "feature"], "force-pushes"],
+        ["git", ["push", "-fu", "indago", "feature"], "force-pushes"],
+        ["git", ["push", "--force-with-lease=feature", "indago", "feature"], "force-pushes"],
+        ["git", ["push", "indago", "+feature"], "force-pushes"],
+        ["git", ["push", "indago", "--delete", "feature"], "deletes a branch"],
+        ["git", ["push", "indago", ":feature"], "deletes a branch"],
+        ["git", ["push", "indago", "--all"], "changes every branch"],
+        ["git", ["push", "--mirror", "indago"], "changes every branch"],
+        ["git", ["push", "--prune", "indago", "feature"], "changes every branch"],
+        ["git", ["push", "indago", "refs/heads/*:refs/heads/*"], "changes many branches"],
+        ["git", ["push", "indago", "--tags"], "pushes tags"],
+        ["gh", ["pr", "merge", "1", "-R", "Johnprempeh2/greatstone-indago-platform"], "gh pr merge"],
+        ["gh", ["api", "-X", "PATCH", "repos/Johnprempeh2/greatstone-indago-platform/git/refs/heads/main", "-f", "sha=x"], "changes branches or merges"],
+        ["gh", ["api", "-X", "DELETE", "repos/Johnprempeh2/greatstone-indago-platform/git/refs/heads/feature"], "changes branches or merges"],
+        ["gh", ["api", "-X", "PUT", "repos/Johnprempeh2/greatstone-indago-platform/contents/a", "-f", "content=x"], "changes branches or merges"],
+        ["gh", ["api", "repos/Johnprempeh2/greatstone-indago-platform/merges", "-f", "base=main", "-f", "head=feature"], "changes branches or merges"],
+      ] as const)("refuses %s %j", async (program, args, reason) => {
+        const { run, ran } = await setup(branchOnly);
+        const result = await run(program, ...args);
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain("GS Agentic Manager: refused:");
+        expect(result.stderr).toContain(reason);
+        expect(await ran()).toEqual([]);
+      });
+
+      it("refuses a default push while main is checked out", async () => {
+        const { run, ran } = await setup(branchOnly, { head: "main" });
+        expect((await run("git", "push", "indago")).stderr).toContain("git push to main is not allowed");
+        expect((await run("git", "push", "-u", "indago", "HEAD")).stderr).toContain("git push to main is not allowed");
+        expect(await ran()).toEqual([]);
+      });
+
+      it("still refuses a repository that is not on the list", async () => {
+        const { run, ran } = await setup(branchOnly);
+        expect((await run("git", "push", "client", "feature")).stderr).toContain("git push to johnprempeh2/client-portal is not allowed");
+        expect(await ran()).toEqual([]);
+      });
     });
 
     it("fails closed when a credential arrives without a policy", async () => {
