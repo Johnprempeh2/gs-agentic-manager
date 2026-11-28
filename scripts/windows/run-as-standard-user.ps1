@@ -49,10 +49,20 @@ $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/d", "/c", $wrapper `
 $null = $proc.Handle  # keeps ExitCode readable after the process ends
 $finished = $proc.WaitForExit($TimeoutMinutes * 60 * 1000)
 Get-Content $out, $err
-# Nothing the command started may outlive it.
-$left = @(Get-CimInstance Win32_Process | Where-Object {
-  try { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq $user } catch { $false }
-})
+# Nothing the command started may outlive it. A process that is still ending
+# is not left running: a postgres child forked as its server was killed exits
+# by itself once it sees the server gone, so give those a short time first.
+function UserProcesses {
+  @(Get-CimInstance Win32_Process | Where-Object {
+    try { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq $user } catch { $false }
+  })
+}
+$left = UserProcesses
+$deadline = (Get-Date).AddSeconds(30)
+while ($left.Count -gt 0 -and (Get-Date) -lt $deadline) {
+  Start-Sleep -Seconds 2
+  $left = UserProcesses
+}
 if ($left.Count -gt 0) {
   Write-Output "Processes left running by the standard user:"
   $left | ForEach-Object { Write-Output ("  {0} {1} {2}" -f $_.ProcessId, $_.Name, $_.CommandLine) }

@@ -26,24 +26,60 @@ $failures = @()
 function Check([bool]$Ok, [string]$What) {
   if ($Ok) { Write-Output "[installer-smoke] ok: $What" } else { Write-Output "[installer-smoke] FAIL: $What"; $script:failures += $What }
 }
-function WaitFor([scriptblock]$Test, [int]$Seconds) {
+function WaitFor([scriptblock]$Test, [int]$Seconds, [scriptblock]$GiveUp = { $false }) {
   $deadline = (Get-Date).AddSeconds($Seconds)
-  while ((Get-Date) -lt $deadline) { try { if (& $Test) { return $true } } catch {}; Start-Sleep -Seconds 5 }
+  while ((Get-Date) -lt $deadline) {
+    try { if (& $Test) { return $true } } catch {}
+    if (& $GiveUp) { return $false }
+    Start-Sleep -Seconds 5
+  }
   return $false
 }
 function Health([int]$Port) { Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$Port/api/health" }
+# Ends a process and everything it started. Not taskkill /T alone: it refuses
+# a postgres child that is already exiting, and postgres can fork a child while
+# the tree dies, so kill what is left until none of the tree remains. PIDs seen
+# once stay in the tree, so an orphan whose parent is gone is still found.
+function Stop-Tree([int]$RootId) {
+  $tree = @{ $RootId = $true }
+  for ($i = 0; $i -lt 10; $i++) {
+    $all = @(Get-CimInstance Win32_Process)
+    do {
+      $grew = $false
+      foreach ($p in $all) {
+        if (-not $tree.ContainsKey([int]$p.ProcessId) -and $tree.ContainsKey([int]$p.ParentProcessId)) { $tree[[int]$p.ProcessId] = $true; $grew = $true }
+      }
+    } while ($grew)
+    $alive = @($all | Where-Object { $tree.ContainsKey([int]$_.ProcessId) })
+    if ($alive.Count -eq 0) { return }
+    $alive | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+  }
+}
 
-# 1. The sandbox hub, with a throwaway signing key made here.
+# 1. The sandbox hub, with a throwaway signing key made here. It is only the
+# test's helper, so a hub that dies while starting gets one more try on a fresh
+# data folder; the first try's log is shown.
 $seed = New-Object byte[] 32
 [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($seed)
 $env:GSAM_ENTITLEMENT_SIGN_PRIVATE_KEY = [Convert]::ToBase64String($seed).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 $env:GSAM_FLEET_HUB = "true"
 $env:PORT = "$hubPort"
 $env:GSAM_TELEMETRY_DISABLED = "1"
-$hubData = Join-Path $work "hub-data"
-$hubProc = Start-Process -FilePath "cmd.exe" -PassThru -WindowStyle Hidden `
-  -ArgumentList "/d /s /c "" pnpm dev:once --data-dir ""$hubData"" > ""$work\hub.log"" 2>&1 """
-$hubUp = WaitFor { (Health $hubPort).status } 900
+$hubProc = $null
+$hubUp = $false
+for ($try = 1; $try -le 2 -and -not $hubUp; $try++) {
+  if ($hubProc) {
+    Stop-Tree $hubProc.Id
+    Write-Output "[installer-smoke] the sandbox hub did not start (try $($try - 1)), last 60 lines of its log:"
+    Get-Content "$work\hub-$($try - 1).log" -Tail 60 -ErrorAction SilentlyContinue
+  }
+  $hubData = Join-Path $work "hub-data-$try"
+  $hubProc = Start-Process -FilePath "cmd.exe" -PassThru -WindowStyle Hidden `
+    -ArgumentList "/d /s /c "" pnpm dev:once --data-dir ""$hubData"" > ""$work\hub-$try.log"" 2>&1 """
+  $null = $hubProc.Handle  # keeps HasExited readable
+  $hubUp = WaitFor { (Health $hubPort).status } 900 { $hubProc.HasExited }
+}
 Check $hubUp "the sandbox hub started"
 foreach ($k in "GSAM_ENTITLEMENT_SIGN_PRIVATE_KEY", "GSAM_FLEET_HUB", "PORT") { Remove-Item "Env:$k" }
 
@@ -101,14 +137,16 @@ try {
 } catch {
   Check $false "unexpected error: $($_.Exception.Message)"
 } finally {
-  & taskkill.exe /PID $hubProc.Id /T /F 2>&1 | Out-Null
+  # A failure here must not skip the logs below.
+  try { if ($hubProc) { Stop-Tree $hubProc.Id } } catch { Write-Output "[installer-smoke] stopping the hub: $($_.Exception.Message)" }
   # Every log, for the job to keep (the standard user may write in the checkout).
   $keep = Join-Path $repo "installer-logs"
   New-Item -ItemType Directory -Force -Path $keep | Out-Null
-  foreach ($f in "$work\install.log", "$env:LOCALAPPDATA\GSAM\setup.log", "$env:USERPROFILE\GSAM-data\gsam.log", "$work\hub.log") {
+  $logs = @("$work\install.log", "$env:LOCALAPPDATA\GSAM\setup.log", "$env:USERPROFILE\GSAM-data\gsam.log") + @(Get-ChildItem "$work\hub-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+  foreach ($f in $logs) {
     if (Test-Path $f) { Copy-Item $f (Join-Path $keep (Split-Path $f -Leaf)) -Force }
   }
-  foreach ($f in "$work\install.log", "$env:LOCALAPPDATA\GSAM\setup.log", "$env:USERPROFILE\GSAM-data\gsam.log", "$work\hub.log") {
+  foreach ($f in $logs) {
     if ($failures.Count -gt 0 -and (Test-Path $f)) {
       Write-Output "---- ${f}: error lines"
       Select-String -Path $f -Pattern 'ERR_|ERROR|Error:|error |Failed|EPERM|EBUSY|ENOENT|UNKNOWN|unknown error' | Select-Object -Last 60 | ForEach-Object { $_.Line }
