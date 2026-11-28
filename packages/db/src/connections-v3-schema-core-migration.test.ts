@@ -44,6 +44,7 @@ describeEmbeddedPostgres("connections v3 schema core migration", () => {
     await sql`DROP TABLE IF EXISTS "ai_provider_defaults"`;
     await sql`DROP TABLE IF EXISTS "ai_connection_defaults"`;
     await sql`DROP TABLE IF EXISTS "connection_grant_delegations"`;
+    await sql`DROP TABLE IF EXISTS "connection_grant_teams"`;
     await sql`DROP TABLE IF EXISTS "connection_grant_members"`;
     await sql`DROP TABLE IF EXISTS "connection_grants"`;
     await sql`DROP INDEX IF EXISTS "tool_connections_company_uid_uq"`;
@@ -95,6 +96,7 @@ describeEmbeddedPostgres("connections v3 schema core migration", () => {
     `).rejects.toMatchObject({ code: "23514" });
 
     await sql`ALTER TABLE "chat_endpoints" DROP CONSTRAINT "chat_endpoints_company_connection_fk"`;
+    await sql`DROP TABLE IF EXISTS "connection_grant_teams"`;
     await sql`DROP TABLE IF EXISTS "connection_grant_members"`;
     await sql`DROP TABLE "connection_grants"`;
     await sql`DROP INDEX "tool_connections_company_uid_uq"`;
