@@ -5,6 +5,7 @@ import {
   formatAssigneeUserLabel,
   formatUserLabel,
   parseAssigneeValue,
+  reviewerChatRecipientValue,
   suggestedCommentAssigneeValue,
 } from "./assignees";
 
@@ -95,5 +96,41 @@ describe("assignee selection helpers", () => {
         "agent-self",
       ),
     ).toBe("agent:agent-123");
+  });
+
+  describe("reviewerChatRecipientValue (GRE-6542)", () => {
+    const pendingReview = {
+      status: "in_review",
+      executionState: {
+        status: "pending",
+        currentParticipant: { type: "user" as const, userId: "user-john" },
+        returnAssignee: { type: "agent" as const, agentId: "agent-ridge" },
+      },
+    };
+
+    it("sends the reviewer's message to the agent that asked for the review", () => {
+      expect(reviewerChatRecipientValue(pendingReview, "user-john")).toBe("agent:agent-ridge");
+    });
+
+    it("leaves other viewers and other states on the normal recipient", () => {
+      expect(reviewerChatRecipientValue(pendingReview, "user-ben")).toBeNull();
+      expect(reviewerChatRecipientValue(pendingReview, null)).toBeNull();
+      expect(reviewerChatRecipientValue({ ...pendingReview, status: "in_progress" }, "user-john")).toBeNull();
+      expect(
+        reviewerChatRecipientValue(
+          { ...pendingReview, executionState: { ...pendingReview.executionState, status: "changes_requested" } },
+          "user-john",
+        ),
+      ).toBeNull();
+      expect(
+        reviewerChatRecipientValue(
+          {
+            ...pendingReview,
+            executionState: { ...pendingReview.executionState, returnAssignee: { type: "user", userId: "user-ben" } },
+          },
+          "user-john",
+        ),
+      ).toBeNull();
+    });
   });
 });

@@ -57,6 +57,8 @@ export interface IssueChatComposerProps {
   reassignOptions?: InlineEntityOption[];
   currentAssigneeValue?: string;
   suggestedAssigneeValue?: string;
+  /** The work owner the active reviewer's message goes to (GRE-6542). */
+  reviewRecipientValue?: string | null;
   mentions?: MentionOption[];
   agentMap?: Map<string, Agent>;
   /** Whether an agent run is currently in flight, so the composer can preview an interrupt. */
@@ -165,6 +167,8 @@ export interface IssueChatThreadProps {
   reassignOptions?: InlineEntityOption[];
   currentAssigneeValue?: string;
   suggestedAssigneeValue?: string;
+  /** The work owner the active reviewer's message goes to (GRE-6542). */
+  reviewRecipientValue?: string | null;
   mentions?: MentionOption[];
   composerPause?: TaskComposerPause | null;
   composerDisabledReason?: string | null;

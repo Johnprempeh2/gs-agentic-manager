@@ -98,6 +98,7 @@ export function IssueChatThread({
   reassignOptions = [],
   currentAssigneeValue = "",
   suggestedAssigneeValue,
+  reviewRecipientValue = null,
   mentions = [],
   composerPause = null,
   composerDisabledReason = null,
@@ -1060,6 +1061,7 @@ export function IssueChatThread({
                 reassignOptions={reassignOptions}
                 currentAssigneeValue={currentAssigneeValue}
                 suggestedAssigneeValue={suggestedAssigneeValue}
+                reviewRecipientValue={reviewRecipientValue}
                 mentions={mentions}
                 agentMap={agentMap}
                 hasActiveRun={!!hasActiveRun}
