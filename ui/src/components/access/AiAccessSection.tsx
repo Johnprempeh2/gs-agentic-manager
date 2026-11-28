@@ -25,6 +25,7 @@ import { useConfirm } from "@/context/ConfirmContext";
 import { useToast } from "@/context/ToastContext";
 import { ErrorState } from "@/components/ErrorState";
 import { Link } from "@/lib/router";
+import { CompanyAiKeyButtons } from "@/components/access/CompanyAiKeyLinks";
 
 function personName(row: { name: string | null; email: string | null; userId: string }) {
   return row.name || row.email || row.userId;
@@ -79,7 +80,7 @@ function TeamDialog({
         <DialogHeader>
           <DialogTitle>{team ? "Edit team" : "New team"}</DialogTitle>
           <DialogDescription>
-            Share a company AI key with this team in Apps, and everyone in it can prompt agents with that key.
+            Share a company AI key with this team in Connectors, and everyone in it can prompt agents with that key.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -115,7 +116,7 @@ function TeamDialog({
 
 /**
  * Teams of people and, for each person, the AI key their agent runs use.
- * Admins share company keys with people or teams in Apps; this view shows the
+ * Admins share company keys with people or teams in Connectors; this view shows the
  * result so nobody has to be sent a key by hand.
  */
 export function AiAccessSection({ companyId }: { companyId: string }) {
@@ -158,10 +159,12 @@ export function AiAccessSection({ companyId }: { companyId: string }) {
           <h3 className="text-sm font-semibold">Who uses which AI key</h3>
           <p className="text-sm text-muted-foreground">
             A person's agent runs use their own key first. Without one, they use a company key shared with them by name,
-            then one shared with their team, then one shared with everyone. Share company keys in{" "}
-            <Link to="/apps" className="underline underline-offset-2">Apps</Link>. Nobody ever sees a company key.
+            then one shared with their team, then one shared with everyone. Add a company key below, then choose who
+            it is shared with in{" "}
+            <Link to="/apps" className="underline underline-offset-2">Connectors</Link>. Nobody ever sees a company key.
           </p>
         </div>
+        <CompanyAiKeyButtons />
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full min-w-160 text-sm">
             <thead className="bg-muted/40 text-left text-xs text-muted-foreground">

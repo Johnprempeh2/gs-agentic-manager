@@ -380,7 +380,7 @@ export function aiConnectionService(
         : binding.grantId;
     if (!grantId)
       throw unprocessable(
-        "Connect an account and choose your personal default, or ask an admin to connect a company-shared account in Apps",
+        "Connect an account and choose your personal default, or ask an admin to add a company AI key in Settings > Integrations",
         { code: "ai_connection_default_missing" },
       );
     const row = (await rows(companyId)).find(
