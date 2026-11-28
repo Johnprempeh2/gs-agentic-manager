@@ -10,13 +10,26 @@ import { WEBSITE_REPO } from "./website/deploy-changes.js";
 export type AgentGitHubPolicy = {
   /** Lower-case `owner/name` repositories the run may authenticate to. */
   repositories: string[];
+  /**
+   * Of `repositories`, those agents may push branches to and nothing else: no
+   * push to main or master, no force-push, no branch delete, no merge.
+   */
+  branchOnlyRepositories: string[];
   /** Only release agents push tags. Server release tooling uses host git, not this path. */
   allowTagPush: boolean;
 };
 
+/** The Indago prototype repo: branches only, John merges (GRE-6577). */
+export const INDAGO_PLATFORM_REPO = "Johnprempeh2/greatstone-indago-platform";
+
 export const DEFAULT_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
   "Johnprempeh2/gs-agentic-manager",
   WEBSITE_REPO,
+  INDAGO_PLATFORM_REPO,
+];
+
+export const DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
+  INDAGO_PLATFORM_REPO,
 ];
 
 /** Keystone reviews, merges and releases; it alone may push tags from a run. */
@@ -31,10 +44,20 @@ function listFromEnv(value: string | undefined): string[] | null {
 
 const REPOSITORY_RE = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 
-export function agentGitHubPolicy(agentId: string, env: NodeJS.ProcessEnv = process.env): AgentGitHubPolicy {
-  const repositories = (listFromEnv(env.GSAM_GITHUB_AGENT_REPOSITORIES) ?? DEFAULT_AGENT_GITHUB_REPOSITORIES)
+function normalizeRepositories(list: readonly string[]): string[] {
+  const repositories = list
     .map((repository) => repository.toLowerCase().replace(/\.git$/, ""))
     .filter((repository) => REPOSITORY_RE.test(repository));
+  return [...new Set(repositories)];
+}
+
+export function agentGitHubPolicy(agentId: string, env: NodeJS.ProcessEnv = process.env): AgentGitHubPolicy {
+  const repositories = normalizeRepositories(
+    listFromEnv(env.GSAM_GITHUB_AGENT_REPOSITORIES) ?? DEFAULT_AGENT_GITHUB_REPOSITORIES,
+  );
+  // An override of the repository list cannot lift the branch-only limit.
+  const branchOnlyRepositories = normalizeRepositories(DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES)
+    .filter((repository) => repositories.includes(repository));
   const tagAgents = listFromEnv(env.GSAM_GITHUB_TAG_PUSH_AGENT_IDS) ?? DEFAULT_TAG_PUSH_AGENT_IDS;
-  return { repositories: [...new Set(repositories)], allowTagPush: tagAgents.includes(agentId) };
+  return { repositories, branchOnlyRepositories, allowTagPush: tagAgents.includes(agentId) };
 }
