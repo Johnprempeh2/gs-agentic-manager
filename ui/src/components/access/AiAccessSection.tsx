@@ -37,7 +37,7 @@ function errorText(error: unknown) {
 /** One cell: which AI account this person's agent runs use for a provider. */
 export function AccessCell({ entry }: { entry: MemberAiAccessEntry }) {
   if (entry.source === "none") {
-    return <span className="text-amber-700 dark:text-amber-300">No key. Agent runs stop and ask them to connect one.</span>;
+    return <span className="text-status-warning-foreground">No key. Agent runs stop and ask them to connect one.</span>;
   }
   const how =
     entry.source === "personal" ? "Their own key"
