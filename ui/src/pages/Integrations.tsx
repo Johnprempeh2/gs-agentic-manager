@@ -11,6 +11,7 @@ import { toolsApi } from "@/api/tools";
 import { CalendarFeedDialog, calendarFeedKey, calendarFeedStatusLine } from "@/components/CalendarFeed";
 import { InboundTaskHooksDialog, hookStatusLine, inboundHooksKey } from "@/components/InboundTaskHooks";
 import { DataExportPanel } from "@/components/DataExport";
+import { CompanyAiKeysPanel } from "@/components/access/CompanyAiKeyLinks";
 import { IntegrationKeysPanel } from "@/components/IntegrationKeysPanel";
 import { OutboundWebhooksDialog, outboundStatusLine, outboundWebhooksKey } from "@/components/OutboundWebhooks";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -401,6 +402,8 @@ export function Integrations() {
         </p>
       ) : null}
 
+      <CompanyAiKeysPanel />
+
       <ul className="grid gap-3 md:grid-cols-2" aria-label="Integrations" data-tour="integrations-apps">
         {INTEGRATIONS.map((def) => {
           if (def.slug === "mailboxes") {
@@ -483,7 +486,7 @@ export function Integrations() {
       </div>
 
       <p className="text-sm text-muted-foreground">
-        Looking for something else? <Link to="/apps" className="underline underline-offset-2">Browse every app</Link>.
+        Looking for something else? <Link to="/apps" className="underline underline-offset-2">Browse every connector</Link>.
       </p>
     </div>
   );
