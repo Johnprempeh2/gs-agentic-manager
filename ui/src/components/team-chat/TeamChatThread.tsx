@@ -26,9 +26,12 @@ const DRAFT_DEBOUNCE_MS = 800;
 /** Within this distance of the end, a reader counts as "at the newest message" and new replies are followed. */
 const NEAR_BOTTOM_PX = 120;
 const END_ID = "team-chat-end";
+const SCROLLER_SELECTOR = "[data-team-chat-scroller]";
 
-/** Desktop scrolls inside <main>; phones scroll the page. */
+/** Desktop: the thread scrolls in its own pane (fallback <main>); phones scroll the page. */
 function chatScroller(): HTMLElement | null {
+  const own = document.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  if (own) return own;
   const main = document.getElementById("main-content");
   if (main && main.scrollHeight > main.clientHeight) return main;
   return (document.scrollingElement as HTMLElement | null) ?? null;
@@ -41,6 +44,11 @@ function isNearBottom() {
 
 /** Jump to the newest message. Desktop goes to the very end of <main> so the sticky composer clears the last message. */
 export function scrollTeamChatToLatest() {
+  const own = document.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  if (own) {
+    own.scrollTop = own.scrollHeight;
+    return;
+  }
   const main = document.getElementById("main-content");
   if (main && main.scrollHeight > main.clientHeight) main.scrollTop = main.scrollHeight;
   else document.getElementById(END_ID)?.scrollIntoView?.({ block: "end" });
@@ -110,6 +118,7 @@ export function TeamChatThread({
   const nearBottomRef = useRef(true);
   const [nearBottom, setNearBottom] = useState(true);
   const [hasUnseen, setHasUnseen] = useState(false);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   // Remember whether the reader is at the newest message, measured before new messages make the page taller.
   useEffect(() => {
@@ -120,13 +129,16 @@ export function TeamChatThread({
       if (near) setHasUnseen(false);
     };
     const main = document.getElementById("main-content");
+    const own = scrollerRef.current;
     main?.addEventListener("scroll", onScroll, { passive: true });
+    own?.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       main?.removeEventListener("scroll", onScroll);
+      own?.removeEventListener("scroll", onScroll);
       window.removeEventListener("scroll", onScroll);
     };
-  }, []);
+  }, [isMobile]);
 
   // Open at the newest message (or the one a link points at). After that, follow new
   // replies only for a reader already at the end, or after they send one themselves.
@@ -156,9 +168,8 @@ export function TeamChatThread({
     setHasUnseen(false);
   };
 
-  return (
-    <div className="flex flex-col">
-      <ol aria-label="Messages" className="flex flex-col gap-3 pb-4">
+  const list = (
+      <ol aria-label="Messages" className={cn("flex flex-col gap-3 pb-4", !isMobile && "pt-4")}>
         {rows.length === 0 ? (
           <li className="py-10 text-center text-sm text-muted-foreground">No messages yet. Say hello.</li>
         ) : null}
@@ -191,15 +202,28 @@ export function TeamChatThread({
           </li>
         ) : null}
       </ol>
+  );
+
+  return (
+    // Desktop: the thread fills the pane like the agent chats. Messages scroll
+    // in their own area and the composer sits under them, so no opaque strips
+    // are needed to hide messages scrolling behind a sticky header or composer.
+    <div className={cn("flex flex-col", !isMobile && "min-h-0 flex-1")}>
+      {isMobile ? (
+        list
+      ) : (
+        <div ref={scrollerRef} data-team-chat-scroller className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2">
+          {list}
+          <div id={END_ID} />
+        </div>
+      )}
       <div
         data-testid="team-chat-composer-dock"
         data-orb-avoid
         className={cn(
-          "sticky z-sticky -mx-4 border-t border-border bg-background px-4 pt-3 md:-mx-1 md:px-1",
-          // Desktop: cover the page's bottom padding so messages never show below the composer.
           isMobile
-            ? "tc-composer-dock-bottom pb-1"
-            : "-bottom-6 -mb-6 pb-6",
+            ? "tc-composer-dock-bottom sticky z-sticky -mx-4 border-t border-border bg-background px-4 pb-1 pt-3"
+            : "relative shrink-0 pt-3",
         )}
       >
         {!nearBottom || hasUnseen ? (
@@ -227,7 +251,7 @@ export function TeamChatThread({
           />
         )}
       </div>
-      <div id={END_ID} />
+      {isMobile ? <div id={END_ID} /> : null}
     </div>
   );
 }
@@ -293,7 +317,7 @@ function MessageGroup({
           <SenderAvatar sender={sender} name={name} agent={agent} />
         </div>
       ) : null}
-      <div className={cn("flex min-w-0 max-w-(--pct-85) flex-col gap-0.5", own ? "items-end" : "items-start")}>
+      <div className={cn("flex min-w-0 max-w-(--pct-85) flex-col md:max-w-(--tc-team-bubble-max-w) gap-0.5", own ? "items-end" : "items-start")}>
         {!own ? (
           <div className="flex items-center gap-1.5 px-1 text-xs">
             {sender.kind === "agent" && sender.agentId ? (
@@ -450,7 +474,8 @@ function TeamChatComposer({
   }
 
   return (
-    <div className="flex items-end gap-2">
+    // One card, like the agent chat composer: attach, the message and send share a frame.
+    <div className="flex items-end gap-1 rounded-2xl border border-border bg-card p-1.5 shadow-sm focus-within:border-ring">
       {imageUploadHandler ? (
         <>
           <input
@@ -482,7 +507,8 @@ function TeamChatComposer({
         onSubmit={() => void send()}
         submitOnEnter
         imageUploadHandler={imageUploadHandler}
-        className="min-w-0 flex-1 rounded-2xl bg-card"
+        bordered={false}
+        className="min-w-0 flex-1 bg-transparent"
         contentClassName="max-h-(--sz-12rem) overflow-y-auto px-3 py-2 text-sm"
       />
       <Button

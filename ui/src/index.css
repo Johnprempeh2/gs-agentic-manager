@@ -571,6 +571,9 @@
   /* Redesigned chat-shell column cap (phase 2c): one token caps the page
      wrapper, thread body, and pinned composer so they widen in lockstep. */
   --tc-shell-max-w: 60rem;
+  /* Team chat bubbles on desktop: the thread fills the pane, so a bubble keeps
+     a readable line length instead of stretching to 85% of a wide screen. */
+  --tc-team-bubble-max-w: min(85%, 46rem);
   --sz-66px: 66px;
 
   /* Active-turn status island and its checklist overlay. */

@@ -88,7 +88,7 @@ export function teamChatRoutes(db: Db, opts: { service?: TeamChatService } = {})
     const { chat, userId } = await loadChat(req);
     const type = req.params.type;
     if (type !== "user" && type !== "agent") throw unprocessable("Member type must be user or agent");
-    await chats.removeMember(chat, { type, id: req.params.principalId as string });
+    await chats.removeMember(chat, { type, id: req.params.principalId as string }, userId);
     res.json(await chats.summary(chat, userId));
   });
 
