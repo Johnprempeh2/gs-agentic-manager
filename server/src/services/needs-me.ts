@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { issues, issueThreadInteractions } from "@greatstone/db";
+import { inboxDismissals, issues, issueThreadInteractions } from "@greatstone/db";
 import type { NeedsMe, NeedsMeBlockingTask, NeedsMeExpiredCard, NeedsMeOverdueWait } from "@greatstone/shared";
 import type { AttentionServiceOptions } from "./attention.js";
 import { viewerPrincipalUserIds } from "./board-identity.js";
@@ -103,8 +103,11 @@ export function needsMeService(db: Db, serviceOptions: AttentionServiceOptions =
             eq(issueThreadInteractions.companyId, companyId),
             eq(issues.companyId, companyId),
             eq(issueThreadInteractions.status, "expired"),
-            // A card closed because someone answered it in a comment was not missed.
-            sql`coalesce(${issueThreadInteractions.result} ->> 'expirationReason', '') <> 'superseded_by_comment'`,
+            // A card closed because someone answered it in a comment, or because
+            // the agent asked again, was not missed. Older rows keep the reason
+            // in `outcome`, newer ones in `expirationReason`.
+            sql`coalesce(${issueThreadInteractions.result} ->> 'expirationReason', ${issueThreadInteractions.result} ->> 'outcome', '')
+              not in ('superseded_by_comment', 'superseded_by_newer_request')`,
             isNotNull(issueThreadInteractions.createdByAgentId),
             isNull(issueThreadInteractions.addresseeAgentId),
             or(
@@ -115,11 +118,20 @@ export function needsMeService(db: Db, serviceOptions: AttentionServiceOptions =
             gte(issueThreadInteractions.updatedAt, new Date(now.getTime() - EXPIRED_CARD_LOOKBACK_MS)),
             notInArray(issues.status, CLOSED_ISSUE_STATUSES),
             executionIssueCondition(),
-            // A task whose agent has asked again shows the new card instead.
+            // A task whose agent has asked again shows the new card instead,
+            // and once that newer card is answered nothing is left to do.
             sql`not exists (
               select 1 from ${issueThreadInteractions} as newer
               where newer.issue_id = ${issueThreadInteractions.issueId}
-                and newer.status = 'pending'
+                and newer.id <> ${issueThreadInteractions.id}
+                and (newer.status = 'pending' or newer.created_at > ${issueThreadInteractions.createdAt})
+            )`,
+            // The viewer cleared it from Needs you.
+            sql`not exists (
+              select 1 from ${inboxDismissals} as d
+              where d.company_id = ${issueThreadInteractions.companyId}
+                and d.user_id in (${sql.join(viewerUserIds.map((id) => sql`${id}`), sql`, `)})
+                and d.item_key = 'interaction:' || ${issueThreadInteractions.id}::text
             )`,
           ))
           .orderBy(desc(issueThreadInteractions.updatedAt))

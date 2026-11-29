@@ -8,6 +8,7 @@ import {
   companies,
   companyMemberships,
   createDb,
+  inboxDismissals,
   issueComments,
   issueRelations,
   issueThreadInteractions,
@@ -47,6 +48,7 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     await db.delete(issueRelations);
     await db.delete(issueComments);
     await db.delete(issueThreadInteractions);
+    await db.delete(inboxDismissals);
     await db.delete(activityLog);
     await db.delete(issues);
     await db.delete(companyMemberships);
@@ -100,7 +102,9 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
   }
 
   async function question(companyId: string, issueId: string, agentId: string, values: Partial<typeof issueThreadInteractions.$inferInsert> = {}) {
+    const id = randomUUID();
     await db.insert(issueThreadInteractions).values({
+      id,
       companyId,
       issueId,
       kind: "ask_user_questions",
@@ -110,6 +114,7 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
       payload: { version: 1, questions: [{ id: "month", prompt: "Which month?", selectionMode: "single", options: [{ id: "sep", label: "September" }] }] },
       ...values,
     });
+    return id;
   }
 
   function app(companyId: string, actor?: Record<string, unknown>) {
@@ -305,6 +310,32 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     // The re-asked task shows as a decision instead.
     expect(body.decisions.map((card) => card.task?.id)).toEqual([reAsked]);
     expect(body.count).toBe(2);
+  });
+
+  it("drops an expired question once it was re-asked and answered, or the user cleared it", async () => {
+    const { companyId, agentId } = await seedCompany();
+    const reAskedAndAccepted = await task(companyId, { status: "backlog" });
+    const cleared = await task(companyId, { status: "todo", assigneeAgentId: agentId });
+    const stillMissed = await task(companyId, { status: "todo", assigneeAgentId: agentId });
+    await question(companyId, reAskedAndAccepted, agentId, {
+      kind: "request_confirmation",
+      status: "expired",
+      payload: { version: 1, prompt: "Apply this change?" },
+      result: { version: 1, outcome: "superseded_by_newer_request" },
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    await question(companyId, reAskedAndAccepted, agentId, {
+      kind: "request_confirmation",
+      status: "accepted",
+      payload: { version: 1, prompt: "Apply this change?" },
+    });
+    const clearedId = await question(companyId, cleared, agentId, { status: "expired" });
+    await db.insert(inboxDismissals).values({ companyId, userId: USER_ID, itemKey: `interaction:${clearedId}`, kind: "dismiss" });
+    await question(companyId, stillMissed, agentId, { status: "expired" });
+
+    const body = await needsMe(companyId);
+
+    expect(body.expiredCards?.map((card) => card.id)).toEqual([stillMissed]);
   });
 
   it("refuses agents", async () => {

@@ -1,5 +1,8 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { NeedsMe, NeedsMeBlockingTask } from "@greatstone/shared";
 import { Link } from "@/lib/router";
+import { inboxDismissalsApi } from "../api/inboxDismissals";
 import { StatusIcon } from "./StatusIcon";
 import { formatShortDate, issueUrl } from "../lib/utils";
 
@@ -37,8 +40,21 @@ export function NeedsMeList({ needsMe, includeAssigned = true, title }: NeedsMeL
   const cardTaskIds = new Set(needsMe.decisions.map((card) => card.task?.id).filter(Boolean));
   const waits = (needsMe.overdueWaits ?? []).filter((wait) => !cardTaskIds.has(wait.id));
   const tasks = includeAssigned ? needsMe.assignedTasks : [];
-  // Questions from agents that expired before anyone answered them.
-  const expiredCards = needsMe.expiredCards ?? [];
+  const queryClient = useQueryClient();
+  const [cleared, setCleared] = useState<ReadonlySet<string>>(new Set());
+  // Questions from agents that expired before anyone answered them. A cleared
+  // one hides at once; the refetch keeps it hidden (server-side dismissal).
+  const expiredCards = (needsMe.expiredCards ?? []).filter((card) => !cleared.has(card.interactionId));
+  async function clearExpired(ids: string[]) {
+    setCleared((prev) => new Set([...prev, ...ids]));
+    try {
+      await Promise.all(ids.map((id) => inboxDismissalsApi.dismiss(needsMe.companyId, `interaction:${id}`)));
+    } catch {
+      // Show the rows again so a failed clear is not silent.
+      setCleared((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+    }
+    await queryClient.invalidateQueries({ queryKey: ["attention", needsMe.companyId] });
+  }
   // Assigned tasks the user is blocking: part of the Decisions count.
   const blocking = needsMe.blockingTasks ?? [];
   const overdue = waits.length + expiredCards.length + blocking.length;
@@ -58,6 +74,15 @@ export function NeedsMeList({ needsMe, includeAssigned = true, title }: NeedsMeL
           <span className="tabular-nums text-muted-foreground" aria-label={`${shown} items`}>
             {shown}
           </span>
+        ) : null}
+        {expiredCards.length > 1 ? (
+          <button
+            type="button"
+            className="ml-auto text-xs font-normal text-muted-foreground hover:text-foreground"
+            onClick={() => void clearExpired(expiredCards.map((card) => card.interactionId))}
+          >
+            Clear {expiredCards.length} expired questions
+          </button>
         ) : null}
       </h2>
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
@@ -79,10 +104,10 @@ export function NeedsMeList({ needsMe, includeAssigned = true, title }: NeedsMeL
           </li>
         ))}
         {expiredCards.map((card) => (
-          <li key={card.interactionId} data-testid="needs-me-expired-card">
+          <li key={card.interactionId} data-testid="needs-me-expired-card" className="flex min-w-0 items-center">
             <Link
               to={issueUrl(card)}
-              className="flex min-w-0 items-center gap-3 px-4 py-2.5 text-sm hover:bg-accent/50"
+              className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-sm hover:bg-accent/50"
               title={card.question ? `Unanswered: ${card.question}` : undefined}
             >
               <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
@@ -93,6 +118,14 @@ export function NeedsMeList({ needsMe, includeAssigned = true, title }: NeedsMeL
                 <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{card.identifier}</span>
               ) : null}
             </Link>
+            <button
+              type="button"
+              className="shrink-0 px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={`Clear expired question: ${card.question ?? card.title}`}
+              onClick={() => void clearExpired([card.interactionId])}
+            >
+              Clear
+            </button>
           </li>
         ))}
         {blocking.map((task) => (
