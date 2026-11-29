@@ -3243,6 +3243,7 @@ export { EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation } from
 
 export * from "./agent-appearance.js";
 export * from "./ai-connections.js";
+export * from "./member-teams.js";
 export * from "./spending-authority.js";
 export * from "./member-handover.js";
 export * from "./types/email.js";

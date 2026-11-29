@@ -24,7 +24,7 @@ import { IntelligenceDesignExamples } from "@/components/intelligence/Intelligen
 import { SavedProviderKeySelect } from "../components/onboarding/SavedProviderKeySelect";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { AgentCharacter } from "@/components/AgentCharacter";
-import { AGENT_PALETTE_GROUPS, agentPaletteLabel, appearanceForPalette } from "@greatstone/shared";
+import { AGENT_PALETTE_GROUPS, agentPaletteLabel, appearanceForPalette, withAgentPalette, type AgentAppearance } from "@greatstone/shared";
 import { AgentAppearancePicker, AgentPaletteGrid, agentPaletteDescription } from "@/components/AgentAppearancePicker";
 import { RepositoryEditor } from "@/components/RepositoryEditor";
 import { TaskChatRunnerActivityGroup } from "@/components/task-chat/TaskChatRunnerActivityGroup";
@@ -549,7 +549,7 @@ export function DesignGuide() {
   const toastActions = useOptionalToastActions();
   const confirmAction = useConfirm();
   const [wizardStep, setWizardStep] = useState(0);
-  const [pickerAppearance, setPickerAppearance] = useState(() => appearanceForPalette("gs-lime"));
+  const [pickerAppearance, setPickerAppearance] = useState<AgentAppearance>(() => appearanceForPalette("gs-lime"));
   const [status, setStatus] = useState("todo");
   const [priority, setPriority] = useState("medium");
   const [selectValue, setSelectValue] = useState("in_progress");
@@ -1689,11 +1689,11 @@ export function DesignGuide() {
             </div>
           ))}
         </SubSection>
-        <SubSection title="Colour picker">
-          <p className="text-sm text-muted-foreground">On an agent's page the header character is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. The palettes are one native radio group (Tab in, arrow keys to move), Greatstone first, with a live preview and explicit Save.</p>
+        <SubSection title="Look picker">
+          <p className="text-sm text-muted-foreground">On an agent's page the header character is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. It offers two categories, Character and Gem; a gem adds a style and a cut. Each group is one native radio group (Tab in, arrow keys to move), colours Greatstone first, with a live preview and explicit Save.</p>
           <div className="flex flex-wrap items-start gap-6">
             <AgentAppearancePicker value={pickerAppearance} agentName="Atlas" onSave={setPickerAppearance}>
-              <button type="button" aria-label="Change Atlas's colour" className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+              <button type="button" aria-label="Change Atlas's look" className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
                 <AgentAvatar appearance={pickerAppearance} size={96} />
                 <span aria-hidden="true" className="absolute bottom-0 right-0 flex size-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm group-hover:text-foreground">
                   <Palette className="size-3.5" />
@@ -1702,7 +1702,7 @@ export function DesignGuide() {
             </AgentAppearancePicker>
             <div className="w-72 rounded-md border border-border p-3">
               <p className="mb-2 text-xs text-muted-foreground">The grid on its own (<code className="font-mono text-xs">AgentPaletteGrid</code>)</p>
-              <AgentPaletteGrid value={pickerAppearance.paletteId} onChange={palette => setPickerAppearance(appearanceForPalette(palette))} />
+              <AgentPaletteGrid value={pickerAppearance.paletteId} onChange={palette => setPickerAppearance(withAgentPalette(pickerAppearance, palette))} look={pickerAppearance} />
             </div>
           </div>
           <p className="text-xs text-muted-foreground">Selected: {agentPaletteDescription(pickerAppearance.paletteId)}</p>

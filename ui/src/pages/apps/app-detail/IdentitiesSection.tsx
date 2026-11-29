@@ -7,6 +7,7 @@ import type {
   ToolConnectionCredentialPolicy,
 } from "@greatstone/shared";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Identity } from "@/components/Identity";
 import { GithubIcon } from "@/components/icons/github-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -109,7 +110,7 @@ export function IdentitiesSection({
   onConnectAgent: (agentId: string) => void;
   onRefreshAccess?: () => void;
   refreshAccessPending?: boolean;
-  onReplaceAudience: (grant: ConnectionGrant, memberUserIds: string[]) => void;
+  onReplaceAudience: (grant: ConnectionGrant, memberUserIds: string[], teamIds?: string[]) => void;
   connectPending: boolean;
   audiencePending: boolean;
   audienceError: string | null;
@@ -126,6 +127,7 @@ export function IdentitiesSection({
   const capabilities = grantsQuery?.capabilities;
   const currentUserId = grantsQuery?.currentUserId ?? null;
   const members = grantsQuery?.members ?? [];
+  const teams = grantsQuery?.teams ?? [];
   const orgGrant = useMemo(() => organizationGrant(grants), [grants]);
   const myGrant = useMemo(() => personalGrantFor(grants, currentUserId), [grants, currentUserId]);
   const personalGrant = useMemo(() => {
@@ -207,13 +209,13 @@ export function IdentitiesSection({
 
       <HumanAccessCards
         personal={usesPersonalIdentity}
-        restricted={!usesPersonalIdentity && Boolean(orgGrant?.members?.length)}
+        restricted={!usesPersonalIdentity && Boolean(orgGrant?.members?.length || orgGrant?.teamIds?.length)}
         connectedName={usesPersonalIdentity ? personalSubjectLabel ?? connectedUser?.label ?? null : null}
         connectedImage={usesPersonalIdentity ? connectedUser?.image ?? null : null}
         status={(usesPersonalIdentity ? personalGrant : orgGrant)?.status ?? null}
         canEditAudience={orgGrant?.capabilities?.canEditAudience ?? false}
         onChooseAll={() => {
-          if (orgGrant) onReplaceAudience(orgGrant, []);
+          if (orgGrant) onReplaceAudience(orgGrant, [], []);
         }}
         onChooseSelected={() => {
           if (orgGrant) onOpenAudience(orgGrant.id);
@@ -273,10 +275,11 @@ export function IdentitiesSection({
           appName={appName}
           grant={audienceGrant}
           members={members}
+          teams={teams}
           pending={audiencePending}
           error={audienceError}
           onCancel={onCloseAudience}
-          onSave={(memberUserIds) => onReplaceAudience(audienceGrant, memberUserIds)}
+          onSave={(memberUserIds, teamIds) => onReplaceAudience(audienceGrant, memberUserIds, teamIds)}
         />
       ) : null}
 
@@ -482,6 +485,7 @@ export function AudienceDialog({
   appName,
   grant,
   members,
+  teams = [],
   pending,
   error,
   onCancel,
@@ -490,21 +494,31 @@ export function AudienceDialog({
   appName: string;
   grant: ConnectionGrant;
   members: ConnectionAudienceMember[];
+  teams?: { id: string; name: string; memberUserIds: string[] }[];
   pending: boolean;
   error: string | null;
   onCancel: () => void;
-  onSave: (memberUserIds: string[]) => void;
+  onSave: (memberUserIds: string[], teamIds: string[]) => void;
 }) {
   const initialSelection = useMemo(() => audienceUserIds(grant), [grant]);
-  const [scope, setScope] = useState<"all" | "selected">(initialSelection.size === 0 ? "all" : "selected");
+  const initialTeams = useMemo(() => new Set(grant.teamIds ?? []), [grant]);
+  const restrictedAtStart = initialSelection.size > 0 || initialTeams.size > 0;
+  const [scope, setScope] = useState<"all" | "selected">(restrictedAtStart ? "selected" : "all");
   const [selected, setSelected] = useState<Set<string>>(initialSelection);
+  const [selectedTeams, setSelectedTeams] = useState<Set<string>>(initialTeams);
 
   useEffect(() => {
     setSelected(initialSelection);
-    setScope(initialSelection.size === 0 ? "all" : "selected");
-  }, [initialSelection]);
+    setSelectedTeams(initialTeams);
+    setScope(initialSelection.size > 0 || initialTeams.size > 0 ? "selected" : "all");
+  }, [initialSelection, initialTeams]);
 
-  const canSave = scope === "all" || selected.size > 0;
+  const canSave = scope === "all" || selected.size > 0 || selectedTeams.size > 0;
+  const toggleTeam = (teamId: string, on: boolean) => setSelectedTeams((current) => {
+    const next = new Set(current);
+    if (on) next.add(teamId); else next.delete(teamId);
+    return next;
+  });
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
@@ -550,6 +564,24 @@ export function AudienceDialog({
             />
           ) : null}
 
+          {scope === "selected" && teams.length > 0 ? (
+            <fieldset className="space-y-1.5">
+              <legend className="text-xs font-medium text-muted-foreground">And everyone in these teams</legend>
+              {teams.map((team) => (
+                <label key={team.id} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={selectedTeams.has(team.id)}
+                    onCheckedChange={(checked) => toggleTeam(team.id, checked === true)}
+                  />
+                  <span>{team.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {team.memberUserIds.length} {team.memberUserIds.length === 1 ? "person" : "people"}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+
           <p className="text-xs text-muted-foreground">
             This controls whose work can use the identity. It does not change which agents have the
             connection.
@@ -568,7 +600,7 @@ export function AudienceDialog({
           </Button>
           <Button
             disabled={pending || !canSave}
-            onClick={() => onSave(scope === "all" ? [] : [...selected])}
+            onClick={() => onSave(scope === "all" ? [] : [...selected], scope === "all" ? [] : [...selectedTeams])}
           >
             {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             Save audience

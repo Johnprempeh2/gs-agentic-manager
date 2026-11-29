@@ -197,7 +197,8 @@ any `check` lines (GPL, AGPL, LGPL, SSPL, BUSL, unknown, none) on the
   `doc/DEVELOPING.md`).
 
 A `pre-push` hook in the dev checkout (shared by every worktree) checks pushes
-only. On this machine it refuses a push to `main`, a tag push that does not come
+only. `scripts/git-hooks/install.sh` installs it with the `pre-commit` guard
+each time a worktree is provisioned. On this machine it refuses a push to `main`, a tag push that does not come
 from the release script, a push that deletes a branch or tag, and any push to
 `public-fork`. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on

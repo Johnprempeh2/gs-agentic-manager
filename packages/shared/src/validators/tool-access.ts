@@ -281,6 +281,8 @@ export type PutToolConnectionInstalls = z.infer<typeof putToolConnectionInstalls
  */
 export const replaceConnectionGrantMembersSchema = z.object({
   memberUserIds: z.array(z.string().trim().min(1).max(500)).max(1000),
+  // Teams whose people may also use this account. Omitted keeps the current teams.
+  teamIds: z.array(z.string().uuid()).max(200).optional(),
 }).strict();
 
 export type ReplaceConnectionGrantMembersInput = z.infer<typeof replaceConnectionGrantMembersSchema>;

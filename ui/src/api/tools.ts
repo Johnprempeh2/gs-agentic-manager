@@ -382,10 +382,11 @@ export const toolsApi = {
     api.delete<ConnectionGrant>(`/tool-connections/${connectionId}/grants/${grantId}`),
   // An empty `memberUserIds` is the canonical "all organization members".
   // Replacement is atomic server-side, so this never partially widens access.
-  replaceConnectionGrantMembers: (connectionId: string, grantId: string, memberUserIds: string[]) =>
+  // `teamIds` shares with teams of people as well; omitted keeps the current teams.
+  replaceConnectionGrantMembers: (connectionId: string, grantId: string, memberUserIds: string[], teamIds?: string[]) =>
     api.put<ConnectionGrant>(
       `/tool-connections/${connectionId}/grants/${grantId}/members`,
-      { memberUserIds },
+      teamIds === undefined ? { memberUserIds } : { memberUserIds, teamIds },
     ),
   /**
    * Start the signed-in user's own personal authorization. `subjectUserId` must

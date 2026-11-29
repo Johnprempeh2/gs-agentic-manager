@@ -107,6 +107,7 @@ export const IssueChatComposer = forwardRef<
     reassignOptions = [],
     currentAssigneeValue = "",
     suggestedAssigneeValue,
+    reviewRecipientValue = null,
     mentions = [],
     agentMap,
     hasActiveRun = false,
@@ -202,7 +203,7 @@ export const IssueChatComposer = forwardRef<
   }
   const dragDepthRef = useRef(0);
   const effectiveSuggestedAssigneeValue =
-    suggestedAssigneeValue ?? currentAssigneeValue;
+    reviewRecipientValue || (suggestedAssigneeValue ?? currentAssigneeValue);
   const [reassignTarget, setReassignTarget] = useState(
     effectiveSuggestedAssigneeValue,
   );
@@ -392,8 +393,12 @@ export const IssueChatComposer = forwardRef<
     )
       return;
 
+    // A reviewer's message to the work owner is a message, not a handoff:
+    // the task stays with the reviewer (GRE-6542).
     const hasReassignment =
-      enableReassign && reassignTarget !== currentAssigneeValue;
+      enableReassign &&
+      reassignTarget !== currentAssigneeValue &&
+      reassignTarget !== reviewRecipientValue;
     const reassignment = hasReassignment
       ? (parseReassignment(reassignTarget) ?? undefined)
       : undefined;
@@ -692,6 +697,7 @@ export const IssueChatComposer = forwardRef<
       computeComposerHandoffPreview({
         reassignTarget,
         currentAssigneeValue,
+        reviewRecipientValue,
         hasActiveRun,
         bodyHasAgentMention: mentionedAgentIds.length > 0,
         mentionedAgentId: mentionedAgentIds[0] ?? null,
@@ -700,6 +706,7 @@ export const IssueChatComposer = forwardRef<
     [
       reassignTarget,
       currentAssigneeValue,
+      reviewRecipientValue,
       hasActiveRun,
       mentionedAgentIds,
       plainNameCandidate,

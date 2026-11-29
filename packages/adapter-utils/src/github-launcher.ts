@@ -72,7 +72,7 @@ function checkGit(args, policy, env, depth) {
     if (alias.startsWith('!')) return /push|send-pack/.test(alias) ? 'the git alias "' + command + '" runs a push; run git push directly' : null;
     return checkGit(globalArgs.concat(alias.split(/\s+/).filter(Boolean), rest), policy, env, depth + 1);
   }
-  let remote = null, tagsAll = null, deleting = false;
+  let remote = null, tagsAll = null, deleting = false, forcing = null, everyBranch = null;
   const positional = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
@@ -80,11 +80,13 @@ function checkGit(args, policy, env, depth) {
     if (a.startsWith('--repo=')) { remote = a.slice(7); continue; }
     if (a === '--repo') { remote = rest[++i]; continue; }
     if (['--receive-pack', '--exec', '--push-option'].includes(a)) { i++; continue; }
-    if (a === '--tags' || a === '--follow-tags' || a === '--mirror') { tagsAll = a; continue; }
+    if (a === '--tags' || a === '--follow-tags' || a === '--mirror') { tagsAll = a; if (a === '--mirror') everyBranch = a; continue; }
     if (a === '--delete') { deleting = true; continue; }
+    if (a === '--all' || a === '--branches' || a === '--prune') { everyBranch = a; continue; }
+    if (a === '--force' || a === '--force-if-includes' || a.startsWith('--force-with-lease')) { forcing = a; continue; }
     if (a === '--recurse-submodules=on-demand') return 'git push --recurse-submodules=on-demand pushes other repositories';
     if (/^-o./.test(a)) continue;
-    if (/^-[^-]/.test(a)) { if (a.includes('d')) deleting = true; if (a.endsWith('o')) i++; continue; }
+    if (/^-[^-]/.test(a)) { if (a.includes('d')) deleting = true; if (a.includes('f')) forcing = '-f'; if (a.endsWith('o')) i++; continue; }
     if (a.startsWith('-')) continue;
     positional.push(a);
   }
@@ -102,6 +104,33 @@ function checkGit(args, policy, env, depth) {
     const repo = githubRepo(url);
     if (repo ? !policy.repositories.includes(repo) : !isLocalUrl(url)) {
       return 'git push to ' + (repo || 'a non-GitHub remote') + ' is not allowed';
+    }
+  }
+  const branchOnly = urls.map(githubRepo).find(repo => repo && policy.branchOnlyRepositories.includes(repo));
+  if (branchOnly) {
+    // GRE-6578: branches only. Main changes through a pull request John merges.
+    const refusal = (why) => why + ' on ' + branchOnly + '; agents push branches only there';
+    if (forcing) return refusal('git push ' + forcing + ' force-pushes');
+    if (everyBranch) return refusal('git push ' + everyBranch + ' changes every branch');
+    const current = git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+    const configuredSpecs = configured === null ? [] : (git(['config', '--get-all', 'remote.' + remote + '.push']) || '').split('\n').filter(Boolean);
+    const specs = refspecs.length ? refspecs : configuredSpecs;
+    const targets = [];
+    if (!specs.length && current) {
+      targets.push(current);
+      const upstream = git(['config', '--get', 'branch.' + current + '.merge']);
+      if (upstream) targets.push(upstream);
+    }
+    for (const raw of specs) {
+      if (raw.startsWith('+')) return refusal('pushing ' + raw + ' force-pushes');
+      const colon = raw.indexOf(':');
+      const src = colon < 0 ? raw : raw.slice(0, colon), dst = colon < 0 ? raw : raw.slice(colon + 1);
+      if (deleting || (colon >= 0 && !src)) return refusal('pushing ' + raw + ' deletes a branch');
+      targets.push(dst === 'HEAD' || dst === '@' ? (current || dst) : dst);
+    }
+    for (const target of targets) {
+      if (/[*?\[]/.test(target)) return refusal('pushing ' + target + ' changes many branches');
+      if (/^(refs\/heads\/)?(main|master)$/.test(target)) return refusal('git push to ' + target.replace(/^refs\/heads\//, '') + ' is not allowed');
     }
   }
   if (!policy.allowTagPush) {
@@ -160,7 +189,11 @@ function checkGhApi(args, policy, env) {
     const [owner, name] = origin.split('/');
     target = target.split('{owner}').join(owner).split('{repo}').join(name);
   }
-  const m = /^repos\/([^\/]+\/[^\/?#]+)/i.exec(target);
+  const m = /^repos\/([^\/]+\/[^\/?#]+)(\/[^?#]*)?/i.exec(target);
+  if (m && policy.branchOnlyRepositories.includes(normalizeRepo(m[1]))
+    && /^\/(git\/|contents\/|merges\b|merge-upstream\b|branches\/|pulls\/\d+\/merge\b)/i.test(m[2] || '')) {
+    return 'gh api ' + method + ' ' + (endpoint || '') + ' changes branches or merges on ' + normalizeRepo(m[1]) + '; agents push branches only there';
+  }
   if (m && policy.repositories.includes(normalizeRepo(m[1]))) return null;
   return 'gh api ' + method + ' ' + (endpoint || '') + ' writes outside the allowed repositories';
 }
@@ -186,6 +219,15 @@ function checkGh(args, policy, env) {
     if (['create', 'fork', 'delete', 'rename', 'archive', 'unarchive', 'transfer'].includes(verb)) return 'gh repo ' + verb + ' is not allowed for agents';
     if (verb === 'deploy-key' && words[2] !== 'list') return 'gh repo deploy-key changes repository access';
     if (verb === 'edit' && visibility) return 'gh repo edit --visibility is not allowed for agents';
+  }
+  if (group === 'pr' && verb === 'merge') {
+    // gh may pick any remote of the checkout, so without -R or GH_REPO check them all.
+    const explicit = repoFlag !== null ? repoFlag : env.GH_REPO;
+    const candidates = explicit ? [normalizeRepo(explicit)]
+      : (makeGitQuery(env, [])(['config', '--get-regexp', '^remote\\..*\\.url$']) || '').split('\n')
+        .map(line => githubRepo(line.replace(/^\S+\s+/, '')));
+    const merged = candidates.find(repo => repo && policy.branchOnlyRepositories.includes(repo));
+    if (merged) return 'gh pr merge on ' + merged + ' is not allowed; agents push branches only there';
   }
   if (group === 'release' && !GH_READ_VERBS.has(verb) && !policy.allowTagPush) return 'gh release ' + verb + ' creates or changes releases; only release agents do that';
   if ((group === 'secret' || group === 'variable') && !GH_READ_VERBS.has(verb)) return 'gh ' + group + ' ' + verb + ' changes repository settings';
@@ -270,8 +312,10 @@ async function main() {
       if (result.status === 'available' && configReady) {
         // A credential without a policy fails closed: no repository, no tags.
         const given = result.policy && typeof result.policy === 'object' ? result.policy : {};
+        const repoList = (list) => Array.isArray(list) ? list.filter(r => typeof r === 'string').map(normalizeRepo) : [];
         policy = {
-          repositories: Array.isArray(given.repositories) ? given.repositories.filter(r => typeof r === 'string').map(normalizeRepo) : [],
+          repositories: repoList(given.repositories),
+          branchOnlyRepositories: repoList(given.branchOnlyRepositories),
           allowTagPush: given.allowTagPush === true,
         };
         for (const [key, value] of Object.entries(result.env || {})) {

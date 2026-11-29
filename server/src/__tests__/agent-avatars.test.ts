@@ -8,7 +8,7 @@ import path from "node:path";
 import express from "express";
 import type { Server } from "node:http";
 import sharp from "sharp";
-import { AGENT_PALETTE_IDS, appearanceForPalette } from "@greatstone/shared";
+import { AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance } from "@greatstone/shared";
 import { createLocalDiskStorageProvider } from "../storage/local-disk-provider.js";
 import { createAgentAvatarService, avatarCacheKey, type AgentAvatarRequest } from "../services/agent-avatars.js";
 import { createAgentAvatarPool } from "../services/agent-avatar-pool.js";
@@ -133,6 +133,21 @@ describe("on-demand agent avatars", () => {
     expect(render).toHaveBeenCalledWith(expect.objectContaining({ appearance: appearanceForPalette("gs-lime"), muted: false }));
     const unknown = await fetch(base.replace("/cap-v1/", "/cap-v1/gs-not-a-palette/"));
     expect(unknown.status).toBe(400); await unknown.text();
+  }, 20_000);
+  it("renders, caches and serves gem avatars by style and cut", async () => {
+    const pool = createAgentAvatarPool(1); cleanups.push(() => pool.close());
+    const gemRequest: AgentAvatarRequest = { ...request, appearance: gemAppearance("gs-orchid", "obsidian", "heart"), size: 48, scale: 1, pose: "thinking" };
+    const png = await pool.render(gemRequest);
+    expect(await sharp(png).metadata()).toMatchObject({ width: 48, height: 48, format: "png", hasAlpha: true });
+    expect(avatarCacheKey(gemRequest)).toBe("generated-agent-avatars/gem-v1/gs-orchid/obsidian/heart/thinking-48-1.png");
+    const render = vi.fn(async () => Buffer.from("png-bytes"));
+    const base = (await serve(createAgentAvatarService(await storage(), render))).replace("/cap-v1/arctic-blue/rest.png", "");
+    const served = await fetch(`${base}/gem-v1/gs-orchid/obsidian.heart.thinking.png?size=48`);
+    expect(served.status).toBe(200); await served.arrayBuffer();
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ appearance: gemAppearance("gs-orchid", "obsidian", "heart"), pose: "thinking" }));
+    for (const bad of ["gem-v1/gs-orchid/thinking.png", "gem-v1/gs-orchid/shiny.heart.rest.png", "gem-v1/gs-orchid/refined.square.rest.png", "cap-v1/gs-orchid/refined.heart.rest.png"]) {
+      const invalid = await fetch(`${base}/${bad}`); expect(invalid.status, bad).toBe(400); await invalid.text();
+    }
   }, 20_000);
   it("serves public images with content ETags and validates the finite request space", async () => {
     const render = vi.fn(async () => Buffer.from("png-bytes"));

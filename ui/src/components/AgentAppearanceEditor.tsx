@@ -17,7 +17,7 @@ interface AgentAppearanceEditorProps {
 }
 
 /**
- * The agent's hero character as a button that opens the colour picker.
+ * The agent's hero character as a button that opens the look picker.
  * Saving PATCHes only `appearance`; the avatar URL carries the palette id, so
  * refreshing the agent queries re-renders every avatar of this agent.
  */
@@ -44,8 +44,8 @@ export function AgentAppearanceEditor({ agent, companyId, size = 96 }: AgentAppe
     <AgentAppearancePicker value={appearance} agentName={agent.name} onSave={(next) => update.mutateAsync(next)}>
       <button
         type="button"
-        aria-label={`Change ${agent.name}'s colour`}
-        title="Change colour"
+        aria-label={`Change ${agent.name}'s look`}
+        title="Change look"
         className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <AgentCharacter agent={{ ...agent, appearance }} state={characterStateForAgent(agent.status)} size={size} trackingScope="page" />

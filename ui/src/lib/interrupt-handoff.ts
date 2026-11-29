@@ -163,6 +163,7 @@ export type HandoffPreviewTone = "neutral" | "warn";
 export type ComposerHandoffPreviewKind =
   | "interrupt_handoff_agent"
   | "wake_agent"
+  | "review_reply"
   | "user_handoff"
   | "clear_assignee"
   | "notify_agent"
@@ -198,6 +199,11 @@ export interface ComposerHandoffPreviewInput {
   reassignTarget: string;
   /** The issue's current assignee value in the same encoding. */
   currentAssigneeValue: string;
+  /**
+   * The work owner a reviewer's message goes to while the task waits on that
+   * reviewer (GRE-6542). Picking it sends a message, not a reassignment.
+   */
+  reviewRecipientValue?: string | null;
   /** Whether an agent run is currently in flight on this issue. */
   hasActiveRun: boolean;
   /** Whether the comment body contains a structured agent mention. */
@@ -216,10 +222,25 @@ export interface ComposerHandoffPreviewInput {
 export function computeComposerHandoffPreview(
   input: ComposerHandoffPreviewInput,
 ): ComposerHandoffPreview {
+  const target = parseReassignValue(input.reassignTarget);
+  if (
+    input.reviewRecipientValue &&
+    input.reassignTarget === input.reviewRecipientValue &&
+    target.kind === "agent" &&
+    target.id
+  ) {
+    return {
+      kind: "review_reply",
+      tone: "neutral",
+      text: "Send to",
+      chip: { kind: "agent", id: target.id },
+      suffix: "(the review stays with you)",
+    };
+  }
+
   const hasReassignment = input.reassignTarget !== input.currentAssigneeValue;
 
   if (hasReassignment) {
-    const target = parseReassignValue(input.reassignTarget);
     if (target.kind === "agent" && target.id) {
       return input.hasActiveRun
         ? {

@@ -87,6 +87,7 @@ import { connectionAgentCheckService } from "../services/connection-agent-check.
 import { logger } from "../middleware/logger.js";
 import type { heartbeatService } from "../services/heartbeat.js";
 import { delegatedToolConnectionRoutes } from "./delegated-tool-connections.js";
+import { memberTeamService } from "../services/member-teams.js";
 
 const COMPANY_INSTALL_DENIAL_REASON =
   "Only someone who can configure this connection can choose this.";
@@ -1754,6 +1755,9 @@ function connectorEnrollmentPrincipal(req: Request): string {
       members: capabilities.canConfigure
         ? await svc.listConnectionAudienceMembers(connection.companyId)
         : [],
+      teams: capabilities.canConfigure
+        ? (await memberTeamService(db).list(connection.companyId)).map(({ id, name, memberUserIds }) => ({ id, name, memberUserIds }))
+        : [],
     });
   });
 
@@ -1773,11 +1777,13 @@ function connectorEnrollmentPrincipal(req: Request): string {
       const isGrantCreator = Boolean(req.actor.userId && target.createdByUserId === req.actor.userId);
       if (!isGrantCreator) await assertToolConnectionConfigureAccess(req, connection);
       const memberUserIds = req.body.memberUserIds as string[];
+      const teamIds = req.body.teamIds as string[] | undefined;
       const grant = await svc.replaceConnectionGrantMembers(
         connection.id,
         target.id,
         memberUserIds,
         getActorInfo(req),
+        teamIds,
       );
       await logActivity(db, {
         companyId: connection.companyId,
@@ -1786,7 +1792,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         action: "tool_connection.grant_audience_replaced",
         entityType: "connection_grant",
         entityId: grant.id,
-        details: { connectionId: connection.id, memberCount: memberUserIds.length },
+        details: { connectionId: connection.id, memberCount: memberUserIds.length, ...(teamIds ? { teamCount: teamIds.length } : {}) },
       });
       res.json(grant);
     },
