@@ -51,7 +51,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "A task in review with the viewer as reviewer (GRE-6603). The composer addresses the agent that sent it, not the viewer. Request changes hands the task back to that agent with the note; Just ask leaves the review open.",
+          "A task in review with the viewer as reviewer (GRE-6542). The composer addresses the agent that sent it, not the viewer. Request changes hands the task back to that agent with the note; Just ask leaves the review open.",
       },
     },
   },

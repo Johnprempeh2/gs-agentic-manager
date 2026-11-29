@@ -79,7 +79,7 @@ export interface ReviewReplyTarget {
 
 /**
  * Who the viewer's message goes to while a task waits on the viewer's review
- * (GRE-6542, GRE-6603): the agent that sent it for review, never the viewer.
+ * (GRE-6542): the agent that sent it for review, never the viewer.
  * Falls back to the last agent that wrote in the task, then the agent that
  * created it, when the review was a plain handoff with no review stage.
  */

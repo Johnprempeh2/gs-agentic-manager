@@ -1065,7 +1065,7 @@ describe("TaskChatComposer", () => {
     expect(onAdd).toHaveBeenCalledWith("wake up", true, undefined, undefined, expect.any(String));
   });
 
-  describe("reviewer reply (GRE-6603)", () => {
+  describe("reviewer reply (GRE-6542)", () => {
     const reviewOptions = [
       { id: "user:john", label: "Me" },
       { id: "agent:everest", label: "Everest" },

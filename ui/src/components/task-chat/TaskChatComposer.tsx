@@ -88,7 +88,7 @@ export interface CommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
   /**
-   * A reviewer's change request (GRE-6603): the status the task moves to as
+   * A reviewer's change request (GRE-6542): the status the task moves to as
    * it goes back to the agent. `in_progress` lets a review stage record the
    * decision; `todo` returns a plain handoff.
    */
@@ -183,7 +183,7 @@ interface TaskChatComposerProps {
     reassignment: CommentReassignment,
   ) => Promise<void> | void;
   /**
-   * The viewer is reviewing this task (GRE-6603). Their message goes to the
+   * The viewer is reviewing this task (GRE-6542). Their message goes to the
    * agent that sent it for review, never to themselves, and by default asks
    * that agent for changes.
    */
@@ -204,7 +204,7 @@ export interface TaskChatReviewReply {
 export type TaskChatReviewAction = "request_changes" | "ask";
 
 /**
- * What the reviewer's send does (GRE-6603). `null` when this send is not a
+ * What the reviewer's send does (GRE-6542). `null` when this send is not a
  * review reply (the viewer picked someone else, or is not reviewing).
  */
 export function reviewReplySend(
@@ -1023,7 +1023,7 @@ export function TaskChatComposer({
     const hasReassignment =
       showAssignee && assigneeValue !== currentAssigneeValue;
     // A reviewer's reply goes to the agent that sent the task for review
-    // (GRE-6603): a change request hands it back, a question leaves it with
+    // (GRE-6542): a change request hands it back, a question leaves it with
     // the reviewer.
     const reassignment = reviewSend
       ? reviewSend.reassignment
@@ -1866,7 +1866,7 @@ export function TaskChatComposer({
 }
 
 /**
- * The reviewer's choice for this message (GRE-6603): send the task back for
+ * The reviewer's choice for this message (GRE-6542): send the task back for
  * changes, or only ask a question while the review stays open.
  */
 function ReviewReplyStrip({

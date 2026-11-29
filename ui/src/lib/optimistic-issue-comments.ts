@@ -13,7 +13,7 @@ export interface IssueCommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
   /**
-   * A reviewer's change request (GRE-6603): the status the task moves to as
+   * A reviewer's change request (GRE-6542): the status the task moves to as
    * it goes back to the agent. `in_progress` lets a review stage record the
    * decision; `todo` returns a plain handoff.
    */

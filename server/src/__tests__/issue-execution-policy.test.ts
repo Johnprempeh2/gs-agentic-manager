@@ -1794,7 +1794,7 @@ describe("issue execution policy transitions", () => {
       expect(result.patch.assigneeUserId).toBe(boardUserId);
     });
 
-    // GRE-6603: the task chat's "Request changes" sends the comment, the
+    // GRE-6542: the task chat's "Request changes" sends the comment, the
     // work owner as assignee and in_progress in one PATCH.
     it("returns the task to the work owner when the user reviewer requests changes from the chat", () => {
       const policy = makePolicy([

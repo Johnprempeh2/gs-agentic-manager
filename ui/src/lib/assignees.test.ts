@@ -135,7 +135,7 @@ describe("assignee selection helpers", () => {
     });
   });
 
-  describe("reviewReplyTarget (GRE-6603)", () => {
+  describe("reviewReplyTarget (GRE-6542)", () => {
     const stageReview = {
       status: "in_review",
       assigneeAgentId: null,
