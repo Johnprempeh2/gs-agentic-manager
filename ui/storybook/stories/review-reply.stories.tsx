@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TaskChatComposer, type CommentReassignment } from "@/components/task-chat/TaskChatComposer";
 
 const OPTIONS = [
-  { id: "user:john", label: "John Prempeh" },
+  { id: "user:john", label: "Ada Example" },
   { id: "agent:everest", label: "Everest" },
   { id: "agent:lintel", label: "Lintel" },
 ];
@@ -20,7 +20,7 @@ function ReviewReplyExample({ viaReviewStage }: { viaReviewStage: boolean }) {
       <div className="rounded-lg border border-border bg-card p-4 text-sm">
         <p className="text-xs font-medium text-muted-foreground">Everest · sent for your review</p>
         <p className="mt-1 text-foreground">
-          The Indago CICE pack is ready. Every SmartSurvey feature from your 10 screenshots is now in the catalogue.
+          The Acme survey pack is ready. Every feature from your 10 screenshots is now in the catalogue.
         </p>
       </div>
       {sent.map((item, index) => (
