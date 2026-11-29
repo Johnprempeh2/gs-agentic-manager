@@ -577,7 +577,9 @@ export function useThreadMutations({
         ...(attachmentIds?.length ? { attachmentIds } : {}),
         assigneeAgentId: reassignment.assigneeAgentId,
         assigneeUserId: reassignment.assigneeUserId,
-        ...(reopen ? { status: "todo" } : {}),
+        ...(reassignment.status
+          ? { status: reassignment.status }
+          : reopen ? { status: "todo" } : {}),
         ...(interrupt ? { interrupt } : {}),
       }),
     onMutate: async ({ body, reopen, reassignment, interrupt }) => {
