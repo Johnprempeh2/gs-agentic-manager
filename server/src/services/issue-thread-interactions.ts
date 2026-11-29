@@ -912,7 +912,10 @@ function shouldReturnAcceptedConfirmationToCreatorAgent(args: {
       args.issue.assigneeAgentId === args.current.createdByAgentId
     );
   }
-  return Boolean(args.issue.assigneeUserId);
+  // Board-assigned or unassigned: the creator agent owns the follow-up. An
+  // unassigned task (e.g. a Reflection Coach proposal) otherwise has nobody to
+  // wake, so an accepted change is never applied.
+  return true;
 }
 
 function buildDraftReviewResult(
