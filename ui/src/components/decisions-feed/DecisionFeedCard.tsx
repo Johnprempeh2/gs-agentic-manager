@@ -1064,7 +1064,7 @@ export function ReviewMiniChat({
             <li
               key={message.commentId}
               className={cn(
-                "max-w-[85%] rounded-lg px-3 py-2",
+                "max-w-md rounded-lg px-3 py-2",
                 message.from === "you" ? "ml-auto bg-accent" : "mr-auto border border-border bg-card",
               )}
               data-review-chat-message={message.from}
