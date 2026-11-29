@@ -1303,8 +1303,10 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
         authorAgentId: seeded.masonId,
         authorType: "agent",
         body: "The 2026 supplier list.",
-        createdAt: new Date(Date.now() + 1000),
+        createdAt: new Date(),
       });
+      // Keep the follow-up question strictly after the answer.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       const [second] = await run(testApp, ask, "Is that list current?");
       expect(second!.status).toBe(201);
 
