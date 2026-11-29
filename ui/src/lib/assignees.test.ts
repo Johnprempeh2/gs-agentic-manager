@@ -6,6 +6,7 @@ import {
   formatUserLabel,
   parseAssigneeValue,
   reviewerChatRecipientValue,
+  reviewReplyTarget,
   suggestedCommentAssigneeValue,
 } from "./assignees";
 
@@ -131,6 +132,46 @@ describe("assignee selection helpers", () => {
           "user-john",
         ),
       ).toBeNull();
+    });
+  });
+
+  describe("reviewReplyTarget (GRE-6603)", () => {
+    const stageReview = {
+      status: "in_review",
+      assigneeAgentId: null,
+      assigneeUserId: "user-john",
+      executionState: {
+        status: "pending",
+        currentParticipant: { type: "user" as const, userId: "user-john" },
+        returnAssignee: { type: "agent" as const, agentId: "agent-everest" },
+      },
+    };
+
+    it("targets the work owner through the review stage", () => {
+      expect(reviewReplyTarget(stageReview, "user-john")).toEqual({
+        agentId: "agent-everest",
+        recipientValue: "agent:agent-everest",
+        viaReviewStage: true,
+      });
+    });
+
+    it("is null for anyone but the reviewer, and outside review", () => {
+      expect(reviewReplyTarget(stageReview, "user-ben")).toBeNull();
+      expect(reviewReplyTarget({ ...stageReview, status: "in_progress" }, "user-john")).toBeNull();
+    });
+
+    it("falls back to the last agent in the chat for a plain handoff to the viewer", () => {
+      const handoff = { status: "in_review", assigneeAgentId: null, assigneeUserId: "user-john", executionState: null };
+      expect(
+        reviewReplyTarget(handoff, "user-john", [
+          { authorAgentId: "agent-lintel", authorUserId: null },
+          { authorAgentId: null, authorUserId: "user-john" },
+        ]),
+      ).toEqual({ agentId: "agent-lintel", recipientValue: "agent:agent-lintel", viaReviewStage: false });
+      expect(
+        reviewReplyTarget({ ...handoff, createdByAgentId: "agent-flint" }, "user-john", []),
+      ).toMatchObject({ agentId: "agent-flint", viaReviewStage: false });
+      expect(reviewReplyTarget(handoff, "user-john", [])).toBeNull();
     });
   });
 });

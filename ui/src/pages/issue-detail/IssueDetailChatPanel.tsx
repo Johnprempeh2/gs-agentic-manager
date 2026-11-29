@@ -7,7 +7,7 @@ import { useChatConnectorsEnabled } from "@/hooks/useChatConnectorsEnabled";
 import { TabledBanner } from "../../components/decisions-feed/TabledBanner";
 import { queryKeys } from "../../lib/queryKeys";
 import { createIssueDetailPath } from "../../lib/issueDetailBreadcrumb";
-import { reviewerChatRecipientValue } from "../../lib/assignees";
+import { reviewerChatRecipientValue, reviewReplyTarget } from "../../lib/assignees";
 import type { IssueChatComposerHandle } from "../../components/IssueChatThread";
 import { IssueSiblingNavigation } from "../../components/IssueSiblingNavigation";
 import type { IssueSiblingNavigation as IssueSiblingNavigationModel } from "../../lib/issue-detail-subissues";
@@ -431,6 +431,7 @@ export function IssueDetailChatPanel({
           currentAssigneeValue={actualAssigneeValue}
           suggestedAssigneeValue={suggestedAssigneeValue}
           reviewRecipientValue={reviewerChatRecipientValue(issue, currentUserId)}
+          reviewReply={reviewReplyTarget(issue, currentUserId, threadComments)}
           mentions={mentionOptions}
           conversationMode={!!issue.conversationAgentId}
           composerPause={activePauseHold ? {

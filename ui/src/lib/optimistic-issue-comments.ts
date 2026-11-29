@@ -12,6 +12,12 @@ export const ISSUE_COMMENT_PAGE_SIZE = 50;
 export interface IssueCommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
+  /**
+   * A reviewer's change request (GRE-6603): the status the task moves to as
+   * it goes back to the agent. `in_progress` lets a review stage record the
+   * decision; `todo` returns a plain handoff.
+   */
+  status?: "todo" | "in_progress";
 }
 
 export interface OptimisticIssueComment extends IssueComment {
@@ -280,6 +286,7 @@ export function applyOptimisticIssueCommentUpdate(
   if (params.reassignment) {
     nextIssue.assigneeAgentId = params.reassignment.assigneeAgentId;
     nextIssue.assigneeUserId = params.reassignment.assigneeUserId;
+    if (params.reassignment.status) nextIssue.status = params.reassignment.status;
   }
 
   return nextIssue;

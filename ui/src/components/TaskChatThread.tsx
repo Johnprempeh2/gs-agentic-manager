@@ -536,6 +536,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     conversationMode,
     reassignOptions,
     currentAssigneeValue,
+    reviewReply = null,
     issueStatus,
     issueAssigneeAgentId = null,
     onAcceptInteraction,
@@ -3237,6 +3238,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                       agentMap={agentMap}
                       userProfileMap={userProfileMap}
                       currentAssigneeValue={currentAssigneeValue}
+                      reviewReply={enableReassign && !conversationMode ? reviewReply : null}
                       onPendingAssigneeChange={setPendingComposerAssignee}
                       issueStatus={issueStatus}
                       mobile={isMobile}

@@ -54,6 +54,9 @@ interface ReviewRecipientPrincipal {
 
 interface ReviewRecipientIssue {
   status?: string | null;
+  assigneeAgentId?: string | null;
+  assigneeUserId?: string | null;
+  createdByAgentId?: string | null;
   executionState?: {
     status?: string | null;
     currentParticipant?: ReviewRecipientPrincipal | null;
@@ -62,20 +65,70 @@ interface ReviewRecipientIssue {
 }
 
 /**
+ * The agent a reviewer is talking to while a task waits on the viewer's
+ * review. `viaReviewStage` is true when a review stage holds the task: a
+ * change request then goes through the stage, which records the decision and
+ * hands the task back. Without a stage the task was simply handed to the
+ * viewer, and a change request moves it back to To do with that agent.
+ */
+export interface ReviewReplyTarget {
+  agentId: string;
+  recipientValue: string;
+  viaReviewStage: boolean;
+}
+
+/**
  * Who the viewer's message goes to while a task waits on the viewer's review
+ * (GRE-6542, GRE-6603): the agent that sent it for review, never the viewer.
+ * Falls back to the last agent that wrote in the task, then the agent that
+ * created it, when the review was a plain handoff with no review stage.
+ */
+export function reviewReplyTarget(
+  issue: ReviewRecipientIssue,
+  currentUserId: string | null | undefined,
+  comments?: ReadonlyArray<CommentAssigneeSuggestionComment> | null,
+): ReviewReplyTarget | null {
+  if (!currentUserId || issue.status !== "in_review") return null;
+  const state = issue.executionState;
+  const stagePending = state?.status === "pending";
+  const reviewer = stagePending ? state?.currentParticipant ?? null : null;
+  const viewerHoldsStage = reviewer?.type === "user" && reviewer.userId === currentUserId;
+  const viewerIsAssignee = !issue.assigneeAgentId && issue.assigneeUserId === currentUserId;
+  if (!viewerHoldsStage && !viewerIsAssignee) return null;
+  // Someone else holds the stage: the viewer is not the reviewer.
+  if (reviewer && !viewerHoldsStage) return null;
+
+  const owner = stagePending ? state?.returnAssignee ?? null : null;
+  let agentId = owner?.type === "agent" && owner.agentId ? owner.agentId : null;
+  const viaReviewStage = Boolean(agentId && viewerHoldsStage);
+  if (!agentId && comments) {
+    for (let i = comments.length - 1; i >= 0; i--) {
+      const authorAgentId = comments[i]?.authorAgentId;
+      if (authorAgentId) {
+        agentId = authorAgentId;
+        break;
+      }
+    }
+  }
+  if (!agentId) agentId = issue.createdByAgentId ?? null;
+  if (!agentId) return null;
+  return {
+    agentId,
+    recipientValue: assigneeValueFromSelection({ assigneeAgentId: agentId }),
+    viaReviewStage,
+  };
+}
+
+/**
+ * The classic composer's recipient while a review stage waits on the viewer
  * (GRE-6542): the agent that sent it for review, not the viewer themselves.
  */
 export function reviewerChatRecipientValue(
   issue: ReviewRecipientIssue,
   currentUserId: string | null | undefined,
 ): string | null {
-  const state = issue.executionState;
-  if (!currentUserId || issue.status !== "in_review" || state?.status !== "pending") return null;
-  const reviewer = state.currentParticipant;
-  if (reviewer?.type !== "user" || reviewer.userId !== currentUserId) return null;
-  const owner = state.returnAssignee;
-  if (owner?.type !== "agent" || !owner.agentId) return null;
-  return assigneeValueFromSelection({ assigneeAgentId: owner.agentId });
+  const target = reviewReplyTarget(issue, currentUserId);
+  return target?.viaReviewStage ? target.recipientValue : null;
 }
 
 export function parseAssigneeValue(value: string): AssigneeSelection {

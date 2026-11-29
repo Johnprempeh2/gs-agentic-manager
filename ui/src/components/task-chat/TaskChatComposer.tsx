@@ -87,6 +87,12 @@ import { TaskChatPausedTakeover, type TaskComposerPause } from "./TaskChatPaused
 export interface CommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
+  /**
+   * A reviewer's change request (GRE-6603): the status the task moves to as
+   * it goes back to the agent. `in_progress` lets a review stage record the
+   * decision; `todo` returns a plain handoff.
+   */
+  status?: "todo" | "in_progress";
 }
 
 export interface TaskChatComposerTakeover {
@@ -176,6 +182,45 @@ interface TaskChatComposerProps {
   onRunnerGoalReassign?: (
     reassignment: CommentReassignment,
   ) => Promise<void> | void;
+  /**
+   * The viewer is reviewing this task (GRE-6603). Their message goes to the
+   * agent that sent it for review, never to themselves, and by default asks
+   * that agent for changes.
+   */
+  reviewReply?: TaskChatReviewReply | null;
+}
+
+export interface TaskChatReviewReply {
+  agentId: string;
+  /** The agent in the composer's assignee encoding (`agent:<id>`). */
+  recipientValue: string;
+  /**
+   * A review stage holds the task: a change request records the decision and
+   * the stage hands the task back, and a question can leave the review open.
+   */
+  viaReviewStage: boolean;
+}
+
+export type TaskChatReviewAction = "request_changes" | "ask";
+
+/**
+ * What the reviewer's send does (GRE-6603). `null` when this send is not a
+ * review reply (the viewer picked someone else, or is not reviewing).
+ */
+export function reviewReplySend(
+  reviewReply: TaskChatReviewReply | null | undefined,
+  assigneeValue: string,
+  action: TaskChatReviewAction,
+): { reassignment?: CommentReassignment } | null {
+  if (!reviewReply || assigneeValue !== reviewReply.recipientValue) return null;
+  if (action === "ask" && reviewReply.viaReviewStage) return {};
+  return {
+    reassignment: {
+      assigneeAgentId: reviewReply.agentId,
+      assigneeUserId: null,
+      status: reviewReply.viaReviewStage ? "in_progress" : "todo",
+    },
+  };
 }
 
 export type RunnerGoalComposerCommand =
@@ -435,6 +480,7 @@ export function TaskChatComposer({
   onRunnerGoalCommand,
   onRunnerGoalReassign,
   prefill = null,
+  reviewReply = null,
 }: TaskChatComposerProps) {
   const streamlined = useStreamlinedTaskChatPresentation();
   const stopControl = useComposerStop(onStop, stopPending);
@@ -462,6 +508,8 @@ export function TaskChatComposer({
     useState<HTMLElement | null>(null);
   const [pendingMode, setPendingMode] = useState<IssueWorkMode>(workMode);
   const [pendingAssignee, setPendingAssignee] = useState<string | null>(null);
+  const [reviewAction, setReviewAction] =
+    useState<TaskChatReviewAction>("request_changes");
   const [actionError, setActionError] = useState<string | null>(null);
   const [attachments, setAttachmentState] = useState<ComposerAttachment[]>(
     () =>
@@ -661,7 +709,13 @@ export function TaskChatComposer({
   const showAssignee = Boolean(
     enableReassign && reassignOptions && reassignOptions.length > 0,
   );
-  const assigneeValue = pendingAssignee ?? currentAssigneeValue;
+  const assigneeValue =
+    pendingAssignee ?? reviewReply?.recipientValue ?? currentAssigneeValue;
+  const reviewSend = queuedEdit
+    ? null
+    : reviewReplySend(reviewReply, assigneeValue, reviewAction);
+  const effectiveReviewAction: TaskChatReviewAction =
+    reviewSend && !reviewSend.reassignment ? "ask" : "request_changes";
   const assigneeLabel =
     reassignOptions?.find((o) => o.id === assigneeValue)?.label ?? "Unassigned";
   const assigneeName =
@@ -968,10 +1022,15 @@ export function TaskChatComposer({
       : [trimmed, refLines].filter(Boolean).join("\n\n");
     const hasReassignment =
       showAssignee && assigneeValue !== currentAssigneeValue;
-    const reassignment = hasReassignment
-      ? parseAssigneeValue(assigneeValue)
-      : undefined;
-    const reopen = shouldImplicitlyReopenComment(issueStatus, assigneeValue)
+    // A reviewer's reply goes to the agent that sent the task for review
+    // (GRE-6603): a change request hands it back, a question leaves it with
+    // the reviewer.
+    const reassignment = reviewSend
+      ? reviewSend.reassignment
+      : hasReassignment
+        ? parseAssigneeValue(assigneeValue)
+        : undefined;
+    const reopen = !reviewSend && shouldImplicitlyReopenComment(issueStatus, assigneeValue)
       ? true
       : undefined;
 
@@ -1469,6 +1528,16 @@ export function TaskChatComposer({
             </AttachmentGroup>
           ) : null}
 
+          {reviewSend && reviewReply ? (
+            <ReviewReplyStrip
+              agentName={assigneeLabel}
+              action={effectiveReviewAction}
+              canAsk={reviewReply.viaReviewStage}
+              onActionChange={setReviewAction}
+              disabled={disabled || submitting}
+            />
+          ) : null}
+
           <div
             className={cn("flex items-center gap-2", mobile ? "mt-1" : "mt-2")}
             data-testid="task-chat-composer-actions"
@@ -1747,7 +1816,9 @@ export function TaskChatComposer({
                       ? "Waiting for upload to finish"
                       : uploadFailed
                         ? "Remove the failed attachment to send"
-                        : "Send (⌘+Enter)"
+                        : reviewSend?.reassignment
+                          ? `Request changes from ${assigneeLabel} (⌘+Enter)`
+                          : "Send (⌘+Enter)"
               }
               aria-label={
                 showStop
@@ -1758,7 +1829,9 @@ export function TaskChatComposer({
                     ? queuedEdit.stale
                       ? "Queue as new message"
                       : "Save queued message"
-                    : "Send"
+                    : reviewSend?.reassignment
+                      ? "Request changes"
+                      : "Send"
               }
               className={cn(
                 // A thumb-sized send on phones (44px), the drawn 32px with a mouse.
@@ -1788,6 +1861,63 @@ export function TaskChatComposer({
           ) : null}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * The reviewer's choice for this message (GRE-6603): send the task back for
+ * changes, or only ask a question while the review stays open.
+ */
+function ReviewReplyStrip({
+  agentName,
+  action,
+  canAsk,
+  onActionChange,
+  disabled,
+}: {
+  agentName: string;
+  action: TaskChatReviewAction;
+  canAsk: boolean;
+  onActionChange: (action: TaskChatReviewAction) => void;
+  disabled?: boolean;
+}) {
+  const choices: Array<{ value: TaskChatReviewAction; label: string }> = [
+    { value: "request_changes", label: "Request changes" },
+    ...(canAsk ? [{ value: "ask" as const, label: "Just ask" }] : []),
+  ];
+  return (
+    <div
+      className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      data-testid="task-chat-composer-review-reply"
+    >
+      <div role="radiogroup" aria-label="What this message does" className="inline-flex rounded-md border border-border p-0.5">
+        {choices.map((choice) => {
+          const selected = choice.value === action;
+          return (
+            <button
+              key={choice.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={disabled}
+              onClick={() => onActionChange(choice.value)}
+              data-testid={`task-chat-composer-review-${choice.value}`}
+              className={cn(
+                "rounded px-2 py-0.5 font-medium transition-colors disabled:opacity-50",
+                selected ? "bg-accent text-foreground" : "hover:text-foreground",
+              )}
+            >
+              {choice.label}
+            </button>
+          );
+        })}
+      </div>
+      <span>
+        {action === "request_changes"
+          ? `${agentName} gets the task back with your note, then sends it for review again.`
+          : `${agentName} answers here. The review stays with you.`}
+      </span>
     </div>
   );
 }

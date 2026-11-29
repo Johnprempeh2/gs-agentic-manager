@@ -1793,6 +1793,49 @@ describe("issue execution policy transitions", () => {
       expect(result.patch.assigneeAgentId).toBeNull();
       expect(result.patch.assigneeUserId).toBe(boardUserId);
     });
+
+    // GRE-6603: the task chat's "Request changes" sends the comment, the
+    // work owner as assignee and in_progress in one PATCH.
+    it("returns the task to the work owner when the user reviewer requests changes from the chat", () => {
+      const policy = makePolicy([
+        { type: "review", participants: [{ type: "user", userId: boardUserId }] },
+      ]);
+      const result = applyIssueExecutionPolicyTransition({
+        issue: {
+          status: "in_review",
+          assigneeAgentId: null,
+          assigneeUserId: boardUserId,
+          executionPolicy: policy,
+          executionState: {
+            status: "pending",
+            currentStageId: policy.stages[0].id,
+            currentStageIndex: 0,
+            currentStageType: "review",
+            currentParticipant: { type: "user", userId: boardUserId },
+            returnAssignee: { type: "agent", agentId: coderAgentId },
+            completedStageIds: [],
+            lastDecisionId: null,
+            lastDecisionOutcome: null,
+          },
+        },
+        policy,
+        requestedStatus: "in_progress",
+        requestedAssigneePatch: { assigneeAgentId: coderAgentId, assigneeUserId: null },
+        actor: { userId: boardUserId },
+        commentBody: "Shorten the second paragraph",
+        allowBoardOverride: true,
+      });
+
+      expect(result.patch.status).toBe("in_progress");
+      expect(result.patch.assigneeAgentId).toBe(coderAgentId);
+      expect(result.patch.assigneeUserId).toBeNull();
+      expect(result.patch.executionState).toMatchObject({
+        status: "changes_requested",
+        lastDecisionOutcome: "changes_requested",
+      });
+      expect(result.decision).toMatchObject({ outcome: "changes_requested" });
+      expect(result.workflowControlledAssignment).toBe(true);
+    });
   });
 
   describe("policy edits while a stage is active", () => {

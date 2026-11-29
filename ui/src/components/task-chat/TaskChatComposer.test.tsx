@@ -1065,6 +1065,90 @@ describe("TaskChatComposer", () => {
     expect(onAdd).toHaveBeenCalledWith("wake up", true, undefined, undefined, expect.any(String));
   });
 
+  describe("reviewer reply (GRE-6603)", () => {
+    const reviewOptions = [
+      { id: "user:john", label: "Me" },
+      { id: "agent:everest", label: "Everest" },
+    ];
+
+    function renderReview(viaReviewStage: boolean, onAdd = vi.fn().mockResolvedValue(undefined)) {
+      render(
+        <TaskChatComposer
+          onAdd={onAdd}
+          workMode="standard"
+          issueStatus="in_review"
+          enableReassign
+          reassignOptions={reviewOptions}
+          currentAssigneeValue="user:john"
+          reviewReply={{ agentId: "everest", recipientValue: "agent:everest", viaReviewStage }}
+        />,
+      );
+      return onAdd;
+    }
+
+    it("addresses the agent that sent the task for review, never the reviewer", () => {
+      renderReview(true);
+      const assignee = container.querySelector('[data-testid="task-chat-composer-assignee"]')!;
+      expect(assignee.textContent).toContain("Everest");
+      expect(assignee.textContent).not.toContain("Me");
+      expect(sendButton().getAttribute("aria-label")).toBe("Request changes");
+      expect(
+        container.querySelector('[data-testid="task-chat-composer-review-reply"]')?.textContent,
+      ).toContain("Everest gets the task back with your note");
+    });
+
+    it("requests changes through the review stage by default", async () => {
+      const onAdd = renderReview(true);
+      typeText("Shorten the second paragraph");
+      pressKey("Enter", { metaKey: true });
+      await flushAsync();
+      expect(onAdd).toHaveBeenCalledWith(
+        "Shorten the second paragraph",
+        undefined,
+        { assigneeAgentId: "everest", assigneeUserId: null, status: "in_progress" },
+        undefined,
+        expect.any(String),
+      );
+    });
+
+    it("sends a plain message when the reviewer only asks a question", async () => {
+      const onAdd = renderReview(true);
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="task-chat-composer-review-ask"]')!
+          .click();
+      });
+      expect(sendButton().getAttribute("aria-label")).toBe("Send");
+      typeText("Which source did you use?");
+      pressKey("Enter", { metaKey: true });
+      await flushAsync();
+      expect(onAdd).toHaveBeenCalledWith(
+        "Which source did you use?",
+        undefined,
+        undefined,
+        undefined,
+        expect.any(String),
+      );
+    });
+
+    it("moves a plain handoff back to To do with the agent", async () => {
+      const onAdd = renderReview(false);
+      expect(
+        container.querySelector('[data-testid="task-chat-composer-review-ask"]'),
+      ).toBeNull();
+      typeText("Add the missing screenshots");
+      pressKey("Enter", { metaKey: true });
+      await flushAsync();
+      expect(onAdd).toHaveBeenCalledWith(
+        "Add the missing screenshots",
+        undefined,
+        { assigneeAgentId: "everest", assigneeUserId: null, status: "todo" },
+        undefined,
+        expect.any(String),
+      );
+    });
+  });
+
   it("shows a plain Questions only cue instead of the mode picker for a board chat", () => {
     render(<TaskChatComposer onAdd={vi.fn()} workMode="ask" questionsOnly />);
     expect(
