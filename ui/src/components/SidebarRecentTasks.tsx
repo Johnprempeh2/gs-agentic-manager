@@ -24,12 +24,34 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { issueStatusAccent, issueStatusAccentDefault } from "@/lib/status-colors";
+import { cn } from "@/lib/utils";
 import { SidebarSection } from "./SidebarSection";
 import { SidebarNavItem } from "./SidebarNavItem";
 
 const RECENT_TASK_MENU_ITEM_CLASS =
   "h-(--profile-popover-row-height) gap-(--profile-popover-row-gap) rounded-lg px-2.5 py-0 text-(length:--text-compact) font-medium leading-(--profile-popover-label-line-height) focus:bg-accent/50 focus:text-foreground";
 const RESTART_WAKE_RETRY_STORAGE_SUFFIX = ":restart-wake-retry";
+/** Recent shows this many tasks until "Show more"; the rest stay one tap away. */
+export const RECENT_TASKS_VISIBLE = 5;
+const RECENT_OPEN_STORAGE_KEY = "gsam.sidebar.recent-open";
+
+function readRecentOpen() {
+  try {
+    return window.localStorage.getItem(RECENT_OPEN_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function writeRecentOpen(open: boolean) {
+  try {
+    if (open) window.localStorage.removeItem(RECENT_OPEN_STORAGE_KEY);
+    else window.localStorage.setItem(RECENT_OPEN_STORAGE_KEY, "false");
+  } catch {
+    // The section still folds for this visit when browser storage is unavailable.
+  }
+}
 
 function restartWakeRetryStorageKey(companyId: string, userId: string | null) {
   // Action retry state must survive changes to the recent-task snapshot format.
@@ -64,6 +86,11 @@ interface RecentTaskEntry {
   id: string;
   title: string;
   identifier: string | null;
+  status: string | null;
+}
+
+function statusWord(status: string | null) {
+  return status ? status.replace(/_/g, " ") : null;
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -85,7 +112,9 @@ export function SidebarRecentTasks({
     retry: false,
   });
 
-  if (!companyId || isPending) return null;
+  // The icon rail has no room for task titles, and Recent rows have no icon of
+  // their own, so the section stays out of the rail rather than showing blanks.
+  if (!companyId || isPending || rail) return null;
 
   const userId = session?.user?.id ?? session?.session?.userId ?? null;
   return (
@@ -94,7 +123,6 @@ export function SidebarRecentTasks({
       companyId={companyId}
       userId={userId}
       liveIssueIds={liveIssueIds}
-      rail={rail}
     />
   );
 }
@@ -103,27 +131,30 @@ function RecentTasksList({
   companyId,
   userId,
   liveIssueIds,
-  rail,
 }: {
   companyId: string;
   userId: string | null;
   liveIssueIds: ReadonlySet<string>;
-  rail: boolean;
 }) {
   const recent = useRecentlyOpenedIssues(companyId);
   const entries: RecentTaskEntry[] = recent.map(({ issueId, issue }) => ({
     id: issueId,
     title: issue.title,
     identifier: issue.identifier,
+    status: issue.status ?? null,
   }));
   const queryClient = useQueryClient();
   const toastActions = useOptionalToastActions();
   const [renameEntry, setRenameEntry] = useState<RecentTaskEntry | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [pendingAction, setPendingAction] = useState<"rename" | "archive" | "pause" | null>(null);
+  const [open, setOpen] = useState(readRecentOpen);
+  const [showAll, setShowAll] = useState(false);
   const restartRetryStorageKey = restartWakeRetryStorageKey(companyId, userId);
 
   if (entries.length === 0) return null;
+  const visibleEntries = showAll ? entries : entries.slice(0, RECENT_TASKS_VISIBLE);
+  const hiddenCount = entries.length - visibleEntries.length;
 
   const refreshIssueQueries = async (issueId: string) => {
     await Promise.all([
@@ -280,18 +311,49 @@ function RecentTasksList({
 
   return (
     <>
-      <SidebarSection label="Recent">
-        {entries.map((entry) => (
+      <SidebarSection
+        label="Recent"
+        collapsible={{
+          open,
+          onOpenChange: (next) => {
+            setOpen(next);
+            writeRecentOpen(next);
+          },
+        }}
+      >
+        {visibleEntries.map((entry) => {
+          const live = liveIssueIds.has(entry.id);
+          const state = live ? "working now" : statusWord(entry.status);
+          return (
           <div key={entry.id} className="sidebar-action-row group/recent-task relative">
             <SidebarNavItem
               to={`/issues/${entry.identifier ?? entry.id}`}
               label={entry.title}
               activeKey={[`recent:${entry.id}`, `recent:${entry.identifier ?? entry.id}`]}
-              className={rail ? undefined : "sidebar-action-link pointer-coarse:pr-8"}
-              liveCount={liveIssueIds.has(entry.id) ? 1 : undefined}
+              className="sidebar-action-link min-h-7 py-1 pointer-coarse:py-1.5 pointer-coarse:pr-8"
+              labelClassName="font-normal"
+              iconNode={(
+                <span
+                  data-slot="recent-task-dot"
+                  data-live={live ? "true" : undefined}
+                  className="relative flex size-4 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  {live ? (
+                    <span className="absolute size-2 animate-pulse rounded-full bg-status-running opacity-60" />
+                  ) : null}
+                  <span
+                    className={cn(
+                      "relative size-1.5 rounded-full",
+                      live ? "size-2 bg-status-running" : issueStatusAccent[entry.status ?? ""] ?? issueStatusAccentDefault,
+                      !live && "opacity-70",
+                    )}
+                  />
+                </span>
+              )}
+              trailing={state ? <span className="sr-only">{`, ${state}`}</span> : undefined}
             />
-            {!rail ? (
-              <DropdownMenu>
+            <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
@@ -333,9 +395,20 @@ function RecentTasksList({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : null}
           </div>
-        ))}
+          );
+        })}
+        {hiddenCount > 0 || showAll ? (
+          <button
+            type="button"
+            className="gs-side-reveal mx-2 flex min-h-7 items-center rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((value) => !value)}
+          >
+            <span className="w-4 shrink-0" aria-hidden="true" />
+            <span className="ml-2.5">{showAll ? "Show fewer" : `Show ${hiddenCount} more`}</span>
+          </button>
+        ) : null}
       </SidebarSection>
 
       <Dialog

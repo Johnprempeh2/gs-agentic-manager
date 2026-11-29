@@ -918,8 +918,11 @@
   [data-status-icon-trigger],
   [data-row-chevron],
   [data-tap-dot],
-  button[data-size="xs"],
-  button[data-size="icon-xs"] {
+  button[data-size="xs"]:not(.absolute),
+  button[data-size="icon-xs"]:not(.absolute) {
+    /* An absolutely placed button (the sidebar's row "..." menus) keeps its
+       place; it already anchors its own tap layer. Forcing it relative on
+       touch screens dropped Recent's menus onto a line of their own. */
     position: relative;
   }
   /* Task rows on a phone: [tree guides] chevron, 4px, status, 8px,
@@ -1123,6 +1126,17 @@
 }
 .scrollbar-auto-hide::-webkit-scrollbar-thumb {
   background: transparent !important;
+}
+
+/* The collapsed icon rail is too narrow to share with a scrollbar gutter:
+   content centred in what is left sits off the rail's centre line. */
+.scrollbar-auto-hide.gs-sidebar-rail-nav {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.scrollbar-auto-hide.gs-sidebar-rail-nav::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* Task thread: keep the gutter available without painting a persistent rail.
