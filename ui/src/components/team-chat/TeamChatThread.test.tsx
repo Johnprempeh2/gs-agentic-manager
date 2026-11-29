@@ -169,9 +169,13 @@ describe("TeamChatThread", () => {
     expect(box.value).toBe("");
   });
 
-  it("scrolls to the newest message", async () => {
+  it("opens on desktop with the thread in its own scrolling pane, at the newest message", async () => {
     await render({ comments: [message({ user: "u-ama" }, "2026-10-15T09:00:00")] });
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    const scroller = container.querySelector<HTMLElement>("[data-team-chat-scroller]");
+    expect(scroller?.querySelector('ol[aria-label="Messages"]')).not.toBeNull();
+    // The composer sits below the scrolling messages, not inside them.
+    expect(scroller?.querySelector('[data-testid="team-chat-composer-dock"]')).toBeNull();
+    expect(scroller?.scrollTop).toBe(scroller?.scrollHeight);
   });
 
   it("lands on and highlights the message an alert links to, even with the chat already open", async () => {
@@ -201,22 +205,37 @@ describe("TeamChatThread", () => {
   });
 
   describe("following new replies", () => {
-    let main: HTMLElement;
+    // Desktop: the thread scrolls in its own pane, not in <main>.
     const metrics = { scrollHeight: 2000, clientHeight: 500 };
+    const originals = {
+      scrollHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight")
+        ?? Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight"),
+      clientHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")
+        ?? Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight"),
+    };
     beforeEach(() => {
-      main = document.createElement("main");
-      main.id = "main-content";
-      Object.defineProperty(main, "scrollHeight", { configurable: true, get: () => metrics.scrollHeight });
-      Object.defineProperty(main, "clientHeight", { configurable: true, get: () => metrics.clientHeight });
-      document.body.append(main);
+      for (const key of ["scrollHeight", "clientHeight"] as const) {
+        Object.defineProperty(HTMLElement.prototype, key, {
+          configurable: true,
+          get(this: HTMLElement) {
+            return this.hasAttribute("data-team-chat-scroller") ? metrics[key] : (originals[key]?.get?.call(this) ?? 0);
+          },
+        });
+      }
     });
-    afterEach(() => main.remove());
+    afterEach(() => {
+      for (const key of ["scrollHeight", "clientHeight"] as const) {
+        if (originals[key]) Object.defineProperty(HTMLElement.prototype, key, originals[key]!);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+      }
+    });
+    const scroller = () => container.querySelector<HTMLElement>("[data-team-chat-scroller]")!;
 
     const first = [message({ user: "u-ama" }, "2026-10-15T09:00:00", "one")];
     const readHistory = async () => {
       await act(async () => {
-        main.scrollTop = 100;
-        main.dispatchEvent(new Event("scroll"));
+        scroller().scrollTop = 100;
+        scroller().dispatchEvent(new Event("scroll"));
       });
     };
     const jumpButton = () =>
@@ -224,23 +243,23 @@ describe("TeamChatThread", () => {
 
     it("keeps a reader's place in older messages and offers a jump to the newest", async () => {
       await render({ comments: first });
-      expect(main.scrollTop).toBe(2000);
+      expect(scroller().scrollTop).toBe(2000);
       await readHistory();
       expect(jumpButton()?.textContent).toContain("Jump to latest");
 
       await render({ comments: [...first, message({ agent: "a-atlas" }, "2026-10-15T09:05:00", "reply")] });
-      expect(main.scrollTop).toBe(100);
+      expect(scroller().scrollTop).toBe(100);
       expect(jumpButton()?.textContent).toContain("New messages");
 
       await act(async () => jumpButton()!.click());
-      expect(main.scrollTop).toBe(2000);
+      expect(scroller().scrollTop).toBe(2000);
     });
 
     it("follows a reply when the reader is already at the newest message", async () => {
       await render({ comments: first });
       metrics.scrollHeight = 2400;
       await render({ comments: [...first, message({ agent: "a-atlas" }, "2026-10-15T09:05:00", "reply")] });
-      expect(main.scrollTop).toBe(2400);
+      expect(scroller().scrollTop).toBe(2400);
       expect(jumpButton()).toBeUndefined();
       metrics.scrollHeight = 2000;
     });
@@ -249,7 +268,7 @@ describe("TeamChatThread", () => {
       await render({ comments: first });
       await readHistory();
       await render({ comments: [...first, message({ user: ME }, "2026-10-15T09:05:00", "mine")] });
-      expect(main.scrollTop).toBe(2000);
+      expect(scroller().scrollTop).toBe(2000);
     });
   });
 

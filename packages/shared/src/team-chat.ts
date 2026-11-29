@@ -74,8 +74,19 @@ export const setTeamChatMuteSchema = z.object({ muted: z.boolean() });
 export type SetTeamChatMute = z.infer<typeof setTeamChatMuteSchema>;
 
 /** One line of a message for an alert: mention links read as their label; markdown punctuation is dropped. */
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+
+/** The editor saves some characters as HTML entities (a trailing space is "&#x20;"); a preview shows the character. */
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
+    if (code[0] !== "#") return NAMED_ENTITIES[code.toLowerCase()] ?? match;
+    const point = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+    return Number.isFinite(point) && point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
+  });
+}
+
 export function teamChatSnippet(markdown: string, limit = 140): string {
-  const text = markdown
+  const text = decodeEntities(markdown)
     .replace(/\[([^\]]*)]\([^)]*\)/g, "$1")
     .replace(/[*_`>#~]/g, "")
     .replace(/\s+/g, " ")

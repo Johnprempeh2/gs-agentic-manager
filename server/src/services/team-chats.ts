@@ -58,6 +58,11 @@ function isDirect(issue: { originId: string | null }) {
   return Boolean(issue.originId?.startsWith("dm:"));
 }
 
+/** "Ben", "Ben and Mikey", "Ben, Mikey and Everest". */
+function joinNames(list: string[]) {
+  return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
+
 function notice(title: string): IssueCommentPresentation {
   return { kind: "system_notice", tone: "info", title: title.slice(0, NOTICE_TITLE_LIMIT), detailsDefaultOpen: false, density: "compact" };
 }
@@ -177,12 +182,15 @@ export function teamChatService(
     }
   }
 
-  async function addParticipants(companyId: string, issueId: string, addedBy: string, members: TeamChatActor[]) {
-    if (!members.length) return;
-    await db
+  /** Adds members and returns only the ones who were not in the chat already. */
+  async function addParticipants(companyId: string, issueId: string, addedBy: string, members: TeamChatActor[]): Promise<TeamChatActor[]> {
+    if (!members.length) return [];
+    const rows = await db
       .insert(issueParticipants)
       .values(members.map((member) => ({ companyId, issueId, principalType: member.type, principalId: member.id, addedBy })))
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ type: issueParticipants.principalType, id: issueParticipants.principalId });
+    return rows.map((row) => ({ type: row.type as TeamChatActor["type"], id: row.id }));
   }
 
   async function createChat(companyId: string, actorUserId: string, input: { title: string; originId: string | null }) {
@@ -255,6 +263,37 @@ export function teamChatService(
     return comment;
   }
 
+  /**
+   * Tell the chat who joined (a notice everyone sees) and tell each person who
+   * was added on their phone, so nobody is added without knowing. The actor is
+   * never alerted about their own action.
+   */
+  async function announceAdded(chat: ChatIssue, actorUserId: string, added: TeamChatActor[], opts: { created?: boolean } = {}) {
+    const others = added.filter((member) => !(member.type === "user" && member.id === actorUserId));
+    if (!others.length) return;
+    try {
+      const nameOf = await names([{ type: "user", id: actorUserId }, ...others]);
+      const actor = nameOf("user", actorUserId);
+      const list = joinNames(others.map((member) => nameOf(member.type, member.id)));
+      await postNotice(chat, opts.created ? `${actor} started this group with ${list}` : `${actor} added ${list}`);
+      // The person who did it has seen it: it is not unread news for them.
+      await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+      const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, chat.companyId));
+      const url = `/${company?.prefix ?? ""}/messages/${chat.id}`;
+      for (const member of others) {
+        if (member.type !== "user") continue;
+        await push.sendToUser(chat.companyId, member.id, {
+          title: `${actor} added you to ${chat.title}`,
+          body: "Open the chat to catch up and reply.",
+          url,
+          tag: `chat:${chat.id}`,
+        });
+      }
+    } catch (err) {
+      logger.warn({ err, issueId: chat.id }, "team chat member alert failed");
+    }
+  }
+
   return {
     getChat,
     participants,
@@ -289,12 +328,14 @@ export function teamChatService(
       const agentIds = [...new Set(input.agentIds)];
       await assertMembersValid(companyId, userIds, agentIds);
       const issue = await createChat(companyId, actorUserId, { title: input.title, originId: null });
-      await addParticipants(companyId, issue.id, actorUserId, [
+      const added = await addParticipants(companyId, issue.id, actorUserId, [
         { type: "user", id: actorUserId },
         ...userIds.map((id) => ({ type: "user" as const, id })),
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
-      return (await getChat(issue.id))!;
+      const chat = (await getChat(issue.id))!;
+      await announceAdded(chat, actorUserId, added, { created: true });
+      return chat;
     },
 
     /** The one direct message between two people; reused, never duplicated. */
@@ -323,13 +364,14 @@ export function teamChatService(
       const userIds = [...new Set(input.userIds)];
       const agentIds = [...new Set(input.agentIds)];
       await assertMembersValid(chat.companyId, userIds, agentIds);
-      await addParticipants(chat.companyId, chat.id, actorUserId, [
+      const added = await addParticipants(chat.companyId, chat.id, actorUserId, [
         ...userIds.map((id) => ({ type: "user" as const, id })),
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
+      await announceAdded(chat, actorUserId, added);
     },
 
-    async removeMember(chat: ChatIssue, member: TeamChatActor) {
+    async removeMember(chat: ChatIssue, member: TeamChatActor, actorUserId?: string) {
       if (isDirect(chat)) throw unprocessable("People cannot be removed from a direct message");
       const removed = await db
         .delete(issueParticipants)
@@ -340,6 +382,17 @@ export function teamChatService(
         ))
         .returning({ id: issueParticipants.id });
       if (!removed.length) throw notFound("Not a member of this chat");
+      if (actorUserId) {
+        try {
+          const nameOf = await names([{ type: "user", id: actorUserId }, member]);
+          const actor = nameOf("user", actorUserId);
+          const self = member.type === "user" && member.id === actorUserId;
+          await postNotice(chat, self ? `${actor} left` : `${actor} removed ${nameOf(member.type, member.id)}`);
+          if (!self) await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+        } catch (err) {
+          logger.warn({ err, issueId: chat.id }, "team chat removal notice failed");
+        }
+      }
     },
 
     /** Mute or unmute the chat for one member. Mentions still alert a muted member. */
