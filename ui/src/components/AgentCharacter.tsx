@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { resolveAgentAppearance, type CharacterState } from "@greatstone/shared";
+import { isGemAppearance, resolveAgentAppearance, type CharacterState } from "@greatstone/shared";
 import { cn } from "@/lib/utils";
 import { characterSlot } from "@/lib/agent-character-slot";
 import { AgentAvatar, avatarSizeClasses, type AgentAvatarProps } from "./AgentAvatar";
@@ -20,7 +20,8 @@ export function AgentCharacter({ agent, appearance, size = 256, state = "idle", 
   const slotId = useRef(Symbol("agent-character"));
   const owner = useSyncExternalStore(characterSlot.subscribe, characterSlot.getSnapshot, () => null);
   const [visible, setVisible] = useState(false), [reduced, setReduced] = useState(true), [failed, setFailed] = useState(false), [ready, setReady] = useState(false);
-  const active = visible && !reduced && !failed && motion === "auto" && state !== "rest";
+  // Gem avatars are stills: the server draws each mood, so there is no live character to run.
+  const active = visible && !reduced && !failed && motion === "auto" && state !== "rest" && !isGemAppearance(identity);
   useEffect(() => {
     if (typeof matchMedia !== "function" || typeof IntersectionObserver !== "function") return;
     const media = matchMedia("(prefers-reduced-motion: reduce)");

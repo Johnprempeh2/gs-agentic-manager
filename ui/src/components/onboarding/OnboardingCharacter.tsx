@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { resolveAgentAppearance, type AgentAppearance } from "@greatstone/shared";
+import { isGemAppearance, resolveAgentAppearance, type AgentAppearance } from "@greatstone/shared";
 import { cn } from "@/lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import type { createCharacter } from "@greatstone/shared/cliplab/runtime";
@@ -134,6 +134,8 @@ export function OnboardingCharacter({ appearance, awake, className }: Onboarding
     // The runtime observes its container and needs a GL canvas; where neither
     // exists (jsdom, some embedded views) the still portrait is the whole hero.
     if (typeof IntersectionObserver !== "function" || typeof ResizeObserver !== "function" || typeof WebGLRenderingContext === "undefined") { setFailed(true); return; }
+    // Gem avatars have no live character; the still portrait is the hero.
+    if (isGemAppearance(identity)) { setFailed(true); return; }
     let disposed = false;
     setReady(false);
     void Promise.all([import("@greatstone/shared/cliplab/runtime"), import("@greatstone/shared/cliplab/character")]).then(([runtime, exported]) => {

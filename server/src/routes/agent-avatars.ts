@@ -1,19 +1,29 @@
 import { finished, pipeline } from "node:stream/promises";
 import { Router } from "express";
 import { z } from "zod";
-import { AGENT_PALETTE_IDS, AGENT_AVATAR_SIZES, CHARACTER_STATES, appearanceForPalette, type AgentAvatarSize } from "@greatstone/shared";
+import { AGENT_PALETTE_IDS, AGENT_AVATAR_SIZES, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, appearanceForPalette, gemAppearance, type AgentAppearance, type AgentAvatarSize } from "@greatstone/shared";
 import { AvatarAdmissionError, createAgentAvatarService } from "../services/agent-avatars.js";
 import { createStorageProviderFromConfig } from "../storage/provider-registry.js";
 import { loadConfig } from "../config.js";
 import { logger } from "../middleware/logger.js";
 
 const requestSchema = z.object({
-  version: z.literal("cap-v1"),
+  version: z.enum(["cap-v1", "gem-v1"]),
+  gemStyle: z.enum(AGENT_GEM_STYLES).optional(),
+  gemCut: z.enum(AGENT_GEM_CUTS).optional(),
   palette: z.enum([...AGENT_PALETTE_IDS, "muted-dream"]),
   pose: z.enum(CHARACTER_STATES),
   size: z.string().regex(/^\d+$/).default("512").transform(Number).refine(n => (AGENT_AVATAR_SIZES as readonly number[]).includes(n)),
   scale: z.enum(["1", "2"]).default("1"),
-}).strict();
+}).strict().refine(r => (r.version === "gem-v1") === (r.gemStyle !== undefined && r.gemCut !== undefined));
+
+/** cap-v1 files are `{pose}.png`; gem-v1 files are `{style}.{cut}.{pose}.png`. */
+function parseFile(version: string, file: string) {
+  const stem = file.endsWith(".png") ? file.slice(0, -4) : file;
+  if (version !== "gem-v1") return { pose: stem };
+  const parts = stem.split(".");
+  return parts.length === 3 ? { gemStyle: parts[0], gemCut: parts[1], pose: parts[2] } : { pose: stem };
+}
 
 /**
  * Public preset artwork only. No agent lookup or tenant data is exposed.
@@ -28,15 +38,18 @@ export function agentAvatarRoutes(injected?: ReturnType<typeof createAgentAvatar
   let service = injected;
   router.get("/agent-avatars/:version/:palette/:file", async (req, res) => {
     const file = String(req.params.file);
-    const parsed = requestSchema.safeParse({ ...req.query, version: req.params.version, palette: req.params.palette, pose: file.endsWith(".png") ? file.slice(0, -4) : file });
+    const version = String(req.params.version);
+    const parsed = requestSchema.safeParse({ ...req.query, version, palette: req.params.palette, ...parseFile(version, file) });
     if (!file.endsWith(".png") || !parsed.success || Object.keys(req.query).some(key => key !== "size" && key !== "scale")) {
       res.setHeader("Cache-Control", "no-store");
       res.status(400).json({ error: "Unsupported avatar version, palette, pose, size, or scale" }); return;
     }
-    const { palette, pose, size, scale } = parsed.data;
+    const { palette, pose, size, scale, gemStyle, gemCut } = parsed.data;
+    const paletteId = palette === "muted-dream" ? AGENT_PALETTE_IDS[0] : palette;
+    const appearance: AgentAppearance = parsed.data.version === "gem-v1" ? gemAppearance(paletteId, gemStyle, gemCut) : appearanceForPalette(paletteId);
     try {
       service ??= createAgentAvatarService(createStorageProviderFromConfig(loadConfig()));
-      const { stream, byteSize, etag } = await service.get({ appearance: appearanceForPalette(palette === "muted-dream" ? AGENT_PALETTE_IDS[0] : palette), muted: palette === "muted-dream", pose, size: size as AgentAvatarSize, scale: Number(scale) as 1 | 2 }, req.ip || req.socket.remoteAddress || "unknown");
+      const { stream, byteSize, etag } = await service.get({ appearance, muted: palette === "muted-dream", pose, size: size as AgentAvatarSize, scale: Number(scale) as 1 | 2 }, req.ip || req.socket.remoteAddress || "unknown");
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.setHeader("ETag", etag);
       res.setHeader("X-Content-Type-Options", "nosniff");

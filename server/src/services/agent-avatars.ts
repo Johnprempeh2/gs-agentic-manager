@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AgentAppearance, AgentAvatarSize, CharacterState } from "@greatstone/shared";
+import { isGemAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
 import type { StorageProvider } from "../storage/types.js";
 import { createInviteRateLimiter } from "./invite-rate-limit.js";
 import { createAgentAvatarPool } from "./agent-avatar-pool.js";
@@ -13,7 +13,9 @@ export interface AgentAvatarRequest {
 }
 export function avatarCacheKey(request: AgentAvatarRequest) {
   const { appearance, size, scale, pose, muted } = request;
-  return `generated-agent-avatars/${appearance.characterVersion}/${muted ? "muted-dream" : appearance.paletteId}/${pose}-${size}-${scale}.png`;
+  const palette = muted ? "muted-dream" : appearance.paletteId;
+  const look = isGemAppearance(appearance) ? `${appearance.gemStyle}/${appearance.gemCut}/` : "";
+  return `generated-agent-avatars/${appearance.characterVersion}/${palette}/${look}${pose}-${size}-${scale}.png`;
 }
 export class AvatarAdmissionError extends Error {
   constructor(public readonly retryAfterSeconds: number) { super("Too many cold avatar requests"); }
