@@ -205,6 +205,29 @@ function humanReviewCardBefore(): DecisionCard {
 export const HumanReviewCardBefore: Story = { render: () => <CardFrame card={humanReviewCardBefore()} /> };
 export const HumanReviewCardAfter: Story = { render: () => <CardFrame card={humanReviewCard()} /> };
 
+/** GRE-6542: a mini chat with the agent on the review card; Approve and Request changes stay. */
+function humanReviewCardWithChat(): DecisionCard {
+  const base = humanReviewCard();
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  return {
+    ...base,
+    clarity: {
+      questionCommentId: "c-2",
+      question: "Does the send include the attachments?",
+      askedAt: at(1),
+      agent: { id: "agent-mason", name: "Mason" },
+      answer: { commentId: "a-2", body: "Yes. Both PDFs are attached and listed under the body.", answeredAt: at(0) },
+      thread: [
+        { commentId: "c-1", from: "you", body: "Which address does it send from?", at: at(4) },
+        { commentId: "a-1", from: "agent", body: "From hello@example.com, the shared sales inbox.", at: at(3) },
+        { commentId: "c-2", from: "you", body: "Does the send include the attachments?", at: at(1) },
+        { commentId: "a-2", from: "agent", body: "Yes. Both PDFs are attached and listed under the body.", at: at(0) },
+      ],
+    },
+  };
+}
+export const HumanReviewCardWithChat: Story = { render: () => <CardFrame card={humanReviewCardWithChat()} /> };
+
 /** GRE-504 before: one stopped card per task, for the same setup gap of the same agent. */
 function setupTaskCard(issueId: string, identifier: string, title: string): DecisionCard {
   const base = setupCard();

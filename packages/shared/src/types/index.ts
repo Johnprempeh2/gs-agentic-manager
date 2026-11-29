@@ -65,6 +65,7 @@ export type {
   DecisionCardActionInput,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardRequest,
   DecisionClarityRequest,

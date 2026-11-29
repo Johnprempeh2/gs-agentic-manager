@@ -72,3 +72,65 @@ export function trailingAgentCommentCount(newestFirst: readonly RecentComment[])
   }
   return count;
 }
+
+type WakeComment = {
+  id: string;
+  issueId: string;
+  body: string;
+  authorUserId?: string | null;
+  authorAgentId?: string | null;
+  createdAt?: Date | string | null;
+};
+
+/** The comment ids a run was woken by, from its context snapshot. */
+export function wakeCommentIdsFromContext(context: unknown): string[] {
+  if (!context || typeof context !== "object") return [];
+  const record = context as Record<string, unknown>;
+  const ids = new Set<string>();
+  for (const key of ["wakeCommentId", "commentId"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) ids.add(value.trim());
+  }
+  const many = record.wakeCommentIds;
+  if (Array.isArray(many)) {
+    for (const value of many) if (typeof value === "string" && value.trim()) ids.add(value.trim());
+  }
+  return [...ids];
+}
+
+/**
+ * The reviewer's message that lets the work owner take a task back from
+ * review (GRE-6542). The reviewer only writes in the chat; the agent reads it
+ * and, when it asks for changes, takes the task back with in_progress. That
+ * counts as the reviewer's change request, with the reviewer's own words as
+ * the decision. Only a run woken by the reviewer's comment may do this, and
+ * only the agent the stage returns work to.
+ */
+export function reviewerTakeBackComment(input: {
+  issueId: string;
+  issueStatus: string;
+  executionState: unknown;
+  actorAgentId: string | null;
+  requestedStatus: string | undefined;
+  wakeComments: readonly WakeComment[];
+  reviewerUserIdAliases?: readonly string[];
+}): { reviewerUserId: string; comment: WakeComment } | null {
+  if (input.issueStatus !== "in_review" || input.requestedStatus !== "in_progress") return null;
+  if (!input.actorAgentId) return null;
+  const state = parseIssueExecutionState(input.executionState);
+  if (state?.status !== "pending") return null;
+  const reviewer = state.currentParticipant;
+  if (reviewer?.type !== "user" || !reviewer.userId) return null;
+  const owner = state.returnAssignee;
+  if (owner?.type !== "agent" || owner.agentId !== input.actorAgentId) return null;
+  const reviewerIds = new Set([reviewer.userId, ...(input.reviewerUserIdAliases ?? [])]);
+  const candidates = input.wakeComments
+    .filter((comment) =>
+      comment.issueId === input.issueId &&
+      !comment.authorAgentId &&
+      Boolean(comment.authorUserId && reviewerIds.has(comment.authorUserId)) &&
+      comment.body.trim().length > 0)
+    .sort((left, right) => new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime());
+  const comment = candidates[0];
+  return comment ? { reviewerUserId: reviewer.userId, comment } : null;
+}

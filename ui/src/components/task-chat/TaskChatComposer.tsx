@@ -184,8 +184,7 @@ interface TaskChatComposerProps {
   ) => Promise<void> | void;
   /**
    * The viewer is reviewing this task (GRE-6542). Their message goes to the
-   * agent that sent it for review, never to themselves, and asks that agent
-   * for changes.
+   * agent that sent it for review, never to themselves.
    */
   reviewReply?: TaskChatReviewReply | null;
 }
@@ -202,20 +201,23 @@ export interface TaskChatReviewReply {
 }
 
 /**
- * What the reviewer's send does (GRE-6542): it requests changes, so the task
- * goes back to the agent with the note. `null` when this send is not a review
- * reply (the viewer picked someone else, or is not reviewing).
+ * What the reviewer's send does (GRE-6542). With a review stage it is a plain
+ * message: the agent is woken and decides, answering a question or taking
+ * the task back for changes. Without a stage nothing would wake the agent,
+ * so the task goes back to it in To do. `null` when this send is not a
+ * review reply (the viewer picked someone else, or is not reviewing).
  */
 export function reviewReplySend(
   reviewReply: TaskChatReviewReply | null | undefined,
   assigneeValue: string,
-): { reassignment: CommentReassignment } | null {
+): { reassignment?: CommentReassignment } | null {
   if (!reviewReply || assigneeValue !== reviewReply.recipientValue) return null;
+  if (reviewReply.viaReviewStage) return {};
   return {
     reassignment: {
       assigneeAgentId: reviewReply.agentId,
       assigneeUserId: null,
-      status: reviewReply.viaReviewStage ? "in_progress" : "todo",
+      status: "todo",
     },
   };
 }
@@ -1016,7 +1018,7 @@ export function TaskChatComposer({
     const hasReassignment =
       showAssignee && assigneeValue !== currentAssigneeValue;
     // A reviewer's reply goes to the agent that sent the task for review
-    // and hands the task back to it (GRE-6542).
+    // (GRE-6542), never to the reviewer.
     const reassignment = reviewSend
       ? reviewSend.reassignment
       : hasReassignment
@@ -1521,7 +1523,7 @@ export function TaskChatComposer({
           ) : null}
 
           {reviewSend && reviewReply ? (
-            <ReviewReplyStrip agentName={assigneeLabel} />
+            <ReviewReplyStrip agentName={assigneeLabel} returnsTask={Boolean(reviewSend.reassignment)} />
           ) : null}
 
           <div
@@ -1851,17 +1853,16 @@ export function TaskChatComposer({
   );
 }
 
-/**
- * Says what the reviewer's send does (GRE-6542): the task goes back to the
- * agent that sent it for review, with the note.
- */
-function ReviewReplyStrip({ agentName }: { agentName: string }) {
+/** Says what the reviewer's send does (GRE-6542). */
+function ReviewReplyStrip({ agentName, returnsTask }: { agentName: string; returnsTask: boolean }) {
   return (
     <p
       className="mt-2 text-xs text-muted-foreground"
       data-testid="task-chat-composer-review-reply"
     >
-      {`Sending returns the task to ${agentName} with your note. ${agentName} makes the changes and sends it back for your review.`}
+      {returnsTask
+        ? `Sending returns the task to ${agentName} with your note. ${agentName} makes the changes and sends it back for your review.`
+        : `${agentName} answers a question here and the review stays with you. Ask for changes and ${agentName} takes the task back, then sends it for review again.`}
     </p>
   );
 }

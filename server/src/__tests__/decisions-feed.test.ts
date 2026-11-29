@@ -1280,6 +1280,43 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
       return { companyId, ridgeId, issueId };
     }
 
+    // GRE-6542: John asks the agent a question on his review card and gets the
+    // answer there, while Approve and Request changes stay on the card.
+    it("asks the agent that sent a review a question, keeps the review, and shows the mini chat", async () => {
+      const seeded = await seedReview({ reviewer: { type: "user", userId: USER_ID } });
+      const testApp = app(seeded.companyId);
+      const card = cardFor(await build(seeded.companyId), seeded.issueId)!;
+      const ask = action(card, "ask_clarity");
+      expect(ask.disabledReason).toBeNull();
+      expect(ask.description).toContain("The review stays with you.");
+
+      const [response] = await run(testApp, ask, "Which source did you use for the prices?");
+      expect(response!.status).toBe(201);
+      expect(response!.body).toMatchObject({ agentId: seeded.masonId, woken: true });
+      expect(wakeup).toHaveBeenCalledWith(seeded.masonId, expect.objectContaining({ reason: "issue_commented" }));
+      const [still] = await db.select().from(issues).where(eq(issues.id, seeded.issueId));
+      expect(still).toMatchObject({ status: "in_review", assigneeUserId: USER_ID, assigneeAgentId: null });
+
+      await db.insert(issueComments).values({
+        companyId: seeded.companyId,
+        issueId: seeded.issueId,
+        authorAgentId: seeded.masonId,
+        authorType: "agent",
+        body: "The 2026 supplier list.",
+        createdAt: new Date(Date.now() + 1000),
+      });
+      const [second] = await run(testApp, ask, "Is that list current?");
+      expect(second!.status).toBe(201);
+
+      const answered = cardFor(await build(seeded.companyId), seeded.issueId)!;
+      expect(answered.clarity?.thread?.map((message) => [message.from, message.body])).toEqual([
+        ["you", "Which source did you use for the prices?"],
+        ["agent", "The 2026 supplier list."],
+        ["you", "Is that list current?"],
+      ]);
+      expect(answered.actions.map((candidate) => candidate.id)).toEqual(expect.arrayContaining(["approve", "request_changes"]));
+    });
+
     it("gives a review with no reviewer a plain ask and Approve, Request changes and Send back (GRE-1421)", async () => {
       const seeded = await seedStalledReview();
       const card = cardFor(await build(seeded.companyId), seeded.issueId);

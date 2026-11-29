@@ -51,7 +51,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "A task in review with the viewer as reviewer (GRE-6542). The composer addresses the agent that sent it, not the viewer. Sending hands the task back to that agent with the note.",
+          "A task in review with the viewer as reviewer (GRE-6542). The composer addresses the agent that sent it, not the viewer. With a review stage the message wakes the agent, which answers or takes the task back for changes; a plain handoff goes back to the agent in To do.",
       },
     },
   },

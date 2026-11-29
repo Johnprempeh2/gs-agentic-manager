@@ -1091,13 +1091,13 @@ describe("TaskChatComposer", () => {
       const assignee = container.querySelector('[data-testid="task-chat-composer-assignee"]')!;
       expect(assignee.textContent).toContain("Everest");
       expect(assignee.textContent).not.toContain("Me");
-      expect(sendButton().getAttribute("aria-label")).toBe("Request changes");
+      expect(sendButton().getAttribute("aria-label")).toBe("Send");
       expect(
         container.querySelector('[data-testid="task-chat-composer-review-reply"]')?.textContent,
-      ).toContain("Sending returns the task to Everest with your note");
+      ).toContain("Everest answers a question here and the review stays with you");
     });
 
-    it("requests changes through the review stage by default", async () => {
+    it("sends a plain message through a review stage, so the agent decides", async () => {
       const onAdd = renderReview(true);
       typeText("Shorten the second paragraph");
       pressKey("Enter", { metaKey: true });
@@ -1105,7 +1105,7 @@ describe("TaskChatComposer", () => {
       expect(onAdd).toHaveBeenCalledWith(
         "Shorten the second paragraph",
         undefined,
-        { assigneeAgentId: "everest", assigneeUserId: null, status: "in_progress" },
+        undefined,
         undefined,
         expect.any(String),
       );
@@ -1113,6 +1113,7 @@ describe("TaskChatComposer", () => {
 
     it("moves a plain handoff back to To do with the agent", async () => {
       const onAdd = renderReview(false);
+      expect(sendButton().getAttribute("aria-label")).toBe("Request changes");
       typeText("Add the missing screenshots");
       pressKey("Enter", { metaKey: true });
       await flushAsync();

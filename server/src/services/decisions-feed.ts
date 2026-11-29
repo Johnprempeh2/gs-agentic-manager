@@ -29,6 +29,7 @@ import type {
   DecisionCardAction,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardQuestion,
   DecisionCardRecommendation,
@@ -53,6 +54,11 @@ import { evaluateAgentInvokability, type AgentOrgRow } from "./agent-invokabilit
 import { isExplicitResumeCapableStatus } from "./issue-comment-wakeup.js";
 import { parseIssueExecutionState } from "./issue-execution-policy.js";
 import { isReleaseTask } from "./release-task.js";
+
+/** How far back a card's mini chat reaches, and how much of it shows (GRE-6542). */
+const CLARITY_THREAD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const CLARITY_THREAD_MAX_QUESTIONS = 10;
+const CLARITY_THREAD_MAX_MESSAGES = 16;
 
 /** activity_log.details.source on the comment a clarity question writes. */
 export const DECISIONS_CLARITY_SOURCE = "decisions_clarity";
@@ -937,22 +943,31 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
         sql`${activityLog.details} ->> 'source' = ${DECISIONS_CLARITY_SOURCE}`,
       ))
       .orderBy(desc(activityLog.createdAt));
-    const newest = new Map<string, { commentId: string; question: string; agentId: string | null; askedAt: Date }>();
+    type Ask = { commentId: string; question: string; agentId: string | null; askedAt: Date };
+    const newest = new Map<string, Ask>();
+    // The card's mini chat: this week's questions, newest first (GRE-6542).
+    const asksByTask = new Map<string, Ask[]>();
+    const threadSince = Date.now() - CLARITY_THREAD_WINDOW_MS;
     for (const row of asked) {
-      if (newest.has(row.entityId)) continue;
       const details = (row.details ?? {}) as Record<string, unknown>;
       const commentId = readString(details, "commentId");
       if (!commentId) continue;
-      newest.set(row.entityId, {
+      const ask = {
         commentId,
         question: readString(details, "question") ?? "",
         agentId: readString(details, "agentId"),
         askedAt: row.createdAt,
-      });
+      };
+      if (!newest.has(row.entityId)) newest.set(row.entityId, ask);
+      const asks = asksByTask.get(row.entityId) ?? [];
+      if (asks.length < CLARITY_THREAD_MAX_QUESTIONS && (asks.length === 0 || row.createdAt.getTime() >= threadSince)) {
+        asks.push(ask);
+        asksByTask.set(row.entityId, asks);
+      }
     }
     if (newest.size === 0) return result;
     const agentIds = [...new Set([...newest.values()].map((entry) => entry.agentId).filter((id): id is string => Boolean(id)))];
-    const oldestAsk = new Date(Math.min(...[...newest.values()].map((entry) => entry.askedAt.getTime())));
+    const oldestAsk = new Date(Math.min(...[...asksByTask.values()].flat().map((entry) => entry.askedAt.getTime())));
     const [answerRows, agentRows] = await Promise.all([
       agentIds.length === 0 ? Promise.resolve([]) : db
         .select({
@@ -980,12 +995,33 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
     for (const [issueId, entry] of newest) {
       const answer = answerRows.find((row) =>
         row.issueId === issueId && row.authorAgentId === entry.agentId && row.createdAt > entry.askedAt);
+      const asks = [...(asksByTask.get(issueId) ?? [entry])].reverse();
+      const firstAsk = asks[0]!;
+      const askedAgents = new Set(asks.map((ask) => ask.agentId).filter(Boolean));
+      const thread: DecisionCardClarityMessage[] = [
+        ...asks.map((ask) => ({
+          commentId: ask.commentId,
+          from: "you" as const,
+          body: ask.question,
+          at: ask.askedAt.toISOString(),
+        })),
+        ...answerRows
+          .filter((row) => row.issueId === issueId && row.authorAgentId && askedAgents.has(row.authorAgentId)
+            && row.createdAt > firstAsk.askedAt)
+          .map((row) => ({
+            commentId: row.id,
+            from: "agent" as const,
+            body: row.body,
+            at: row.createdAt.toISOString(),
+          })),
+      ].sort((left, right) => left.at.localeCompare(right.at)).slice(-CLARITY_THREAD_MAX_MESSAGES);
       result.set(issueId, {
         questionCommentId: entry.commentId,
         question: entry.question,
         askedAt: entry.askedAt.toISOString(),
         agent: entry.agentId ? { id: entry.agentId, name: agentNames.get(entry.agentId) ?? "Agent" } : null,
         answer: answer ? { commentId: answer.id, body: answer.body, answeredAt: answer.createdAt.toISOString() } : null,
+        thread,
       });
     }
     return result;
@@ -1385,11 +1421,13 @@ function buildCard(input: {
         ...requestAction(
           "ask_clarity",
           "Ask for clarity",
-          `Ask ${owner ?? "the owning agent"} a short question. It is woken and the answer shows on this card.`,
+          `Ask ${owner ?? "the owning agent"} a short question. It is woken and the answer shows on this card.${kind === "review" ? " The review stays with you." : ""}`,
           [request("POST", `/api/companies/${companyId}/decisions-feed/cards/${encodeURIComponent(group.key)}/clarity`)],
           { field: "question", type: "text", label: "Your question", required: true },
         ),
-        disabledReason: task.assigneeAgentId ? null : "No agent owns this task, so there is no one to ask. Reassign it first.",
+        disabledReason: task.assigneeAgentId || review?.returnAgentId
+          ? null
+          : "No agent owns this task, so there is no one to ask. Reassign it first.",
       });
     }
     if (!chatThread && kind !== "connection") {

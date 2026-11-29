@@ -9,6 +9,7 @@ import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { issueService } from "../services/issues.js";
+import { parseIssueExecutionState } from "../services/issue-execution-policy.js";
 import { DECISIONS_CLARITY_SOURCE, decisionsFeedService } from "../services/decisions-feed.js";
 import { needsMeService } from "../services/needs-me.js";
 import type { AttentionServiceOptions } from "../services/attention.js";
@@ -59,8 +60,16 @@ async function deskSubject(db: Db, req: Request, companyId: string, viewerUserId
   return { userId: member, asMember: true };
 }
 
+function reviewReturnAgentId(status: string, executionState: unknown): string | null {
+  if (status !== "in_review") return null;
+  const state = parseIssueExecutionState(executionState);
+  if (state?.status !== "pending") return null;
+  const owner = state.returnAssignee;
+  return owner?.type === "agent" && owner.agentId ? owner.agentId : null;
+}
+
 function clarityCommentBody(question: string) {
-  return `**Question from the board** (asked from Decisions)\n\n${question}\n\nPlease answer in a short comment on this task.`;
+  return `**Question from the board** (asked from Decisions)\n\n${question}\n\nPlease answer in a short comment on this task. This is a question only: do not change the task's status or take it back from review.`;
 }
 
 export function decisionsFeedRoutes(
@@ -118,14 +127,22 @@ export function decisionsFeedRoutes(
         return;
       }
       const [issue] = await db
-        .select({ id: issues.id, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId })
+        .select({
+          id: issues.id,
+          identifier: issues.identifier,
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+          executionState: issues.executionState,
+        })
         .from(issues)
         .where(and(eq(issues.id, card.task.id), eq(issues.companyId, companyId)));
       if (!issue) {
         res.status(404).json({ error: "Decision card not found" });
         return;
       }
-      const agentId = issue.assigneeAgentId;
+      // A task in review is assigned to its reviewer: the question goes to the
+      // agent that sent it for review, and the review stays open (GRE-6542).
+      const agentId = issue.assigneeAgentId ?? reviewReturnAgentId(issue.status, issue.executionState);
       if (!agentId) {
         res.status(409).json({ error: "No agent owns this task. Reassign it first." });
         return;

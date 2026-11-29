@@ -410,6 +410,8 @@ import {
   REVIEWER_CHAT_AGENT_HOP_LIMIT,
   actorMatchesExecutionParticipant,
   reviewerCommentWorkOwnerAgentId,
+  reviewerTakeBackComment,
+  wakeCommentIdsFromContext,
   trailingAgentCommentCount,
 } from "../services/reviewer-comment-recipient.js";
 import { parseIssueExecutionWorkspaceSettings } from "../services/execution-workspace-policy.js";
@@ -2328,6 +2330,62 @@ async function reviewerCommentWakeTarget(input: {
     return null;
   }
   return workOwnerAgentId;
+}
+
+/**
+ * The reviewer's comment that lets the work owner take the task back from
+ * review (GRE-6542), or null. Read from the run that woke the agent, so only
+ * a wake by the reviewer's own message counts.
+ */
+async function resolveReviewerTakeBack(input: {
+  db: Db;
+  issue: { id: string; companyId: string; status: string; executionState: unknown };
+  actor: { actorType: "user" | "agent"; agentId?: string | null; runId?: string | null };
+  requestedStatus: string | undefined;
+  getComment: (commentId: string) => Promise<{
+    id: string;
+    issueId: string;
+    body: string;
+    authorUserId?: string | null;
+    authorAgentId?: string | null;
+    createdAt?: Date | string | null;
+  } | null>;
+}) {
+  const { db, issue, actor } = input;
+  if (actor.actorType !== "agent" || !actor.agentId || !actor.runId) return null;
+  if (issue.status !== "in_review" || input.requestedStatus !== "in_progress") return null;
+  const state = parseIssueExecutionState(issue.executionState);
+  const reviewer = state?.status === "pending" ? state.currentParticipant : null;
+  if (reviewer?.type !== "user" || !reviewer.userId) return null;
+  if (state?.returnAssignee?.type !== "agent" || state.returnAssignee.agentId !== actor.agentId) return null;
+  const run = await db
+    .select({ agentId: heartbeatRuns.agentId, contextSnapshot: heartbeatRuns.contextSnapshot })
+    .from(heartbeatRuns)
+    .where(and(eq(heartbeatRuns.id, actor.runId), eq(heartbeatRuns.companyId, issue.companyId)))
+    .then((rows) => rows[0] ?? null);
+  if (!run || run.agentId !== actor.agentId) return null;
+  // A question asked from Decisions is a question only: it never takes the task back.
+  const source = (run.contextSnapshot as Record<string, unknown> | null)?.source;
+  if (source === "decisions.clarity") return null;
+  const ids = wakeCommentIdsFromContext(run.contextSnapshot).slice(0, 20);
+  if (ids.length === 0) return null;
+  const comments = (await Promise.all(ids.map((id) => input.getComment(id).catch(() => null))))
+    .filter((comment): comment is NonNullable<typeof comment> => Boolean(comment));
+  const aliases: string[] = [];
+  for (const comment of comments) {
+    const authorUserId = comment.authorUserId;
+    if (!authorUserId || authorUserId === reviewer.userId || aliases.includes(authorUserId)) continue;
+    if (await userMatchesPrincipal(db, issue.companyId, authorUserId, reviewer.userId)) aliases.push(authorUserId);
+  }
+  return reviewerTakeBackComment({
+    issueId: issue.id,
+    issueStatus: issue.status,
+    executionState: issue.executionState,
+    actorAgentId: actor.agentId,
+    requestedStatus: input.requestedStatus,
+    wakeComments: comments,
+    reviewerUserIdAliases: aliases,
+  });
 }
 
 // Negation/rejection markers that invalidate an otherwise approval-looking heading.
@@ -15000,6 +15058,17 @@ export function issueRoutes(
             reason: overrideReason,
           })
         : null;
+      // The work owner takes the task back when the reviewer's message asks
+      // for changes (GRE-6542): the reviewer's change request, in their words.
+      const reviewerTakeBack = reviewOverride || (normalizedAssigneeAgentId !== undefined && normalizedAssigneeAgentId !== actor.agentId)
+        ? null
+        : await resolveReviewerTakeBack({
+            db,
+            issue: existing,
+            actor,
+            requestedStatus: typeof updateFields.status === "string" ? updateFields.status : undefined,
+            getComment: (commentId) => svc.getComment(commentId),
+          });
       const transition = withStageRefusalCommentNote(Boolean(commentBody), () => applyIssueExecutionPolicyTransition({
         issue: existing,
         policy: nextExecutionPolicy,
@@ -15015,14 +15084,20 @@ export function issueRoutes(
               ? undefined
               : (req.body.assigneeUserId as string | null),
         },
-        actor: {
-          agentId: actor.agentId ?? null,
-          userId: actor.actorType === "user" ? actor.actorId : null,
-        },
+        actor: reviewerTakeBack
+          ? { agentId: null, userId: reviewerTakeBack.reviewerUserId }
+          : {
+              agentId: actor.agentId ?? null,
+              userId: actor.actorType === "user" ? actor.actorId : null,
+            },
         allowBoardOverride: req.actor.type === "board",
         mayClearPersonReview: mayClearReview,
-        commentBody: reviewOverride ? (commentBody || reviewOverride.reason) : commentBody,
-        actorUserIdAliases,
+        commentBody: reviewOverride
+          ? (commentBody || reviewOverride.reason)
+          : reviewerTakeBack
+            ? reviewerTakeBack.comment.body
+            : commentBody,
+        actorUserIdAliases: reviewerTakeBack ? undefined : actorUserIdAliases,
         reviewOverride: Boolean(reviewOverride),
         reviewRequest: reviewRequest === undefined ? undefined : reviewRequest,
         monitorExplicitlyUpdated:
@@ -15657,8 +15732,11 @@ export function issueRoutes(
                 issueId: updated.id,
                 stageId: decision.stageId,
                 stageType: decision.stageType,
-                actorAgentId: actor.agentId ?? null,
-                actorUserId: actor.actorType === "user" ? actor.actorId : null,
+                // A take-back records the reviewer's own change request.
+                actorAgentId: reviewerTakeBack ? null : (actor.agentId ?? null),
+                actorUserId: reviewerTakeBack
+                  ? reviewerTakeBack.reviewerUserId
+                  : actor.actorType === "user" ? actor.actorId : null,
                 outcome: decision.outcome,
                 body: decision.body,
                 createdByRunId: actor.runId ?? null,
