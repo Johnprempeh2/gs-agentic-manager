@@ -798,7 +798,13 @@ export function Sidebar({ children }: { children?: ReactNode }) {
         )}
       </div>
 
-      <nav className={primarySidebarStyles.nav} aria-label="Main">
+      <nav
+        // The icon rail hides the scrollbar gutter: the reserved strip pushed
+        // the dividers and the lit row 5px left of the icons (the rail still
+        // scrolls by wheel and touch).
+        className={cn(primarySidebarStyles.nav, rail && "gs-sidebar-rail-nav")}
+        aria-label="Main"
+      >
         <div className={primarySidebarStyles.group}>
           {(() => {
             const newTaskButton = (

@@ -1128,6 +1128,17 @@
   background: transparent !important;
 }
 
+/* The collapsed icon rail is too narrow to share with a scrollbar gutter:
+   content centred in what is left sits off the rail's centre line. */
+.scrollbar-auto-hide.gs-sidebar-rail-nav {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.scrollbar-auto-hide.gs-sidebar-rail-nav::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* Task thread: keep the gutter available without painting a persistent rail.
    Scroll events temporarily add data-scroll-active; hovering alone stays idle. */
 .scrollbar-while-scrolling {
