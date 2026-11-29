@@ -15,7 +15,9 @@ import {
   resolveManagedGitHubIdentitySelection,
   scrubGitCredentialText,
 } from "../services/git-credentials.ts";
-import { agentGitHubPolicy } from "../services/github-agent-policy.ts";
+import { agentGitHubPolicy, CLIENT_PROTOTYPE_REPO } from "../services/github-agent-policy.ts";
+
+const prototypeRepo = CLIENT_PROTOTYPE_REPO.toLowerCase();
 
 const toolAccess = vi.hoisted(() => ({ refreshManagedGitHubGrantAccess: vi.fn() }));
 vi.mock("../services/tool-access.js", () => ({ toolAccessService: () => toolAccess }));
@@ -439,13 +441,13 @@ describe("credential helper execution (real git, no network)", () => {
     expect(result.stdout).not.toContain("abc123");
   });
 
-  // GRE-6578: the default policy now includes the Indago prototype repository.
-  it("answers for the Indago repository under the default policy, and still refuses others", async () => {
+  // GRE-6578: the default policy now includes the client prototype repository.
+  it("answers for the client prototype repository under the default policy, and still refuses others", async () => {
     const defaults = { repositories: agentGitHubPolicy("some-agent", {}).repositories };
-    const allowed = await runCredentialFill("url=https://github.com/Johnprempeh2/greatstone-indago-platform.git\n\n", defaults);
+    const allowed = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}.git\n\n`, defaults);
     expect(allowed.code).toBe(0);
     expect(allowed.stdout).toContain("password=abc123");
-    const refused = await runCredentialFill("url=https://github.com/Johnprempeh2/greatstone-indago-platform-copy.git\n\n", defaults);
+    const refused = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}-copy.git\n\n`, defaults);
     expect(refused.code).not.toBe(0);
     expect(refused.stdout).not.toContain("abc123");
   });
@@ -458,14 +460,14 @@ describe("credential helper execution (real git, no network)", () => {
 });
 
 describe("agentGitHubPolicy", () => {
-  it("allows the platform, website and Indago repositories, and tags only for Keystone", () => {
+  it("allows the platform, website and client prototype repositories, and tags only for Keystone", () => {
     expect(agentGitHubPolicy("some-agent", {})).toEqual({
       repositories: [
         "johnprempeh2/gs-agentic-manager",
         "johnprempeh2/greatstone-website",
-        "johnprempeh2/greatstone-indago-platform",
+        prototypeRepo,
       ],
-      branchOnlyRepositories: ["johnprempeh2/greatstone-indago-platform"],
+      branchOnlyRepositories: [prototypeRepo],
       allowTagPush: false,
     });
     expect(agentGitHubPolicy("003c68ec-ee61-4134-b748-01443997f802", {}).allowTagPush).toBe(true);
@@ -478,10 +480,10 @@ describe("agentGitHubPolicy", () => {
     })).toEqual({ repositories: ["owner/one", "owner/two"], branchOnlyRepositories: [], allowTagPush: true });
   });
 
-  it("keeps the Indago repository branch-only when the list is overridden", () => {
+  it("keeps the client prototype repository branch-only when the list is overridden", () => {
     expect(agentGitHubPolicy("a1", {
-      GSAM_GITHUB_AGENT_REPOSITORIES: "Johnprempeh2/greatstone-indago-platform",
-    }).branchOnlyRepositories).toEqual(["johnprempeh2/greatstone-indago-platform"]);
+      GSAM_GITHUB_AGENT_REPOSITORIES: CLIENT_PROTOTYPE_REPO,
+    }).branchOnlyRepositories).toEqual([prototypeRepo]);
   });
 });
 

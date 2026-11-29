@@ -209,7 +209,7 @@ const fs = require('node:fs'), a = process.argv.slice(2);
 while (a[0] === '-C') a.splice(0, 2);
 const remotes = { origin: 'https://github.com/Johnprempeh2/gs-agentic-manager.git', web: 'git@github.com:Johnprempeh2/greatstone-website.git',
   client: 'git@github.com:Johnprempeh2/client-portal.git', local: '/srv/backup.git',
-  indago: 'https://github.com/Johnprempeh2/greatstone-indago-platform.git' };
+  acme: 'https://github.com/Johnprempeh2/acme-platform.git' };
 if (a[0] === 'remote' && a[1] === 'get-url') { const u = remotes[a[a.length - 1]]; if (!u) process.exit(2); console.log(u); process.exit(0); }
 if (a[0] === 'ls-remote') { console.log(a[a.length - 1]); process.exit(0); }
 if (a[0] === 'symbolic-ref') { console.log(${JSON.stringify(options.head ?? "feature")}); process.exit(0); }
@@ -315,47 +315,47 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ progr
       expect((await ran()).map(entry => entry.args)).toEqual([["push", "origin", "rc-2026-11-24.1"]]);
     });
 
-    // GRE-6578: agents push branches to the Indago repo; John merges.
+    // GRE-6578: agents push branches to a branch-only repo; John merges.
     describe("branch-only repository", () => {
-      const indago = "johnprempeh2/greatstone-indago-platform";
-      const branchOnly = { repositories: [...repositories, indago], branchOnlyRepositories: [indago], allowTagPush: false };
+      const acme = "johnprempeh2/acme-platform";
+      const branchOnly = { repositories: [...repositories, acme], branchOnlyRepositories: [acme], allowTagPush: false };
 
       it("allows branch pushes and pull requests", async () => {
         const { run, ran } = await setup(branchOnly);
         for (const args of [
-          ["push", "indago", "GRE-6516-cice-demo"],
-          ["push", "-u", "indago", "HEAD"],
-          ["push", "indago", "feature:GRE-6516-cice-demo"],
-          ["push", "indago"],
+          ["push", "acme", "GRE-6516-cice-demo"],
+          ["push", "-u", "acme", "HEAD"],
+          ["push", "acme", "feature:GRE-6516-cice-demo"],
+          ["push", "acme"],
         ]) expect(await run("git", ...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
         for (const args of [
-          ["pr", "create", "-R", "Johnprempeh2/greatstone-indago-platform", "--base", "main", "--title", "Demo"],
-          ["api", "repos/Johnprempeh2/greatstone-indago-platform/issues/1/comments", "-f", "body=hi"],
+          ["pr", "create", "-R", "Johnprempeh2/acme-platform", "--base", "main", "--title", "Demo"],
+          ["api", "repos/Johnprempeh2/acme-platform/issues/1/comments", "-f", "body=hi"],
           ["pr", "merge", "1240", "-R", "Johnprempeh2/gs-agentic-manager"],
         ]) expect(await run("gh", ...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
         expect(await ran()).toHaveLength(7);
       });
 
       it.each([
-        ["git", ["push", "indago", "main"], "git push to main is not allowed"],
-        ["git", ["push", "indago", "HEAD:main"], "git push to main is not allowed"],
-        ["git", ["push", "indago", "feature:refs/heads/master"], "git push to master is not allowed"],
-        ["git", ["push", "--force", "indago", "feature"], "force-pushes"],
-        ["git", ["push", "-fu", "indago", "feature"], "force-pushes"],
-        ["git", ["push", "--force-with-lease=feature", "indago", "feature"], "force-pushes"],
-        ["git", ["push", "indago", "+feature"], "force-pushes"],
-        ["git", ["push", "indago", "--delete", "feature"], "deletes a branch"],
-        ["git", ["push", "indago", ":feature"], "deletes a branch"],
-        ["git", ["push", "indago", "--all"], "changes every branch"],
-        ["git", ["push", "--mirror", "indago"], "changes every branch"],
-        ["git", ["push", "--prune", "indago", "feature"], "changes every branch"],
-        ["git", ["push", "indago", "refs/heads/*:refs/heads/*"], "changes many branches"],
-        ["git", ["push", "indago", "--tags"], "pushes tags"],
-        ["gh", ["pr", "merge", "1", "-R", "Johnprempeh2/greatstone-indago-platform"], "gh pr merge"],
-        ["gh", ["api", "-X", "PATCH", "repos/Johnprempeh2/greatstone-indago-platform/git/refs/heads/main", "-f", "sha=x"], "changes branches or merges"],
-        ["gh", ["api", "-X", "DELETE", "repos/Johnprempeh2/greatstone-indago-platform/git/refs/heads/feature"], "changes branches or merges"],
-        ["gh", ["api", "-X", "PUT", "repos/Johnprempeh2/greatstone-indago-platform/contents/a", "-f", "content=x"], "changes branches or merges"],
-        ["gh", ["api", "repos/Johnprempeh2/greatstone-indago-platform/merges", "-f", "base=main", "-f", "head=feature"], "changes branches or merges"],
+        ["git", ["push", "acme", "main"], "git push to main is not allowed"],
+        ["git", ["push", "acme", "HEAD:main"], "git push to main is not allowed"],
+        ["git", ["push", "acme", "feature:refs/heads/master"], "git push to master is not allowed"],
+        ["git", ["push", "--force", "acme", "feature"], "force-pushes"],
+        ["git", ["push", "-fu", "acme", "feature"], "force-pushes"],
+        ["git", ["push", "--force-with-lease=feature", "acme", "feature"], "force-pushes"],
+        ["git", ["push", "acme", "+feature"], "force-pushes"],
+        ["git", ["push", "acme", "--delete", "feature"], "deletes a branch"],
+        ["git", ["push", "acme", ":feature"], "deletes a branch"],
+        ["git", ["push", "acme", "--all"], "changes every branch"],
+        ["git", ["push", "--mirror", "acme"], "changes every branch"],
+        ["git", ["push", "--prune", "acme", "feature"], "changes every branch"],
+        ["git", ["push", "acme", "refs/heads/*:refs/heads/*"], "changes many branches"],
+        ["git", ["push", "acme", "--tags"], "pushes tags"],
+        ["gh", ["pr", "merge", "1", "-R", "Johnprempeh2/acme-platform"], "gh pr merge"],
+        ["gh", ["api", "-X", "PATCH", "repos/Johnprempeh2/acme-platform/git/refs/heads/main", "-f", "sha=x"], "changes branches or merges"],
+        ["gh", ["api", "-X", "DELETE", "repos/Johnprempeh2/acme-platform/git/refs/heads/feature"], "changes branches or merges"],
+        ["gh", ["api", "-X", "PUT", "repos/Johnprempeh2/acme-platform/contents/a", "-f", "content=x"], "changes branches or merges"],
+        ["gh", ["api", "repos/Johnprempeh2/acme-platform/merges", "-f", "base=main", "-f", "head=feature"], "changes branches or merges"],
       ] as const)("refuses %s %j", async (program, args, reason) => {
         const { run, ran } = await setup(branchOnly);
         const result = await run(program, ...args);
@@ -367,8 +367,8 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ progr
 
       it("refuses a default push while main is checked out", async () => {
         const { run, ran } = await setup(branchOnly, { head: "main" });
-        expect((await run("git", "push", "indago")).stderr).toContain("git push to main is not allowed");
-        expect((await run("git", "push", "-u", "indago", "HEAD")).stderr).toContain("git push to main is not allowed");
+        expect((await run("git", "push", "acme")).stderr).toContain("git push to main is not allowed");
+        expect((await run("git", "push", "-u", "acme", "HEAD")).stderr).toContain("git push to main is not allowed");
         expect(await ran()).toEqual([]);
       });
 

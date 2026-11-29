@@ -19,17 +19,17 @@ export type AgentGitHubPolicy = {
   allowTagPush: boolean;
 };
 
-/** The Indago prototype repo: branches only, John merges (GRE-6577). */
-export const INDAGO_PLATFORM_REPO = "Johnprempeh2/greatstone-indago-platform";
+/** The client prototype repo for GRE-6516: branches only, John merges (GRE-6577). */
+export const CLIENT_PROTOTYPE_REPO = "Johnprempeh2/greatstone-indago-platform";
 
 export const DEFAULT_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
   "Johnprempeh2/gs-agentic-manager",
   WEBSITE_REPO,
-  INDAGO_PLATFORM_REPO,
+  CLIENT_PROTOTYPE_REPO,
 ];
 
 export const DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
-  INDAGO_PLATFORM_REPO,
+  CLIENT_PROTOTYPE_REPO,
 ];
 
 /** Keystone reviews, merges and releases; it alone may push tags from a run. */
