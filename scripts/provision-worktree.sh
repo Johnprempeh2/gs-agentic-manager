@@ -78,11 +78,12 @@ fi
 
 mkdir -p "$paperclip_dir"
 
-# Commit guard: refuse commits on a branch that is not this run's branch. A
-# failed install must not stop the worktree from being provisioned.
+# Commit and push guards: refuse commits on a branch that is not this run's
+# branch, and pushes to main, tags or deletes. A failed install must not stop
+# the worktree from being provisioned.
 git_hooks_installer="$worktree_cwd/scripts/git-hooks/install.sh"
 if [[ -f "$git_hooks_installer" ]]; then
-  bash "$git_hooks_installer" "$worktree_cwd" >&2 || echo "git-hooks: pre-commit guard install failed; continuing." >&2
+  bash "$git_hooks_installer" "$worktree_cwd" >&2 || echo "git-hooks: guard install failed; continuing." >&2
 fi
 
 base_cli_runner_path="$base_cwd/cli/node_modules/tsx/dist/cli.mjs"
