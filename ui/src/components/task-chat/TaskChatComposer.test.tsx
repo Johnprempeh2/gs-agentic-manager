@@ -1094,7 +1094,7 @@ describe("TaskChatComposer", () => {
       expect(sendButton().getAttribute("aria-label")).toBe("Request changes");
       expect(
         container.querySelector('[data-testid="task-chat-composer-review-reply"]')?.textContent,
-      ).toContain("Everest gets the task back with your note");
+      ).toContain("Sending returns the task to Everest with your note");
     });
 
     it("requests changes through the review stage by default", async () => {
@@ -1111,31 +1111,8 @@ describe("TaskChatComposer", () => {
       );
     });
 
-    it("sends a plain message when the reviewer only asks a question", async () => {
-      const onAdd = renderReview(true);
-      act(() => {
-        container
-          .querySelector<HTMLButtonElement>('[data-testid="task-chat-composer-review-ask"]')!
-          .click();
-      });
-      expect(sendButton().getAttribute("aria-label")).toBe("Send");
-      typeText("Which source did you use?");
-      pressKey("Enter", { metaKey: true });
-      await flushAsync();
-      expect(onAdd).toHaveBeenCalledWith(
-        "Which source did you use?",
-        undefined,
-        undefined,
-        undefined,
-        expect.any(String),
-      );
-    });
-
     it("moves a plain handoff back to To do with the agent", async () => {
       const onAdd = renderReview(false);
-      expect(
-        container.querySelector('[data-testid="task-chat-composer-review-ask"]'),
-      ).toBeNull();
       typeText("Add the missing screenshots");
       pressKey("Enter", { metaKey: true });
       await flushAsync();

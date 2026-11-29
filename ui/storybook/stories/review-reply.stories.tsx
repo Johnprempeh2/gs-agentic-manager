@@ -51,7 +51,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "A task in review with the viewer as reviewer (GRE-6542). The composer addresses the agent that sent it, not the viewer. Request changes hands the task back to that agent with the note; Just ask leaves the review open.",
+          "A task in review with the viewer as reviewer (GRE-6542). The composer addresses the agent that sent it, not the viewer. Sending hands the task back to that agent with the note.",
       },
     },
   },
@@ -62,5 +62,5 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ReviewStage: Story = {};
-/** The agent handed the task to the viewer without a review stage: only Request changes. */
+/** The agent handed the task to the viewer without a review stage: the task goes back to To do. */
 export const PlainHandoff: Story = { args: { viaReviewStage: false } };
