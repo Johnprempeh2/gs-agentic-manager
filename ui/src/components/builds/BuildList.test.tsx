@@ -10,7 +10,7 @@ const openNewIssue = vi.fn();
 const setBuild = vi.fn(async () => ({ build: true, changed: true }));
 const listBuilds = vi.fn(async () => ({ builds: [build()] }));
 const listCompact = vi.fn(async () => [
-  { id: "i-9", identifier: "GRE-9", title: "Indago CICE demo", status: "done" },
+  { id: "i-9", identifier: "GRE-9", title: "Northwind CICE demo", status: "done" },
   { id: "i-1", identifier: "GRE-1", title: "Already a build", status: "done" },
 ]);
 
@@ -29,9 +29,9 @@ import { BuildsSection } from "./BuildList";
 
 function build(overrides: Partial<Build> = {}): Build {
   return {
-    issue: { id: "i-1", identifier: "GRE-1", title: "Indago prototype: SmartSurvey features", status: "done" },
-    project: { id: "pr-1", name: "Indago" },
-    url: "https://indago-preview.example.invalid",
+    issue: { id: "i-1", identifier: "GRE-1", title: "Northwind prototype: Survey features", status: "done" },
+    project: { id: "pr-1", name: "Northwind" },
+    url: "https://northwind-preview.example.invalid",
     urlLabel: "Live link",
     source: "marked",
     owner: { type: "agent", id: "a-1", name: "Lintel" },
@@ -55,7 +55,7 @@ async function render() {
       <MemoryRouter><BuildsSection companyId="c-1" projectId="pr-1" /></MemoryRouter>
     </QueryClientProvider>,
   ));
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Indago prototype"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Northwind prototype"));
 }
 
 const button = (label: string) => [...document.querySelectorAll("button")].find((item) => item.textContent?.includes(label))!;
@@ -74,7 +74,7 @@ describe("BuildsSection", () => {
     expect(text).toContain("Prototypes and builds");
     expect(text).toContain("3 tasks, 1 open");
     expect(text).toContain("Lintel");
-    expect(document.querySelector('a[href="https://indago-preview.example.invalid"]')?.textContent).toContain("Live link");
+    expect(document.querySelector('a[href="https://northwind-preview.example.invalid"]')?.textContent).toContain("Live link");
   });
 
   it("adds a task under the build as a subtask in the same project", async () => {
@@ -84,7 +84,7 @@ describe("BuildsSection", () => {
       projectId: "pr-1",
       parentId: "i-1",
       parentIdentifier: "GRE-1",
-      parentTitle: "Indago prototype: SmartSurvey features",
+      parentTitle: "Northwind prototype: Survey features",
     });
   });
 
@@ -93,7 +93,7 @@ describe("BuildsSection", () => {
     await act(async () => button("Mark a task as a build").click());
     await vi.waitFor(() => expect(document.querySelectorAll("select option").length).toBe(2));
     const select = document.querySelector<HTMLSelectElement>("select")!;
-    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose a task", "GRE-9 Indago CICE demo"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose a task", "GRE-9 Northwind CICE demo"]);
     await act(async () => {
       select.value = "i-9";
       select.dispatchEvent(new Event("change", { bubbles: true }));

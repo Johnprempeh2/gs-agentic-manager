@@ -81,13 +81,13 @@ describeEmbeddedPostgres("builds", () => {
   async function seed() {
     await db.insert(companies).values({ id: companyId, name: "Greatstone", issuePrefix: "GRE", requireBoardApprovalForNewAgents: false });
     await db.insert(agents).values({ id: agentId, companyId, name: "Lintel", role: "engineer" });
-    await db.insert(organisations).values({ id: orgA, companyId, name: "Indago Test", status: "client" });
+    await db.insert(organisations).values({ id: orgA, companyId, name: "Northwind Test", status: "client" });
     await db.insert(projects).values([
-      { id: projectA, companyId, name: "Indago", status: "in_progress" },
+      { id: projectA, companyId, name: "Northwind", status: "in_progress" },
       { id: projectB, companyId, name: "Website", status: "in_progress" },
     ]);
     await db.insert(issues).values([
-      { id: buildIssue, companyId, projectId: projectA, identifier: "GRE-1", title: "Indago prototype: SmartSurvey features", status: "done", priority: "medium", assigneeAgentId: agentId },
+      { id: buildIssue, companyId, projectId: projectA, identifier: "GRE-1", title: "Northwind prototype: Survey features", status: "done", priority: "medium", assigneeAgentId: agentId },
       { id: otherIssue, companyId, projectId: projectB, identifier: "GRE-2", title: "Fix the footer", status: "todo", priority: "medium" },
     ]);
     await db.insert(issues).values([
@@ -96,7 +96,7 @@ describeEmbeddedPostgres("builds", () => {
     ]);
     const [pipeline] = await db.insert(pipelines).values({ companyId, key: "clients", name: "Clients" }).returning();
     const [stage] = await db.insert(pipelineStages).values({ pipelineId: pipeline!.id, key: "active", name: "Active", kind: "working", position: 0 }).returning();
-    const [clientCase] = await db.insert(pipelineCases).values({ companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "a", title: "Indago engagement", organisationId: orgA }).returning();
+    const [clientCase] = await db.insert(pipelineCases).values({ companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "a", title: "Northwind engagement", organisationId: orgA }).returning();
     await db.insert(pipelineCaseProjectLinks).values({ companyId, caseId: clientCase!.id, projectId: projectA });
   }
 
@@ -127,7 +127,7 @@ describeEmbeddedPostgres("builds", () => {
     expect(await list(`projectId=${projectA}`)).toEqual([]);
 
     await db.insert(issueWorkProducts).values({
-      companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://indago-preview.example.invalid", status: "active",
+      companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://northwind-preview.example.invalid", status: "active",
     });
     const marked = await request(board()).put(`/api/companies/${companyId}/builds/${buildIssue}`).send({ build: true });
     expect(marked.body).toEqual({ build: true, changed: true });
@@ -135,8 +135,8 @@ describeEmbeddedPostgres("builds", () => {
     const [build] = await list(`projectId=${projectA}`);
     expect(build).toMatchObject({
       issue: { id: buildIssue, identifier: "GRE-1", status: "done" },
-      project: { id: projectA, name: "Indago" },
-      url: "https://indago-preview.example.invalid",
+      project: { id: projectA, name: "Northwind" },
+      url: "https://northwind-preview.example.invalid",
       urlLabel: "Live link",
       source: "marked",
       owner: { type: "agent", name: "Lintel" },
@@ -177,7 +177,7 @@ describeEmbeddedPostgres("builds", () => {
     const extra = (id: string, title: string, status = "done") =>
       ({ id, companyId, projectId: projectA, identifier: `GRE-${id.slice(-2)}`, title, status, priority: "medium" });
     await db.insert(issues).values([
-      extra("88888888-8888-4888-8888-888888888801", "Indago CICE demo: report and dashboard"),
+      extra("88888888-8888-4888-8888-888888888801", "Northwind CICE demo: report and dashboard"),
       extra("88888888-8888-4888-8888-888888888802", "Demo video: record and edit the film"),
       extra("88888888-8888-4888-8888-888888888803", "Verify deployed layout against demo"),
       extra("88888888-8888-4888-8888-888888888804", "Build: hero prototype", "cancelled"),
