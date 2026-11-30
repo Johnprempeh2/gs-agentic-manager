@@ -235,19 +235,3 @@ function PrototypeCard({ companyId, prototype }: { companyId: string; prototype:
     </li>
   );
 }
-
-/** On a project's Deliverables tab: its prototypes first, or nothing when it has none. */
-export function ProjectPrototypes({ companyId, projectId }: { companyId: string; projectId: string }) {
-  const params = { organisationId: undefined, projectId };
-  const query = useQuery({
-    queryKey: queryKeys.prototypes.list(companyId, params),
-    queryFn: () => prototypesApi.list(companyId, params),
-  });
-  if (!query.data?.prototypes.length) return null;
-  return (
-    <section aria-labelledby="project-prototypes" className="space-y-3">
-      <h2 id="project-prototypes" className="text-sm font-semibold">Prototypes</h2>
-      <PrototypeList companyId={companyId} projectId={projectId} />
-    </section>
-  );
-}

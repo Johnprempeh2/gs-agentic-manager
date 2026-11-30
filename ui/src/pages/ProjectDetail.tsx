@@ -51,11 +51,11 @@ import { ErrorState } from "../components/ErrorState";
 import { ProjectClientChips } from "../components/ProjectClientChips";
 import { ProjectGitAuthorization } from "../components/ProjectGitAuthorization";
 import { ProjectDeliverablesTab, useProjectDeliverables } from "../components/deliverables/ProjectDeliverables";
-import { ProjectPrototypes } from "../components/prototypes/PrototypeList";
+import { BuildsSection, useBuildCount } from "../components/builds/BuildList";
 
 /* ── Top-level tab types ── */
 
-type ProjectBaseTab = "list" | "deliverables" | "plugin-operations" | "workspaces" | "configuration" | "budget";
+type ProjectBaseTab = "list" | "builds" | "deliverables" | "plugin-operations" | "workspaces" | "configuration" | "budget";
 type ProjectPluginTab = `plugin:${string}`;
 type ProjectTab = ProjectBaseTab | ProjectPluginTab;
 
@@ -72,6 +72,7 @@ function resolveProjectTab(pathname: string, projectId: string): ProjectTab | nu
   if (tab === "configuration") return "configuration";
   if (tab === "budget") return "budget";
   if (tab === "deliverables") return "deliverables";
+  if (tab === "builds") return "builds";
   if (tab === "issues") return "list";
   if (tab === "plugin-operations") return "plugin-operations";
   if (tab === "workspaces") return "workspaces";
@@ -386,6 +387,7 @@ export function ProjectDetail() {
   const resolvedCompanyId = project?.companyId ?? selectedCompanyId;
   // The tab's count badge shares the tab's own query, so it costs one request.
   const projectDeliverables = useProjectDeliverables(resolvedCompanyId, project?.id);
+  const buildCount = useBuildCount(resolvedCompanyId, project?.id);
   const membershipsQuery = useResourceMemberships(resolvedCompanyId);
   const membershipMutation = useResourceMembershipMutation(resolvedCompanyId);
   const projectMembershipState = project?.id
@@ -552,6 +554,10 @@ export function ProjectDetail() {
       navigate(`/projects/${canonicalProjectRef}/budget`, { replace: true });
       return;
     }
+    if (activeTab === "builds") {
+      navigate(`/projects/${canonicalProjectRef}/builds`, { replace: true });
+      return;
+    }
     if (activeTab === "deliverables") {
       navigate(`/projects/${canonicalProjectRef}/deliverables`, { replace: true });
       return;
@@ -707,6 +713,9 @@ export function ProjectDetail() {
     if (cachedTab === "budget") {
       return <Navigate to={`/projects/${canonicalProjectRef}/budget`} replace />;
     }
+    if (cachedTab === "builds") {
+      return <Navigate to={`/projects/${canonicalProjectRef}/builds`} replace />;
+    }
     if (cachedTab === "deliverables") {
       return <Navigate to={`/projects/${canonicalProjectRef}/deliverables`} replace />;
     }
@@ -763,6 +772,8 @@ export function ProjectDetail() {
       navigate(`/projects/${canonicalProjectRef}/workspaces`);
     } else if (tab === "budget") {
       navigate(`/projects/${canonicalProjectRef}/budget`);
+    } else if (tab === "builds") {
+      navigate(`/projects/${canonicalProjectRef}/builds`);
     } else if (tab === "deliverables") {
       navigate(`/projects/${canonicalProjectRef}/deliverables`);
     } else if (tab === "plugin-operations") {
@@ -910,6 +921,7 @@ export function ProjectDetail() {
         <PageTabBar
           items={[
             { value: "list", label: "Tasks" },
+            { value: "builds", label: "Prototypes and builds", count: buildCount },
             { value: "deliverables", label: "Deliverables", count: projectDeliverables.documents.length },
 
             ...(project.managedByPlugin ? [{ value: "plugin-operations", label: "Plugin operations" }] : []),
@@ -933,11 +945,12 @@ export function ProjectDetail() {
         <ProjectIssuesList projectId={project.id} companyId={resolvedCompanyId} />
       )}
 
+      {activeTab === "builds" && project?.id && resolvedCompanyId ? (
+        <BuildsSection companyId={resolvedCompanyId} projectId={project.id} />
+      ) : null}
+
       {activeTab === "deliverables" && project?.id && resolvedCompanyId ? (
-        <div className="space-y-8">
-          <ProjectPrototypes companyId={resolvedCompanyId} projectId={project.id} />
-          <ProjectDeliverablesTab companyId={resolvedCompanyId} projectId={project.id} />
-        </div>
+        <ProjectDeliverablesTab companyId={resolvedCompanyId} projectId={project.id} />
       ) : null}
 
       {activeTab === "plugin-operations" && project?.id && resolvedCompanyId && project.managedByPlugin && (

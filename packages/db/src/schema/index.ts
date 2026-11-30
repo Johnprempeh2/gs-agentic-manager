@@ -124,6 +124,7 @@ export { calendarFeeds } from "./calendar_feeds.js";
 export { issueWorkProducts } from "./issue_work_products.js";
 export { deliverableComments } from "./deliverable_comments.js";
 export { prototypePortalShares } from "./prototype_portal_shares.js";
+export { issueBuilds } from "./issue_builds.js";
 export { websiteProperties, websitePulls } from "./website.js";
 export { websiteSite, websitePage, websiteEntry, websiteRelease, websiteSitemapOption, websiteFeature, websiteBridgeInboundNonces } from "./website_module.js";
 export { websiteActivityCursors, websiteActivityEvents } from "./website_activity.js";

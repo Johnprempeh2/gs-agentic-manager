@@ -11,7 +11,9 @@ import {
   HTML_ATTACHMENT_CSP,
   markDeliverableSchema,
   moveDeliverableSchema,
+  buildsQuerySchema,
   prototypesQuerySchema,
+  setIssueBuildSchema,
   setPrototypeStatusSchema,
   setPrototypeVisibilitySchema,
   updateDeliverableCommentSchema,
@@ -38,6 +40,7 @@ import { deliverableService } from "../services/deliverables.js";
 import { captureSiteScreenshot, enqueueScreenshot, type SiteScreenshotter } from "../services/deliverable-links.js";
 import type { StorageService } from "../storage/types.js";
 import { prototypeService, type PortalPrototypesPush } from "../services/prototypes.js";
+import { buildService } from "../services/builds.js";
 import type { WebsiteBridgeActor } from "../services/website/data-bridge-client.js";
 import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
 
@@ -73,6 +76,7 @@ export function deliverableRoutes(
   const access = accessService(db);
   const screenshot = opts.screenshot ?? captureSiteScreenshot;
   const prototypes = prototypeService(db, storage, { push: opts.prototypePush });
+  const builds = buildService(db);
   const screenshotUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
   function bridgeActor(req: Request): WebsiteBridgeActor {
@@ -393,6 +397,35 @@ export function deliverableRoutes(
   // Prototypes (John, 14 Nov). Registering is the link deliverable route
   // above with kind "prototype", always Internal. Only a person shows one to a
   // client, after a confirm that names the client; agents get 403.
+
+  // Builds (John, 30 Nov): project or client, then build, then tasks.
+  router.get("/companies/:companyId/builds", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.json({ builds: await builds.list(companyId, buildsQuerySchema.parse(req.query)) });
+  });
+
+  router.put("/companies/:companyId/builds/:issueId", validate(setIssueBuildSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const issueId = req.params.issueId as string;
+    assertCompanyAccess(req, companyId);
+    const issue = await issuesSvc.getById(issueId);
+    if (!issue || issue.companyId !== companyId) throw notFound("Task not found");
+    await assertMayEditDeliverable(req, issue.id);
+    const { build } = req.body as { build: boolean };
+    const actor = getActorInfo(req);
+    const result = await builds.setBuild(companyId, issue.id, build, req.actor.type === "agent"
+      ? { type: "agent", agentId: actor.agentId ?? actor.actorId }
+      : { type: "user", userId: actor.actorId });
+    if (result.changed) {
+      await logActivity(db, {
+        companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId, runId: actor.runId,
+        agentApiKeyId: actor.agentApiKeyId, action: build ? "issue.build_marked" : "issue.build_unmarked",
+        entityType: "issue", entityId: issue.id, details: { identifier: issue.identifier, title: issue.title },
+      });
+    }
+    res.json({ build, changed: result.changed });
+  });
 
   router.get("/companies/:companyId/prototypes", async (req, res) => {
     const companyId = req.params.companyId as string;

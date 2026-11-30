@@ -1,0 +1,205 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import request from "supertest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import {
+  activityLog,
+  agents,
+  companies,
+  createDb,
+  issueBuilds,
+  issues,
+  issueWorkProducts,
+  organisations,
+  pipelineCaseProjectLinks,
+  pipelineCases,
+  pipelines,
+  pipelineStages,
+  projects,
+} from "@greatstone/db";
+import type { Build } from "@greatstone/shared";
+import {
+  getEmbeddedPostgresTestSupport,
+  startEmbeddedPostgresTestDatabase,
+} from "./helpers/embedded-postgres.js";
+import { errorHandler } from "../middleware/index.js";
+import { deliverableRoutes } from "../routes/deliverables.js";
+import type { StorageService } from "../storage/types.js";
+
+// Builds (John, 30 Nov): a project or client holds builds, and a build holds
+// tasks (its subtasks). A person marks a task as a build; a task with a
+// prototype deliverable is one already; migration 0433 marks the existing ones.
+
+const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
+
+const companyId = "11111111-1111-4111-8111-111111111111";
+const agentId = "33333333-3333-4333-8333-333333333333";
+const projectA = "55555555-5555-4555-8555-555555555555";
+const projectB = "56555555-5555-4555-8555-555555555555";
+const buildIssue = "66666666-6666-4666-8666-666666666666";
+const childOpen = "66666666-6666-4666-8666-666666666667";
+const childDone = "66666666-6666-4666-8666-666666666668";
+const otherIssue = "67666666-6666-4666-8666-666666666666";
+const orgA = "77777777-7777-4777-8777-777777777777";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MIGRATION = path.resolve(__dirname, "../../../packages/db/src/migrations/0433_issue_builds.sql");
+
+describeEmbeddedPostgres("builds", () => {
+  let db!: ReturnType<typeof createDb>;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
+
+  beforeAll(async () => {
+    tempDb = await startEmbeddedPostgresTestDatabase("paperclip-builds-");
+    db = createDb(tempDb.connectionString);
+  });
+
+  afterEach(async () => {
+    await db.delete(activityLog);
+    await db.delete(issueBuilds);
+    await db.delete(issueWorkProducts);
+    await db.delete(pipelineCaseProjectLinks);
+    await db.delete(pipelineCases);
+    await db.delete(pipelineStages);
+    await db.delete(pipelines);
+    await db.execute(sql`update issues set parent_id = null`);
+    await db.delete(issues);
+    await db.delete(projects);
+    await db.delete(organisations);
+    await db.delete(agents);
+    await db.delete(companies);
+  });
+
+  afterAll(async () => {
+    await tempDb?.cleanup();
+  });
+
+  async function seed() {
+    await db.insert(companies).values({ id: companyId, name: "Greatstone", issuePrefix: "GRE", requireBoardApprovalForNewAgents: false });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Lintel", role: "engineer" });
+    await db.insert(organisations).values({ id: orgA, companyId, name: "Indago Test", status: "client" });
+    await db.insert(projects).values([
+      { id: projectA, companyId, name: "Indago", status: "in_progress" },
+      { id: projectB, companyId, name: "Website", status: "in_progress" },
+    ]);
+    await db.insert(issues).values([
+      { id: buildIssue, companyId, projectId: projectA, identifier: "GRE-1", title: "Indago prototype: SmartSurvey features", status: "done", priority: "medium", assigneeAgentId: agentId },
+      { id: otherIssue, companyId, projectId: projectB, identifier: "GRE-2", title: "Fix the footer", status: "todo", priority: "medium" },
+    ]);
+    await db.insert(issues).values([
+      { id: childOpen, companyId, projectId: projectA, parentId: buildIssue, identifier: "GRE-3", title: "Add piping", status: "todo", priority: "medium" },
+      { id: childDone, companyId, projectId: projectA, parentId: buildIssue, identifier: "GRE-4", title: "Add logic", status: "done", priority: "medium" },
+    ]);
+    const [pipeline] = await db.insert(pipelines).values({ companyId, key: "clients", name: "Clients" }).returning();
+    const [stage] = await db.insert(pipelineStages).values({ pipelineId: pipeline!.id, key: "active", name: "Active", kind: "working", position: 0 }).returning();
+    const [clientCase] = await db.insert(pipelineCases).values({ companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "a", title: "Indago engagement", organisationId: orgA }).returning();
+    await db.insert(pipelineCaseProjectLinks).values({ companyId, caseId: clientCase!.id, projectId: projectA });
+  }
+
+  function appAs(actor: Express.Request["actor"]) {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.actor = actor;
+      next();
+    });
+    app.use("/api", deliverableRoutes(db, {} as StorageService, { screenshot: async () => null }));
+    app.use(errorHandler);
+    return app;
+  }
+  const board = () => appAs({
+    type: "board", userId: "user-1", source: "local_implicit", isInstanceAdmin: true, companyIds: [companyId],
+    memberships: [{ companyId, membershipRole: "owner", status: "active" }],
+  } as Express.Request["actor"]);
+
+  async function list(query: string): Promise<Build[]> {
+    const res = await request(board()).get(`/api/companies/${companyId}/builds?${query}`);
+    expect(res.status).toBe(200);
+    return res.body.builds;
+  }
+
+  it("lists a marked task on its project and client, with its subtasks counted and its live link", async () => {
+    await seed();
+    expect(await list(`projectId=${projectA}`)).toEqual([]);
+
+    await db.insert(issueWorkProducts).values({
+      companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://indago-preview.example.invalid", status: "active",
+    });
+    const marked = await request(board()).put(`/api/companies/${companyId}/builds/${buildIssue}`).send({ build: true });
+    expect(marked.body).toEqual({ build: true, changed: true });
+
+    const [build] = await list(`projectId=${projectA}`);
+    expect(build).toMatchObject({
+      issue: { id: buildIssue, identifier: "GRE-1", status: "done" },
+      project: { id: projectA, name: "Indago" },
+      url: "https://indago-preview.example.invalid",
+      urlLabel: "Live link",
+      source: "marked",
+      owner: { type: "agent", name: "Lintel" },
+      tasks: { total: 2, open: 1 },
+      workProductCount: 1,
+    });
+    expect((await list(`organisationId=${orgA}`)).map((item) => item.issue.id)).toEqual([buildIssue]);
+    expect(await list(`projectId=${projectB}`)).toEqual([]);
+
+    const activity = await db.select().from(activityLog);
+    expect(activity.map((row) => row.action)).toEqual(["issue.build_marked"]);
+  });
+
+  it("counts a task with a prototype deliverable as a build until a person takes it off", async () => {
+    await seed();
+    await db.insert(issueWorkProducts).values({
+      companyId, issueId: otherIssue, type: "deliverable", provider: "paperclip", externalId: "site", title: "Footer prototype",
+      url: "https://footer.example.invalid", status: "active", metadata: { kind: "prototype" },
+    });
+    expect((await list(`projectId=${projectB}`)).map((item) => [item.issue.id, item.source])).toEqual([[otherIssue, "prototype"]]);
+
+    const removed = await request(board()).put(`/api/companies/${companyId}/builds/${otherIssue}`).send({ build: false });
+    expect(removed.body).toEqual({ build: false, changed: true });
+    expect(await list(`projectId=${projectB}`)).toEqual([]);
+
+    const again = await request(board()).put(`/api/companies/${companyId}/builds/${otherIssue}`).send({ build: false });
+    expect(again.body.changed).toBe(false);
+  });
+
+  it("refuses a task from another company", async () => {
+    await seed();
+    const res = await request(board()).put(`/api/companies/${companyId}/builds/99999999-9999-4999-8999-999999999999`).send({ build: true });
+    expect(res.status).toBe(404);
+  });
+
+  it("migration 0433 marks existing prototypes, demos and client portals, and skips the rest", async () => {
+    await seed();
+    const extra = (id: string, title: string, status = "done") =>
+      ({ id, companyId, projectId: projectA, identifier: `GRE-${id.slice(-2)}`, title, status, priority: "medium" });
+    await db.insert(issues).values([
+      extra("88888888-8888-4888-8888-888888888801", "Indago CICE demo: report and dashboard"),
+      extra("88888888-8888-4888-8888-888888888802", "Demo video: record and edit the film"),
+      extra("88888888-8888-4888-8888-888888888803", "Verify deployed layout against demo"),
+      extra("88888888-8888-4888-8888-888888888804", "Build: hero prototype", "cancelled"),
+      extra("88888888-8888-4888-8888-888888888805", "Deep Dive Project Portal"),
+      extra("88888888-8888-4888-8888-888888888806", "Prototype with nothing saved yet"),
+    ]);
+    const withWork = [buildIssue, "88888888-8888-4888-8888-888888888801", "88888888-8888-4888-8888-888888888802",
+      "88888888-8888-4888-8888-888888888803", "88888888-8888-4888-8888-888888888804"];
+    await db.insert(issueWorkProducts).values([
+      ...withWork.map((issueId) => ({ companyId, issueId, type: "artifact", provider: "paperclip", title: "file.png", status: "active" })),
+      { companyId, issueId: "88888888-8888-4888-8888-888888888805", type: "preview_url", provider: "netlify", title: "Portal", url: "https://portal.example.invalid", status: "active" },
+    ]);
+
+    const backfill = fs.readFileSync(MIGRATION, "utf8").split("--> statement-breakpoint").at(-1)!;
+    await db.execute(sql.raw(backfill));
+
+    const marked = await db.select({ issueId: issueBuilds.issueId, source: issueBuilds.source }).from(issueBuilds);
+    expect(marked.map((row) => row.issueId).sort()).toEqual([
+      buildIssue,
+      "88888888-8888-4888-8888-888888888801",
+      "88888888-8888-4888-8888-888888888805",
+    ].sort());
+    expect(new Set(marked.map((row) => row.source))).toEqual(new Set(["backfill"]));
+  });
+});
