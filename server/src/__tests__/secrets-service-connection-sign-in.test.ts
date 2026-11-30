@@ -11,8 +11,8 @@ import {
   connectionGrants,
   createDb,
   userSecretDefinitions,
-} from "@paperclipai/db";
-import { withAccountHomeSecretMutationLock } from "@paperclipai/adapter-codex-local/server";
+} from "@greatstone/db";
+import { withAccountHomeSecretMutationLock } from "@greatstone/adapter-codex-local/server";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 vi.mock("../services/subscription-refresh.js", () => ({ refreshSubscriptionConnection: vi.fn().mockResolvedValue(undefined) }));
@@ -37,7 +37,7 @@ describeEmbeddedPostgres("secretService user secrets that hold a connection's si
 
   beforeAll(async () => {
     home = await realpath(await mkdtemp(path.join(os.tmpdir(), "paperclip-connection-sign-in-secret-")));
-    vi.stubEnv("PAPERCLIP_HOME", home);
+    vi.stubEnv("GSAM_HOME", home);
     tempDb = await startEmbeddedPostgresTestDatabase("paperclip-connection-sign-in-secret-");
     db = createDb(tempDb.connectionString, { maxConnections: 4 });
   }, 30_000);
