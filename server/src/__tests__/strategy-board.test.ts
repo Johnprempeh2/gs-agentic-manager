@@ -216,7 +216,8 @@ describeEmbeddedPostgres("board control panel (GRE-1135)", () => {
     // Still red, a new reading and a plan edit: no repeat alert.
     await postReading(owner, kpi.id, 110);
     expect((await request(app(owner)).patch(`/api/goals/${kpi.id}`).send({ redThresholdPct: 25 })).status).toBe(200);
-    await runScheduledStrategyBoardAlerts(ctx.db, Date.now() + 10 * 3_600_000);
+    // The sweep runs now, not hours ahead: a later hour can fall in the next month and open that month's task.
+    await runScheduledStrategyBoardAlerts(ctx.db, Date.now());
     expect(await alertIssues(companyId)).toHaveLength(1);
 
     // Back on plan: the spell closes and the period task is done.
