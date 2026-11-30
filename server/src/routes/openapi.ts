@@ -59,7 +59,9 @@ import {
   createDeliverableSchema,
   markDeliverableSchema,
   moveDeliverableSchema,
+  buildsQuerySchema,
   prototypesQuerySchema,
+  setIssueBuildSchema,
   setPrototypeStatusSchema,
   setPrototypeVisibilitySchema,
   createGeneratedImageSchema,
@@ -5460,6 +5462,24 @@ registry.registerPath({
   summary: "Upload a screenshot for a link deliverable (multipart field file: PNG, JPEG or WebP), for a site the browser cannot reach",
   request: { params: z.object({ companyId: z.string(), id: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/builds",
+  tags: ["issues"],
+  summary: "List builds (tasks marked as a build, or owning a prototype deliverable) for a project or client, with their live link and subtask counts",
+  request: { params: z.object({ companyId: z.string() }), query: buildsQuerySchema },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/builds/{issueId}",
+  tags: ["issues"],
+  summary: "Mark a task as a build ({ build: true }) or take it off the builds list ({ build: false }). Tasks under a build are its subtasks. Logged as issue.build_marked or issue.build_unmarked",
+  request: { params: z.object({ companyId: z.string(), issueId: z.string() }), body: jsonBody(setIssueBuildSchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({
