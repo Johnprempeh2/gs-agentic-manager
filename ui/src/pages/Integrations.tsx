@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plug } from "lucide-react";
 import type { ActivityEvent, InboundTaskHookSummary, MailboxSummary, OutboundWebhookSummary, ToolConnection } from "@greatstone/shared";
 import { isToolConnectionAttentionHealth } from "@greatstone/shared";
 import { activityApi } from "@/api/activity";
@@ -12,6 +11,7 @@ import { toolsApi } from "@/api/tools";
 import { CalendarFeedDialog, calendarFeedKey, calendarFeedStatusLine } from "@/components/CalendarFeed";
 import { InboundTaskHooksDialog, hookStatusLine, inboundHooksKey } from "@/components/InboundTaskHooks";
 import { DataExportPanel } from "@/components/DataExport";
+import { CompanyAiKeysPanel } from "@/components/access/CompanyAiKeyLinks";
 import { IntegrationKeysPanel } from "@/components/IntegrationKeysPanel";
 import { OutboundWebhooksDialog, outboundStatusLine, outboundWebhooksKey } from "@/components/OutboundWebhooks";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -386,10 +386,6 @@ export function Integrations() {
   return (
     <div className="flex max-w-5xl flex-col gap-6">
       <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Plug className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-lg font-semibold">Integrations</h1>
-        </div>
         <p className="text-sm text-foreground" data-testid="integrations-purpose">
           Integrations move your work in and out of GSAM: bring clients and notes in, send updates out, and see deadlines
           in your own calendar.
@@ -405,6 +401,8 @@ export function Integrations() {
           Could not load your connections. {(connections.error as Error).message}
         </p>
       ) : null}
+
+      <CompanyAiKeysPanel />
 
       <ul className="grid gap-3 md:grid-cols-2" aria-label="Integrations" data-tour="integrations-apps">
         {INTEGRATIONS.map((def) => {
@@ -488,7 +486,7 @@ export function Integrations() {
       </div>
 
       <p className="text-sm text-muted-foreground">
-        Looking for something else? <Link to="/apps" className="underline underline-offset-2">Browse every app</Link>.
+        Looking for something else? <Link to="/apps" className="underline underline-offset-2">Browse every connector</Link>.
       </p>
     </div>
   );

@@ -1,3 +1,4 @@
+import { Kbd } from "@/components/ui/kbd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { groupDeliverableDocuments, type DeliverableAudience, type Project } from "@greatstone/shared";
@@ -40,6 +41,7 @@ import {
 import { cn } from "@/lib/utils";
 import { deliverablesListText } from "@/lib/deliverables-text";
 import { useCopyAction } from "@/lib/use-copy-action";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 const PAGE_SIZE = 60;
 const SEARCH_DEBOUNCE_MS = 150;
@@ -410,9 +412,7 @@ export function Deliverables() {
                 <X className="h-4 w-4" />
               </button>
             ) : (
-              <kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 font-mono text-xs text-muted-foreground">
-                /
-              </kbd>
+              <Kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2">/</Kbd>
             )}
           </div>
           <button
@@ -656,7 +656,7 @@ export function Deliverables() {
             >
               {listCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
               <span className="hidden sm:inline">
-                {listCopy.copied ? "Copied" : listCopy.failed ? "Could not copy" : "Copy as a list"}
+                <CopyActionLabel copy={listCopy}>Copy as a list</CopyActionLabel>
               </span>
             </Button>
           </div>

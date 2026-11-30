@@ -40,6 +40,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Link, useSearchParams } from "@/lib/router";
 import { cn, formatCalendarDay } from "@/lib/utils";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 const TABS = [
   ["overview", "Overview"],
@@ -836,12 +837,9 @@ export function Intelligence() {
   return (
     <div className="w-full max-w-7xl space-y-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-xl font-bold">Intelligence</h1>
-          <p className="text-sm text-muted-foreground">
-            The Daily Pulse and leaderboards on the topics you follow, written by your intelligence agent from real sources.
-          </p>
-        </div>
+        <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">
+          The Daily Pulse and leaderboards on the topics you follow, written by your intelligence agent from real sources.
+        </p>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)} disabled={!topicsQuery.data}>
             <Settings2 className="size-3.5" />
@@ -923,7 +921,7 @@ export function Intelligence() {
                     onClick={() => void pulseCopy.copy(pulseText(pulse))}
                   >
                     {pulseCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
-                    {pulseCopy.copied ? "Copied" : pulseCopy.failed ? "Could not copy" : "Copy the Pulse"}
+                    <CopyActionLabel copy={pulseCopy}>Copy the Pulse</CopyActionLabel>
                   </Button>
                   <ListenButton targetRef={todayRef} label="Listen to the Pulse" />
                 </div>

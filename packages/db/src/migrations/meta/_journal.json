@@ -3008,8 +3008,22 @@
     {
       "idx": 431,
       "version": "7",
-      "when": 1795673062067,
-      "tag": "0431_intelligence_settings",
+      "when": 1795868754295,
+      "tag": "0431_member_teams",
+      "breakpoints": true
+    },
+    {
+      "idx": 432,
+      "version": "7",
+      "when": 1795932959249,
+      "tag": "0432_whatsapp_web_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 433,
+      "version": "7",
+      "when": 1795933019249,
+      "tag": "0433_intelligence_settings",
       "breakpoints": true
     }
   ]

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeedsMe } from "@greatstone/shared";
@@ -45,8 +46,11 @@ function needsMe(overrides: Partial<NeedsMe> = {}): NeedsMe {
   };
 }
 
+const dismiss = vi.fn().mockResolvedValue({});
+vi.mock("../api/inboxDismissals", () => ({ inboxDismissalsApi: { dismiss: (...args: unknown[]) => dismiss(...args) } }));
+
 function render(node: ReactNode) {
-  act(() => root.render(node));
+  act(() => root.render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>));
 }
 
 beforeEach(() => {
@@ -133,6 +137,26 @@ describe("NeedsMeList (GRE-358)", () => {
     expect(row?.textContent).toContain("Question expired");
     expect(row?.textContent).toContain("Which week suits you?");
     expect(row?.querySelector("a")?.getAttribute("href")).toBe("/issues/GRE-12");
+  });
+
+  it("clears expired questions one at a time or all at once", async () => {
+    const card = (n: number) => ({
+      interactionId: `card-${n}`,
+      id: `issue-${n}`,
+      identifier: `GRE-${n}`,
+      title: `Task ${n}`,
+      question: `Question ${n}?`,
+      expiredAt: "2026-10-02T04:00:00.000Z",
+    });
+    render(<NeedsMeList needsMe={needsMe({ assignedTasks: [], expiredCards: [card(1), card(2), card(3)] })} includeAssigned={false} />);
+    const one = container.querySelector('button[aria-label="Clear expired question: Question 1?"]') as HTMLButtonElement;
+    await act(async () => one.click());
+    expect(dismiss).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, "interaction:card-1");
+    expect(container.querySelectorAll('[data-testid="needs-me-expired-card"]')).toHaveLength(2);
+    const all = [...container.querySelectorAll("button")].find((b) => b.textContent === "Clear 2 expired questions")!;
+    await act(async () => all.click());
+    expect(dismiss).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, "interaction:card-3");
+    expect(container.querySelectorAll('[data-testid="needs-me-expired-card"]')).toHaveLength(0);
   });
 
   it("leaves out a wait that has a decision card: the card is the one row and the one count", () => {

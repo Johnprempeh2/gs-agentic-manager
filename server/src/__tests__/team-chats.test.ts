@@ -186,6 +186,34 @@ describeEmbeddedPostgres("team chats", () => {
     expect(retired.status).toBe(422);
   });
 
+  it("tells the chat and the person when someone is added or removed", async () => {
+    const { companyId, alice, carol, bob, c, chat } = await seed();
+    const sendToUser = vi.fn(async () => ({ targets: 1, delivered: 1 }));
+    const chats = teamChatService(ctx.db, { push: { sendToUser } });
+    const notices = async () =>
+      (await ctx.db.select({ body: issueComments.body, authorType: issueComments.authorType }).from(issueComments).where(eq(issueComments.issueId, chat.id)))
+        .filter((row) => row.authorType === "system")
+        .map((row) => row.body);
+    // Creating the group announced who is in it; Alice did it, so it is not unread for her.
+    expect((await notices()).some((body) => body.startsWith(`${alice.userId} started this group with`))).toBe(true);
+    const mine = await request(app(alice.actor)).get(`/api/companies/${companyId}/team-chats`);
+    expect(mine.body.find((row: TeamChatSummary) => row.id === chat.id).unreadCount).toBe(0);
+
+    const issue = (await chats.getChat(chat.id))!;
+    await chats.addMembers(issue, alice.userId, { userIds: [bob.userId, carol.userId], agentIds: [c.id] });
+    // Carol was already in it: only the new people are announced and alerted.
+    expect(await notices()).toContain(`${alice.userId} added ${bob.userId} and Comet`);
+    expect(sendToUser.mock.calls.map((call) => call[1])).toEqual([bob.userId]);
+    expect(sendToUser).toHaveBeenCalledWith(companyId, bob.userId, expect.objectContaining({
+      title: `${alice.userId} added you to Launch`,
+      url: expect.stringMatching(new RegExp(`/messages/${chat.id}$`)),
+    }));
+
+    const removed = await request(app(alice.actor)).delete(`/api/team-chats/${chat.id}/members/user/${bob.userId}`);
+    expect(removed.status).toBe(200);
+    expect(await notices()).toContain(`${alice.userId} removed ${bob.userId}`);
+  });
+
   it("reuses the one direct message between two people", async () => {
     const { companyId, alice, carol } = await seed();
     const first = await request(app(alice.actor)).post(`/api/companies/${companyId}/team-chats/direct`).send({ userId: carol.userId });

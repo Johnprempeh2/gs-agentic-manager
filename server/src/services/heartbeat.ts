@@ -1,3 +1,4 @@
+import { isWhatsAppWebRunner, whatsappWebConfig, whatsappWebIssueBinding } from "./whatsapp-web-chat.js";
 import { resolveHeartbeatGitHubAccess } from "./heartbeat-github-access.js";
 import { currentServiceHold } from "./service-hold.js";
 import { applyWorkspaceRestoreFailure } from "@greatstone/adapter-utils/workspace-restore-result";
@@ -55,7 +56,12 @@ import {
   type RunCapabilityProbe,
 } from "./run-capability-check.js";
 import { rebrandRunLogText } from "@greatstone/adapter-utils/run-log-transcript";
-import { collectRunSecretValues, redactRunSecretValues } from "@greatstone/adapter-utils/run-secret-values";
+import {
+  collectRunSecretValues,
+  redactRunSecretValues,
+  releaseLiveRunSecretValues,
+  withLiveRunSecretValues,
+} from "@greatstone/adapter-utils/run-secret-values";
 import { PROJECT_REPOSITORIES_DIR, readGitWorkspaceSnapshot } from "@greatstone/adapter-utils/git-workspace-sync";
 import { isWorkspaceGitScanError, WorkspaceGitScanError, WORKSPACE_GIT_SCAN_ERROR_CODES } from "./workspace-git-operation-scheduler.js";
 import { captureDirectorySnapshot, mergeDirectoryWithBaseline } from "@greatstone/adapter-utils/workspace-restore-merge";
@@ -3789,6 +3795,27 @@ function redactInlineBase64ImageData(chunk: string) {
     INLINE_BASE64_IMAGE_DATA_RE,
     (_match, prefix: string, data: string, suffix: string) =>
       `${prefix}[omitted base64 image data: ${data.length} chars]${suffix}`,
+  );
+}
+
+/**
+ * The text a run-log chunk is stored as: current-user and credential-shape
+ * redaction, then every secret value the run holds, including secrets it read
+ * from the API after launch (GRE-517, GRE-6519).
+ */
+export function sanitizeRunLogChunk(
+  chunk: string,
+  input: {
+    runId: string;
+    runSecretValues: readonly string[];
+    currentUserRedactionOptions?: Parameters<typeof redactCurrentUserText>[1];
+  },
+) {
+  return compactRunLogChunk(
+    redactRunSecretValues(
+      redactCurrentUserText(chunk, input.currentUserRedactionOptions),
+      withLiveRunSecretValues(input.runId, input.runSecretValues),
+    ),
   );
 }
 
@@ -11183,6 +11210,7 @@ export function heartbeatService(
       .select({
         chatCommunicationGuidance: chatConversations.communicationGuidance,
         chatAssignedAgentId: chatEndpoints.assignedAgentId,
+        whatsappWebTurn: whatsappWebIssueBinding(companyId, issueId),
         externalConversationState: externalConversationStateSql(),
         conversationAgentId: issues.conversationAgentId,
         conversationUserId: issues.conversationUserId,
@@ -26119,12 +26147,11 @@ export function heartbeatService(
           { secretKeys },
         );
         const onLog = async (stream: "stdout" | "stderr", chunk: string) => {
-          const sanitizedChunk = compactRunLogChunk(
-            redactRunSecretValues(
-              redactCurrentUserText(chunk, currentUserRedactionOptions),
-              runSecretValues,
-            ),
-          );
+          const sanitizedChunk = sanitizeRunLogChunk(chunk, {
+            runId: run.id,
+            runSecretValues,
+            currentUserRedactionOptions,
+          });
           if (stream === "stdout")
             stdoutExcerpt = appendExcerpt(stdoutExcerpt, sanitizedChunk);
           if (stream === "stderr")
@@ -26336,6 +26363,14 @@ export function heartbeatService(
         }
         // Runtime selection is immutable once persisted. Greatstone (GRE-1436): the Runner
         // graduated from Experimental, so fresh selections are always enabled.
+        const whatsappWebTurn = issueContext?.whatsappWebTurn === true;
+        if (whatsappWebTurn) {
+          const config = whatsappWebConfig();
+          if (!config || config.companyId !== agent.companyId || config.agentId !== agent.id ||
+              issueRef?.workMode !== "ask" || !isWhatsAppWebRunner(agent.adapterType, agent.adapterConfig)) {
+            throw new Error("whatsapp_web_restricted_runner_required");
+          }
+        }
         const nativeRuntimeResolution = resolveHeartbeatNativeRuntimeMode({
           persisted: run,
           enabled: true,
@@ -26350,6 +26385,10 @@ export function heartbeatService(
           target: executionTarget,
           workspaceId: persistedExecutionWorkspace?.id ?? null,
         });
+        if (whatsappWebTurn && (nativeRuntimeResolution.kind !== "native" ||
+            nativeRuntimeResolution.profile.backend !== "acpx_runtime")) {
+          throw new Error("whatsapp_web_restricted_runner_required");
+        }
         let nativeExecution: NativeExecutionInput | null = null;
         let nativeRunnerInstanceId: string | null = null;
         if (nativeRuntimeResolution.kind === "native") {
@@ -26850,6 +26889,7 @@ export function heartbeatService(
                       managedProfile,
                       agentCoreProfile,
                     }),
+                    ...(whatsappWebTurn ? { acpxPermissionMode: "deny-all" as const } : {}),
                     lifecyclePolicy: effectiveLifecyclePolicy,
                     interactionResponses,
                     completionContract: {
@@ -27348,7 +27388,7 @@ export function heartbeatService(
               nativeExecution.runtimeContext.mcp.bindingId
                 ? nativeExecution.runtimeContext.mcp.digest
                 : null;
-            const nativeMcpServers = await buildPaperclipRuntimeMcpServers({
+            const nativeMcpServers = whatsappWebTurn ? [] : await buildPaperclipRuntimeMcpServers({
               db,
               agent,
               runId: run.id,
@@ -28923,6 +28963,11 @@ export function heartbeatService(
           : releaseIssueExecutionAndPromote(latestRun, { suppressImmediateRecovery: true })).catch(err => {
           logger.error({ err, runId: run.id }, "failed to promote legacy comment queue after cleanup");
         });
+      }
+      // The run has written its log and session record; drop the secret
+      // values it read live unless it is still going (GRE-6519).
+      if (latestRun && isHeartbeatRunTerminalStatus(latestRun.status)) {
+        releaseLiveRunSecretValues(run.id);
       }
       if (
         !nativeSessionResumeScheduled &&

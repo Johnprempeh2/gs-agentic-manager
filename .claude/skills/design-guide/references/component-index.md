@@ -172,6 +172,35 @@ canvas. Rule: at most one tide per viewport, and lime never behind copy.
 
 Bubbles inside Messages are not new components: `[data-messages-hub]` restyles TaskChatBubble and TeamChatThread through tokens (`--gs-bubble-*` in greatstone-glass.css, audited by lib/messages-hub-contrast.test.ts).
 
+### CopyActionLabel
+
+**File:** `CopyActionLabel.tsx`
+**Props:** `copy` (the value of `useCopyAction()`), `children` (the resting words)
+**Usage:** The words on a copy button that answers in place: "Copy as an update", then "Copied" or "Could not copy". It keeps the resting width, so the button and its neighbours never move on click. Use it for every such button instead of an inline ternary.
+
+```tsx
+const copy = useCopyAction();
+<Button variant="outline" onClick={() => void copy.copy(text)}>
+  <CopyActionLabel copy={copy}>Copy as an update</CopyActionLabel>
+</Button>
+```
+
+### Kbd
+
+**File:** `ui/kbd.tsx`
+**Usage:** The one keycap. Use it for every shortcut hint (command palette rows and footer, the search button, a field's `/` hint). Never hand-style a `<kbd>`. A two-key sequence is two keycaps: `<Kbd>g</Kbd><Kbd>f</Kbd>`.
+
+### SkeletonRows
+
+**File:** `PageSkeleton.tsx`
+**Props:** `count`
+**Usage:** Loading rows shaped like task rows (ring, title, key, time) at the real row height. `PageSkeleton variant="issues-list"` and `"inbox"` use it. Pass `toolbar` to `PageSkeleton` only where no real toolbar is on screen yet (the app shell, a page that returns the skeleton alone).
+
+### useSettleMotion
+
+**File:** `hooks/useSettleMotion.ts`
+**Usage:** `useSettleMotion(ref, key)` lets a list settle in (160ms, 4px) when `key` changes: a filter, a sort, a grouping, or data replacing the skeleton. No remount, nothing waits on it, off under reduced motion. The task list uses it; use it for any list whose contents swap in place.
+
 ### FilterBar
 
 **File:** `FilterBar.tsx`

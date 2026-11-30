@@ -24,7 +24,7 @@ import { IntelligenceDesignExamples } from "@/components/intelligence/Intelligen
 import { SavedProviderKeySelect } from "../components/onboarding/SavedProviderKeySelect";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { AgentCharacter } from "@/components/AgentCharacter";
-import { AGENT_PALETTE_GROUPS, agentPaletteLabel, appearanceForPalette } from "@greatstone/shared";
+import { AGENT_PALETTE_GROUPS, agentPaletteLabel, appearanceForPalette, withAgentPalette, type AgentAppearance } from "@greatstone/shared";
 import { AgentAppearancePicker, AgentPaletteGrid, agentPaletteDescription } from "@/components/AgentAppearancePicker";
 import { RepositoryEditor } from "@/components/RepositoryEditor";
 import { TaskChatRunnerActivityGroup } from "@/components/task-chat/TaskChatRunnerActivityGroup";
@@ -186,7 +186,8 @@ import { SidebarBrandSignature } from "@/components/SidebarBrandSignature";
 import { MetricCard } from "@/components/MetricCard";
 import { FilterBar, type FilterValue } from "@/components/FilterBar";
 import { InlineEditor } from "@/components/InlineEditor";
-import { PageSkeleton } from "@/components/PageSkeleton";
+import { PageSkeleton, SkeletonRows } from "@/components/PageSkeleton";
+import { Kbd } from "@/components/ui/kbd";
 import { Identity } from "@/components/Identity";
 import { AppLogo } from "@/pages/apps/AppLogo";
 import { IssueReferencePill } from "@/components/IssueReferencePill";
@@ -204,6 +205,8 @@ import {
 } from "@/fixtures/issueThreadInteractionFixtures";
 import type { CompanySecret, EnvBinding, Issue } from "@greatstone/shared";
 import { CollectionToolbar } from "@/components/CollectionToolbar";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
+import { useCopyAction } from "@/lib/use-copy-action";
 import { IssueRow } from "@/components/IssueRow";
 import { DeepDiveTile } from "@/components/DeepDiveTile";
 import { InterviewLogView } from "@/components/InterviewLogView";
@@ -529,12 +532,24 @@ const designGuideConversations: Conversation[] = [
   { key: "chat:dm", kind: "direct", name: "Sam Okafor", href: "/design-guide", issueId: "c2", lastMessageAt: new Date(Date.now() - 86_400_000).toISOString(), lastMessagePreview: "Thanks, I will review it tonight.", lastMessageFromMe: true, unreadCount: 0, muted: true, workingOn: 0, typing: false },
 ];
 
+function CopyActionDemo() {
+  const copy = useCopyAction();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" onClick={() => void copy.copy("Copied from the design guide")}>
+        <CopyActionLabel copy={copy}>Copy as an update</CopyActionLabel>
+      </Button>
+      <Button size="sm" variant="outline">Stays put</Button>
+    </div>
+  );
+}
+
 export function DesignGuide() {
   const [conversationQuery, setConversationQuery] = useState("");
   const toastActions = useOptionalToastActions();
   const confirmAction = useConfirm();
   const [wizardStep, setWizardStep] = useState(0);
-  const [pickerAppearance, setPickerAppearance] = useState(() => appearanceForPalette("gs-lime"));
+  const [pickerAppearance, setPickerAppearance] = useState<AgentAppearance>(() => appearanceForPalette("gs-lime"));
   const [status, setStatus] = useState("todo");
   const [priority, setPriority] = useState("medium");
   const [selectValue, setSelectValue] = useState("in_progress");
@@ -711,12 +726,17 @@ export function DesignGuide() {
         </SubSection>
         <SubSection title="Tide of time">
           <p className="max-w-prose text-sm text-muted-foreground">
-            Always on the void, never behind copy: BrandTideHero carries no text, and
-            DashboardHero masks the tide out of its copy zone.
+            Always on the void, never behind copy: BrandTideHero carries no text.
           </p>
           <div className="h-56 overflow-hidden rounded-xl border">
             <BrandTideHero />
           </div>
+        </SubSection>
+        <SubSection title="Dashboard welcome band">
+          <p className="max-w-prose text-sm text-muted-foreground">
+            The void, a soft emerald glow behind the stone and a little static grain. No arcs and
+            nothing moving; the glow has faded out before the copy, which stays at 7:1 or better.
+          </p>
           <DashboardHero companyName="Northwind Labs" />
         </SubSection>
         <SubSection title="Confirmations">
@@ -1669,11 +1689,11 @@ export function DesignGuide() {
             </div>
           ))}
         </SubSection>
-        <SubSection title="Colour picker">
-          <p className="text-sm text-muted-foreground">On an agent's page the header character is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. The palettes are one native radio group (Tab in, arrow keys to move), Greatstone first, with a live preview and explicit Save.</p>
+        <SubSection title="Look picker">
+          <p className="text-sm text-muted-foreground">On an agent's page the header character is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. It offers two categories, Character and Gem; a gem adds a style and a cut. Each group is one native radio group (Tab in, arrow keys to move), colours Greatstone first, with a live preview and explicit Save.</p>
           <div className="flex flex-wrap items-start gap-6">
             <AgentAppearancePicker value={pickerAppearance} agentName="Atlas" onSave={setPickerAppearance}>
-              <button type="button" aria-label="Change Atlas's colour" className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+              <button type="button" aria-label="Change Atlas's look" className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
                 <AgentAvatar appearance={pickerAppearance} size={96} />
                 <span aria-hidden="true" className="absolute bottom-0 right-0 flex size-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm group-hover:text-foreground">
                   <Palette className="size-3.5" />
@@ -1682,7 +1702,7 @@ export function DesignGuide() {
             </AgentAppearancePicker>
             <div className="w-72 rounded-md border border-border p-3">
               <p className="mb-2 text-xs text-muted-foreground">The grid on its own (<code className="font-mono text-xs">AgentPaletteGrid</code>)</p>
-              <AgentPaletteGrid value={pickerAppearance.paletteId} onChange={palette => setPickerAppearance(appearanceForPalette(palette))} />
+              <AgentPaletteGrid value={pickerAppearance.paletteId} onChange={palette => setPickerAppearance(withAgentPalette(pickerAppearance, palette))} look={pickerAppearance} />
             </div>
           </div>
           <p className="text-xs text-muted-foreground">Selected: {agentPaletteDescription(pickerAppearance.paletteId)}</p>
@@ -1803,7 +1823,7 @@ export function DesignGuide() {
                 <span className="text-xs text-muted-foreground">{label}</span>
                 <span className="text-xs font-mono">{pct}%</span>
               </div>
-              <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+              <div className="w-full h-2 bg-track rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-(--tp-width-background-color) duration-150 ${color}`}
                   style={{ width: `${pct}%` }}
@@ -1817,6 +1837,82 @@ export function DesignGuide() {
       {/* ============================================================ */}
       {/*  LOG VIEWER                                                   */}
       {/* ============================================================ */}
+      <Section title="Progress track">
+        <p className="text-sm text-muted-foreground">
+          The empty part of a bar, ring or meter is <code className="font-mono text-xs">bg-track</code> (or{" "}
+          <code className="font-mono text-xs">stroke-track</code>), never <code className="font-mono text-xs">bg-muted</code>:
+          at night muted is 1.09:1 on a card, so an empty bar vanished.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1 rounded-md border border-border bg-card p-3">
+            <span className="text-xs text-muted-foreground">Empty, on a card</span>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-track" />
+          </div>
+          <div className="space-y-1 rounded-md border border-border bg-card p-3">
+            <span className="text-xs text-muted-foreground">A third done</span>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-track">
+              <div className="h-full w-1/3 rounded-full bg-primary" />
+            </div>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Decision buttons">
+        <p className="text-sm text-muted-foreground">
+          One filled button per decision. The yes is the primary button; the no is an outline button with
+          destructive text, the same on the Desk, the Inbox, Approvals and an approval page.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm">Approve</Button>
+          <Button size="sm" variant="outline" className="text-destructive hover:text-destructive">Reject</Button>
+          <Button size="sm" variant="outline">Ask for changes</Button>
+        </div>
+      </Section>
+
+      <Section title="Copy button that answers in place">
+        <p className="text-sm text-muted-foreground">
+          <code className="font-mono text-xs">CopyActionLabel</code> swaps the words for Copied or Could not copy
+          and keeps the resting width, so nothing beside the button moves.
+        </p>
+        <CopyActionDemo />
+      </Section>
+
+      <Section title="Keycaps">
+        <p className="text-sm text-muted-foreground">
+          <code className="font-mono text-xs">Kbd</code> is the one keycap: the command palette, the search
+          button and every shortcut hint use it, so a key looks the same everywhere.
+        </p>
+        <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> Move</span>
+          <span className="inline-flex items-center gap-1.5"><Kbd>↵</Kbd> Open</span>
+          <span className="inline-flex items-center gap-1.5"><Kbd>Tab</Kbd> Task actions</span>
+          <span className="inline-flex items-center gap-1.5"><Kbd>⌘K</Kbd> Search</span>
+          <span className="inline-flex items-center gap-1.5"><Kbd>Esc</Kbd> Close</span>
+        </div>
+      </Section>
+
+      <Section title="Skeleton rows">
+        <p className="text-sm text-muted-foreground">
+          <code className="font-mono text-xs">SkeletonRows</code> stands in for task rows at their real height,
+          under the real toolbar, so nothing moves when the tasks land. A skeleton never draws a second toolbar.
+        </p>
+        <div className="max-w-3xl">
+          <SkeletonRows count={4} />
+        </div>
+      </Section>
+
+      <Section title="Scroll edge fade">
+        <p className="text-sm text-muted-foreground">
+          <code className="font-mono text-xs">gs-scroll-fade-y</code> on a scrolling column fades the edge that
+          still has content beyond it. The navigation rail uses it.
+        </p>
+        <div className="gs-scroll-fade-y h-32 w-56 overflow-y-auto rounded-md border border-border bg-card p-2 text-sm">
+          {Array.from({ length: 12 }).map((_, index) => (
+            <div key={index} className="px-2 py-1.5">Row {index + 1}</div>
+          ))}
+        </div>
+      </Section>
+
       <Section title="Log Viewer">
         <div className="bg-neutral-950 rounded-lg p-3 font-mono text-xs max-h-80 overflow-y-auto">
           <div className="text-foreground">[12:00:01] INFO  Agent started successfully</div>

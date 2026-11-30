@@ -1,6 +1,7 @@
 import { slackToolRoutes } from "./routes/slack-tools.js";
 import { agentAvatarRoutes } from "./routes/agent-avatars.js";
 import { aiConnectionRoutes } from "./routes/ai-connections.js";
+import { memberTeamRoutes } from "./routes/member-teams.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
 import { emailChannelService } from "./services/email-channels.js";
 import { emailRoutes, emailWebhookRoutes } from "./routes/email.js";
@@ -631,6 +632,7 @@ export async function createApp(
     createChatWebhookDiagnostics(),
     chatWebhookBodyParser,
   );
+  app.use("/api/private-chat/whatsapp-web", express.json({ limit: "24kb", verify: captureRawBody }));
   app.use(
     express.json({
       limit: DEFAULT_JSON_BODY_LIMIT,
@@ -718,7 +720,7 @@ export async function createApp(
   app.use(fleetSpokeRoutes(db, { storage: opts.storageService, heartbeat: connectionIntentHeartbeat }));
   // Stripe events for GSAM for Mac (P3), signed with the shared billing secret; no session.
   app.use(fleetBillingEventRoutes(db));
-  app.use(chatWebhookRoutes(chatChannels));
+  app.use(chatWebhookRoutes(chatChannels, { enablePrivateWhatsAppWeb: opts.deploymentExposure === "private" }));
   // The website pings when an enquiry arrives (no data, no key); the pull itself uses GSAM's signed bridge.
   let websitePing = (_siteId: string) => {};
   app.use("/api", websitePingRoutes((siteId) => websitePing(siteId)));
@@ -1079,6 +1081,7 @@ export async function createApp(
   app.locals.toolActionDeliveries = toolActionDeliveries;
   app.use(mcpGatewayProtocolRoutes(toolGateway));
   api.use(aiConnectionRoutes(db, { deploymentMode: opts.deploymentMode, deploymentExposure: opts.deploymentExposure, trustedLocalStdioRuntimeHost }));
+  api.use(memberTeamRoutes(db));
   api.use(
     toolAccessRoutes(db, {
       deploymentMode: opts.deploymentMode,

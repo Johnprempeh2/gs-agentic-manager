@@ -308,6 +308,7 @@ export type {
   DecisionCardActionInput,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardRequest,
   DecisionClarityRequest,
@@ -2328,6 +2329,7 @@ export {
   type CompanySearchQuery,
   createIssueSchema,
   BLOCKED_WITHOUT_REASON_MESSAGE,
+  SELF_OWNED_BLOCK_WITHOUT_WAKE_MESSAGE,
   describeUnknownIssueFields,
   createIssueInputSchema,
   createChildIssueSchema,
@@ -3242,6 +3244,7 @@ export { EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation } from
 
 export * from "./agent-appearance.js";
 export * from "./ai-connections.js";
+export * from "./member-teams.js";
 export * from "./spending-authority.js";
 export * from "./member-handover.js";
 export * from "./types/email.js";

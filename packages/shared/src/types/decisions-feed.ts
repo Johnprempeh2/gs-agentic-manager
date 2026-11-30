@@ -102,6 +102,19 @@ export interface DecisionCardClarity {
   agent: DecisionCardAgentRef | null;
   /** First comment from that agent on the task after the question. */
   answer: { commentId: string; body: string; answeredAt: string } | null;
+  /**
+   * The card's mini chat (GRE-6542): every question asked from Decisions in
+   * the last week and that agent's replies, oldest first. The newest question
+   * and its answer are `question` and `answer`.
+   */
+  thread?: DecisionCardClarityMessage[];
+}
+
+export interface DecisionCardClarityMessage {
+  commentId: string;
+  from: "you" | "agent";
+  body: string;
+  at: string;
 }
 
 /**

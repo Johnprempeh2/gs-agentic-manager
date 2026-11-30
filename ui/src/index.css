@@ -148,6 +148,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-track: var(--track);
   --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
@@ -243,6 +244,7 @@
   --secondary-foreground: #1b2a21;
   --muted: #e4e8de;
   --muted-foreground: #4f5750;
+  --track: var(--muted); /* the empty part of a progress bar, ring or meter */
   --subtle-foreground: #5d655e; /* third text tier: de-emphasis as a colour step, never alpha (AA on every light surface) */
   --accent: color-mix(in oklab, #c8ff00 22%, #ffffff); /* daylight: hovered and selected rows carry a soft brand lime wash, never lime text */
   --eyebrow-foreground: #1b5039; /* daylight: uppercase section labels in brand emerald (8:1 on the stone canvas) */
@@ -426,6 +428,8 @@
   --sz-folder-sheet-max: 80dvh;
   --sz-tweak-panel-max: 70vh; /* Task Chat Redesign dev tweak panel scroll cap. */
   --gtc-memory-layout: minmax(0, 1fr) 22rem; /* Memory page: graph beside the list (GRE-865). */
+  --sz-palette-top: 14vh; /* Cmd+K sits here from md up, so it never moves as results change. */
+  --sz-palette-list: min(480px, calc(100dvh - 14vh - 9rem)); /* its list always fits under it */
   --sz-memory-graph-height: min(36rem, 65vh); /* 3D graph: tall enough to turn and zoom comfortably. */
   --sz-memory-graph-height-phone: min(22rem, 50svh); /* Graph and its legend fit above the phone bottom nav. */
   --sz-live-editor-title-phone: calc(100% - 3rem); /* Live editor bar on a phone: the title shares row one with the back arrow only; controls wrap under it. */
@@ -567,6 +571,9 @@
   /* Redesigned chat-shell column cap (phase 2c): one token caps the page
      wrapper, thread body, and pinned composer so they widen in lockstep. */
   --tc-shell-max-w: 60rem;
+  /* Team chat bubbles on desktop: the thread fills the pane, so a bubble keeps
+     a readable line length instead of stretching to 85% of a wide screen. */
+  --tc-team-bubble-max-w: min(85%, 46rem);
   --sz-66px: 66px;
 
   /* Active-turn status island and its checklist overlay. */
@@ -612,6 +619,7 @@
   --secondary-foreground: #f5f5f5;
   --muted: #1e211e;
   --muted-foreground: #b4b9b3;
+  --track: #303630; /* night: --muted is 1.09:1 on a card, so an empty bar vanished; this is 1.5:1 */
   --subtle-foreground: #9ca29b; /* brand faint grey; AA on every dark surface */
   --accent: color-mix(in oklab, #c8ff00 7%, #1c1f1c);
   --accent-foreground: #f5f5f5;
@@ -814,6 +822,15 @@
     font-family: var(--font-sans);
     height: 100%;
     overflow: hidden;
+    /* Every count, cost, time and key keeps its column: "1h ago" over
+       "11h ago", "$1.10" over "$7.48". Montserrat's default figures are
+       proportional, so a column of them never lined up. Long-form writing
+       (rendered markdown) goes back to proportional figures below. */
+    font-variant-numeric: tabular-nums;
+  }
+  .paperclip-markdown,
+  .paperclip-mdxeditor-content {
+    font-variant-numeric: normal;
   }
   h1,
   h2,
@@ -904,8 +921,11 @@
   [data-status-icon-trigger],
   [data-row-chevron],
   [data-tap-dot],
-  button[data-size="xs"],
-  button[data-size="icon-xs"] {
+  button[data-size="xs"]:not(.absolute),
+  button[data-size="icon-xs"]:not(.absolute) {
+    /* An absolutely placed button (the sidebar's row "..." menus) keeps its
+       place; it already anchors its own tap layer. Forcing it relative on
+       touch screens dropped Recent's menus onto a line of their own. */
     position: relative;
   }
   /* Task rows on a phone: [tree guides] chevron, 4px, status, 8px,
@@ -1109,6 +1129,17 @@
 }
 .scrollbar-auto-hide::-webkit-scrollbar-thumb {
   background: transparent !important;
+}
+
+/* The collapsed icon rail is too narrow to share with a scrollbar gutter:
+   content centred in what is left sits off the rail's centre line. */
+.scrollbar-auto-hide.gs-sidebar-rail-nav {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.scrollbar-auto-hide.gs-sidebar-rail-nav::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* Task thread: keep the gutter available without painting a persistent rail.

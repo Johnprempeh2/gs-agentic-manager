@@ -679,7 +679,8 @@ describe("review card (GRE-870)", () => {
     render(humanReviewCard());
     await click(button("Request changes"));
     expect(api.patch).not.toHaveBeenCalled();
-    const field = container.querySelector("textarea, input[aria-label='What must change']") as HTMLTextAreaElement;
+    // The review's mini chat has its own box above; the note box is the last one.
+    const field = [...container.querySelectorAll("textarea, input[aria-label='What must change']")].at(-1) as HTMLTextAreaElement;
     expect(field).not.toBeNull();
     const submits = buttons().filter((entry) => entry.textContent?.trim() === "Request changes");
     expect(submits.at(-1)!.disabled).toBe(true);
@@ -764,11 +765,39 @@ describe("review card with no reviewer (GRE-1421)", () => {
     expect(api.post).toHaveBeenCalledWith("/issues/issue-844/stalled-review-decision", { action: "send_back" });
   });
 
+  // GRE-6542: John asks a question on the review card, reads the answer
+  // there, and keeps Approve and Request changes.
+  it("keeps a mini chat with the agent on a review card", async () => {
+    const card = stalledReviewCard();
+    card.clarity = {
+      questionCommentId: "c-2",
+      question: "Is that list current?",
+      askedAt: new Date().toISOString(),
+      agent: { id: "agent-ridge", name: "Ridge" },
+      answer: null,
+      thread: [
+        { commentId: "c-1", from: "you", body: "Which source did you use?", at: new Date(Date.now() - 60_000).toISOString() },
+        { commentId: "a-1", from: "agent", body: "The 2026 supplier list.", at: new Date(Date.now() - 30_000).toISOString() },
+        { commentId: "c-2", from: "you", body: "Is that list current?", at: new Date().toISOString() },
+      ],
+    };
+    render(card);
+    const chat = container.querySelector("[data-review-mini-chat]")!;
+    expect([...chat.querySelectorAll("[data-review-chat-message]")].map((node) => node.getAttribute("data-review-chat-message")))
+      .toEqual(["you", "agent", "you"]);
+    expect(chat.textContent).toContain("The 2026 supplier list.");
+    expect(chat.textContent).toContain("is answering");
+    expect(hasButton("Ask for clarity")).toBe(false);
+    expect(hasButton("Approve")).toBe(true);
+    expect(hasButton("Request changes")).toBe(true);
+  });
+
   it("asks for a note before it requests changes", async () => {
     render(stalledReviewCard());
     await click(button("Request changes"));
     expect(api.post).not.toHaveBeenCalled();
-    const field = container.querySelector("textarea") as HTMLTextAreaElement;
+    // The review's mini chat has its own box above; the note box is the last one.
+    const field = [...container.querySelectorAll("textarea")].at(-1) as HTMLTextAreaElement;
     typeInto(field, "Show the allowance in the header too.");
     await click(buttons().filter((entry) => entry.textContent?.trim() === "Request changes").at(-1)!);
     expect(api.post).toHaveBeenCalledWith("/issues/issue-844/stalled-review-decision", {

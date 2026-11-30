@@ -388,8 +388,8 @@ export function AppDetail({ renderActions, onReconnect }: {
   const [audienceError, setAudienceError] = useState<string | null>(null);
   const [audienceOpenGrantId, setAudienceOpenGrantId] = useState<string | null>(null);
   const replaceAudience = useMutation({
-    mutationFn: ({ grantId, memberUserIds }: { grantId: string; memberUserIds: string[] }) =>
-      toolsApi.replaceConnectionGrantMembers(connectionId, grantId, memberUserIds),
+    mutationFn: ({ grantId, memberUserIds, teamIds }: { grantId: string; memberUserIds: string[]; teamIds?: string[] }) =>
+      toolsApi.replaceConnectionGrantMembers(connectionId, grantId, memberUserIds, teamIds),
     onMutate: () => setAudienceError(null),
     onSuccess: (grant) => {
       invalidateGrants();
@@ -648,8 +648,8 @@ export function AppDetail({ renderActions, onReconnect }: {
                 onConnectAgent={(agentId) => startOAuth.mutate({ asAgentId: agentId })}
                 onRefreshAccess={() => refreshGitHubAccess.mutate()}
                 refreshAccessPending={refreshGitHubAccess.isPending}
-                onReplaceAudience={(grant, memberUserIds) =>
-                  replaceAudience.mutate({ grantId: grant.id, memberUserIds })}
+                onReplaceAudience={(grant, memberUserIds, teamIds) =>
+                  replaceAudience.mutate({ grantId: grant.id, memberUserIds, teamIds })}
               />
               {currentUserPersonalGrant && (connection.config?.sourceTemplateKey === "github" || currentUserPersonalGrant.providerTenant?.github) && (
                 <ShareWithAgentsSection connectionId={connection.id} grant={currentUserPersonalGrant} agents={agents} />

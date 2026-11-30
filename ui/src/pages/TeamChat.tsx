@@ -16,6 +16,7 @@ import { scrollTeamChatToLatest, TeamChatThread } from "@/components/team-chat/T
 import { Button } from "@/components/ui/button";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
+import { useSidebar } from "@/context/SidebarContext";
 import { useConfirm } from "@/context/ConfirmContext";
 import { useToastActions } from "@/context/ToastContext";
 import { ErrorState } from "@/components/ErrorState";
@@ -40,6 +41,7 @@ export function TeamChat() {
   const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useTeamChatEnabled();
   const { setBreadcrumbs } = useBreadcrumbs();
+  const { isMobile } = useSidebar();
   const client = useQueryClient();
   const confirm = useConfirm();
   const { pushToast } = useToastActions();
@@ -155,10 +157,17 @@ export function TeamChat() {
     .map((agent) => ({ id: agent.id, name: agent.name }));
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+    <div className={isMobile ? "flex w-full flex-col gap-4" : "-mt-2 flex h-full min-h-0 w-full flex-col"}>
       {/* Phone: it sticks under the app's top bar (back and the chat's name), never over it.
-          Desktop: the header also covers the page's top padding so messages never show above it. */}
-      <header className="sticky top-(--mobile-ptr-top) z-sticky -mx-4 -mt-2 flex flex-col gap-2 border-b border-border bg-background px-4 pb-3 pt-2 md:-mx-1 md:px-1 md:-top-6 md:-mt-6 md:pt-6">
+          Desktop: the chat fills the pane like the agent chats. The members strip sits on the
+          page's own background and the messages scroll below it, so it needs no solid band. */}
+      <header
+        className={
+          isMobile
+            ? "sticky top-(--mobile-ptr-top) z-sticky -mx-4 -mt-2 flex flex-col gap-2 border-b border-border bg-background px-4 pb-3 pt-2"
+            : "flex shrink-0 flex-col gap-2 border-b border-border pb-3"
+        }
+      >
         <div className="flex items-start justify-between gap-2">
           <ul aria-label="Members" data-tour="team-chat-members" className="flex flex-wrap items-center gap-1.5">
             {summary.members.map((member) => (
@@ -227,7 +236,7 @@ export function TeamChat() {
           compact
         />
       ) : null}
-      <div data-tour="team-chat-thread">
+      <div data-tour="team-chat-thread" className={isMobile ? undefined : "flex min-h-0 flex-1 flex-col"}>
         <TeamChatThread
           comments={comments.data ?? []}
           currentUserId={userId}

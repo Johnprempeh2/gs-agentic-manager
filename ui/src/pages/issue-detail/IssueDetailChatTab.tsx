@@ -67,6 +67,7 @@ import {
   buildPlanDecisionResponseText,
 } from "./helpers";
 import { useTaskDetailInterfaceMode, IssueChatSkeleton } from "./IssueDetailLoading";
+import type { ReviewReplyTarget } from "../../lib/assignees";
 
 type IssueDetailChatTabProps = {
   onOpenSkill?: (skillId: string, name: string) => void;
@@ -149,6 +150,8 @@ type IssueDetailChatTabProps = {
   reassignOptions: Array<{ id: string; label: string; searchText?: string }>;
   currentAssigneeValue: string;
   suggestedAssigneeValue: string;
+  reviewRecipientValue?: string | null;
+  reviewReply?: ReviewReplyTarget | null;
   mentions: MentionOption[];
   conversationMode?: boolean;
   composerPause?: TaskComposerPause | null;
@@ -277,6 +280,8 @@ export const IssueDetailChatTab = memo(function IssueDetailChatTab({
   reassignOptions,
   currentAssigneeValue,
   suggestedAssigneeValue,
+  reviewRecipientValue,
+  reviewReply,
   mentions,
   conversationMode,
   composerPause,
@@ -1341,6 +1346,8 @@ export const IssueDetailChatTab = memo(function IssueDetailChatTab({
             reassignOptions={reassignOptions}
             currentAssigneeValue={currentAssigneeValue}
             suggestedAssigneeValue={suggestedAssigneeValue}
+            reviewRecipientValue={reviewRecipientValue}
+            reviewReply={reviewReply}
             mentions={mentions}
             composerPause={composerPause}
             composerDisabledReason={composerDisabledReason}

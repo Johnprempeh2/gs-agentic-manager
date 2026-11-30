@@ -9,6 +9,8 @@ import { issueReviewOverrideFieldsSchema } from "../services/review-override.js"
 import { z } from "zod";
 import {
   createAiConnectionSchema,
+  createMemberTeamSchema,
+  updateMemberTeamSchema,
   aiConnectionLoginIntentSchema,
   localAiConnectionSchema,
   localAiLoginStartSchema,
@@ -1728,6 +1730,11 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "PUT /api/companies/{companyId}/ai-connections/default",
   "GET /api/companies/{companyId}/ai-connections/{connectionId}/active-runs",
   "GET /api/companies/{companyId}/ai-connections/login/{sessionId}",
+  "GET /api/companies/{companyId}/member-teams",
+  "POST /api/companies/{companyId}/member-teams",
+  "PATCH /api/companies/{companyId}/member-teams/{teamId}",
+  "DELETE /api/companies/{companyId}/member-teams/{teamId}",
+  "GET /api/companies/{companyId}/ai-access",
 
   "GET /api/companies/{companyId}/project-repositories",
   "GET /api/projects/{id}/git-authorization",
@@ -14472,6 +14479,50 @@ registerCurrentRoute({
   tags: ["ai-connections"],
   summary: "Get the connection saved by an owned completed login",
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+// --- Teams of people and AI access ------------------------------------------
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/member-teams",
+  tags: ["ai-connections"],
+  summary: "List the company's teams of people",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/member-teams",
+  tags: ["ai-connections"],
+  summary: "Create a team of people",
+  body: createMemberTeamSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/member-teams/{teamId}",
+  tags: ["ai-connections"],
+  summary: "Rename a team or replace its people",
+  body: updateMemberTeamSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/member-teams/{teamId}",
+  tags: ["ai-connections"],
+  summary: "Delete a team of people",
+  responses: { 204: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/ai-access",
+  tags: ["ai-connections"],
+  summary: "Show which AI account each member's agent runs use",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 
 // --- Tool access -------------------------------------------------------------
