@@ -3497,8 +3497,10 @@ export function secretService(db: Db | DbTransaction) {
           eq(companySecrets.scope, "user"),
           eq(companySecrets.userSecretDefinitionId, definitionId),
         ));
+      // Our account-home lock is not re-entrant (upstream's is), so delete
+      // each value with the unlocked body while this lock is held.
       for (const value of values) {
-        await removeSecretInternal(value.id);
+        await removeSecretUnlocked(value.id);
       }
       return db
         .update(userSecretDefinitions)
@@ -4104,7 +4106,7 @@ export function secretService(db: Db | DbTransaction) {
     removeCurrentUserSecretValue: async (companyId: string, ownerUserId: string, secretId: string) => {
       const secret = await getUserSecretValueById(companyId, ownerUserId, secretId);
       return withoutConnectionSignIn(companyId, { secretId: secret.id }, "deleting",
-        () => secretService(db).remove(secret.id));
+        () => removeSecretUnlocked(secret.id));
     },
 
     syncUserSecretDeclarationsForTarget: async (
