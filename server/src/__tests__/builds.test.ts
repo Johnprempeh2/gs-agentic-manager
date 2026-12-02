@@ -126,9 +126,13 @@ describeEmbeddedPostgres("builds", () => {
     await seed();
     expect(await list(`projectId=${projectA}`)).toEqual([]);
 
-    await db.insert(issueWorkProducts).values({
-      companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://northwind-preview.example.invalid", status: "active",
-    });
+    await db.insert(issueWorkProducts).values([
+      { companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://northwind-preview.example.invalid", status: "active" },
+      { companyId, issueId: buildIssue, type: "artifact", provider: "paperclip", title: "notes.pdf", status: "active",
+        metadata: { attachmentId: "99999999-0000-4000-8000-000000000001", contentType: "application/pdf" }, createdAt: new Date("2026-11-20T10:00:00Z") },
+      { companyId, issueId: buildIssue, type: "artifact", provider: "paperclip", title: "builder-1440.png", status: "active",
+        metadata: { attachmentId: "99999999-0000-4000-8000-000000000002", contentType: "image/png" }, createdAt: new Date("2026-11-19T10:00:00Z") },
+    ]);
     const marked = await request(board()).put(`/api/companies/${companyId}/builds/${buildIssue}`).send({ build: true });
     expect(marked.body).toEqual({ build: true, changed: true });
 
@@ -141,7 +145,8 @@ describeEmbeddedPostgres("builds", () => {
       source: "marked",
       owner: { type: "agent", name: "Lintel" },
       tasks: { total: 2, open: 1 },
-      workProductCount: 1,
+      workProductCount: 3,
+      previewImagePath: "/api/attachments/99999999-0000-4000-8000-000000000002/content",
     });
     expect((await list(`organisationId=${orgA}`)).map((item) => item.issue.id)).toEqual([buildIssue]);
     expect(await list(`projectId=${projectB}`)).toEqual([]);

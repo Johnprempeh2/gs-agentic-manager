@@ -31,6 +31,7 @@ function build(overrides: Partial<Build> = {}): Build {
   return {
     issue: { id: "i-1", identifier: "GRE-1", title: "Northwind prototype: Survey features", status: "done" },
     project: { id: "pr-1", name: "Northwind" },
+    previewImagePath: "/api/attachments/att-1/content",
     url: "https://northwind-preview.example.invalid",
     urlLabel: "Live link",
     source: "marked",
@@ -68,13 +69,22 @@ afterEach(() => {
 });
 
 describe("BuildsSection", () => {
+  it("says so when a build has no preview yet", async () => {
+    listBuilds.mockResolvedValueOnce({ builds: [build({ previewImagePath: null, url: null })] });
+    await render();
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.body.textContent).toContain("No preview yet");
+  });
+
   it("shows each build with its tasks and live link", async () => {
     await render();
     const text = document.body.textContent ?? "";
     expect(text).toContain("Prototypes and builds");
     expect(text).toContain("3 tasks, 1 open");
     expect(text).toContain("Lintel");
-    expect(document.querySelector('a[href="https://northwind-preview.example.invalid"]')?.textContent).toContain("Live link");
+    const links = [...document.querySelectorAll('a[href="https://northwind-preview.example.invalid"]')];
+    expect(links.map((link) => link.textContent)).toContain("Live link");
+    expect(document.querySelector("img")?.getAttribute("src")).toBe("/api/attachments/att-1/content");
   });
 
   it("adds a task under the build as a subtask in the same project", async () => {
