@@ -27,6 +27,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { deliverableRoutes } from "../routes/deliverables.js";
+import { buildScreenshotDue, buildService, BUILD_SCREENSHOT_RETRY_MS } from "../services/builds.js";
 import type { StorageService } from "../storage/types.js";
 
 // Builds (John, 30 Nov): a project or client holds builds, and a build holds
@@ -169,6 +170,66 @@ describeEmbeddedPostgres("builds", () => {
 
     const again = await request(board()).put(`/api/companies/${companyId}/builds/${otherIssue}`).send({ build: false });
     expect(again.body.changed).toBe(false);
+  });
+
+  it("takes each build's screenshot itself and retakes it after a redeploy, skipping tasks that are not builds", async () => {
+    await seed();
+    const [preview] = await db.insert(issueWorkProducts).values([
+      { companyId, issueId: buildIssue, type: "preview_url", provider: "netlify", title: "Preview", url: "https://northwind-preview.example.invalid", status: "active", updatedAt: new Date("2026-12-02T11:00:00Z") },
+      { companyId, issueId: otherIssue, type: "preview_url", provider: "netlify", title: "Footer fix", url: "https://footer-fix.example.invalid", status: "active" },
+    ]).returning();
+    await db.update(issues).set({ updatedAt: new Date("2026-12-02T11:00:00Z") });
+    await db.insert(issueBuilds).values({ companyId, issueId: buildIssue, state: "build", source: "person" });
+    const svc = buildService(db);
+    const captured: string[] = [];
+    const saved: { workProductId: string; capturedAt: string }[] = [];
+    let clock = new Date("2026-12-02T12:00:00Z");
+    const deps = () => ({
+      now: clock,
+      capture: async (url: string) => { captured.push(url); return Buffer.from("jpeg"); },
+      save: async (_companyId: string, workProductId: string) => {
+        saved.push({ workProductId, capturedAt: clock.toISOString() });
+        await db.update(issueWorkProducts)
+          .set({ metadata: { screenshot: { attachmentId: "99999999-0000-4000-8000-000000000003", capturedAt: clock.toISOString() } } })
+          .where(sql`${issueWorkProducts.id} = ${workProductId}`);
+      },
+    });
+
+    expect(await svc.refreshDueScreenshots(deps())).toEqual({ captured: 1, failed: 0 });
+    expect(captured).toEqual(["https://northwind-preview.example.invalid"]);
+    expect(saved.map((row) => row.workProductId)).toEqual([preview!.id]);
+
+    // Fresh: nothing to do on the next tick.
+    clock = new Date("2026-12-02T12:01:00Z");
+    expect(await svc.refreshDueScreenshots(deps())).toEqual({ captured: 0, failed: 0 });
+
+    // A redeploy to a new address is retaken straight away.
+    await db.update(issueWorkProducts).set({ url: "https://northwind-v2.example.invalid", updatedAt: new Date("2026-12-02T12:05:00Z") })
+      .where(sql`${issueWorkProducts.id} = ${preview!.id}`);
+    clock = new Date("2026-12-02T12:06:00Z");
+    expect(await svc.refreshDueScreenshots(deps())).toEqual({ captured: 1, failed: 0 });
+    expect(captured.at(-1)).toBe("https://northwind-v2.example.invalid");
+
+    const [build] = await list(`projectId=${projectA}`);
+    expect(build!.previewImagePath).toBe("/api/attachments/99999999-0000-4000-8000-000000000003/content");
+  });
+
+  it("decides when a build's screenshot is due", () => {
+    const now = new Date("2026-12-02T12:00:00Z");
+    const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
+    const base = { now, capturedAt: hoursAgo(1), linkUpdatedAt: hoursAgo(2), lastWorkAt: hoursAgo(3), lastAttemptAt: null };
+    expect(buildScreenshotDue({ ...base, capturedAt: null })).toBe("missing");
+    expect(buildScreenshotDue(base)).toBeNull();
+    expect(buildScreenshotDue({ ...base, linkUpdatedAt: hoursAgo(0.5) })).toBe("link_changed");
+    // New work waits until the screenshot is 6 hours old.
+    expect(buildScreenshotDue({ ...base, lastWorkAt: hoursAgo(0.5) })).toBeNull();
+    expect(buildScreenshotDue({ ...base, capturedAt: hoursAgo(7), linkUpdatedAt: hoursAgo(8), lastWorkAt: hoursAgo(0.5) })).toBe("new_work");
+    expect(buildScreenshotDue({ ...base, capturedAt: hoursAgo(24 * 8), linkUpdatedAt: hoursAgo(24 * 9), lastWorkAt: hoursAgo(24 * 9) })).toBe("stale");
+    // A failed capture waits before the next try, unless the link changes.
+    const failed = { ...base, capturedAt: null, lastAttemptAt: hoursAgo(1) };
+    expect(buildScreenshotDue(failed)).toBeNull();
+    expect(buildScreenshotDue({ ...failed, lastAttemptAt: new Date(now.getTime() - BUILD_SCREENSHOT_RETRY_MS - 1) })).toBe("missing");
+    expect(buildScreenshotDue({ ...failed, linkUpdatedAt: hoursAgo(0.5) })).toBe("missing");
   });
 
   it("refuses a task from another company", async () => {
