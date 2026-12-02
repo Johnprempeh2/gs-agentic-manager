@@ -45,12 +45,6 @@ export const AGENT_GEM_STYLE_LABELS: Record<AgentGemStyle, string> = {
 export const AGENT_GEM_CUT_LABELS: Record<AgentGemCut, string> = {
   brilliant: "Brilliant", round: "Round", cushion: "Cushion", emerald: "Emerald", oval: "Oval", heart: "Heart", hexagon: "Hexagon",
 };
-/** Avatar categories shown in the picker: today's character, or a gem. */
-export const AGENT_AVATAR_CATEGORIES = [
-  { id: "character", label: "Character", characterVersion: "cap-v1" },
-  { id: "gem", label: "Gem", characterVersion: "gem-v1" },
-] as const;
-
 export const capAgentAppearanceSchema = z.object({
   schemaVersion: z.literal(1),
   characterVersion: z.literal("cap-v1"),
@@ -91,27 +85,38 @@ export function agentAppearanceEquals(a: AgentAppearance, b: AgentAppearance): b
   if (a.characterVersion !== b.characterVersion || a.paletteId !== b.paletteId) return false;
   return !isGemAppearance(a) || (a.gemStyle === (b as GemAgentAppearance).gemStyle && a.gemCut === (b as GemAgentAppearance).gemCut);
 }
-/** A persisted choice, never randomize while rendering. New hires get a Greatstone palette. */
-export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): CapAgentAppearance {
+/** A persisted choice, never randomize while rendering. New hires get a refined gem in a Greatstone palette and a random cut. */
+export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): GemAgentAppearance {
+  return gemAppearance(pool[randomIndex(pool.length)]!, "refined", AGENT_GEM_CUTS[randomIndex(AGENT_GEM_CUTS.length)]!);
+}
+function randomIndex(length: number) {
   const bytes = new Uint32Array(1);
   // Rejection sampling avoids modulo bias.
-  const limit = Math.floor(0x100000000 / pool.length) * pool.length;
+  const limit = Math.floor(0x100000000 / length) * length;
   do { globalThis.crypto.getRandomValues(bytes); } while (bytes[0] >= limit);
-  return appearanceForPalette(pool[bytes[0] % pool.length]!);
+  return bytes[0] % length;
 }
 /**
  * Must match migration 0280: rolling base-31 hash, modulo 17 at every step,
  * over LEGACY_AGENT_PALETTE_IDS only. Hashing over AGENT_PALETTE_IDS would
  * silently re-colour every agent that has no stored appearance.
  */
-export function legacyAgentAppearance(id: string): CapAgentAppearance {
+export function legacyAgentAppearance(id: string): GemAgentAppearance {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) % LEGACY_AGENT_PALETTE_IDS.length;
-  return appearanceForPalette(LEGACY_AGENT_PALETTE_IDS[hash]!);
+  return gemAppearance(LEGACY_AGENT_PALETTE_IDS[hash]!, "refined", defaultGemCut(id));
 }
-export function resolveAgentAppearance(appearance: unknown, id = "agent"): AgentAppearance {
+/**
+ * Every agent shows as a gem. A stored cap-v1 look (the retired character)
+ * keeps its colour and becomes a refined gem with a cut derived from the id,
+ * so it never changes between renders. Nothing is rewritten in storage.
+ */
+export function toGemAppearance(appearance: AgentAppearance, id = "agent"): GemAgentAppearance {
+  return isGemAppearance(appearance) ? appearance : gemAppearance(appearance.paletteId, "refined", defaultGemCut(id));
+}
+export function resolveAgentAppearance(appearance: unknown, id = "agent"): GemAgentAppearance {
   const parsed = agentAppearanceSchema.safeParse(appearance);
-  return parsed.success ? parsed.data : legacyAgentAppearance(id);
+  return parsed.success ? toGemAppearance(parsed.data, id) : legacyAgentAppearance(id);
 }
 export function agentAvatarUrl(appearance: AgentAppearance, size: AgentAvatarSize = 512, scale: 1 | 2 = 1, pose: CharacterState = "rest", muted = false): string {
   const palette = muted ? "muted-dream" : appearance.paletteId;

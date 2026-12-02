@@ -24,7 +24,7 @@ import { IntelligenceDesignExamples } from "@/components/intelligence/Intelligen
 import { SavedProviderKeySelect } from "../components/onboarding/SavedProviderKeySelect";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { AgentCharacter } from "@/components/AgentCharacter";
-import { AGENT_PALETTE_GROUPS, agentPaletteLabel, appearanceForPalette, withAgentPalette, type AgentAppearance } from "@greatstone/shared";
+import { AGENT_PALETTE_GROUPS, agentPaletteLabel, gemAppearance, withAgentPalette, type AgentAppearance } from "@greatstone/shared";
 import { AgentAppearancePicker, AgentPaletteGrid, agentPaletteDescription } from "@/components/AgentAppearancePicker";
 import { RepositoryEditor } from "@/components/RepositoryEditor";
 import { TaskChatRunnerActivityGroup } from "@/components/task-chat/TaskChatRunnerActivityGroup";
@@ -549,7 +549,7 @@ export function DesignGuide() {
   const toastActions = useOptionalToastActions();
   const confirmAction = useConfirm();
   const [wizardStep, setWizardStep] = useState(0);
-  const [pickerAppearance, setPickerAppearance] = useState<AgentAppearance>(() => appearanceForPalette("gs-lime"));
+  const [pickerAppearance, setPickerAppearance] = useState<AgentAppearance>(() => gemAppearance("gs-lime"));
   const [status, setStatus] = useState("todo");
   const [priority, setPriority] = useState("medium");
   const [selectValue, setSelectValue] = useState("in_progress");
@@ -1681,7 +1681,7 @@ export function DesignGuide() {
               <div className="flex flex-wrap gap-3">
                 {group.paletteIds.map(palette => (
                   <div key={palette} className="flex w-16 flex-col items-center gap-1">
-                    <AgentAvatar appearance={appearanceForPalette(palette)} size={48} label={agentPaletteLabel(palette)} />
+                    <AgentAvatar appearance={gemAppearance(palette)} size={48} label={agentPaletteLabel(palette)} />
                     <span className="text-center text-xs text-muted-foreground">{agentPaletteLabel(palette)}</span>
                   </div>
                 ))}
@@ -1690,7 +1690,7 @@ export function DesignGuide() {
           ))}
         </SubSection>
         <SubSection title="Look picker">
-          <p className="text-sm text-muted-foreground">On an agent's page the header character is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. It offers two categories, Character and Gem; a gem adds a style and a cut. Each group is one native radio group (Tab in, arrow keys to move), colours Greatstone first, with a live preview and explicit Save.</p>
+          <p className="text-sm text-muted-foreground">On an agent's page the header gem is the trigger: <code className="font-mono text-xs">AgentAppearanceEditor</code> opens <code className="font-mono text-xs">AgentAppearancePicker</code> and PATCHes only <code className="font-mono text-xs">appearance</code>. Every agent is a gem: pick a style, a cut and a colour. Each group is one native radio group (Tab in, arrow keys to move), colours Greatstone first, with a live preview and explicit Save.</p>
           <div className="flex flex-wrap items-start gap-6">
             <AgentAppearancePicker value={pickerAppearance} agentName="Atlas" onSave={setPickerAppearance}>
               <button type="button" aria-label="Change Atlas's look" className="gs-hero-avatar group relative shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
@@ -1707,9 +1707,9 @@ export function DesignGuide() {
           </div>
           <p className="text-xs text-muted-foreground">Selected: {agentPaletteDescription(pickerAppearance.paletteId)}</p>
         </SubSection>
-        <SubSection title="Onboarding and live character">
-          <p className="text-sm text-muted-foreground">Place one live character beside the agent name. Onboarding uses a larger padded frame. Onboarding and agent headers follow the pointer across the page; other placements track within their region. Full-page examples are in Storybook under Agents / Personas / Full pages.</p>
-          <div className="flex gap-4"><AgentCharacter muted state="sleepy" motion="still" size={128} /><AgentCharacter appearance={appearanceForPalette("gs-lime")} size={128} /></div>
+        <SubSection title="Onboarding and live gem">
+          <p className="text-sm text-muted-foreground">Gems look towards the mouse pointer wherever they appear from 24px up. They stay still on touch screens and with reduced motion. Onboarding uses a larger padded frame. Full-page examples are in Storybook under Agents / Personas / Full pages.</p>
+          <div className="flex gap-4"><AgentCharacter muted state="sleepy" motion="still" size={128} /><AgentCharacter appearance={gemAppearance("gs-lime")} size={128} /></div>
         </SubSection>
       </Section>
       <Section title="Human identity">

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { agents, companies, createDb } from "@greatstone/db";
-import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, appearanceForPalette, legacyAgentAppearance } from "@greatstone/shared";
+import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, appearanceForPalette, legacyAgentAppearance, resolveAgentAppearance } from "@greatstone/shared";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { agentService } from "../services/agents.js";
 
@@ -32,7 +32,7 @@ describe("persisted agent personas", () => {
     await service.update(original.id, { name: "Changed again", status: "paused" });
     const restored = await service.rollbackConfigRevision(original.id, revision.id, {});
     expect(restored?.appearance).toEqual(appearance);
-    expect((await agentService(db).getById(original.id))?.avatarUrl).toContain("/arctic-blue/rest.png?size=512");
+    expect((await agentService(db).getById(original.id))?.avatarUrl).toMatch(/\/gem-v1\/arctic-blue\/refined\.[a-z]+\.rest\.png\?size=512/);
     const [row] = await db.select().from(agents).where(eq(agents.id, original.id));
     expect(row.appearance).toEqual(appearance);
   });
@@ -44,7 +44,7 @@ describe("persisted agent personas", () => {
     await service.update(agent.id, { name: "Recolour renamed" });
     const reloaded = await agentService(db).getById(agent.id);
     expect(reloaded?.appearance).toEqual(appearanceForPalette("gs-tide"));
-    expect(reloaded?.avatarUrl).toContain("/cap-v1/gs-tide/rest.png");
+    expect(reloaded?.avatarUrl).toMatch(/\/gem-v1\/gs-tide\/refined\.[a-z]+\.rest\.png/);
   });
   it("backfills legacy IDs with exactly the same persisted identity as the runtime fallback", async () => {
     const ids = Array.from({ length: 20 }, () => randomUUID());
@@ -57,7 +57,8 @@ describe("persisted agent personas", () => {
     }
     for (const id of ids) {
       const [row] = await db.select().from(agents).where(eq(agents.id, id));
-      expect(row.appearance).toEqual(legacyAgentAppearance(id));
+      // The backfill stores the old character; it shows as the same gem the fallback draws.
+      expect(resolveAgentAppearance(row.appearance, id)).toEqual(legacyAgentAppearance(id));
       expect(row.icon).toBe("bot");
     }
   });
