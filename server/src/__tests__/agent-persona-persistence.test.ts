@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { agents, companies, createDb } from "@greatstone/db";
-import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, appearanceForPalette, legacyAgentAppearance, resolveAgentAppearance } from "@greatstone/shared";
+import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, gemAppearance, legacyAgentAppearance, resolveAgentAppearance } from "@greatstone/shared";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { agentService } from "../services/agents.js";
 
@@ -23,7 +23,7 @@ describe("persisted agent personas", () => {
     const random = await service.create(companyId, { name: "Random", role: "engineer", adapterType: "process" });
     expect(agentAppearanceSchema.safeParse(random.appearance).success).toBe(true);
     expect(GREATSTONE_AGENT_PALETTE_IDS).toContain(random.appearance?.paletteId);
-    const appearance = appearanceForPalette("arctic-blue");
+    const appearance = gemAppearance("arctic-blue", "glass", "oval");
     const original = await service.create(companyId, { name: "Draft", role: "engineer", adapterType: "process", appearance });
     expect(original.appearance).toEqual(appearance);
     const updated = await service.update(original.id, { name: "Renamed" }, { recordRevision: { source: "test" } });
@@ -32,19 +32,19 @@ describe("persisted agent personas", () => {
     await service.update(original.id, { name: "Changed again", status: "paused" });
     const restored = await service.rollbackConfigRevision(original.id, revision.id, {});
     expect(restored?.appearance).toEqual(appearance);
-    expect((await agentService(db).getById(original.id))?.avatarUrl).toMatch(/\/gem-v1\/arctic-blue\/refined\.[a-z]+\.rest\.png\?size=512/);
+    expect((await agentService(db).getById(original.id))?.avatarUrl).toMatch(/\/gem-v1\/arctic-blue\/glass\.oval\.rest\.png\?size=512/);
     const [row] = await db.select().from(agents).where(eq(agents.id, original.id));
     expect(row.appearance).toEqual(appearance);
   });
   it("changes an existing agent's colour to a Greatstone palette and keeps it through other edits", async () => {
     const service = agentService(db);
-    const agent = await service.create(companyId, { name: "Recolour", role: "engineer", adapterType: "process", appearance: appearanceForPalette("violet-ember") });
-    const recoloured = await service.update(agent.id, { appearance: appearanceForPalette("gs-tide") }, { recordRevision: { source: "test" } });
-    expect(recoloured?.appearance).toEqual(appearanceForPalette("gs-tide"));
+    const agent = await service.create(companyId, { name: "Recolour", role: "engineer", adapterType: "process", appearance: gemAppearance("violet-ember", "flat", "heart") });
+    const recoloured = await service.update(agent.id, { appearance: gemAppearance("gs-tide", "flat", "heart") }, { recordRevision: { source: "test" } });
+    expect(recoloured?.appearance).toEqual(gemAppearance("gs-tide", "flat", "heart"));
     await service.update(agent.id, { name: "Recolour renamed" });
     const reloaded = await agentService(db).getById(agent.id);
-    expect(reloaded?.appearance).toEqual(appearanceForPalette("gs-tide"));
-    expect(reloaded?.avatarUrl).toMatch(/\/gem-v1\/gs-tide\/refined\.[a-z]+\.rest\.png/);
+    expect(reloaded?.appearance).toEqual(gemAppearance("gs-tide", "flat", "heart"));
+    expect(reloaded?.avatarUrl).toMatch(/\/gem-v1\/gs-tide\/flat\.heart\.rest\.png/);
   });
   it("backfills legacy IDs with exactly the same persisted identity as the runtime fallback", async () => {
     const ids = Array.from({ length: 20 }, () => randomUUID());
