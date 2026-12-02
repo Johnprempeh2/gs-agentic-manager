@@ -185,7 +185,7 @@ function BuildPreview({ build }: { build: Build }) {
     : (
       <span className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center text-sm text-muted-foreground">
         <Hammer className="size-5" aria-hidden />
-        No preview yet. Save a screenshot on the build to show one here.
+        No preview yet. GSAM takes one once the build has a preview link.
       </span>
     );
   const href = build.url ?? build.previewImagePath;

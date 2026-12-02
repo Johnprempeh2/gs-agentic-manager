@@ -153,6 +153,8 @@ import { printStartupBanner } from "./startup-banner.js";
 import { startTempFolderSweeper } from "./services/managed-ai-home-sweep.js";
 import { supportQueueService } from "./services/support-queue.js";
 import { deliverableService } from "./services/deliverables.js";
+import { buildService } from "./services/builds.js";
+import { captureSiteScreenshot, enqueueScreenshot } from "./services/deliverable-links.js";
 import { scrubAcpSessionEnvironments } from "./services/acp-session-env-scrub.js";
 import {
   LEFTOVER_PROCESS_SWEEP_INTERVAL_MS,
@@ -1597,6 +1599,27 @@ async function startServerWithDatabaseTeardown(
         })
         .finally(() => { deliverableLinkCheckInFlight = false; }));
     };
+    // Build previews (John, 2 Dec): GSAM screenshots each build's live link
+    // itself and retakes it after a redeploy or new work, a couple per tick.
+    const buildPreviews = buildService(db as any);
+    const buildPreviewDeliverables = deliverableService(db as any, storageService);
+    let buildScreenshotSweepInFlight = false;
+    const scheduleBuildScreenshotSweep = () => {
+      if (heartbeatSchedulerStopped || buildScreenshotSweepInFlight) return;
+      buildScreenshotSweepInFlight = true;
+      trackHeartbeatSchedulerWork(buildPreviews
+        .refreshDueScreenshots({
+          capture: (url) => enqueueScreenshot(() => captureSiteScreenshot(url)),
+          save: (companyId, workProductId, image) => buildPreviewDeliverables.saveScreenshot(companyId, workProductId, image),
+        })
+        .then((result) => {
+          if (result.captured + result.failed > 0) logger.info(result, "build screenshot sweep");
+        })
+        .catch((err) => {
+          logger.error({ err }, "build screenshot sweep failed");
+        })
+        .finally(() => { buildScreenshotSweepInFlight = false; }));
+    };
     // Hold at a budget hard stop (GRE-1365): wake each held task once its
     // scope resumes. The resume itself releases at once; this catches a
     // resume path without the release hook, a crash or a failed wake.
@@ -2107,6 +2130,7 @@ async function startServerWithDatabaseTeardown(
         scheduleSupportClockSweep();
         scheduleBudgetHoldReleaseSweep();
         scheduleDeliverableLinkCheck();
+        scheduleBuildScreenshotSweep();
         scheduleUnrecordedWorktreeSweep();
         scheduleLooksFinishedSweep();
         scheduleRunProcessSweep();
