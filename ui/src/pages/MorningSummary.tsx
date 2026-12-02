@@ -357,6 +357,12 @@ export function MorningSummary() {
         more={{ label: "See the scorecard", to: "/scorecard" }}
         tone="success"
       />
+      {data.routineFinished ? (
+        <p className="-mt-3 text-sm text-muted-foreground" data-testid="morning-routine-runs">
+          Routine jobs also ran {data.routineFinished === 1 ? "once" : `${data.routineFinished} times`}. They are left out here.{" "}
+          <Link to="/routines" className="underline underline-offset-2">See routines</Link>
+        </p>
+      ) : null}
       {data.deals ? <DealsSection deals={data.deals} since={since} /> : null}
       <Section
         icon={AlertTriangle}

@@ -107,6 +107,23 @@ describe("MorningSummary", () => {
   });
 
 
+  it("says how many routine jobs ran, apart from the work", async () => {
+    server.summary = {
+      companyId: "company-1",
+      generatedAt: "",
+      since: "",
+      needsYou: { count: 0, items: [] },
+      dueToday: { count: 0, items: [] },
+      finished: { count: 1, items: [{ id: "i1", identifier: "GRE-1", title: "Send the brief" }] },
+      stuck: { count: 0, items: [] },
+      routineFinished: 57,
+    };
+    await render("/morning");
+    const note = container.querySelector('[data-testid="morning-routine-runs"]');
+    expect(note?.textContent).toContain("Routine jobs also ran 57 times");
+    expect(note?.querySelector('a[href="/routines"]')).not.toBeNull();
+  });
+
   it("says when notifications are paused, and nothing when they are not", async () => {
     server.summary = {
       companyId: "company-1",
