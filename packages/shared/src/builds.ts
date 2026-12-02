@@ -11,6 +11,8 @@ export interface Build {
   /** The build's own task. */
   issue: { id: string; identifier: string | null; title: string; status: string };
   project: { id: string; name: string } | null;
+  /** A preview image: the newest site screenshot of a deliverable on the build's task, else the newest image saved on it. */
+  previewImagePath: string | null;
   /** Latest live address: a prototype or preview link, else the latest pull request. Null when none is saved. */
   url: string | null;
   urlLabel: string | null;

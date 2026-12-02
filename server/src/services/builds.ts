@@ -11,6 +11,21 @@ import { notFound } from "../errors.js";
 
 const isPrototypeDeliverable = sql`${issueWorkProducts.type} = 'deliverable' and ${issueWorkProducts.metadata}->>'kind' = 'prototype'`;
 
+const PREVIEW_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const ATTACHMENT_ID = /^[0-9a-f-]{36}$/i;
+
+/**
+ * The card's preview: the newest site screenshot of a deliverable on the
+ * build's task, else the newest image saved on it. Rows come newest first.
+ */
+function previewImagePath(rows: { type: string; contentType: string | null; attachmentId: string | null; screenshotAttachmentId: string | null }[]): string | null {
+  const shot = rows.find((row) => row.type === "deliverable" && row.screenshotAttachmentId && ATTACHMENT_ID.test(row.screenshotAttachmentId));
+  if (shot) return `/api/attachments/${shot.screenshotAttachmentId}/content`;
+  const image = rows.find((row) => row.type === "artifact" && row.attachmentId && ATTACHMENT_ID.test(row.attachmentId)
+    && PREVIEW_IMAGE_TYPES.has((row.contentType ?? "").toLowerCase()));
+  return image ? `/api/attachments/${image.attachmentId}/content` : null;
+}
+
 export type BuildActor = { type: "user"; userId: string } | { type: "agent"; agentId: string };
 
 export function buildService(db: Db) {
@@ -92,6 +107,9 @@ export function buildService(db: Db) {
           kind: sql<string | null>`${issueWorkProducts.metadata}->>'kind'`,
           title: issueWorkProducts.title,
           url: issueWorkProducts.url,
+          contentType: sql<string | null>`${issueWorkProducts.metadata}->>'contentType'`,
+          attachmentId: sql<string | null>`${issueWorkProducts.metadata}->>'attachmentId'`,
+          screenshotAttachmentId: sql<string | null>`${issueWorkProducts.metadata}->'screenshot'->>'attachmentId'`,
           createdAt: issueWorkProducts.createdAt,
         })
         .from(issueWorkProducts)
@@ -113,6 +131,7 @@ export function buildService(db: Db) {
         ?? null;
       return {
         issue: { id: row.id, identifier: row.identifier, title: row.title, status: row.status },
+        previewImagePath: previewImagePath(own),
         project: row.projectId && row.projectName ? { id: row.projectId, name: row.projectName } : null,
         url: live?.url ?? null,
         urlLabel: live ? (live.type === "pull_request" ? "Pull request" : "Live link") : null,

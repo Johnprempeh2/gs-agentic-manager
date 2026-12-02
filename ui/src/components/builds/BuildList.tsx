@@ -120,58 +120,86 @@ function BuildCard({ companyId, build, showProject }: { companyId: string; build
   const taskPath = `/issues/${build.issue.identifier ?? build.issue.id}`;
 
   return (
-    <li className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-testid="build-card">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <Link to={taskPath} className="block break-words text-sm font-semibold hover:underline">{build.issue.title}</Link>
-          <p className="text-xs text-muted-foreground">{build.issue.identifier}</p>
+    <li className="flex flex-col overflow-hidden rounded-lg border border-border bg-card" data-testid="build-card">
+      <BuildPreview build={build} />
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <Link to={taskPath} className="block break-words text-sm font-semibold hover:underline">{build.issue.title}</Link>
+            <p className="text-xs text-muted-foreground">{build.issue.identifier}</p>
+          </div>
+          <StatusIcon status={build.issue.status} showLabel size="sm" />
         </div>
-        <StatusIcon status={build.issue.status} showLabel size="sm" />
-      </div>
-      <dl className="space-y-1 text-xs">
-        {([
-          ...(showProject ? [["Project", build.project?.name ?? "None"]] as const : []),
-          ["Tasks", tasksLabel(build.tasks)],
-          ["Owner", build.owner?.name ?? "Unassigned"],
-          ["Files", build.workProductCount === 0 ? "None yet" : `${build.workProductCount} saved`],
-          ["Updated", formatDate(build.updatedAt)],
-        ] as const).map(([label, value]) => (
-          <div key={label} className="flex gap-3"><dt className="w-16 shrink-0 text-muted-foreground">{label}</dt><dd className="min-w-0 break-words">{value}</dd></div>
-        ))}
-      </dl>
-      <div className="mt-auto flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          onClick={() => openNewIssue({
-            projectId: build.project?.id,
-            parentId: build.issue.id,
-            parentIdentifier: build.issue.identifier ?? undefined,
-            parentTitle: build.issue.title,
-          })}
-        >
-          <Plus />Add task
-        </Button>
-        <Button asChild size="sm" variant="outline">
-          <Link to={taskPath}><ListTodo />Open build</Link>
-        </Button>
-        {build.url ? (
-          <Button asChild size="sm" variant="outline">
-            <a href={build.url} target="_blank" rel="noopener noreferrer"><ExternalLink />{build.urlLabel ?? "Open link"}</a>
-          </Button>
-        ) : null}
-        {build.source === "marked" ? (
+        <dl className="space-y-1 text-xs">
+          {([
+            ...(showProject ? [["Project", build.project?.name ?? "None"]] as const : []),
+            ["Tasks", tasksLabel(build.tasks)],
+            ["Owner", build.owner?.name ?? "Unassigned"],
+            ["Files", build.workProductCount === 0 ? "None yet" : `${build.workProductCount} saved`],
+            ["Updated", formatDate(build.updatedAt)],
+          ] as const).map(([label, value]) => (
+            <div key={label} className="flex gap-3"><dt className="w-16 shrink-0 text-muted-foreground">{label}</dt><dd className="min-w-0 break-words">{value}</dd></div>
+          ))}
+        </dl>
+        <div className="mt-auto flex flex-wrap gap-2">
           <Button
             size="sm"
-            variant="ghost"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-            aria-label={`Remove ${build.issue.title} from builds`}
+            onClick={() => openNewIssue({
+              projectId: build.project?.id,
+              parentId: build.issue.id,
+              parentIdentifier: build.issue.identifier ?? undefined,
+              parentTitle: build.issue.title,
+            })}
           >
-            <X />Not a build
+            <Plus />Add task
           </Button>
-        ) : null}
+          <Button asChild size="sm" variant="outline">
+            <Link to={taskPath}><ListTodo />Open build</Link>
+          </Button>
+          {build.url ? (
+            <Button asChild size="sm" variant="outline">
+              <a href={build.url} target="_blank" rel="noopener noreferrer"><ExternalLink />{build.urlLabel ?? "Open link"}</a>
+            </Button>
+          ) : null}
+          {build.source === "marked" ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+              aria-label={`Remove ${build.issue.title} from builds`}
+            >
+              <X />Not a build
+            </Button>
+          ) : null}
+        </div>
       </div>
     </li>
+  );
+}
+
+/** The newest screenshot saved on the build, opening its live link (or the image) in a new tab. */
+function BuildPreview({ build }: { build: Build }) {
+  const image = build.previewImagePath
+    ? <img src={build.previewImagePath} alt="" className="h-full w-full object-cover object-top" loading="lazy" />
+    : (
+      <span className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center text-sm text-muted-foreground">
+        <Hammer className="size-5" aria-hidden />
+        No preview yet. Save a screenshot on the build to show one here.
+      </span>
+    );
+  const href = build.url ?? build.previewImagePath;
+  if (!href) return <div className="aspect-video bg-muted">{image}</div>;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block aspect-video bg-muted"
+      aria-label={build.url ? `Open ${build.issue.title} in a new tab` : `Open the preview of ${build.issue.title}`}
+    >
+      {image}
+    </a>
   );
 }
 
