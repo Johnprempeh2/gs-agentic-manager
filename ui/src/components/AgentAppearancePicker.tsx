@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import {
-  AGENT_AVATAR_CATEGORIES,
   AGENT_GEM_CUTS,
   AGENT_GEM_CUT_LABELS,
   AGENT_GEM_STYLES,
@@ -9,11 +8,9 @@ import {
   AGENT_PALETTE_GROUPS,
   agentAppearanceEquals,
   agentPaletteLabel,
-  appearanceForPalette,
-  defaultGemCut,
   gemAppearance,
-  isGemAppearance,
   isGreatstoneAgentPalette,
+  toGemAppearance,
   withAgentPalette,
   type AgentAppearance,
   type AgentAvatarSize,
@@ -38,14 +35,14 @@ interface AgentPaletteGridProps {
   value: AgentPaletteId;
   onChange: (paletteId: AgentPaletteId) => void;
   disabled?: boolean;
-  /** Preview each colour in this look (character or gem). Defaults to the character. */
+  /** Preview each colour in this gem's style and cut. Defaults to a refined brilliant. */
   look?: AgentAppearance;
 }
 
 /**
  * Every agent palette as one native radio group, Greatstone first. Native
  * radios give Tab-into-group and arrow-key selection for free; each tile shows
- * the real character in that palette plus a check mark (not colour alone) on
+ * the real gem in that palette plus a check mark (not colour alone) on
  * the chosen one.
  */
 export function AgentPaletteGrid({ value, onChange, disabled, look }: AgentPaletteGridProps) {
@@ -72,7 +69,7 @@ export function AgentPaletteGrid({ value, onChange, disabled, look }: AgentPalet
                       className="peer sr-only"
                     />
                     <span className="flex w-full justify-center rounded-md border-2 border-transparent p-0.5 transition-colors hover:bg-accent/60 peer-checked:border-primary peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background peer-disabled:cursor-not-allowed">
-                      <AgentAvatar appearance={look ? withAgentPalette(look, paletteId) : appearanceForPalette(paletteId)} size={layout.size} />
+                      <AgentAvatar appearance={look ? withAgentPalette(toGemAppearance(look), paletteId) : gemAppearance(paletteId)} size={layout.size} />
                     </span>
                     <span aria-hidden="true" className="absolute right-0 top-0 hidden size-4 items-center justify-center rounded-full bg-primary text-primary-foreground peer-checked:flex">
                       <Check className="size-3" strokeWidth={3} />
@@ -125,14 +122,10 @@ function AvatarChoiceGrid<T extends string>({ legend, options, value, label, pre
   );
 }
 
-type AvatarCategory = (typeof AGENT_AVATAR_CATEGORIES)[number]["id"];
-
 /** Plain-words name of a look, for the preview caption. */
 export function agentAppearanceDescription(appearance: AgentAppearance) {
-  const colour = agentPaletteDescription(appearance.paletteId);
-  return isGemAppearance(appearance)
-    ? `${AGENT_GEM_STYLE_LABELS[appearance.gemStyle]} ${AGENT_GEM_CUT_LABELS[appearance.gemCut].toLowerCase()} gem, ${colour}`
-    : `Character, ${colour}`;
+  const gem = toGemAppearance(appearance);
+  return `${AGENT_GEM_STYLE_LABELS[gem.gemStyle]} ${AGENT_GEM_CUT_LABELS[gem.gemCut].toLowerCase()} gem, ${agentPaletteDescription(gem.paletteId)}`;
 }
 
 interface AgentAppearancePickerProps {
@@ -147,42 +140,27 @@ interface AgentAppearancePickerProps {
 }
 
 /**
- * Change an agent's look: a popover with a live preview, a category switch
- * (today's character or a gem), the gem's style and cut when it is a gem, and
- * every colour grouped Greatstone first. Explicit Save / Cancel so browsing
+ * Change an agent's look: a popover with a live preview, the gem's style and
+ * cut, and every colour grouped Greatstone first. Explicit Save / Cancel so browsing
  * never writes.
  */
 export function AgentAppearancePicker({ value, agentName, onSave, children, align = "start" }: AgentAppearancePickerProps) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<AgentAppearance>(value);
-  // The last gem settings, so switching to Character and back keeps them.
-  const [lastGem, setLastGem] = useState<GemAgentAppearance | null>(isGemAppearance(value) ? value : null);
+  const current = toGemAppearance(value);
+  const [draft, setDraft] = useState<GemAgentAppearance>(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleId = useId();
-  const categoryName = useId();
   const contentRef = useRef<HTMLDivElement>(null);
-  const changed = !agentAppearanceEquals(draft, value);
-  const category: AvatarCategory = isGemAppearance(draft) ? "gem" : "character";
+  const changed = !agentAppearanceEquals(draft, current);
 
   function handleOpenChange(next: boolean) {
     if (saving) return;
     if (next) {
-      setDraft(value);
-      setLastGem(isGemAppearance(value) ? value : null);
+      setDraft(current);
       setError(null);
     }
     setOpen(next);
-  }
-
-  function chooseCategory(next: AvatarCategory) {
-    if (next === category) return;
-    if (next === "character") {
-      if (isGemAppearance(draft)) setLastGem(draft);
-      setDraft(appearanceForPalette(draft.paletteId));
-    } else {
-      setDraft(lastGem ? withAgentPalette(lastGem, draft.paletteId) : gemAppearance(draft.paletteId, "refined", defaultGemCut(agentName)));
-    }
   }
 
   async function save() {
@@ -225,54 +203,29 @@ export function AgentAppearancePicker({ value, agentName, onSave, children, alig
               <p className="text-xs text-muted-foreground" aria-live="polite">{agentAppearanceDescription(draft)}</p>
             </div>
           </div>
-          <fieldset className="min-w-0" disabled={saving}>
-            <legend className="sr-only">Avatar type</legend>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-              {AGENT_AVATAR_CATEGORIES.map((option) => (
-                <label key={option.id} className="relative cursor-pointer">
-                  <input
-                    type="radio"
-                    name={categoryName}
-                    value={option.id}
-                    checked={category === option.id}
-                    onChange={() => chooseCategory(option.id)}
-                    aria-label={option.label}
-                    className="peer sr-only"
-                  />
-                  <span className="flex items-center justify-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors peer-checked:bg-background peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-                    {option.label}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {isGemAppearance(draft) ? (
-            <>
-              <AvatarChoiceGrid
-                legend="Style"
-                options={AGENT_GEM_STYLES}
-                value={draft.gemStyle}
-                label={(style) => AGENT_GEM_STYLE_LABELS[style]}
-                preview={(gemStyle) => ({ ...draft, gemStyle })}
-                onChange={(gemStyle) => setDraft({ ...draft, gemStyle })}
-                columns="grid-cols-3"
-                size={48}
-                disabled={saving}
-                showLabels
-              />
-              <AvatarChoiceGrid
-                legend="Cut"
-                options={AGENT_GEM_CUTS}
-                value={draft.gemCut}
-                label={(cut) => AGENT_GEM_CUT_LABELS[cut]}
-                preview={(gemCut) => ({ ...draft, gemCut })}
-                onChange={(gemCut) => setDraft({ ...draft, gemCut })}
-                columns="grid-cols-7"
-                size={32}
-                disabled={saving}
-              />
-            </>
-          ) : null}
+          <AvatarChoiceGrid
+            legend="Style"
+            options={AGENT_GEM_STYLES}
+            value={draft.gemStyle}
+            label={(style) => AGENT_GEM_STYLE_LABELS[style]}
+            preview={(gemStyle) => ({ ...draft, gemStyle })}
+            onChange={(gemStyle) => setDraft({ ...draft, gemStyle })}
+            columns="grid-cols-3"
+            size={48}
+            disabled={saving}
+            showLabels
+          />
+          <AvatarChoiceGrid
+            legend="Cut"
+            options={AGENT_GEM_CUTS}
+            value={draft.gemCut}
+            label={(cut) => AGENT_GEM_CUT_LABELS[cut]}
+            preview={(gemCut) => ({ ...draft, gemCut })}
+            onChange={(gemCut) => setDraft({ ...draft, gemCut })}
+            columns="grid-cols-7"
+            size={32}
+            disabled={saving}
+          />
           <AgentPaletteGrid value={draft.paletteId} onChange={(paletteId) => setDraft(withAgentPalette(draft, paletteId))} disabled={saving} look={draft} />
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           <div className="flex justify-end gap-2">

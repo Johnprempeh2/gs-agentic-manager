@@ -252,7 +252,8 @@ describe("ActiveAgentsPanel", () => {
       "Agent 4: Timed out. View work", "Agent 5: Cancelled. View work",
       "Agent 6: Interrupted. View work",
     ]);
-    expect(headers.every((header) => header.querySelector("svg") === null)).toBe(true);
+    // No status icon in the header; the agent's own gem is the only drawing.
+    expect(headers.every((header) => [...header.querySelectorAll("svg")].every((svg) => svg.closest('[data-slot="agent-avatar"]')))).toBe(true);
     expect(container.querySelector(".status-chip")).toBeNull();
     expect(container.querySelectorAll('[aria-label="Task: In review"]')).toHaveLength(7);
     expect(container.querySelectorAll(".motion-safe\\:animate-spin")).toHaveLength(0);
