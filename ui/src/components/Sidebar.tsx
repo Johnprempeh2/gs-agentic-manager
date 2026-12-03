@@ -190,7 +190,7 @@ function SidebarNavGroup({
           type="button"
           aria-label={rail ? `${label}${hasBadge ? `, ${badge} decisions` : ""}` : undefined}
           aria-expanded={open}
-          data-tour={label === "Desk" ? "nav-decisions" : undefined}
+          data-tour={label === "My work" ? "nav-my-work" : undefined}
           onPointerEnter={() => { if (rail) setOpen(true); }}
           onPointerDown={(event) => {
             if (!rail || event.button !== 0 || event.ctrlKey) return;
