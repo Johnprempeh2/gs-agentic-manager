@@ -43,12 +43,14 @@ function check(input: {
   blockers?: BlockCheckBlockerRow[];
   edges?: { blockerId: string; blockedId: string }[];
   cards?: BlockCheckCardRow[];
+  leadStalls?: Map<string, Date>;
 }) {
   return buildBlockCheck({
     tasks: input.tasks,
     blockersById: new Map((input.blockers ?? []).map((row) => [row.id, row])),
     edges: input.edges ?? [],
     cards: input.cards ?? [],
+    leadStalls: input.leadStalls,
     projectsById: new Map([["web", { id: "web", name: "Website", leadAgentId: "lintel" }]]),
     now,
   });
@@ -172,6 +174,20 @@ describe("block check", () => {
     });
     expect(kinds(result)).toEqual(["old_human_ask:old"]);
     expect(result.projects[0]!.items[0]!.waitingOn).toEqual({ userId: "ben" });
+  });
+
+  it("shows a stall kept with the lead to the sweep only after 7 quiet days (GRE-6977)", () => {
+    const explained = { owner: { agentId: "keystone" }, action: "Merge when CI is green" } as const;
+    const result = check({
+      tasks: [
+        task({ id: "six", unblockDescriptor: explained }),
+        task({ id: "eight", unblockDescriptor: explained }),
+        task({ id: "moving", unblockDescriptor: explained }),
+      ],
+      leadStalls: new Map([["six", hoursAgo(6 * 24)], ["eight", hoursAgo(8 * 24)], ["moving", hoursAgo(1)]]),
+    });
+    expect(kinds(result)).toEqual(["quiet_lead_stall:eight"]);
+    expect(result.projects[0]!.items[0]!.since).toBe(hoursAgo(8 * 24).toISOString());
   });
 
   it("groups by project and keeps the fingerprint until the items change", () => {

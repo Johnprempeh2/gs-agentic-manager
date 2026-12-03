@@ -2143,6 +2143,50 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
         expect(listed(await needsMe(seeded.companyId), seeded.stall)).toBe(false);
       });
 
+      it("shows a stall a live agent owns to the lead's sweep after 7 quiet days, never on the Desk (GRE-6977)", async () => {
+        const { blockCheckService } = await import("../services/block-check.js");
+        const quietOnSweep = async (companyId: string, issueId: string) => (await blockCheckService(db).check(companyId))
+          .projects.flatMap((project) => project.items)
+          .some((item) => item.kind === "quiet_lead_stall" && item.issue.id === issueId);
+        const seeded = await seedKinds();
+        const quietFor = (days: number) => db.update(issues)
+          .set({ blockedTransitionAt: new Date(Date.now() - days * 24 * HOUR), updatedAt: new Date(Date.now() - days * 24 * HOUR) })
+          .where(eq(issues.id, seeded.stall));
+        await routedToLead(seeded.companyId, seeded.stall, new Date(Date.now() - 9 * 24 * HOUR));
+
+        await quietFor(6);
+        let feed = await build(seeded.companyId);
+        expect(cardFor(feed, seeded.stall)).toBeNull();
+        expect(feed.routedToLead).toEqual([expect.objectContaining({ taskId: seeded.stall })]);
+        expect(await quietOnSweep(seeded.companyId, seeded.stall)).toBe(false);
+
+        await quietFor(8);
+        feed = await build(seeded.companyId);
+        expect(cardFor(feed, seeded.stall)).toBeNull();
+        expect(feed.routedToLead).toEqual([expect.objectContaining({ taskId: seeded.stall })]);
+        expect(listed(await needsMe(seeded.companyId), seeded.stall)).toBe(false);
+        expect(await quietOnSweep(seeded.companyId, seeded.stall)).toBe(true);
+        expect(wakeup).not.toHaveBeenCalled();
+
+        // A comment two days ago is movement: off the sweep again.
+        await db.insert(issueComments).values({
+          companyId: seeded.companyId, issueId: seeded.stall, authorAgentId: seeded.flintId,
+          body: "Still waiting on the CI fix.", createdAt: new Date(Date.now() - 2 * 24 * HOUR),
+        });
+        expect(await quietOnSweep(seeded.companyId, seeded.stall)).toBe(false);
+      });
+
+      it("leaves a stall no live agent owns off the quiet sweep list: it reaches a person after a day instead", async () => {
+        const { blockCheckService } = await import("../services/block-check.js");
+        const seeded = await seedKinds();
+        await strand(seeded);
+        await db.update(issues).set({ blockedTransitionAt: new Date(Date.now() - 8 * 24 * HOUR) }).where(eq(issues.id, seeded.stall));
+        await routedToLead(seeded.companyId, seeded.stall, new Date(Date.now() - 8 * 24 * HOUR));
+        const items = (await blockCheckService(db).check(seeded.companyId)).projects.flatMap((project) => project.items);
+        expect(items.some((item) => item.kind === "quiet_lead_stall")).toBe(false);
+        expect(cardFor(await build(seeded.companyId), seeded.stall)?.escalation?.reason).toBe("stall_threshold");
+      });
+
       it("keeps GRE-2580 off the Desk: blocked on a red-CI fix, then on Keystone's merge, with a routing from an earlier block", async () => {
         const seeded = await seedKinds();
         const [keystoneId, ridgeId, task, ciFix, reviewStage] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
