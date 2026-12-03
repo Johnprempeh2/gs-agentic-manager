@@ -1,10 +1,11 @@
 // Compare two `pnpm licenses ls --json` outputs and list the packages that are
 // new or whose licence changed, each marked `ok` or `check` (GRE-624).
 //
-//   node scripts/licence-diff.mjs <base.json> <head.json> [<base label> <head label>]
+//   node scripts/licence-diff.mjs <base.json> <head.json> [<base label> <head label>] [--fail-on-check]
 //
-// Used by scripts/licence-diff.sh, which makes the two JSON files. Always exits 0
-// once both files are read: the output is the report.
+// Used by scripts/licence-diff.sh, which makes the two JSON files. Exits 0 once
+// both files are read: the output is the report. With --fail-on-check (CI,
+// GRE-7023) it exits 3 after printing when any line is `check`.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -76,11 +77,15 @@ export function render(rows, baseLabel = "base", headLabel = "head") {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [baseFile, headFile, baseLabel, headLabel] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  const failOnCheck = argv.includes("--fail-on-check");
+  const [baseFile, headFile, baseLabel, headLabel] = argv.filter((a) => a !== "--fail-on-check");
   if (!baseFile || !headFile) {
-    console.error("usage: node scripts/licence-diff.mjs <base.json> <head.json> [<base label> <head label>]");
+    console.error("usage: node scripts/licence-diff.mjs <base.json> <head.json> [<base label> <head label>] [--fail-on-check]");
     process.exit(2);
   }
   const read = (f) => JSON.parse(readFileSync(f, "utf8"));
-  console.log(render(diff(read(baseFile), read(headFile)), baseLabel, headLabel));
+  const rows = diff(read(baseFile), read(headFile));
+  console.log(render(rows, baseLabel, headLabel));
+  if (failOnCheck && rows.some((r) => r.mark === "check")) process.exitCode = 3;
 }

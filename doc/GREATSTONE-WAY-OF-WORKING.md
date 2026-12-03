@@ -266,10 +266,12 @@ Merging does not change the live app. A version goes live in these steps.
    then merge it and list it on the next release task with the numbers.
    Nothing runs this on GitHub; Keystone runs it locally.
 
-   **Licence check (GRE-624).** If the pull request changes `pnpm-lock.yaml`,
-   run `scripts/licence-diff.sh origin/main <pr-head>` (add `--fetch` if it
-   says the pnpm store lacks a package). Paste every `check` line on the issue
-   for Harbor. No `check` lines: say "licences ok" in the ready check.
+   **Licence check (GRE-624, GRE-7023).** CI does this: on a pull request that
+   changes `pnpm-lock.yaml`, Fork CI's "Licence check" job runs
+   `scripts/licence-diff.sh` against the base and puts the list in its job
+   summary; other pull requests skip it. A `check` line fails that job (not
+   the Fork CI result): Harbor clears it with a note on the pull request
+   before the merge. Green or skipped: say "licences ok" in the ready check.
 2. **Merge (Keystone).** `gh pr merge` when the verdict is "Ready to merge" and
    CI is green (Fork CI, or `local-ci` when GitHub could not start it; see
    "The merge rule"); for a big change, also after Flint's checks pass. Keystone never
