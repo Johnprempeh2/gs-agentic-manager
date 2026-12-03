@@ -1,0 +1,2 @@
+ALTER TABLE "issue_thread_interactions" ADD COLUMN "stale_asker_woken_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "issue_thread_interactions" ADD COLUMN "stale_manager_woken_at" timestamp with time zone;

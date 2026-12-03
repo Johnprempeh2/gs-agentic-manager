@@ -198,6 +198,7 @@ import {
   type IssueLivenessFinding,
 } from "./recovery/issue-graph-liveness.js";
 import { carryWaitingDateMarker } from "./recovery/waiting-date.js";
+import { staleAgentQuestionCondition } from "./recovery/agent-question-stale.js";
 import { agentChatVisibleTo, visibleIssueCondition } from "./issue-visibility.js";
 import { finalizeStatusCardsForStalledGeneration } from "./status-card-finalization.js";
 import { finalizeSummarySlotsForTerminalIssue } from "./summary-slot-finalization.js";
@@ -4177,10 +4178,13 @@ async function listIssueBlockerAttentionMap(
   const explicitWaitingIssueIds = new Set<string>();
   const datedWaitIssues: Array<{ issueId: string; assigneeAgentId: string }> = [];
   if (explicitWaitCandidateIds.length > 0) {
+    const now = new Date();
     for (const chunk of chunkList(
       explicitWaitCandidateIds,
       ISSUE_LIST_RELATED_QUERY_CHUNK_SIZE,
     )) {
+      // A question to another agent is a live wait only for 24 hours, or
+      // until that agent has run on the task after it (GRE-7019).
       const interactionRows: Array<{ issueId: string }> = await dbOrTx
         .select({ issueId: issueThreadInteractions.issueId })
         .from(issueThreadInteractions)
@@ -4192,6 +4196,7 @@ async function listIssueBlockerAttentionMap(
               BLOCKER_ATTENTION_PENDING_INTERACTION_STATUSES,
             ),
             inArray(issueThreadInteractions.issueId, chunk),
+            sql`not ${staleAgentQuestionCondition(now)}`,
           ),
         );
       for (const row of interactionRows)

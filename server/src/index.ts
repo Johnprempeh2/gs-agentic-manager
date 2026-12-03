@@ -2324,6 +2324,12 @@ async function startServerWithDatabaseTeardown(
               }
             })
             .then(async () => {
+              const reconciled = await heartbeat.reconcileStaleAgentQuestions();
+              if (reconciled.issueIds.length > 0) {
+                logger.info({ ...reconciled }, "periodic unanswered agent-question sweep woke askers or their managers");
+              }
+            })
+            .then(async () => {
               // A failure here must not skip the run-output watchdog and stale-lock sweep below.
               try {
                 const reconciled = await heartbeat.reconcileAnsweredCardBlocks();

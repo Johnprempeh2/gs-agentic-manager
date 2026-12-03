@@ -67,6 +67,10 @@ describe("wake context", () => {
       .toEqual({ interactionId: "q-1", role: "addressee" });
     expect(readAgentQuestionWake({ wakeReason: "agent_question_answered", interactionId: "q-1" }))
       .toEqual({ interactionId: "q-1", role: "asker" });
+    expect(readAgentQuestionWake({ wakeReason: "agent_question_stale", interactionId: "q-1" }))
+      .toEqual({ interactionId: "q-1", role: "stale_asker" });
+    expect(readAgentQuestionWake({ wakeReason: "agent_question_stale_manager", interactionId: "q-1" }))
+      .toEqual({ interactionId: "q-1", role: "stale_manager" });
     expect(readAgentQuestionWake({ wakeReason: "agent_question" })).toBeNull();
     expect(readAgentQuestionWake({ wakeReason: "issue_commented", interactionId: "q-1" })).toBeNull();
   });
