@@ -216,6 +216,19 @@ export function hasScheduledIssueMonitorPath(issue: IssueLivenessIssueInput, now
   return true;
 }
 
+/**
+ * GRE-7052 (register row 198): a queued wake is a live review path only for a
+ * while. A wake still queued, deferred or claimed after 24 hours has not run
+ * and is not going to on its own, so it no longer keeps a review "covered".
+ * A wake with no recorded time keeps counting, as before.
+ */
+export const QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function isStaleQueuedWake(entry: IssueLivenessExecutionPathInput, nowMs: number) {
+  const queuedAtMs = readDateMs(entry.createdAt);
+  return queuedAtMs !== null && nowMs - queuedAtMs > QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS;
+}
+
 export function classifyIssueReviewPaths(
   input: IssueGraphLivenessInput,
   issue: IssueLivenessIssueInput,
@@ -290,6 +303,7 @@ export function classifyIssueReviewPaths(
   ) => {
     for (const entry of entries) {
       if (entry.companyId !== issue.companyId || entry.issueId !== issue.id) continue;
+      if (kind === "queued_wake" && isStaleQueuedWake(entry, nowMs)) continue;
       paths.push({
         kind,
         ref: entry.id ?? null,

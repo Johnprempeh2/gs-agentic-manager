@@ -94,6 +94,8 @@ export const lanes = {
       `${server}heartbeat-parent-wake-coverage.test.ts`,
       // GRE-7050: an in-review task with an open blocker shows the end of its blocker chain, not stalled_review or its reviewer.
       `${server}in-review-blocked-chain-attention.test.ts`,
+      // GRE-7052: a review kept alive only by wakes queued over 24h ago shows as stalled, not covered.
+      `${server}issue-review-attention.test.ts`,
     ],
   },
   grading: {
