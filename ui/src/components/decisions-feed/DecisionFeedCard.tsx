@@ -34,6 +34,7 @@ import { attachmentThumbnailSrc } from "../../lib/issue-attachments";
 import { DeliverableDocumentView, isHtmlDeliverable } from "../deliverables/DeliverableDocument";
 import { ReviewWorkEvidence, reviewDetailOf } from "../ReviewDecisionSummary";
 import { useToastActions } from "../../context/ToastContext";
+import { plainText } from "../../lib/goal-journey";
 
 export { DECISION_KIND_LABEL, decisionKindLabel };
 
@@ -248,7 +249,7 @@ export function DecisionFeedCard({
     // A card waiting on someone else shows no quick action until Take over.
     const mainAction = locked ? null : compactMainAction(card);
     // The short card says why it waits; what to do is the main action below.
-    const reason = card.reason || card.decision;
+    const reason = plainText(card.reason || card.decision || "");
     return (
       <article
         className={cn("relative flex flex-col gap-1.5 overflow-hidden rounded-xl border border-border bg-card px-4 py-2.5", className)}
@@ -273,11 +274,11 @@ export function DecisionFeedCard({
         </div>
         <h3 className="line-clamp-2 text-base font-semibold leading-snug">
           {taskHref ? (
-            <Link to={taskHref} className="hover:underline">
-              {card.title}
+            <Link to={taskHref} className="hover:underline" title={card.title}>
+              {plainText(card.title) || card.title}
             </Link>
           ) : (
-            card.title
+            plainText(card.title) || card.title
           )}
         </h3>
         <p className="line-clamp-2 text-sm text-muted-foreground" data-decision-reason>
@@ -371,18 +372,18 @@ export function DecisionFeedCard({
         {embedded ? (
           "Also on this task"
         ) : taskHref ? (
-          <Link to={taskHref} className="hover:underline">
-            {card.title}
+          <Link to={taskHref} className="hover:underline" title={card.title}>
+            {plainText(card.title) || card.title}
           </Link>
         ) : (
-          card.title
+          plainText(card.title) || card.title
         )}
       </h3>
 
       {/* The decision: what exactly is asked of you, in one sentence. */}
       {decisionShown ? (
         <p className="text-sm font-medium leading-snug" data-decision-sentence>
-          {card.decision}
+          {plainText(card.decision ?? "") || card.decision}
         </p>
       ) : null}
 

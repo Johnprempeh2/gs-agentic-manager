@@ -20,6 +20,7 @@ import { ShareTextButton } from "../components/ShareTextButton";
 import { useCopyAction } from "@/lib/use-copy-action";
 import { Button } from "@/components/ui/button";
 import { CopyActionLabel } from "@/components/CopyActionLabel";
+import { plainText } from "../lib/goal-journey";
 
 /** "Good morning", "Good afternoon" or "Good evening" by the person's own clock. */
 export function greeting(now: Date) {
@@ -126,7 +127,7 @@ function localToday(now: Date) {
  * differently at a glance. It opens the request itself where there is one.
  */
 function NeedsYouLine({ item, ask }: { item: MorningSummaryTask; ask: NeedsYouAsk | undefined }) {
-  const prompt = ask?.prompt && ask.prompt !== item.title ? ask.prompt : null;
+  const prompt = ask?.prompt && ask.prompt !== item.title ? plainText(ask.prompt) : null;
   return (
     <Link
       to={ask?.href ?? item.href ?? `/issues/${item.identifier ?? item.id}`}
@@ -144,7 +145,7 @@ function NeedsYouLine({ item, ask }: { item: MorningSummaryTask; ask: NeedsYouAs
         </span>
       ) : null}
       {prompt ? <span className="line-clamp-2 font-medium leading-snug">{prompt}</span> : null}
-      <span className={cn("line-clamp-2 leading-snug", prompt && "text-muted-foreground")}>{item.title}</span>
+      <span className={cn("line-clamp-2 leading-snug", prompt && "text-muted-foreground")}>{plainText(item.title)}</span>
     </Link>
   );
 }
@@ -196,7 +197,7 @@ function Section({
           {items.map((item) => (
             <li key={item.id}>
               {asks ? <NeedsYouLine item={item} ask={asks.get(item.id)} /> : <Link to={item.href ?? `/issues/${item.identifier ?? item.id}`} className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline">
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                <span className="min-w-0 flex-1 truncate">{plainText(item.title)}</span>
                 {today && lateLabel(item.dueDate, today) ? (
                   <span className="shrink-0 text-xs font-medium text-status-danger">{lateLabel(item.dueDate, today)}</span>
                 ) : null}
