@@ -65,6 +65,15 @@ export const DECISIONS_CLARITY_SOURCE = "decisions_clarity";
 /** activity_log.action written when an agent stall is handed to the lead agent. */
 export const STALL_ROUTED_ACTION = "issue.stall_routed_to_lead";
 
+/**
+ * What a stall looked like when it was routed. statusVersion moves on every
+ * status change, re-block and reassignment, but not on comments, so a lead's
+ * note on the task does not count as a change.
+ */
+export function stallRoutingState(row: { statusVersion: number; assigneeAgentId: string | null }) {
+  return `${row.statusVersion}:${row.assigneeAgentId ?? ""}`;
+}
+
 const CLOSED_ISSUE_STATUSES = new Set(["done", "cancelled"]);
 const SEVERITY_RANK: Record<AttentionSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const KIND_RANK = new Map<DecisionCardKind, number>(DECISION_CARD_KINDS.map((kind, index) => [kind, index]));
@@ -83,6 +92,7 @@ type TaskRow = {
   executionState: unknown;
   /** Set on a chat thread: no reassign or cancel there (conversation identity is fixed). */
   conversationAgentId: string | null;
+  statusVersion: number;
   updatedAt: Date;
 };
 
@@ -105,8 +115,8 @@ type CardContext = {
   latestPersonComment: Map<string, Date>;
   /** Working tool connections: a squashed name/uid and when they last changed. */
   workingTools: Array<{ key: string; at: number }>;
-  /** When each stalled task was last handed to the lead agent. */
-  routedAt: Map<string, Date>;
+  /** When each stalled task was last handed to the lead agent, and its state then. */
+  routedAt: Map<string, { at: Date; state: string | null }>;
 };
 
 /** "Google Drive", "google-drive" and "googledrive" all read "googledrive". */
@@ -320,6 +330,7 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
             assigneeUserId: issues.assigneeUserId,
             executionState: issues.executionState,
             conversationAgentId: issues.conversationAgentId,
+            statusVersion: issues.statusVersion,
             updatedAt: issues.updatedAt,
           })
           .from(issues)
@@ -722,8 +733,11 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
         const task = group.taskId ? taskById.get(group.taskId) ?? null : null;
         // The gate: a card shows only to someone who can move it. A stall on
         // the agent side (a stalled blocker owned by an agent, or by nobody,
-        // and no ask of a person) goes to the lead agent first. It reaches a
-        // person when the owning agent's latest comment names them and an
+        // and no ask of a person) goes to the lead agent first. A stall a live
+        // agent owns waits on that agent, CI or other tasks, so it stays with
+        // the lead and off the Desk (GRE-6961): a person sees it only through
+        // a card or an unblock step addressed to them. A stall nobody live
+        // owns reaches a person when the last agent comment names them and an
         // action, or when it outlives STALL_ESCALATION_MS with the lead.
         let escalation: DecisionCard["escalation"] = null;
         if (task && isAgentStall(group)) {
@@ -731,12 +745,20 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
             if (!principalIdsInclude(viewerUserIds, task.assigneeUserId)) continue;
           } else {
             const latest = context.latestAgentComment.get(task.id);
-            const routedAt = context.routedAt.get(task.id) ?? null;
+            // A routing from an earlier stall of this task does not count: it
+            // put GRE-2580 on the Desk the moment it was blocked again.
+            const routing = context.routedAt.get(task.id) ?? null;
+            const routedAt = routing && (routing.state === null || routing.state === stallRoutingState(task))
+              ? routing.at
+              : null;
             const leadSummary = context.latestLeadComment.get(task.id);
             const summary = leadSummary ? commentExcerpt(leadSummary.body) : null;
-            if (namedAskSentence(latest?.body, context.names)) {
+            const owner = task.assigneeAgentId ? agentById.get(task.assigneeAgentId) : undefined;
+            const liveOwner = Boolean(owner)
+              && evaluateAgentInvokability(owner as AgentOrgRow, agentRows as AgentOrgRow[]).invokable;
+            if (!liveOwner && namedAskSentence(latest?.body, context.names)) {
               escalation = { reason: "named_in_comment", lead: context.lead, summary };
-            } else if (routedAt && now - routedAt.getTime() >= STALL_ESCALATION_MS) {
+            } else if (!liveOwner && routedAt && now - routedAt.getTime() >= STALL_ESCALATION_MS) {
               escalation = { reason: "stall_threshold", lead: context.lead, summary };
             } else {
               routedToLead.push({
@@ -869,14 +891,18 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
           sql`${toolConnections.healthStatus} <> 'error'`,
         )),
       taskIds.length === 0 ? none : db
-        .select({ issueId: activityLog.entityId, at: sql<Date>`max(${activityLog.createdAt})` })
+        .selectDistinctOn([activityLog.entityId], {
+          issueId: activityLog.entityId,
+          at: activityLog.createdAt,
+          state: sql<string | null>`${activityLog.details} ->> 'state'`,
+        })
         .from(activityLog)
         .where(and(
           eq(activityLog.companyId, companyId),
           eq(activityLog.action, STALL_ROUTED_ACTION),
           inArray(activityLog.entityId, taskIds),
         ))
-        .groupBy(activityLog.entityId),
+        .orderBy(activityLog.entityId, desc(activityLog.createdAt)),
     ]);
     const prefix = company?.prefix ?? "";
     const leadRow = leadId
@@ -924,7 +950,8 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
       interactionPayload: new Map(intentRows.map((row) => [row.id, (row.payload ?? {}) as Record<string, unknown>])),
       latestPersonComment: new Map((personComments as Array<{ issueId: string; at: Date }>).map((row) => [row.issueId, new Date(row.at)])),
       workingTools: toolRows.map((row) => ({ key: squash(`${row.name} ${row.uid}`), at: timeOf(row.updatedAt) })),
-      routedAt: new Map((routedRows as Array<{ issueId: string; at: Date }>).map((row) => [row.issueId, new Date(row.at)])),
+      routedAt: new Map((routedRows as Array<{ issueId: string; at: Date; state: string | null }>)
+        .map((row) => [row.issueId, { at: new Date(row.at), state: row.state }])),
     };
   }
 
