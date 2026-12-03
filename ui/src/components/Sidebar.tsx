@@ -125,6 +125,7 @@ import { GreatstoneLogo } from "./GreatstoneLogo";
 import { SidebarReleaseFooter } from "./SidebarReleaseFooter";
 import { useHasBillingAccount } from "../hooks/useBillingAccount";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
+import { useIsCompanyAdmin } from "../hooks/useIsCompanyAdmin";
 
 /** One sidebar destination. `node` is null while its feature switch is off: it then shows nowhere. */
 interface SidebarItemDef {
@@ -545,6 +546,8 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     [currentPath, location.hash, openIssue],
   );
   // Every destination, keyed by its layout id (lib/sidebar-layout.ts holds the default places).
+  // Members who do the work, not run GSAM, see no builder or system pages.
+  const isAdmin = useIsCompanyAdmin(selectedCompanyId);
   const items: Record<string, SidebarItemDef> = {
     // Decisions (attention home, PAP-13481) graduated out of Experimental (GRE-66): always shown.
     // Decisions live in the Desk's Decisions section: one list, one count.
@@ -616,19 +619,19 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     // Greatstone (GRE-1622, GRE-1633): Status Cards graduated from Experimental;
     // shown unless a client plan turns it off.
     status: gated(showStatusCards, link("/status", "Status", LayoutGrid)),
-    skills: link("/skills", "Skills", Boxes),
+    skills: gated(isAdmin, link("/skills", "Skills", Boxes)),
     connectors: link("/apps", "Connectors", Unplug),
-    routines: link("/routines", "Routines", Repeat),
-    workflows: link("/workflows", "Workflows", Workflow),
-    workspaces: gated(showWorkspacesLink, link("/workspaces", "Workspaces", GitBranch)),
+    routines: gated(isAdmin, link("/routines", "Routines", Repeat)),
+    workflows: gated(isAdmin, link("/workflows", "Workflows", Workflow)),
+    workspaces: gated(isAdmin && showWorkspacesLink, link("/workspaces", "Workspaces", GitBranch)),
     artifacts: link("/artifacts", "Artifacts", Package),
     cases: gated(showCases, link("/cases", "Cases", Layers)),
     website: gated(showWebsite, link("/website", "Website", Globe, { tourId: "nav-website" })),
-    activity: link("/activity", "Audit", History),
+    activity: gated(isAdmin, link("/activity", "Audit", History)),
     billing: gated(hasBillingAccount, link("/billing", "Billing", CreditCard)),
     // Settings, Releases, Tutorials and What's new live in the account menu
     // (bottom left, sidebar v2), so they are not repeated here.
-    "design-guide": link("/design-guide", "Design guide", Palette),
+    "design-guide": gated(isAdmin, link("/design-guide", "Design guide", Palette)),
   };
   const available = (id: string) => Boolean(items[id]?.node);
   const isCurrent = (id: string) => {

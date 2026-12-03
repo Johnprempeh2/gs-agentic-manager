@@ -151,6 +151,9 @@ vi.mock("../hooks/useReleases", () => ({
   useCanRelease: () => ({ canRelease: mockCanRelease.value, isLoading: false }),
 }));
 
+const mockIsAdmin = vi.hoisted(() => ({ value: true }));
+vi.mock("../hooks/useIsCompanyAdmin", () => ({ useIsCompanyAdmin: () => mockIsAdmin.value }));
+
 vi.mock("./SidebarReleaseFooter", () => ({
   SidebarReleaseFooter: () => <div data-testid="sidebar-release-footer" />,
 }));
@@ -1012,6 +1015,20 @@ describe("Sidebar", () => {
       flushSync(() => {
         root.unmount();
       });
+    });
+  });
+
+  it("shows a member who does the work no builder or system pages", async () => {
+    mockIsAdmin.value = false;
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: true, enableCases: true });
+    const root = await renderSidebar();
+    expect(sectionLabels("Manage")).toEqual(["Cases"]);
+    expect(container.querySelector('a[href="/design-guide"]')).toBeNull();
+    expect(container.querySelector('a[href="/skills"]')).toBeNull();
+    expect(container.querySelector('a[href="/routines"]')).toBeNull();
+    mockIsAdmin.value = true;
+    flushSync(() => {
+      root.unmount();
     });
   });
 
