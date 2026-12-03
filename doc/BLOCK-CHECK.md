@@ -48,8 +48,10 @@ One routine per project lead (Lintel for the Greatstone Website). Settings:
 - Schedule: every 30 minutes.
 - Assignee: the project lead. Project: the lead's project.
 - `concurrencyPolicy: skip_if_active`, `catchUpPolicy: skip_missed`.
-- `activityGatePolicy: require_external_activity`, `activityGateScope: project`,
-  so it runs only when something changed in the project.
+- `activityGatePolicy: require_block_check_items` (GRE-7017), so the server runs
+  the check first and makes no task when it has no items, or when nothing
+  changed since the last run and no old ask is due its daily nudge. The skip is
+  one line on the trigger's `lastResult`.
 
 Title: `Block check for {project} (every 30 min)`
 
