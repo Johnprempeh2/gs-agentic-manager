@@ -193,6 +193,18 @@ export interface WakeQueueTransaction {
   }): Promise<boolean>;
   /** A pending interaction on this issue that wakes the assignee when the user answers it. */
   hasPendingWakeInteraction(input: { companyId: string; issueId: string }): Promise<boolean>;
+  /**
+   * GRE-7018: skips a child-closed or blockers-resolved wake when its agent
+   * already ran or commented on the issue after the close, and logs one
+   * activity line. Returns `false` (wake untouched) when there is no proof.
+   */
+  skipCoveredParentWake(input: {
+    companyId: string;
+    issueId: string;
+    candidate: DeferredWakeCandidate;
+    wakeReason: string;
+    now: Date;
+  }): Promise<boolean>;
   /** The reviewer commented recently or a child/blocker check issue is being worked, within the retry budget (GRE-97). */
   isReviewerWaitingOnCheck(input: {
     companyId: string;

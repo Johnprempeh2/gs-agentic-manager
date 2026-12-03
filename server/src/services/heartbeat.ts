@@ -622,6 +622,12 @@ import {
   reviewPathConsumedRefFromRun,
 } from "./recovery/review-path-recovery.js";
 import { resolveRequiredSuccessfulRunHandoffOnValidPath } from "./successful-run-handoff-state.js";
+import {
+  closedIssueIdsForParentWake,
+  findParentWakeCoverage,
+  isParentWakeCoverageCandidate,
+  logParentWakeSkipped,
+} from "./parent-wake-coverage.js";
 import { taskWatchdogService } from "./task-watchdogs.js";
 import { withAgentStartLock } from "./agent-start-lock.js";
 import {
@@ -29620,6 +29626,48 @@ export function heartbeatService(
         error: "This is a Getting started practice task; no agent works on it.",
       });
       return null;
+    }
+    // GRE-7018: a "child closed" or "blockers resolved" wake the agent already
+    // covered with a later run or comment on this task creates no run. A
+    // parked copy of the same wake gets this check in the release drain.
+    const parentWakeReason = reason ?? readNonEmptyString(enrichedContextSnapshot.wakeReason);
+    if (
+      issueId && isUuidLike(issueId) &&
+      isParentWakeCoverageCandidate({
+        wakeReason: parentWakeReason,
+        carriesIndependentInput:
+          Boolean(durableRequest) ||
+          Boolean(opts.manualUserWake) ||
+          Boolean(executionWaitRequestId) ||
+          isInteractionResolutionWakePayload(payload ?? {}) ||
+          hasInteractionContinuationWakeContext(enrichedContextSnapshot) ||
+          enrichedContextSnapshot.resumeIntent === true,
+      })
+    ) {
+      const coverage = await findParentWakeCoverage(db, {
+        companyId: agent.companyId,
+        issueId,
+        agentId,
+        closedIssueIds: closedIssueIdsForParentWake(payload, enrichedContextSnapshot),
+        wakeCommentIds: [
+          ...extractWakeCommentIds(enrichedContextSnapshot),
+          ...queuedCommentIdsFromRunContext(enrichedContextSnapshot),
+        ],
+      });
+      if (coverage) {
+        await writeSkippedRequest("issue_parent_wake_covered", {
+          error: "Agent already saw the closed issue in a later run or comment",
+        });
+        await logParentWakeSkipped(db, {
+          companyId: agent.companyId,
+          issueId,
+          agentId,
+          wakeReason: parentWakeReason!,
+          wakeupRequestId: null,
+          coverage,
+        });
+        return null;
+      }
     }
 
     if (issueId) {

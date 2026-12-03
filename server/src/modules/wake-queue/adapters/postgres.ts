@@ -32,6 +32,11 @@ import { isReviewerWaitingOnCheck } from "../../../services/recovery/review-wait
 import { classifyContinuationFailure } from "../../../services/recovery/service.js";
 import { issueService } from "../../../services/issues.js";
 import { issueRecoveryActionService } from "../../../services/issue-recovery-actions.js";
+import {
+  closedIssueIdsForParentWake,
+  findParentWakeCoverage,
+  logParentWakeSkipped,
+} from "../../../services/parent-wake-coverage.js";
 import { readContinuationAttempt } from "../../../services/recovery/run-liveness-continuations.js";
 import { withRecoveryContext } from "../../../services/recovery/status-only-context.js";
 import { parseIssueExecutionState } from "../../../services/issue-execution-policy.js";
@@ -572,6 +577,43 @@ function buildTransaction(tx: Db, deps: WakeQueuePostgresAdapterDeps, db: Db, ru
         .limit(1)
         .then((rows) => rows[0] ?? null);
       return row !== null;
+    },
+
+    async skipCoveredParentWake({ companyId, issueId, candidate, wakeReason, now }) {
+      const coverage = await findParentWakeCoverage(tx, {
+        companyId,
+        issueId,
+        agentId: candidate.agentId,
+        closedIssueIds: closedIssueIdsForParentWake(candidate.payload, candidate.deferredContextSeed),
+        wakeCommentIds: [...candidate.queuedCommentIds, ...candidate.deferredCommentIds],
+      });
+      if (!coverage) return false;
+      const rows = await tx
+        .update(agentWakeupRequests)
+        .set({
+          status: "skipped",
+          finishedAt: now,
+          error: "Agent already saw the closed issue in a later run or comment",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(agentWakeupRequests.id, candidate.id),
+            eq(agentWakeupRequests.companyId, companyId),
+            eq(agentWakeupRequests.status, DEFERRED_WAKE_STATUS),
+          ),
+        )
+        .returning({ id: agentWakeupRequests.id });
+      if (rows.length === 0) return false;
+      await logParentWakeSkipped(tx, {
+        companyId,
+        issueId,
+        agentId: candidate.agentId,
+        wakeReason,
+        wakeupRequestId: candidate.id,
+        coverage,
+      });
+      return true;
     },
 
     async isReviewerWaitingOnCheck(input) {
