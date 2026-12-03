@@ -79,7 +79,7 @@ describe("MobileBottomNav", () => {
     vi.clearAllMocks();
   });
 
-  it("shows Decisions with its badge and keeps five items (GRE-66)", async () => {
+  it("puts the one needs-you count on Today, with no separate Decisions tab (one home, Dec 2026)", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const root = createRoot(container);
     flushSync(() => {
@@ -92,14 +92,15 @@ describe("MobileBottomNav", () => {
     await flushReact();
 
     const grid = container.querySelector("nav > div")!;
-    expect(grid.children).toHaveLength(5);
+    expect(grid.children).toHaveLength(4);
+    expect(container.textContent).not.toContain("Decisions");
 
-    const decisionsLink = [...container.querySelectorAll("a")].find(
-      (anchor) => anchor.textContent?.includes("Decisions"),
+    const todayLink = [...container.querySelectorAll("a")].find(
+      (anchor) => anchor.textContent?.includes("Today"),
     );
-    expect(decisionsLink?.getAttribute("href")).toBe("/desk#desk-needs-me");
-    expect(decisionsLink?.textContent).toContain("2");
-    expect(decisionsLink?.textContent).not.toContain("3");
+    expect(todayLink?.getAttribute("href")).toBe("/today");
+    expect(todayLink?.textContent).toContain("2");
+    expect(todayLink?.textContent).not.toContain("3");
     expect(mockDecisionsFeedApi.needsMe).toHaveBeenCalledWith("company-1");
 
     flushSync(() => {

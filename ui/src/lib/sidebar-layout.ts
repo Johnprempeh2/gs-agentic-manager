@@ -15,7 +15,7 @@ export interface SidebarSectionDefault {
  * destination appears exactly once; feature switches decide which ones render.
  */
 export const SIDEBAR_SECTIONS: readonly SidebarSectionDefault[] = [
-  { id: "start", label: "Start", items: ["my-tasks", "decisions", "inbox", "chats", "calendar"] },
+  { id: "start", label: "Start", items: ["today", "my-tasks", "decisions", "inbox", "chats", "calendar"] },
   { id: "company", label: "Company", items: ["organisations", "pipelines", "deep-dive", "commerce", "deliverables", "prototypes", "links", "artifacts", "images"] },
   {
     id: "work",

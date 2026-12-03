@@ -1,6 +1,7 @@
 import {
   Inbox,
   ListChecks,
+  House,
   CircleCheck,
   Target,
   Landmark,
@@ -552,9 +553,13 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     // Decisions (attention home, PAP-13481) graduated out of Experimental (GRE-66): always shown.
     // Decisions live in the Desk's Decisions section: one list, one count.
     // Both rows point at /desk, so the hash decides which one is lit: never both (lib/sidebar-active).
-    decisions: link("/desk#desk-needs-me", "Decisions", ListChecks, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:decisions", tourId: "nav-decisions" }),
-    // The Desk (was My tasks); the layout id stays "my-tasks" so saved sidebars keep it in place.
-    "my-tasks": link("/desk", "Desk", UserCheck, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:my-tasks" }),
+    // One home (Dec 2026 review): Today is the start of the day on every screen
+    // and carries the one "needs you" count. Decisions stays a section of the
+    // Desk (reached from Today's "See all"), not a second row with the same count.
+    today: link("/today", "Today", House, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:today", tourId: "nav-decisions" }),
+    decisions: gated(false, link("/desk#desk-needs-me", "Decisions", ListChecks, { activeKey: "item:decisions" })),
+    // The Desk (was My tasks) is now My work: pinned and assigned. The layout id stays "my-tasks".
+    "my-tasks": link("/desk", "My work", UserCheck, { activeKey: "item:my-tasks" }),
     // Unread task updates only: messages, not decisions. Approvals, failed
     // runs and join requests are decision cards, counted on Decisions.
     inbox: link("/inbox", "Inbox", Inbox, {
@@ -645,7 +650,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const pinnedSet = new Set(pinned);
   const shown = (id: string) => available(id) && !hidden.has(id) && !pinnedSet.has(id);
   const groups = {
-    "my-tasks": { label: "Desk", icon: UserCheck, items: ["my-tasks", "decisions", "inbox", "dashboard"] },
+    "my-tasks": { label: "My work", icon: UserCheck, items: ["my-tasks", "inbox", "dashboard"] },
     organisations: { label: "Clients", icon: Building2, items: ["organisations", "pipelines"] },
     deliverables: { label: "Deliverables", icon: FileCheck2, items: ["deliverables", "prototypes", "links", "artifacts"] },
     agents: { label: "Team", icon: Users, items: ["agents", "scorecard", "weekly-report", "status", "conference-room"] },
@@ -674,7 +679,6 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     return (
       <SidebarNavGroup
         active={active}
-        badge={id === "my-tasks" ? attentionCount : undefined}
         entries={entries}
         icon={group.icon}
         label={group.label}
