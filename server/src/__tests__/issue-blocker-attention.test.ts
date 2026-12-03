@@ -549,7 +549,24 @@ describeEmbeddedPostgres("issue blocker attention", () => {
 
     const root = (await svc.list(companyId, { status: "blocked" })).find((issue) => issue.id === rootId);
 
+    // GRE-7050: a review with its own open blocker waits on that blocker, so
+    // the chain is followed past it to the leaf.
     expect(root?.blockerAttention).toMatchObject({
+      state: "needs_attention",
+      stalledBlockerCount: 0,
+      directBlockerIssueId: directId,
+      terminalBlockerIssueId: leafId,
+      terminalBlocker: {
+        id: leafId,
+        identifier: "PBI-4",
+        title: "Downstream leaf",
+      },
+    });
+
+    await db.delete(issueRelations).where(eq(issueRelations.issueId, leafId));
+    const withoutLeaf = (await svc.list(companyId, { status: "blocked" })).find((issue) => issue.id === rootId);
+
+    expect(withoutLeaf?.blockerAttention).toMatchObject({
       state: "stalled",
       directBlockerIssueId: directId,
       terminalBlockerIssueId: intermediateId,

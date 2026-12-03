@@ -92,6 +92,8 @@ export const lanes = {
       `${server}agent-question-stale-attention.test.ts`,
       // GRE-7018: a child-closed wake the agent already covered with a later run or comment creates no run.
       `${server}heartbeat-parent-wake-coverage.test.ts`,
+      // GRE-7050: an in-review task with an open blocker shows the end of its blocker chain, not stalled_review or its reviewer.
+      `${server}in-review-blocked-chain-attention.test.ts`,
     ],
   },
   grading: {

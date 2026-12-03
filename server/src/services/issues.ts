@@ -3982,6 +3982,9 @@ async function listIssueBlockerAttentionMap(
   let frontier = roots.map((root) => root.id);
   let truncated = false;
   const pendingFinalizeBlockerIssueIds = new Set<string>();
+  // `blocks` edges, keyed "blocked>blocker". Every other edge is a child.
+  const explicitEdgeKeys = new Set<string>();
+  const explicitlyBlockedIssueIds = new Set<string>();
   for (
     let depth = 0;
     frontier.length > 0 && depth < BLOCKER_ATTENTION_MAX_DEPTH;
@@ -4064,6 +4067,11 @@ async function listIssueBlockerAttentionMap(
           row.status !== "done" ||
           pendingFinalizeBlockerIssueIds.has(row.blockerIssueId),
       );
+      for (const row of unresolvedExplicitBlockerRows) {
+        if (!row.issueId) continue;
+        explicitEdgeKeys.add(`${row.issueId}>${row.blockerIssueId}`);
+        explicitlyBlockedIssueIds.add(row.issueId);
+      }
       appendBlockerAttentionEdges(edgesByIssueId, [
         ...unresolvedExplicitBlockerRows
           .filter(
@@ -4408,18 +4416,61 @@ async function listIssueBlockerAttentionMap(
     sampleBlockerIdentifier: string | null;
     sampleStalledBlockerIdentifier: string | null;
     terminalBlockerIssueId?: string | null;
+    // Set when this path only loops back through a parent/child edge. The
+    // parent of that edge (at this depth on the trail) does not wait on the
+    // child for its wake, so it ignores the path and is judged by its other
+    // blockers (GRE-7050).
+    loopBreakDepth?: number;
+  };
+  type PathStep = { id: string; viaChild: boolean };
+  const isChildEdge = (issueId: string, blockerIssueId: string) =>
+    !explicitEdgeKeys.has(`${issueId}>${blockerIssueId}`);
+  // Drops loop paths when the node at `depth` has other paths. When every
+  // path loops to a node above, the loop is passed up to that node.
+  const pathsThatCount = <T,>(
+    entries: T[],
+    resultOf: (entry: T) => PathClassification,
+    depth: number,
+  ): { counted: T[]; pendingLoopBreakDepth: number | null } => {
+    const counted = entries.filter(
+      (entry) => resultOf(entry).loopBreakDepth === undefined,
+    );
+    if (counted.length > 0) return { counted, pendingLoopBreakDepth: null };
+    const pending = entries
+      .map((entry) => resultOf(entry).loopBreakDepth)
+      .filter((value): value is number => value !== undefined && value < depth);
+    if (pending.length > 0) {
+      return { counted: entries, pendingLoopBreakDepth: Math.max(...pending) };
+    }
+    // Every path loops back to this node: a deadlock, judged as before.
+    return { counted: entries, pendingLoopBreakDepth: null };
   };
   const classifyPath = (
     nodeId: string,
-    seen: Set<string>,
+    trail: PathStep[],
+    viaChild: boolean,
   ): PathClassification => {
     const sample = blockerSampleIdentifier(nodesById.get(nodeId));
-    if (truncated || seen.has(nodeId)) {
+    const loopStart = trail.findIndex((step) => step.id === nodeId);
+    if (truncated || loopStart >= 0) {
+      let loopBreakDepth: number | undefined;
+      if (!truncated) {
+        if (viaChild) loopBreakDepth = trail.length - 1;
+        else {
+          for (let index = trail.length - 1; index > loopStart; index -= 1) {
+            if (trail[index].viaChild) {
+              loopBreakDepth = index - 1;
+              break;
+            }
+          }
+        }
+      }
       return {
         covered: false,
         stalled: false,
         sampleBlockerIdentifier: sample,
         sampleStalledBlockerIdentifier: null,
+        ...(loopBreakDepth !== undefined ? { loopBreakDepth } : {}),
       };
     }
     const node = nodesById.get(nodeId);
@@ -4459,7 +4510,10 @@ async function listIssueBlockerAttentionMap(
         sampleStalledBlockerIdentifier: null,
       };
     }
-    if (node.status === "in_review") {
+    // An in-review node with its own open blocker waits on that blocker, not
+    // its reviewer (who is not woken while it is open), so follow it like a
+    // blocked node (GRE-7050).
+    if (node.status === "in_review" && !explicitlyBlockedIssueIds.has(node.id)) {
       const hasWaitingPath =
         activeIssueIds.has(node.id) || Boolean(node.assigneeUserId);
       if (hasWaitingPath) {
@@ -4513,11 +4567,27 @@ async function listIssueBlockerAttentionMap(
       );
     });
     if (downstream.length > 0) {
-      const nextSeen = new Set(seen);
-      nextSeen.add(nodeId);
-      const classified = downstream.map((edge) =>
-        classifyPath(edge.blockerIssueId, nextSeen),
+      const nextTrail = [...trail, { id: nodeId, viaChild }];
+      const { counted: classified, pendingLoopBreakDepth } = pathsThatCount(
+        downstream.map((edge) =>
+          classifyPath(
+            edge.blockerIssueId,
+            nextTrail,
+            isChildEdge(node.id, edge.blockerIssueId),
+          ),
+        ),
+        (result) => result,
+        trail.length,
       );
+      if (pendingLoopBreakDepth !== null) {
+        return {
+          covered: false,
+          stalled: false,
+          sampleBlockerIdentifier: nodeSample,
+          sampleStalledBlockerIdentifier: null,
+          loopBreakDepth: pendingLoopBreakDepth,
+        };
+      }
       const stalledChild = classified.find(
         (result) => result.stalled || result.sampleStalledBlockerIdentifier,
       );
@@ -4646,10 +4716,18 @@ async function listIssueBlockerAttentionMap(
       continue;
     }
 
-    const classified = topLevelEdges.map((edge) => ({
-      edge,
-      result: classifyPath(edge.blockerIssueId, new Set([root.id])),
-    }));
+    const { counted: classified } = pathsThatCount(
+      topLevelEdges.map((edge) => ({
+        edge,
+        result: classifyPath(
+          edge.blockerIssueId,
+          [{ id: root.id, viaChild: false }],
+          isChildEdge(root.id, edge.blockerIssueId),
+        ),
+      })),
+      (entry) => entry.result,
+      0,
+    );
     const coveredBlockerCount = classified.filter(
       (entry) => entry.result.covered,
     ).length;
@@ -4776,6 +4854,8 @@ function reviewPathLabel(
         : "Queued review wake";
     case "recovery":
       return "Open review recovery";
+    case "blocker":
+      return detail ? `Waiting on ${detail}` : "Waiting on a blocker";
   }
 }
 
@@ -5034,6 +5114,77 @@ async function listIssueReviewAttentionMap(
     openRecoveryIssues: recoveryPaths,
     now: new Date(),
   };
+  // GRE-7050: a review with an open blocker waits on that blocker's chain,
+  // not on its reviewer. Name the task at the end of the chain.
+  const openBlockerRows: Array<{
+    blockedIssueId: string;
+    id: string;
+    companyId: string;
+    identifier: string | null;
+    title: string;
+    status: string;
+  }> = await dbOrTx
+    .select({
+      blockedIssueId: issueRelations.relatedIssueId,
+      id: issues.id,
+      companyId: issues.companyId,
+      identifier: issues.identifier,
+      title: issues.title,
+      status: issues.status,
+    })
+    .from(issueRelations)
+    .innerJoin(issues, eq(issueRelations.issueId, issues.id))
+    .where(
+      and(
+        eq(issueRelations.companyId, companyId),
+        eq(issueRelations.type, "blocks"),
+        inArray(issueRelations.relatedIssueId, reviewIds),
+        eq(issues.companyId, companyId),
+        ne(issues.status, "done"),
+      ),
+    );
+  const blockedReviewIds = new Set(
+    openBlockerRows.map((row) => row.blockedIssueId),
+  );
+  const reviewChainAttention =
+    blockedReviewIds.size > 0
+      ? await listIssueBlockerAttentionMap(
+          dbOrTx,
+          companyId,
+          reviewIssues
+            .filter((issue) => blockedReviewIds.has(issue.id))
+            .map((issue) => ({ ...issue, status: "blocked" })),
+        )
+      : new Map<string, IssueBlockerAttention>();
+  const reviewPathInput: IssueGraphLivenessInput = {
+    ...livenessInput,
+    issues: [
+      ...livenessInput.issues,
+      ...openBlockerRows
+        .filter((row) => !reviewIds.includes(row.id))
+        .map((row) => ({
+          id: row.id,
+          companyId: row.companyId,
+          identifier: row.identifier,
+          title: row.title,
+          status: row.status,
+        })),
+    ],
+    relations: openBlockerRows.map((row) => ({
+      companyId: row.companyId,
+      blockerIssueId: row.id,
+      blockedIssueId: row.blockedIssueId,
+    })),
+  };
+  const waitingOnFor = (issueId: string, directBlockerId: string | null) => {
+    const terminal = reviewChainAttention.get(issueId)?.terminalBlocker;
+    if (terminal) return { id: terminal.id, identifier: terminal.identifier };
+    const direct = openBlockerRows.find((row) => row.id === directBlockerId);
+    return direct
+      ? { id: direct.id, identifier: direct.identifier }
+      : { id: directBlockerId, identifier: null };
+  };
+
   const findingsByIssueId = new Map(
     classifyIssueGraphLiveness(livenessInput).map((finding) => [
       finding.issueId,
@@ -5099,10 +5250,20 @@ async function listIssueReviewAttentionMap(
 
   for (const issue of reviewIssues) {
     const pathFacts = classifyIssueReviewPaths(
-      livenessInput,
+      reviewPathInput,
       livenessInput.issues.find((entry) => entry.id === issue.id)!,
     );
     const paths: IssueReviewAttentionPath[] = pathFacts.map((path) => {
+      if (path.kind === "blocker") {
+        const waitingOn = waitingOnFor(issue.id, path.ref);
+        return {
+          kind: path.kind,
+          label: reviewPathLabel(path.kind, waitingOn.identifier),
+          responder: null,
+          since: issue.updatedAt.toISOString(),
+          ref: waitingOn.id,
+        };
+      }
       const interactionAudience =
         path.kind === "interaction" && path.ref
           ? (interactionAudienceById.get(path.ref) ?? null)
