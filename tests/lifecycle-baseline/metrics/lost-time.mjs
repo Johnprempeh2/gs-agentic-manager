@@ -5,6 +5,7 @@
 //   L2 — issues moved to `blocked` by recovery while a pending interaction existed (fault D)
 //   L3 — runs cancelled by `issue_reassigned`, and their minutes (fault E)
 //   L4 — human comments that ask for or relay status, or recover a run (best effort)
+//   L5 — routine and automation runs that ended with nothing to show (GRE-6966)
 //
 // The snapshot comes from lost-time-collect.mjs; tests build it by hand.
 
@@ -170,18 +171,112 @@ export function computeHumanComments(snapshot, { since, now }) {
   };
 }
 
+// L5. A run is eligible when it succeeded and was woken by an automation
+// reason below, or by a routine firing (`issue_assigned` on a task the routine
+// created). It is empty when it left no status change, document, work product,
+// child task, interaction or attachment (`runEvents`, written by the run), and
+// at most one comment. Two things every run does are not output:
+// - the opening note the execution contract asks for: the first comment, when
+//   it was posted within OPENING_NOTE_SECONDS of the start and more followed;
+// - a routine run moving its own routine task to `in_progress` or `done`.
+// Failed runs are left out: they are L1 or R2, not empty work.
+export const AUTOMATION_WAKE_REASONS = ["issue_children_completed", "issue_blockers_resolved"];
+export const ROUTINE_ORIGIN_KIND = "routine_execution";
+export const ROUTINE_WAKE = "routine";
+export const OPENING_NOTE_SECONDS = 120;
+export const DEFAULT_EMPTY_RUN_MAX_COMMENTS = 1;
+const ROUTINE_SELF_STATUSES = ["in_progress", "done"];
+
+export function emptyRunWake(run) {
+  if (AUTOMATION_WAKE_REASONS.includes(run.wakeReason)) return run.wakeReason;
+  if (run.issueOriginKind === ROUTINE_ORIGIN_KIND && run.wakeReason === "issue_assigned") return ROUTINE_WAKE;
+  return null;
+}
+
+function countedComments(run, comments) {
+  const times = comments.map((event) => time(event.createdAt)).sort((a, b) => a - b);
+  const start = time(run.startedAt ?? run.createdAt);
+  const openingNote = times.length > 1 && times[0] - start <= OPENING_NOTE_SECONDS * 1000;
+  return openingNote ? times.length - 1 : times.length;
+}
+
+function isOutput(run, wake, event) {
+  if (event.kind === "comment") return false;
+  if (event.kind !== "status") return true;
+  return !(wake === ROUTINE_WAKE && event.issueId === run.issueId && ROUTINE_SELF_STATUSES.includes(event.status));
+}
+
+function tally(rows, key) {
+  const groups = new Map();
+  for (const row of rows) {
+    const id = key(row);
+    const group = groups.get(id) ?? { eligible: 0, count: 0, minutes: 0 };
+    group.eligible += 1;
+    if (row.empty) {
+      group.count += 1;
+      group.minutes += row.minutes;
+    }
+    groups.set(id, group);
+  }
+  return [...groups].map(([id, group]) => ({ id, ...group, minutes: round1(group.minutes) })).sort((a, b) => b.count - a.count || b.eligible - a.eligible);
+}
+
+export function computeEmptyRuns(snapshot, { since, now, maxComments = DEFAULT_EMPTY_RUN_MAX_COMMENTS }) {
+  const events = new Map();
+  for (const event of snapshot.runEvents ?? []) events.set(event.runId, [...(events.get(event.runId) ?? []), event]);
+  const rows = snapshot.runs
+    .filter((run) => run.status === "succeeded" && inWindow(run.finishedAt, since, now))
+    .map((run) => ({ run, wake: emptyRunWake(run) }))
+    .filter(({ wake }) => wake != null)
+    .map(({ run, wake }) => {
+      const own = events.get(run.id) ?? [];
+      const comments = countedComments(run, own.filter((event) => event.kind === "comment"));
+      const outputs = own.filter((event) => isOutput(run, wake, event)).map((event) => event.kind);
+      return { run, wake, comments, outputs, minutes: runMinutes(run), empty: outputs.length === 0 && comments <= maxComments };
+    });
+  const empty = rows.filter((row) => row.empty);
+  return {
+    maxComments,
+    openingNoteSeconds: OPENING_NOTE_SECONDS,
+    eligibleRuns: rows.length,
+    count: empty.length,
+    minutes: round1(sum(empty.map((row) => row.minutes))),
+    shareOfEligibleRunsPct: rows.length > 0 ? round1((empty.length / rows.length) * 100) : null,
+    // Why eligible runs were not empty, so the rule can be audited.
+    notEmptyBecause: {
+      output: rows.filter((row) => row.outputs.length > 0).length,
+      commentsOnly: rows.filter((row) => row.outputs.length === 0 && row.comments > maxComments).length,
+    },
+    byWake: tally(rows, (row) => row.wake).map(({ id, ...rest }) => ({ wake: id, ...rest })),
+    byAgent: tally(rows, (row) => row.run.agentName ?? row.run.agentId ?? "unknown").map(({ id, ...rest }) => ({ agent: id, ...rest })),
+    runs: empty.map(({ run, wake, comments, minutes }) => ({
+      id: run.id,
+      issueIdentifier: run.issueIdentifier ?? null,
+      agent: run.agentName ?? run.agentId ?? null,
+      wake,
+      comments,
+      minutes: round1(minutes),
+      finishedAt: run.finishedAt,
+    })),
+  };
+}
+
 // Denominators, so a window with more work is not read as a regression.
 export function computeRunTotals(snapshot, { since, now }) {
   const finished = snapshot.runs.filter((run) => inWindow(run.finishedAt, since, now));
   return { finishedRuns: finished.length, agentMinutes: round1(sum(finished.map(runMinutes))) };
 }
 
-export function computeLostTime(snapshot, { now, windowDays, since: sinceOverride = null, silenceMinutes = DEFAULT_SILENCE_MINUTES }) {
+export function computeLostTime(
+  snapshot,
+  { now, windowDays, since: sinceOverride = null, silenceMinutes = DEFAULT_SILENCE_MINUTES, emptyRunMaxComments = DEFAULT_EMPTY_RUN_MAX_COMMENTS },
+) {
   const end = time(now);
   const since = sinceOverride != null ? time(sinceOverride) : end - windowDays * 86_400_000;
   const window = { since, now: end, silenceMinutes };
   const hung = computeHungRuns(snapshot, window);
   const reassigned = computeReassignCancels(snapshot, window);
+  const empty = computeEmptyRuns(snapshot, { ...window, maxComments: emptyRunMaxComments });
   const totals = computeRunTotals(snapshot, window);
   const share = (minutes) => (totals.agentMinutes > 0 ? round1((minutes / totals.agentMinutes) * 100) : null);
   return {
@@ -191,5 +286,6 @@ export function computeLostTime(snapshot, { now, windowDays, since: sinceOverrid
     l2FalseStalls: computeFalseStalls(snapshot, window),
     l3ReassignCancels: { ...reassigned, shareOfAgentMinutesPct: share(reassigned.minutes) },
     l4HumanComments: computeHumanComments(snapshot, window),
+    l5EmptyRuns: { ...empty, shareOfAgentMinutesPct: share(empty.minutes) },
   };
 }
