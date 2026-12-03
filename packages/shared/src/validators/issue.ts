@@ -2251,6 +2251,12 @@ const createIssueThreadInteractionCommon = {
   resolverUserIds: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
   /** What the asking agent recommends and why, shown on the person's decision card. */
   recommendation: z.string().trim().min(1).max(1000).nullable().optional(),
+  /**
+   * Default true: a new ask_user_questions or request_confirmation card from an
+   * agent expires that agent's older pending card of the same kind on the issue.
+   * Send false to keep the older card open.
+   */
+  replacePending: z.boolean().optional(),
 };
 
 // Validate dual representations on creation, not when reading historical rows.

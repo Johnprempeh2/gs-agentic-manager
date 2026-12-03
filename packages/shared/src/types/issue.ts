@@ -1810,6 +1810,11 @@ export type IssueThreadInteraction =
   | RequestDraftReviewInteraction
   | RequestStepsInteraction;
 
+/** Create response: the new card plus the creator's older pending cards it expired. */
+export type CreatedIssueThreadInteraction = IssueThreadInteraction & {
+  supersededInteractionIds: string[];
+};
+
 export type IssueThreadInteractionPayload =
   | AskAgentPayload
   | SuggestTasksPayload

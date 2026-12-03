@@ -1488,6 +1488,7 @@ export type {
   ConnectionIntentInteraction,
   AskAgentInteraction,
   IssueThreadInteraction,
+  CreatedIssueThreadInteraction,
   IssueThreadInteractionPayload,
   IssueThreadInteractionResult,
   IssueDocument,
