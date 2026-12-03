@@ -38,3 +38,4 @@ d91eceb57 #13471 bump in their Storybook deploy workflow; we do not run it
 806af230b #14928 upstream release notes
 6eaf21892 #14984 their CODEOWNERS for Storybook publishing
 78e003449 #15007 their product eval fixtures; take only if runner-e2e is synced whole
+377bc87df #19845 AI account defaults is a feature, not a fix (crown icon, per-provider set-default menu, canSetDefault, AiConnectionDefault.tsx/useAiConnectionDefaults.ts); server side depends on connectionManagementService/account.routing we do not have; we already cover default accounts via ownership personal|shared, isDefault, PUT /companies/:id/ai-connections/default (GRE-6996)
