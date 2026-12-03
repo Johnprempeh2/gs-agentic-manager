@@ -1,0 +1,25 @@
+# Upstream commits (`paperclipai/paperclip`) Beacon decided to adapt: port the
+# behaviour by hand, not as a plain cherry-pick (GRE-7009).
+# Read by scripts/upstream-pending.sh, which marks each pending one
+# "adapt (since <date>)" and prints "Carried adapt: N, oldest X days."
+# Remove a line when the port lands (Upstream-Commit trailer) or the commit
+# moves to doc/upstream-skipped.txt. An item older than 2 Monday syncs goes
+# back to Beacon once for a take-or-skip decision.
+# Format: <upstream sha> <YYYY-MM-DD decided> <our task> <note>
+f211d44c0 2026-11-16 GRE-5527 #18913 keep a coalesced comment at wake claim
+c39e07663 2026-11-16 GRE-5527 #18872 keep the cause when an ACPX session closes
+3cdb36736 2026-11-16 GRE-5527 #16366 report how the ACPX sandbox process ended
+879140cbb 2026-11-16 GRE-5527 #19290 ACPX read events before idle sidecar replacement
+96516a862 2026-11-16 GRE-5527 #19365 ACPX output kept while Core reconnects
+205ffcb60 2026-11-16 GRE-5527 #19295 ACPX eligibility check before parking
+29afc633f 2026-11-16 GRE-5527 #19259 ACP _meta forwarded as a bounded copy
+8f79a3289 2026-11-16 GRE-5527 #19352 audience-default checks only; keep our connection-intents.ts
+2bd2e650f 2026-11-16 GRE-5527 #19327 scoped-request checks only; keep our tool-access.ts
+7c673e695 2026-11-16 GRE-5527 #19635 chat names tasks by identifier
+1aa0c3639 2026-11-16 GRE-5527 #19698 execution after onboarding plan approval
+c650f3600 2026-11-16 GRE-5527 #19535 agent profile data fix
+25273aa69 2026-11-16 GRE-5527 #19886 onboarding starts the agent on the first answer
+5eac099fb 2026-11-16 GRE-5527 #19634 batched follow-up question cards
+377bc87df 2026-11-16 GRE-5527 #19845 personal AI account defaults
+7fd98682c 2026-11-16 GRE-5527 #19860 subtask execution workspace inheritance
+05db5fdd9 2026-11-16 GRE-5527 #19977 OpenCode key reference inheritance

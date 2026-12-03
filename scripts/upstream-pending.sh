@@ -3,7 +3,7 @@
 # (see doc/GREATSTONE-WAY-OF-WORKING.md, "Taking upstream code").
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
-#                               [--advisories | --advisories-only]
+#                               [--advisories | --advisories-only] [--adapt-only] [--today <YYYY-MM-DD>]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -38,6 +38,11 @@
 # line for each advisory that names commits. It skips the commit walk (minutes
 # on thousands of pending commits) and needs no upstream ref: use it for the
 # daily check, and the full --advisories report for the Monday sync.
+# doc/upstream-adapt.txt lists commits Beacon decided to adapt (port by hand).
+# A pending commit listed there gets "adapt (since <date>) <task>", and the
+# header says "Carried adapt: N, oldest X days." so it cannot drop out of view.
+# --adapt-only prints only that header and the carried lines (no commit walk,
+# for the daily note). --today sets the day the age is counted to.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -47,6 +52,8 @@ COUNT_ONLY=0
 CLASH=0
 ADVISORIES=0
 ADVISORIES_ONLY=0
+ADAPT_ONLY=0
+TODAY="$(date +%Y-%m-%d)"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -56,7 +63,9 @@ while [ "$#" -gt 0 ]; do
     --clash) CLASH=1; shift ;;
     --advisories) ADVISORIES=1; shift ;;
     --advisories-only) ADVISORIES=1; ADVISORIES_ONLY=1; shift ;;
-    -h|--help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --adapt-only) ADAPT_ONLY=1; shift ;;
+    --today) TODAY="$2"; shift 2 ;;
+    -h|--help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -65,6 +74,7 @@ done
 ROOT="$(git rev-parse --show-toplevel)"
 TAKEN_FILE="$ROOT/doc/upstream-taken.txt"
 SKIP_FILE="$ROOT/doc/upstream-skipped.txt"
+ADAPT_FILE="$ROOT/doc/upstream-adapt.txt"
 ADVISORY_FILE="$ROOT/doc/upstream-advisories.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
@@ -202,6 +212,66 @@ if [ -f "$SKIP_FILE" ]; then
   done < "$SKIP_FILE"
 fi
 
+# doc/upstream-adapt.txt: "<sha> <YYYY-MM-DD decided> <task> <note>".
+# ADAPT holds "<full sha> <date> <task>" lines.
+DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+ADAPT=""
+if [ -f "$ADAPT_FILE" ]; then
+  while read -r sha since task _; do
+    case "$sha" in ''|'#'*) continue ;; esac
+    if ! [[ "$since" =~ $DATE_RE ]]; then
+      echo "warning: doc/upstream-adapt.txt: $sha has date '$since', not YYYY-MM-DD" >&2
+      continue
+    fi
+    full="$(resolve "$sha" "doc/upstream-adapt.txt")"
+    if [ -n "$full" ]; then ADAPT="$ADAPT$full $since ${task:-?}$NL"; fi
+  done < "$ADAPT_FILE"
+fi
+if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
+
+# Day number of a YYYY-MM-DD date (days from civil, no `date -d` on macOS).
+day_number() {
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) era yoe doy
+  [ "$m" -le 2 ] && y=$((y - 1))
+  era=$((y / 400)); yoe=$((y - era * 400))
+  if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + d - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + d - 1)); fi
+  echo $((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy))
+}
+TODAY_N="$(day_number "$TODAY")"
+
+# Sets MARK to "  adapt (since <date>) <task>" when $1 (full sha) is in ADAPT,
+# else to nothing. Counts it in CARRIED and keeps the oldest date in OLDEST.
+# Call it outside $(...) so the count stays.
+CARRIED=0 OLDEST="" MARK=""
+adapt_mark() {
+  local entry since
+  MARK=""
+  case "$NL$ADAPT" in *"$NL$1 "*) ;; *) return 0 ;; esac
+  entry="${ADAPT#*"$1 "}"; entry="${entry%%"$NL"*}"
+  since="${entry%% *}"
+  CARRIED=$((CARRIED + 1))
+  if [ -z "$OLDEST" ] || [[ "$since" < "$OLDEST" ]]; then OLDEST="$since"; fi
+  MARK="  adapt (since $since) ${entry#* }"
+}
+carried_line() {
+  if [ "$CARRIED" -eq 0 ]; then echo "Carried adapt: 0."; return 0; fi
+  echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
+}
+
+# --adapt-only: the carried adapt commits not yet in main, taken or skipped.
+if [ "$ADAPT_ONLY" -eq 1 ]; then
+  lines=()
+  while read -r full _; do
+    [ -n "$full" ] || continue
+    if has "$TAKEN" "$full" || has "$SKIPPED" "$full" || git merge-base --is-ancestor "$full" "$MAIN"; then continue; fi
+    adapt_mark "$full"
+    lines+=("$(git log -1 --format='%h %cs %s' "$full")$MARK")
+  done <<< "$ADAPT"
+  carried_line
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
+  exit 0
+fi
+
 # Identical patches already on main (plain cherry-picks).
 while read -r mark sha; do
   if [ "$mark" = "-" ]; then add TAKEN "$sha"; fi
@@ -259,10 +329,10 @@ migration() {
 security=() other=() partial=()
 while read -r sha; do
   if has "$TAKEN" "$sha" || has "$SKIPPED" "$sha"; then continue; fi
+  adapt_mark "$sha"
+  line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")$MARK"
   if [ "$COUNT_ONLY" -eq 0 ] && [ "$CLASH" -eq 1 ]; then
-    line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")  [$(clash "$sha")]"
-  else
-    line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")"
+    line="$line  [$(clash "$sha")]"
   fi
   if has "$PARTIAL" "$sha"; then partial+=("$line"); continue; fi
   ghsa="$(advisory_for "$sha")"
@@ -287,6 +357,7 @@ echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --s
 # The newest upstream commit in main: the last sync merge, or the fork point.
 echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
+carried_line
 section() {
   local title="$1"; shift
   echo

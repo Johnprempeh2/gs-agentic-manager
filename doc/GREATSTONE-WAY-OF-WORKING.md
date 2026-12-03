@@ -140,6 +140,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `<sha> <reason>`.
 - `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026).
   Do not add new lines there; use the commit line.
+- **Adapt decisions** (Beacon decided to port the behaviour by hand) go in
+  `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
+  The pending list marks them `adapt (since <date>)` and prints
+  `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
+  daily note. Remove the line when the port lands or the commit is skipped. An
+  item that misses 2 Monday syncs goes back to Beacon once for take or skip.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
 (`01d9a1218`) that none of these records name, security-looking ones first,
