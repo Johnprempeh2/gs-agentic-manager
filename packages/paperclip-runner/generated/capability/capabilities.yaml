@@ -227,45 +227,45 @@
       "expectedMockState": "operation_result"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:609",
+      "id": "skill:skills/paperclip/SKILL.md:613",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L609:update",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L613:update",
       "heading": "Update",
       "primaryDisposition": "control_plane_owned",
       "semanticOperation": "runtime_reconciliation",
       "expectedMockState": "runtime_decision_record"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:619",
+      "id": "skill:skills/paperclip/SKILL.md:623",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L619:planning-required-when-planning-requested",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L623:planning-required-when-planning-requested",
       "heading": "Planning (Required when planning requested)",
       "primaryDisposition": "always_agent_tool",
       "semanticOperation": "write_document",
       "expectedMockState": "operation_result"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:652",
+      "id": "skill:skills/paperclip/SKILL.md:656",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L652:key-endpoints-hot-routes",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L656:key-endpoints-hot-routes",
       "heading": "Key Endpoints (Hot Routes)",
       "primaryDisposition": "control_plane_owned",
       "semanticOperation": "runtime_reconciliation",
       "expectedMockState": "runtime_decision_record"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:681",
+      "id": "skill:skills/paperclip/SKILL.md:685",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L681:searching-issues",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L685:searching-issues",
       "heading": "Searching Issues",
       "primaryDisposition": "control_plane_owned",
       "semanticOperation": "runtime_reconciliation",
       "expectedMockState": "runtime_decision_record"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:691",
+      "id": "skill:skills/paperclip/SKILL.md:695",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L691:full-reference",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L695:full-reference",
       "heading": "Full Reference",
       "primaryDisposition": "control_plane_owned",
       "semanticOperation": "runtime_reconciliation",

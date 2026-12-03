@@ -66,11 +66,11 @@ The skill/reference inventory and eval cases are the only normative behavior sou
 | skill:skills/paperclip/SKILL.md:reading-granted-secrets:527 | optional_agent_tool | skills/paperclip/SKILL.md:527 |
 | skill:skills/paperclip/SKILL.md:critical-rules:553 | optional_agent_tool | skills/paperclip/SKILL.md:553 |
 | skill:skills/paperclip/SKILL.md:comment-style-required:577 | always_agent_tool | skills/paperclip/SKILL.md:577 |
-| skill:skills/paperclip/SKILL.md:update:609 | optional_agent_tool | skills/paperclip/SKILL.md:609 |
-| skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:619 | optional_agent_tool | skills/paperclip/SKILL.md:619 |
-| skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:652 | optional_agent_tool | skills/paperclip/SKILL.md:652 |
-| skill:skills/paperclip/SKILL.md:searching-issues:681 | optional_agent_tool | skills/paperclip/SKILL.md:681 |
-| skill:skills/paperclip/SKILL.md:full-reference:691 | optional_agent_tool | skills/paperclip/SKILL.md:691 |
+| skill:skills/paperclip/SKILL.md:update:613 | optional_agent_tool | skills/paperclip/SKILL.md:613 |
+| skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:623 | optional_agent_tool | skills/paperclip/SKILL.md:623 |
+| skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:656 | optional_agent_tool | skills/paperclip/SKILL.md:656 |
+| skill:skills/paperclip/SKILL.md:searching-issues:685 | optional_agent_tool | skills/paperclip/SKILL.md:685 |
+| skill:skills/paperclip/SKILL.md:full-reference:695 | optional_agent_tool | skills/paperclip/SKILL.md:695 |
 | skill:skills/paperclip/references/artifacts.md:generated-artifacts-and-work-products:1 | always_agent_tool | skills/paperclip/references/artifacts.md:1 |
 | skill:skills/paperclip/references/artifacts.md:workspace-only-file-references:15 | optional_agent_tool | skills/paperclip/references/artifacts.md:15 |
 | skill:skills/paperclip/references/cases.md:cases:1 | optional_agent_tool | skills/paperclip/references/cases.md:1 |

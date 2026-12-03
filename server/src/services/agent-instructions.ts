@@ -36,6 +36,9 @@ type AgentLike = {
 
 type AgentInstructionsFileSummary = {
   path: string;
+  /** Creation is exposed only when recorded; historical files may only have a modification date. */
+  createdAt?: string;
+  updatedAt?: string;
   size: number;
   language: string;
   markdown: boolean;
@@ -208,6 +211,7 @@ async function readFileSummary(rootPath: string, relativePath: string, entryFile
   const stat = await fs.stat(absolutePath);
   return {
     path: relativePath,
+    updatedAt: stat.mtime.toISOString(),
     size: stat.size,
     language: inferLanguage(relativePath),
     markdown: isMarkdown(relativePath),
@@ -516,6 +520,7 @@ export function agentInstructionsService() {
     const normalizedPath = normalizeRelativeFilePath(relativePath);
     return {
       path: normalizedPath,
+      updatedAt: stat.mtime.toISOString(),
       size: stat.size,
       language: inferLanguage(normalizedPath),
       markdown: isMarkdown(normalizedPath),
@@ -645,12 +650,16 @@ export function agentInstructionsService() {
     const prepared = await ensureWritableBundle(agent, options);
     const absolutePath = resolvePathWithinRoot(prepared.state.rootPath!, relativePath);
     await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    const existed = Boolean(await statIfExists(absolutePath));
     await fs.writeFile(absolutePath, content, "utf8");
+    const writtenAt = new Date().toISOString();
     const nextAgent = { ...agent, adapterConfig: prepared.adapterConfig };
     const [bundle, file] = await Promise.all([
       getBundle(nextAgent),
       readFile(nextAgent, relativePath),
     ]);
+    if (existed) file.updatedAt = writtenAt;
+    else { file.createdAt = writtenAt; delete file.updatedAt; }
     return { bundle, file, adapterConfig: prepared.adapterConfig };
   }
 
