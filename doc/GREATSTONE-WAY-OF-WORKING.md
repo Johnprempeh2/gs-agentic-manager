@@ -140,6 +140,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `<sha> <reason>`.
 - `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026).
   Do not add new lines there; use the commit line.
+- **Adapt decisions** (Beacon decided to port the behaviour by hand) go in
+  `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
+  The pending list marks them `adapt (since <date>)` and prints
+  `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
+  daily note. Remove the line when the port lands or the commit is skipped. An
+  item that misses 2 Monday syncs goes back to Beacon once for take or skip.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
 (`01d9a1218`) that none of these records name, security-looking ones first,
@@ -430,8 +436,11 @@ Merging does not change the live app. A version goes live in these steps.
    issue, titled "John: release rc-YYYY-MM-DD.N to live (by hand)". It holds
    the change list (big changes first), the proof for each line, the release
    command (step 6, "By hand") and the rollback command. Keystone also creates
-   a Flint "check live" task blocked by John's task. John may try the preview
-   too. "Not yet" leaves live as it is; the fixes become new issues.
+   a Flint "check live" task blocked by John's task. That task carries a fixed
+   scope line: "Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above." John may try the preview too. "Not yet" leaves live as it is; the
+   fixes become new issues.
    John runs releases from Claude (15 Oct 2026), so release tasks stay out
    of Decisions and the "needs me" list: a task whose title names an `rc-*`
    or `live-*` tag and the word "release" (`server/src/services/release-task.ts`).
@@ -598,7 +607,9 @@ Merging does not change the live app. A version goes live in these steps.
    names the processes. It cannot run from the app.
 7. **Check live (Flint, then Keystone).** When John's task is done, Flint runs
    `curl -s http://localhost:3100/api/health`: the `commit` is the tag's
-   commit. Flint spot-checks the changes in live and reports on the release
+   commit. Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above. Flint spot-checks the changes in live and reports on the release
    issue. Keystone closes it, or gives John the rollback command if live is
    broken.
 

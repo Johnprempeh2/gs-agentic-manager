@@ -576,6 +576,10 @@ GRE-207); and AI access, read through the operator log-in (GRE-15): each AI
 connection is `connected`, no token expires in under 7 days, and no run was
 refused by the AI provider in the last hour. The run check also covers a
 client's personal AI log-in, which the operator cannot list.
+With `WATCH_PUBLIC_URL` set, `public-url` also fails when the TLS
+certificate expires in under 14 days (GRE-7010). Caddy renews at 30 days left,
+so this means renewal failed: read `journalctl -u caddy`, check that DNS still
+points at the host and port 80 is open, then `systemctl reload caddy`.
 
 It prints one `PASS` or `FAIL` line per check, keeps them in
 `<root>/watch-state.json` (the same signals the health check-in, GRE-144,

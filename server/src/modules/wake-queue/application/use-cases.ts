@@ -1,10 +1,11 @@
-import { enrichPromotedWakeContext } from "../domain/context.js";
+import { enrichPromotedWakeContext, hasInteractionContinuationWakeContext } from "../domain/context.js";
 import {
   decideQueuedCommentAction,
   decideReleaseRecovery,
   decideWakeAdmission,
   decideWakeOutcome,
   deriveImmediateRecoveryContextLabels,
+  isParentWakeCoverageCandidate,
   isRecoveryOnlyWake,
 } from "../domain/policy.js";
 import {
@@ -218,6 +219,30 @@ async function runReleaseDrain(
         reason: "Recovery wake not needed: the issue waits on a pending card that wakes the assignee",
         now: input.now,
       });
+      continue;
+    }
+
+    // GRE-7018: a child often closes while its parent's run is live. If that
+    // run (or a later one) commented on the parent after the close, the
+    // parked "child closed" wake would only cost a "nothing new" run.
+    const parentWakeReason = candidate.wakeReason ?? candidate.reason;
+    if (
+      isParentWakeCoverageCandidate({
+        wakeReason: parentWakeReason,
+        carriesIndependentInput:
+          candidate.authorizedFailedChatRetry === true ||
+          candidate.payload.mutation === "interaction" ||
+          hasInteractionContinuationWakeContext(candidate.deferredContextSeed) ||
+          candidate.deferredContextSeed.resumeIntent === true,
+      }) &&
+      await ports.transaction.skipCoveredParentWake({
+        companyId: run.companyId,
+        issueId: issue.id,
+        candidate,
+        wakeReason: parentWakeReason!,
+        now: input.now,
+      })
+    ) {
       continue;
     }
 
@@ -936,6 +961,7 @@ export function createAdmitWakeBehindIssueExecution(deps: {
       const run = await deps.writer.coalesceIntoActiveExecutionRun(scope, {
         companyId: input.companyId,
         activeExecutionRunId: target.id,
+        activeExecutionRunStatus: target.status,
         mergedContextSnapshot,
         ...(input.durableReceipt
           ? { durableReceipt: input.durableReceipt }
@@ -948,12 +974,9 @@ export function createAdmitWakeBehindIssueExecution(deps: {
         requestedByActorId: input.requestedByActorId,
         idempotencyKey: input.idempotencyKey,
       });
-      return { kind: "coalesced", run };
+      if (run) return { kind: "coalesced", run };
     }
 
-    // decision.kind === "defer": only now does the module read for an
-    // existing deferred wake, so the coalesce path (the common path) never
-    // pays for this query.
     const existingDeferred =
       (interactionReceipt || input.allowRunCoalescing === false)
         ? null

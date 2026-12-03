@@ -88,6 +88,8 @@ export const lanes = {
       `${server}agent-question-non-assignee-wake.test.ts`,
       // GRE-3652: an ask_agent question on a dependency-blocked task runs in bounded interaction mode.
       `${server}agent-question-dependency-blocked-wake.test.ts`,
+      // GRE-7018: a child-closed wake the agent already covered with a later run or comment creates no run.
+      `${server}heartbeat-parent-wake-coverage.test.ts`,
     ],
   },
   grading: {

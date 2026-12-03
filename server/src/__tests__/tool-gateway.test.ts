@@ -3867,21 +3867,29 @@ rl.on("line", (line) => {
       });
       const rateToolName = (await gateway.listToolsForSession(session.token))
         .find((tool) => tool.connectionId === rateTool.connection.id)!.name;
-      await expect(gateway.executeTool({
-        sessionToken: session.token,
-        tool: rateToolName,
-        parameters: { key: "rate", value: "first" },
-      })).resolves.toMatchObject({ status: "completed" });
-      await gateway.executeTool({
-        sessionToken: session.token,
-        tool: rateToolName,
-        parameters: { key: "rate", value: "second" },
-      }).then(
-        () => {
-          throw new Error("Expected connected MCP call to be rate limited");
-        },
-        (error) => expectGatewayError(error, 429, "rate_limited"),
-      );
+      // The rate-limit window is aligned to the clock minute. Freeze Date so both
+      // calls land in the same window; otherwise a run that crosses a minute
+      // boundary between them lets the second call through (GRE-6998).
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+      try {
+        await expect(gateway.executeTool({
+          sessionToken: session.token,
+          tool: rateToolName,
+          parameters: { key: "rate", value: "first" },
+        })).resolves.toMatchObject({ status: "completed" });
+        await gateway.executeTool({
+          sessionToken: session.token,
+          tool: rateToolName,
+          parameters: { key: "rate", value: "second" },
+        }).then(
+          () => {
+            throw new Error("Expected connected MCP call to be rate limited");
+          },
+          (error) => expectGatewayError(error, 429, "rate_limited"),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
       const [rateLimitedInvocation] = await db
         .select()
         .from(toolInvocations)

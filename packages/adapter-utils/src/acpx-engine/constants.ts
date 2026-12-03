@@ -26,6 +26,17 @@ export const ACPX_HANDSHAKE_TRANSPORT_POLL_MS = 250;
 // much smaller than the whole-adapter execution timeout.
 export const ACPX_DUPLEX_LOSS_CANCEL_DEADLINE_MS = 30_000;
 
+// Closed labels for how a sandbox agent process session ended. Failed run
+// results copy only these values.
+export const ACP_PROCESS_TERMINAL_SOURCES = [
+  "remote_event", "input_delivery", "output_poll", "output_stream", "proxy_close",
+] as const;
+
+export const ACP_PROCESS_TERMINAL_SIGNALS = [
+  "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGABRT", "SIGFPE", "SIGKILL",
+  "SIGSEGV", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGBUS", "SIGXCPU", "SIGXFSZ",
+] as const;
+
 export const ACPX_ADAPTER_AGENT_IDS = {
   claude_local: "claude",
   codex_local: "codex",

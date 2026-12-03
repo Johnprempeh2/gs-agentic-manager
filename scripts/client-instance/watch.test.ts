@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ALERT_REPEAT_MS,
+  CERT_EXPIRY_ALERT_MS,
   aiSignals,
   alertMessage,
   billingUsageSignal,
@@ -132,6 +133,27 @@ test("the public URL probe passes only on HTTP 200 with health ok", () => {
   assert.match(publicUrlSignal(url, { status: 200, body: null }).detail, /health not JSON$/);
   assert.match(publicUrlSignal(url, { status: 200, body: { status: "degraded" } }).detail, /health degraded$/);
   for (const r of [{ error: "x" }, { status: 502, body: null }, { status: 200, body: { status: "degraded" } }]) assert.equal(publicUrlSignal(url, r).ok, false);
+});
+
+test("the public URL passes when the certificate has 14 days or more left (GRE-7010)", () => {
+  const url = "https://c001.example.com/api/health";
+  const ok = { status: 200, body: { status: "ok" } };
+  assert.deepEqual(publicUrlSignal(url, ok, "Jan  2 12:00:00 2027 GMT", NOW), { key: "public-url", ok: true, detail: `${url}: health ok` });
+  assert.equal(publicUrlSignal(url, ok, new Date(NOW + CERT_EXPIRY_ALERT_MS).toUTCString(), NOW).ok, true);
+});
+
+test("the public URL fails with the date when the certificate expires in under 14 days (GRE-7010)", () => {
+  const url = "https://c001.example.com/api/health";
+  const signal = publicUrlSignal(url, { status: 200, body: { status: "ok" } }, "Oct 15 12:00:00 2026 GMT", NOW);
+  assert.deepEqual(signal, { key: "public-url", ok: false, detail: `${url}: certificate expires 2026-10-15T12:00:00.000Z (under 14 days)` });
+});
+
+test("the public URL skips the certificate check with no certificate info (http sandbox, unreadable) (GRE-7010)", () => {
+  const url = "http://127.0.0.1:3901/api/health";
+  const ok = { status: 200, body: { status: "ok" } };
+  for (const validTo of [null, "", "not a date"]) {
+    assert.deepEqual(publicUrlSignal(url, ok, validTo, NOW), { key: "public-url", ok: true, detail: `${url}: health ok` });
+  }
 });
 
 test("budget-warn (GRE-1389): fails when the app says usage is at the warn level; passes with no billing account", () => {
