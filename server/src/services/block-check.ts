@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull, lt, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { issueRelations, issueThreadInteractions, issues, projects } from "@greatstone/db";
+import { activityLog, agents, issueComments, issueRelations, issueThreadInteractions, issues, projects } from "@greatstone/db";
 import type {
   BlockCheckIssueRef,
   BlockCheckItem,
@@ -12,6 +12,8 @@ import type {
   IssueUnblockDescriptor,
   IssueUnblockOwner,
 } from "@greatstone/shared";
+import { evaluateAgentInvokability, type AgentOrgRow } from "./agent-invokability.js";
+import { STALL_ROUTED_ACTION, stallRoutingState } from "./decisions-feed.js";
 import { hasDeferredUnblockWake, isSelfOwnedUnblock } from "./recovery/self-owned-block.js";
 
 /** Tasks read per kind of row in one check; keeps one request bounded. */
@@ -19,6 +21,13 @@ export const BLOCK_CHECK_LIMIT = 1000;
 
 /** A person's ask is old, and worth a nudge, after this long. */
 export const BLOCK_CHECK_HUMAN_ASK_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A stall a live agent owns stays with the lead (GRE-6961). After this long
+ * with no status change, comment or blocker change, Everest's sweep sees it
+ * (GRE-6977). It never reaches the Desk and wakes no one.
+ */
+export const BLOCK_CHECK_QUIET_STALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const CLOSED_STATUSES = ["done", "cancelled"];
 const CLOSED = new Set<string>(CLOSED_STATUSES);
@@ -41,6 +50,7 @@ export type BlockCheckTaskRow = {
   assigneeUserId: string | null;
   unblockDescriptor: IssueUnblockDescriptor | null;
   monitorNextCheckAt?: Date | null;
+  statusVersion?: number;
   blockedTransitionAt: Date | null;
   updatedAt: Date;
 };
@@ -111,6 +121,11 @@ export function buildBlockCheck(input: {
   /** Cards on the tasks, any status. */
   cards: BlockCheckCardRow[];
   projectsById: Map<string, BlockCheckProjectRow>;
+  /**
+   * Stalls a live agent owns that are with the lead, and when each last
+   * moved: its status, a comment or a blocker change.
+   */
+  leadStalls?: Map<string, Date>;
   now: Date;
   truncated?: boolean;
 }): BlockCheckResult {
@@ -131,6 +146,7 @@ export function buildBlockCheck(input: {
   }
 
   const askCutoff = input.now.getTime() - BLOCK_CHECK_HUMAN_ASK_AGE_MS;
+  const quietCutoff = input.now.getTime() - BLOCK_CHECK_QUIET_STALL_AGE_MS;
   const byProject = new Map<string | null, BlockCheckItem[]>();
   const add = (row: BlockCheckTaskRow, item: Omit<BlockCheckItem, "issue" | "cardId" | "blockerIds" | "waitingOn"> & Partial<BlockCheckItem>) => {
     const list = byProject.get(row.projectId) ?? [];
@@ -195,6 +211,14 @@ export function buildBlockCheck(input: {
           });
         }
       }
+      const lastMoved = input.leadStalls?.get(row.id);
+      if (lastMoved && lastMoved.getTime() <= quietCutoff) {
+        add(row, {
+          kind: "quiet_lead_stall",
+          detail: "With the lead, and nothing has moved on it for 7 days.",
+          since: lastMoved.toISOString(),
+        });
+      }
     }
 
     // A card that asks a person (not an agent) and has waited over a day.
@@ -219,7 +243,7 @@ export function buildBlockCheck(input: {
     }
   }
 
-  const kindOrder: BlockCheckKind[] = ["blockers_closed", "card_answered", "unexplained", "condition_in_title", "old_human_ask"];
+  const kindOrder: BlockCheckKind[] = ["blockers_closed", "card_answered", "unexplained", "condition_in_title", "old_human_ask", "quiet_lead_stall"];
   const result: BlockCheckProject[] = [];
   for (const [projectId, items] of byProject) {
     items.sort(
@@ -255,6 +279,7 @@ const taskColumns = {
   assigneeUserId: issues.assigneeUserId,
   unblockDescriptor: issues.unblockDescriptor,
   monitorNextCheckAt: issues.monitorNextCheckAt,
+  statusVersion: issues.statusVersion,
   blockedTransitionAt: issues.blockedTransitionAt,
   updatedAt: issues.updatedAt,
 };
@@ -278,6 +303,77 @@ export interface BlockCheckFilter {
 }
 
 export function blockCheckService(db: Db) {
+  /**
+   * Blocked tasks a live agent owns that the stall router handed to the lead
+   * and that have not changed since (the Decisions gate keeps these off the
+   * Desk, GRE-6961), with when each last moved.
+   */
+  async function loadLeadStalls(companyId: string, blocked: BlockCheckTaskRow[]) {
+    const result = new Map<string, Date>();
+    const owned = blocked.filter((row) => row.assigneeAgentId && !row.assigneeUserId);
+    if (owned.length === 0) return result;
+    const ids = owned.map((row) => row.id);
+    const [agentRows, routedRows, commentRows, blockerLogRows, edgeRows] = await Promise.all([
+      db
+        .select({ id: agents.id, companyId: agents.companyId, name: agents.name, reportsTo: agents.reportsTo, status: agents.status })
+        .from(agents)
+        .where(eq(agents.companyId, companyId)),
+      db
+        .selectDistinctOn([activityLog.entityId], {
+          issueId: activityLog.entityId,
+          state: sql<string | null>`${activityLog.details} ->> 'state'`,
+        })
+        .from(activityLog)
+        .where(and(
+          eq(activityLog.companyId, companyId),
+          eq(activityLog.action, STALL_ROUTED_ACTION),
+          inArray(activityLog.entityId, ids),
+        ))
+        .orderBy(activityLog.entityId, desc(activityLog.createdAt)),
+      db
+        .select({ issueId: issueComments.issueId, at: sql<Date>`max(${issueComments.createdAt})` })
+        .from(issueComments)
+        .where(and(eq(issueComments.companyId, companyId), inArray(issueComments.issueId, ids), isNull(issueComments.deletedAt)))
+        .groupBy(issueComments.issueId),
+      db
+        .select({ issueId: activityLog.entityId, at: sql<Date>`max(${activityLog.createdAt})` })
+        .from(activityLog)
+        .where(and(
+          eq(activityLog.companyId, companyId),
+          eq(activityLog.action, "issue.blockers_updated"),
+          inArray(activityLog.entityId, ids),
+        ))
+        .groupBy(activityLog.entityId),
+      db
+        .select({ issueId: issueRelations.relatedIssueId, at: sql<Date>`max(${issueRelations.createdAt})` })
+        .from(issueRelations)
+        .where(and(
+          eq(issueRelations.companyId, companyId),
+          eq(issueRelations.type, "blocks"),
+          inArray(issueRelations.relatedIssueId, ids),
+        ))
+        .groupBy(issueRelations.relatedIssueId),
+    ]);
+    const agentById = new Map(agentRows.map((row) => [row.id, row]));
+    const routedState = new Map(routedRows.map((row) => [row.issueId, row.state]));
+    const latest = new Map<string, number>();
+    for (const row of [...commentRows, ...blockerLogRows, ...edgeRows]) {
+      latest.set(row.issueId, Math.max(latest.get(row.issueId) ?? 0, new Date(row.at).getTime()));
+    }
+    for (const row of owned) {
+      const owner = agentById.get(row.assigneeAgentId!);
+      if (!owner || !evaluateAgentInvokability(owner as AgentOrgRow, agentRows as AgentOrgRow[]).invokable) continue;
+      // Handed to the lead for this block: a routing from an earlier state does not count.
+      if (!routedState.has(row.id)) continue;
+      const state = routedState.get(row.id);
+      if (state !== null && state !== undefined && row.statusVersion !== undefined
+        && state !== stallRoutingState({ statusVersion: row.statusVersion, assigneeAgentId: row.assigneeAgentId })) continue;
+      const statusAt = blockedSince(row).getTime();
+      result.set(row.id, new Date(Math.max(statusAt, latest.get(row.id) ?? 0)));
+    }
+    return result;
+  }
+
   return {
     async check(companyId: string, filter: BlockCheckFilter = {}, now: Date = new Date()): Promise<BlockCheckResult> {
       const projectConditions: SQL[] = [eq(projects.companyId, companyId)];
@@ -376,7 +472,8 @@ export function blockCheckService(db: Db) {
         }
       }
 
-      return buildBlockCheck({ tasks, blockersById, edges, cards: [...cards.values()], projectsById, now, truncated });
+      const leadStalls = await loadLeadStalls(companyId, blocked.slice(0, BLOCK_CHECK_LIMIT) as BlockCheckTaskRow[]);
+      return buildBlockCheck({ tasks, blockersById, edges, cards: [...cards.values()], projectsById, leadStalls, now, truncated });
     },
   };
 }

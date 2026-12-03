@@ -8374,7 +8374,7 @@ registry.registerPath({
   tags: ["inbox"],
   summary: "List the one Decisions feed: one card per task, stale cards cleared, with actions",
   description:
-    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`) and reach a person only when the lead asks them, the owning agent's latest comment names them and an action, or the stall outlives 24 hours.",
+    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`). A stall a live agent owns stays with the lead and never becomes a card: a person sees it only through a card or an unblock step addressed to them. After 7 days with no status change, comment or blocker change it shows to the lead's sweep as a `quiet_lead_stall` item in `GET /api/companies/{companyId}/block-check`, still not here. A stall no live agent owns reaches a person when the owning agent's latest comment names them and an action, or 24 hours after it was handed to the lead with no change.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
@@ -8406,7 +8406,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Block check for project leads: unexplained or stale blocks, conditions in titles, and asks to a person older than a day",
   description:
-    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") and `old_human_ask` (a card or a recorded ask to a person or the board older than a day). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
+    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") `old_human_ask` (a card or a recorded ask to a person or the board older than a day) and `quiet_lead_stall` (a stall a live agent owns, handed to the lead, with no status change, comment or blocker change for 7 days; read only, it adds no Decisions card and no wake). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
   request: {
     params: z.object({ companyId: z.string() }),
     query: z.object({
