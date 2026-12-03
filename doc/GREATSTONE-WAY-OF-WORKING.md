@@ -430,8 +430,11 @@ Merging does not change the live app. A version goes live in these steps.
    issue, titled "John: release rc-YYYY-MM-DD.N to live (by hand)". It holds
    the change list (big changes first), the proof for each line, the release
    command (step 6, "By hand") and the rollback command. Keystone also creates
-   a Flint "check live" task blocked by John's task. John may try the preview
-   too. "Not yet" leaves live as it is; the fixes become new issues.
+   a Flint "check live" task blocked by John's task. That task carries a fixed
+   scope line: "Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above." John may try the preview too. "Not yet" leaves live as it is; the
+   fixes become new issues.
    John runs releases from Claude (15 Oct 2026), so release tasks stay out
    of Decisions and the "needs me" list: a task whose title names an `rc-*`
    or `live-*` tag and the word "release" (`server/src/services/release-task.ts`).
@@ -598,7 +601,9 @@ Merging does not change the live app. A version goes live in these steps.
    names the processes. It cannot run from the app.
 7. **Check live (Flint, then Keystone).** When John's task is done, Flint runs
    `curl -s http://localhost:3100/api/health`: the `commit` is the tag's
-   commit. Flint spot-checks the changes in live and reports on the release
+   commit. Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above. Flint spot-checks the changes in live and reports on the release
    issue. Keystone closes it, or gives John the rollback command if live is
    broken.
 
