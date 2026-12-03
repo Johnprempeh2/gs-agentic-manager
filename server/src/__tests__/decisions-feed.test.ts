@@ -1763,8 +1763,14 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
       }
     }
 
+    /** No live agent owns GRE-1770 any more: its owner Flint is paused (GRE-6961). */
+    async function strand(seeded: { flintId: string }) {
+      await db.update(agents).set({ status: "paused" }).where(eq(agents.id, seeded.flintId));
+    }
+
     it("hands an agent-side stall to the lead agent first, and shows it a day later with the lead's summary", async () => {
       const seeded = await seedKinds();
+      await strand(seeded);
       const { stallRecoveryService } = await import("../services/stall-recovery.js");
 
       let feed = await build(seeded.companyId);
@@ -1810,6 +1816,7 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
 
     it("shows one needs-you number everywhere: count route, sidebar badge, needs-me, morning summary and push (22 Oct)", async () => {
       const seeded = await seedKinds();
+      await strand(seeded);
       const { needsMeService } = await import("../services/needs-me.js");
       const { morningSummaryService } = await import("../services/morning-summary.js");
       const testApp = app(seeded.companyId);
@@ -1952,6 +1959,7 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
 
     it("reads the recommendation from the owning agent's latest comment and marks that option", async () => {
       const seeded = await seedKinds();
+      await strand(seeded);
       await db.insert(activityLog).values({ companyId: seeded.companyId, actorType: "system", actorId: "x", action: "issue.stall_routed_to_lead", entityType: "issue", entityId: seeded.stall, createdAt: new Date(Date.now() - 25 * HOUR) });
       await db.insert(issueComments).values({ companyId: seeded.companyId, issueId: seeded.stall, authorAgentId: seeded.flintId, body: "The staging key is rejected.\n\n**Recommendation:** reassign it to Lintel, who has the key." });
       const card = cardFor(await build(seeded.companyId), seeded.stall)!;
@@ -1961,6 +1969,7 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
 
     it("shows a stall to the person at once when the agent's latest comment names them and an action (GRE-1799)", async () => {
       const seeded = await seedKinds();
+      await strand(seeded);
       await db.insert(issueComments).values({
         companyId: seeded.companyId, issueId: seeded.stall, authorAgentId: seeded.lintelId,
         body: "I sent a test email. Waiting for John to reply \"Received\" to the test email in his inbox before I continue.",
@@ -2007,6 +2016,9 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
 
       it("never says \"waiting on you\" for John's exact comment, and names the real blocker and its agent", async () => {
         const seeded = await seedRidge();
+        // Ridge and Keystone are paused, so nobody live owns the chain and it
+        // reaches John (a chain live agents own stays with the lead, GRE-6961).
+        await db.update(agents).set({ status: "paused" }).where(inArray(agents.id, [seeded.ridgeId, seeded.keystoneId]));
 
         // As on 25 Oct: nothing records the blocker, and the comment names John.
         const before = cardFor(await build(seeded.companyId), seeded.stall)!;
@@ -2104,6 +2116,110 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
       expect(cardFor(await build(seeded.companyId), seeded.question)).toBeNull();
     });
 
+    /**
+     * GRE-6961, register row 158: a blocked task shows on John's Desk only
+     * when it waits on a person (a user unblock owner, or a card addressed to
+     * a user). Waits on agents, CI or other tasks stay with the lead.
+     */
+    describe("keeps tasks that wait on agents off the Desk (GRE-6961)", () => {
+      async function needsMe(companyId: string) {
+        const { needsMeService } = await import("../services/needs-me.js");
+        return needsMeService(db).build(companyId, { userId: USER_ID });
+      }
+      function listed(feed: { decisions: DecisionsFeed["cards"]; overdueWaits: Array<{ id: string }> }, issueId: string) {
+        return feed.decisions.some((card) => card.task?.id === issueId) || feed.overdueWaits.some((wait) => wait.id === issueId);
+      }
+
+      it("keeps a blocked task a live agent owns with the lead, a day after routing and with John named in a comment", async () => {
+        const seeded = await seedKinds();
+        await routedToLead(seeded.companyId, seeded.stall, new Date(Date.now() - 25 * HOUR));
+        await db.insert(issueComments).values({
+          companyId: seeded.companyId, issueId: seeded.stall, authorAgentId: seeded.flintId,
+          body: "Waiting for John to reply before I continue.",
+        });
+        const feed = await build(seeded.companyId);
+        expect(cardFor(feed, seeded.stall)).toBeNull();
+        expect(feed.routedToLead).toEqual([expect.objectContaining({ taskId: seeded.stall })]);
+        expect(listed(await needsMe(seeded.companyId), seeded.stall)).toBe(false);
+      });
+
+      it("keeps GRE-2580 off the Desk: blocked on a red-CI fix, then on Keystone's merge, with a routing from an earlier block", async () => {
+        const seeded = await seedKinds();
+        const [keystoneId, ridgeId, task, ciFix, reviewStage] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+        await db.insert(agents).values([[keystoneId, "Keystone"], [ridgeId, "Ridge"]].map(([id, name]) => ({
+          id: id!, companyId: seeded.companyId, name: name!, role: "engineer", status: "idle", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {},
+        })));
+        await db.insert(issues).values([
+          { id: task, companyId: seeded.companyId, identifier: "GRE-2580", issueNumber: 2580, title: "Stripe id guard", status: "blocked", priority: "medium", assigneeAgentId: keystoneId, blockedTransitionAt: new Date() },
+          {
+            id: ciFix, companyId: seeded.companyId, identifier: "GRE-3967", issueNumber: 3967, title: "CI red on main", status: "in_review", priority: "high", assigneeAgentId: ridgeId,
+            // Keystone reviews it and merges when CI is green.
+            executionPolicy: { mode: "normal", commentRequired: true, stages: [{ id: reviewStage, type: "review", approvalsNeeded: 1, participants: [{ id: randomUUID(), type: "agent", agentId: keystoneId, userId: null }] }] },
+            executionState: {
+              status: "pending", currentStageId: reviewStage, currentStageIndex: 0, currentStageType: "review",
+              currentParticipant: { type: "agent", agentId: keystoneId, userId: null },
+              returnAssignee: { type: "agent", agentId: ridgeId, userId: null },
+              completedStageIds: [], lastDecisionId: null, lastDecisionOutcome: null, changesRequestedCount: 0,
+            },
+          },
+        ]);
+        await db.insert(issueRelations).values({ companyId: seeded.companyId, issueId: ciFix, relatedIssueId: task, type: "blocks" });
+        // Routed to the lead ten days ago, during an earlier block (as on 25 Oct).
+        await routedToLead(seeded.companyId, task, new Date(Date.now() - 10 * 24 * HOUR));
+        await routedToLead(seeded.companyId, ciFix, new Date(Date.now() - 25 * HOUR));
+
+        let feed = await build(seeded.companyId);
+        expect(cardFor(feed, task)).toBeNull();
+        expect(cardFor(feed, ciFix)).toBeNull();
+        expect(listed(await needsMe(seeded.companyId), task)).toBe(false);
+
+        // The fix merged; now it waits only on Keystone's own merge (no blockers, no unblock owner).
+        await db.update(issues).set({ status: "done" }).where(eq(issues.id, ciFix));
+        feed = await build(seeded.companyId);
+        expect(cardFor(feed, task)).toBeNull();
+        expect(listed(await needsMe(seeded.companyId), task)).toBe(false);
+      });
+
+      it("shows a blocked task whose unblock owner is the user", async () => {
+        const seeded = await seedKinds();
+        await db.update(issues).set({
+          unblockDescriptor: { owner: { userId: USER_ID }, action: "Approve the staging key." },
+          blockedTransitionAt: new Date(),
+        }).where(eq(issues.id, seeded.stall));
+        expect(cardFor(await build(seeded.companyId), seeded.stall)).not.toBeNull();
+        expect(listed(await needsMe(seeded.companyId), seeded.stall)).toBe(true);
+      });
+
+      it("shows a blocked task a live agent owns when it has a pending card for the user", async () => {
+        const seeded = await seedKinds();
+        await db.insert(issueThreadInteractions).values({
+          companyId: seeded.companyId, issueId: seeded.stall, kind: "request_confirmation", status: "pending", title: "Use the staging key?",
+          addresseeUserId: USER_ID, createdByAgentId: seeded.flintId,
+          payload: { version: 1, prompt: "Use the staging key?" },
+        });
+        expect(cardFor(await build(seeded.companyId), seeded.stall)).not.toBeNull();
+        expect(listed(await needsMe(seeded.companyId), seeded.stall)).toBe(true);
+      });
+
+      it("counts a stranded stall's day with the lead from its current block, not an earlier one", async () => {
+        const seeded = await seedKinds();
+        await strand(seeded);
+        const [row] = await db.select().from(issues).where(eq(issues.id, seeded.stall));
+        const routed = (at: Date, state: string) => db.insert(activityLog).values({
+          companyId: seeded.companyId, actorType: "system", actorId: "decisions_stall_router", action: "issue.stall_routed_to_lead",
+          entityType: "issue", entityId: seeded.stall, details: { state }, createdAt: at,
+        });
+        await routed(new Date(Date.now() - 10 * 24 * HOUR), `${row!.statusVersion - 1}:${seeded.flintId}`);
+        let feed = await build(seeded.companyId);
+        expect(cardFor(feed, seeded.stall)).toBeNull();
+        expect(feed.routedToLead).toEqual([expect.objectContaining({ taskId: seeded.stall, routedAt: null })]);
+
+        await routed(new Date(Date.now() - 25 * HOUR), `${row!.statusVersion}:${seeded.flintId}`);
+        feed = await build(seeded.companyId);
+        expect(cardFor(feed, seeded.stall)?.escalation?.reason).toBe("stall_threshold");
+      });
+    });
+
     // "Sometimes it doesn't work": every option on every card kind, pressed
     // as the UI presses it, on a fresh company each time.
     const MATRIX: Array<[string, "stall" | "question" | "review" | "chat"]> = [
@@ -2115,7 +2231,10 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
     it.each(MATRIX)("every option on %s works", async (_name, kind) => {
       let round = 0;
       const probe = await seedKinds(`M${round++}`);
-      if (kind === "stall") await routedToLead(probe.companyId, probe.stall, new Date(Date.now() - 25 * HOUR));
+      if (kind === "stall") {
+        await strand(probe);
+        await routedToLead(probe.companyId, probe.stall, new Date(Date.now() - 25 * HOUR));
+      }
       const actionIds = cardFor(await build(probe.companyId), probe[kind])!.actions
         .filter((candidate) => candidate.type === "request" && !candidate.disabledReason)
         .map((candidate) => candidate.id);
@@ -2123,7 +2242,10 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
       await db.delete(authUsers).where(eq(authUsers.id, USER_ID));
       for (const actionId of actionIds) {
         const seeded = await seedKinds(`M${round++}`);
-        if (kind === "stall") await routedToLead(seeded.companyId, seeded.stall, new Date(Date.now() - 25 * HOUR));
+        if (kind === "stall") {
+          await strand(seeded);
+          await routedToLead(seeded.companyId, seeded.stall, new Date(Date.now() - 25 * HOUR));
+        }
         const card = cardFor(await build(seeded.companyId), seeded[kind])!;
         const found = action(card, actionId);
         const value = found.input?.type === "agent" ? seeded.lintelId : found.input?.type === "choice" ? found.input.options![0]!.value : found.input ? "Carry on with the main branch." : undefined;

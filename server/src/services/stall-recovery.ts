@@ -4,7 +4,7 @@ import { activityLog, companies, issues } from "@greatstone/db";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { attentionService } from "./attention.js";
-import { STALL_ROUTED_ACTION } from "./decisions-feed.js";
+import { STALL_ROUTED_ACTION, stallRoutingState } from "./decisions-feed.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
 import { issueService } from "./issues.js";
 import { findLeadAgentId } from "./looks-finished.js";
@@ -13,21 +13,13 @@ import { isReleaseTask } from "./release-task.js";
 // Decisions: a stall on the agent side (a blocker with no live next step,
 // owned by an agent or by nobody, and no ask of a person) goes to the lead
 // agent first, as one recovery task. A person sees it only if the lead asks
-// them, or if it is still stuck STALL_ESCALATION_MS after it was routed here.
+// them with a card, or if no live agent owns it and it is still stuck
+// STALL_ESCALATION_MS after it was routed here (GRE-6961).
 
 export const STALL_RECOVERY_ORIGIN_KIND = "decision_stall_recovery";
 const CLOSED = ["done", "cancelled"];
 
 type Stall = { id: string; identifier: string | null; title: string; holdsUp: number; state: string };
-
-/**
- * What a stall looked like when it was routed. statusVersion moves on every
- * status change, re-block and reassignment, but not on comments, so a lead's
- * note on the task does not count as a change.
- */
-function stallState(row: { statusVersion: number; assigneeAgentId: string | null }) {
-  return `${row.statusVersion}:${row.assigneeAgentId ?? ""}`;
-}
 
 export function stallRecoveryDescription(stalls: Stall[]) {
   return [
@@ -35,7 +27,7 @@ export function stallRecoveryDescription(stalls: Stall[]) {
     "",
     "For each one, get it moving: reassign it, give its owner an instruction, or cancel it if it is no longer needed.",
     "If only a person can move it, ask them on that task with a question (`ask_user_questions` or `request_confirmation`, with a `recommendation`), not only in a comment. A question reaches their Decisions as a card they can answer.",
-    "Then leave a one-line comment on the task saying what you did or what is needed. If the task is still stuck after 24 hours, the person sees that comment as your summary.",
+    "Then leave a one-line comment on the task saying what you did or what is needed. If no live agent owns the task and it is still stuck after 24 hours, the person sees that comment as your summary.",
     "",
     ...stalls.map((stall) => `- ${`${stall.identifier ?? ""} ${stall.title}`.trim()} (holds up ${stall.holdsUp} ${stall.holdsUp === 1 ? "task" : "tasks"})`),
     "",
@@ -71,7 +63,7 @@ export function stallRecoveryService(db: Db, deps: { heartbeat?: IssueAssignment
         identifier: row.identifier,
         title: row.title,
         holdsUp: holdsUp.get(row.id) ?? 0,
-        state: stallState(row),
+        state: stallRoutingState(row),
       }))
       .sort((left, right) => (left.identifier ?? left.id).localeCompare(right.identifier ?? right.id));
   }
