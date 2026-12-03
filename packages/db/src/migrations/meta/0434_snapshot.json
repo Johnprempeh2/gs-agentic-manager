@@ -1,5 +1,5 @@
 {
-  "id": "0a1f2ca9-8b87-4ced-9c25-ff789a439ec1",
+  "id": "4c6100ad-3eb8-49d2-a6ad-2748c0c4bea3",
   "prevId": "70b53851-658f-49c9-9436-d7046fb792bb",
   "version": "7",
   "dialect": "postgresql",
@@ -42875,18 +42875,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "stale_asker_woken_at": {
-          "name": "stale_asker_woken_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stale_manager_woken_at": {
-          "name": "stale_manager_woken_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -50169,6 +50157,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "is_test_client": {
+          "name": "is_test_client",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "archived_at": {
           "name": "archived_at",

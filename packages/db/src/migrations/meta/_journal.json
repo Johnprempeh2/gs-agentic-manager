@@ -3029,8 +3029,15 @@
     {
       "idx": 434,
       "version": "7",
-      "when": 1796320309746,
-      "tag": "0434_ask_agent_stale_wakes",
+      "when": 1796316049420,
+      "tag": "0434_test_client_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 435,
+      "version": "7",
+      "when": 1796326866445,
+      "tag": "0435_ask_agent_stale_wakes",
       "breakpoints": true
     }
   ]

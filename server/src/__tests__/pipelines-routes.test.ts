@@ -16,6 +16,7 @@ import {
   instanceSettings,
   issueComments,
   issues,
+  organisations,
   pipelineAutomationExecutions,
   pipelineCaseBlockers,
   pipelineCaseEvents,
@@ -396,6 +397,36 @@ describeEmbeddedPostgres("pipeline routes", () => {
       ["live", 0],
       ["lost", 0],
     ]);
+  });
+
+  it("leaves the Greatstone Test Client out of pipeline and stage counts (GRE-2646)", async () => {
+    const company = await seedCompany();
+    const http = request(app(boardActor));
+    const pipeline = await http
+      .post(`/api/companies/${company.id}/pipelines`)
+      .send({
+        key: "deals",
+        name: "Deals",
+        stages: [
+          { key: "lead", name: "Lead", kind: "working", position: 100 },
+          { key: "won", name: "Won", kind: "done", position: 900 },
+          { key: "lost", name: "Lost", kind: "cancelled", position: 1000 },
+        ],
+      })
+      .expect(201);
+    for (const caseKey of ["real", "test"]) {
+      await http.post(`/api/pipelines/${pipeline.body.id}/cases`).send({ caseKey, title: caseKey }).expect(201);
+    }
+    const [testOrg] = await db
+      .insert(organisations)
+      .values({ companyId: company.id, name: "Greatstone Test Client (TEST DATA)", isTestClient: true })
+      .returning();
+    await db.update(pipelineCases).set({ organisationId: testOrg!.id }).where(eq(pipelineCases.caseKey, "test"));
+
+    const list = await http.get(`/api/companies/${company.id}/pipelines`).expect(200);
+    expect(list.body[0]).toMatchObject({ openCaseCount: 1, stages: [{ key: "lead", openCaseCount: 1 }, { key: "won", openCaseCount: 0 }, { key: "lost", openCaseCount: 0 }] });
+    const board = await http.get(`/api/pipelines/${pipeline.body.id}/cases`).expect(200);
+    expect(board.body).toHaveLength(2);
   });
 
   it("patches case content and workspaceRef in one service transaction", async () => {
