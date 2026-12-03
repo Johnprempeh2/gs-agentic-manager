@@ -672,7 +672,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
         label: entry.label,
         icon: entry.icon,
         to: entry.to,
-        badge: entryId === "decisions" ? attentionCount : undefined,
+        badge: undefined,
       }];
     });
     const active = entries.some((entry) => currentPath === entry.to || currentPath.startsWith(`${entry.to}/`));

@@ -109,7 +109,9 @@ describe("CompanySettings keyboard focus (GRE-906)", () => {
     // The logo picker's file input is hidden behind its button, which rings when it has focus.
     const logo = container.querySelector<HTMLInputElement>('[data-testid="company-settings-logo-input"]');
     expect(logo?.closest("label")?.className).toContain("focus-within:ring-2");
-    const fields = tabbableIn(container).filter((element) => element instanceof HTMLInputElement && element.type !== "file");
+    const fields = tabbableIn(container).filter(
+      (element): element is HTMLInputElement => element instanceof HTMLInputElement && element.type !== "file",
+    );
     expect(fields.length).toBeGreaterThanOrEqual(3);
 
     const nameField = fields.find((field) => field.value === "Acme Robotics");
