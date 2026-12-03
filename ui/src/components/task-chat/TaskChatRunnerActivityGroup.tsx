@@ -24,14 +24,16 @@ import {
 import { TaskChatUsageReadout } from "./TaskChatUsageReadout";
 import { toolActivityPresentation } from "./tool-taxonomy";
 import { useRunningStepElapsed } from "./step-elapsed";
+import { useTaskReferenceLabel, withTaskReference } from "./task-reference";
 
 type Activity = TaskChatActivityPhaseItem["items"][number];
 
-function presentation(item: Activity, active: boolean) {
+function presentation(item: Activity, active: boolean, taskLabel?: string) {
   if (item.kind === "tool") {
+    const target = withTaskReference(item.target?.trim() || undefined, taskLabel);
     const tool = toolActivityPresentation({
       name: item.rawName ?? item.name,
-      target: item.target,
+      target,
     });
     const running =
       active && (item.status === "pending" || item.status === "in_progress");
@@ -45,7 +47,7 @@ function presentation(item: Activity, active: boolean) {
             : running
               ? tool.runningLabel
               : tool.completedLabel,
-      target: item.target,
+      target,
       mono: true,
       running,
     };
@@ -110,7 +112,36 @@ function ActivityContent({
   item: Activity;
   active: boolean;
 }) {
-  const row = presentation(item, active);
+  if (item.kind === "tool" && item.taskRefId) {
+    return <TaskReferenceActivityContent item={item} taskRefId={item.taskRefId} active={active} />;
+  }
+  return <ActivityRowContent item={item} active={active} />;
+}
+
+/** A tool row about one task names it by identifier, resolved from its UUID. */
+function TaskReferenceActivityContent({
+  item,
+  taskRefId,
+  active,
+}: {
+  item: Activity;
+  taskRefId: string;
+  active: boolean;
+}) {
+  const taskLabel = useTaskReferenceLabel(taskRefId);
+  return <ActivityRowContent item={item} active={active} taskLabel={taskLabel} />;
+}
+
+function ActivityRowContent({
+  item,
+  active,
+  taskLabel,
+}: {
+  item: Activity;
+  active: boolean;
+  taskLabel?: string;
+}) {
+  const row = presentation(item, active, taskLabel);
   const elapsed = useRunningStepElapsed(
     item.kind === "tool" ? item.startedAt : undefined,
     Boolean(row?.running),

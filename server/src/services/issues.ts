@@ -621,6 +621,10 @@ function buildPreRealizationExecutionWorkspaceSettings(
       : null;
   const next: Record<string, unknown> = {};
   if (mode) next.mode = mode;
+  // Policy fields that name no files carry over with the strategy.
+  if (settings.sharedWorkspaceConcurrency)
+    next.sharedWorkspaceConcurrency = settings.sharedWorkspaceConcurrency;
+  if (settings.networkEgress) next.networkEgress = settings.networkEgress;
   if (settings.environmentId !== undefined)
     next.environmentId = settings.environmentId;
   if (settings.workspaceRuntime)

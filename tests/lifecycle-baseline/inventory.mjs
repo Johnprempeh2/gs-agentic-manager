@@ -90,6 +90,8 @@ export const lanes = {
       `${server}agent-question-dependency-blocked-wake.test.ts`,
       // GRE-7019: an unanswered agent question stops hiding a blocked task after 24h or the asked agent's run; asker then manager get one wake each.
       `${server}agent-question-stale-attention.test.ts`,
+      // GRE-7018: a child-closed wake the agent already covered with a later run or comment creates no run.
+      `${server}heartbeat-parent-wake-coverage.test.ts`,
     ],
   },
   grading: {

@@ -389,9 +389,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:update:609",
+      "id": "skill:skills/paperclip/SKILL.md:update:613",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:609",
+      "sourceAnchor": "skills/paperclip/SKILL.md:613",
       "title": "Update",
       "expectedSemantics": "Skill guidance headed “Update”.",
       "primaryDisposition": "optional_agent_tool",
@@ -404,9 +404,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:619",
+      "id": "skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:623",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:619",
+      "sourceAnchor": "skills/paperclip/SKILL.md:623",
       "title": "Planning (Required when planning requested)",
       "expectedSemantics": "Skill guidance headed “Planning (Required when planning requested)”.",
       "primaryDisposition": "optional_agent_tool",
@@ -419,9 +419,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:652",
+      "id": "skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:656",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:652",
+      "sourceAnchor": "skills/paperclip/SKILL.md:656",
       "title": "Key Endpoints (Hot Routes)",
       "expectedSemantics": "Skill guidance headed “Key Endpoints (Hot Routes)”.",
       "primaryDisposition": "optional_agent_tool",
@@ -434,9 +434,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:searching-issues:681",
+      "id": "skill:skills/paperclip/SKILL.md:searching-issues:685",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:681",
+      "sourceAnchor": "skills/paperclip/SKILL.md:685",
       "title": "Searching Issues",
       "expectedSemantics": "Skill guidance headed “Searching Issues”.",
       "primaryDisposition": "optional_agent_tool",
@@ -449,9 +449,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:full-reference:691",
+      "id": "skill:skills/paperclip/SKILL.md:full-reference:695",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:691",
+      "sourceAnchor": "skills/paperclip/SKILL.md:695",
       "title": "Full Reference",
       "expectedSemantics": "Skill guidance headed “Full Reference”.",
       "primaryDisposition": "optional_agent_tool",
@@ -1900,7 +1900,7 @@
         "control_plane_invariant"
       ],
       "evidenceIds": [
-        "skill:skills/paperclip/references/api-reference.md:681"
+        "skill:skills/paperclip/references/api-reference.md:685"
       ]
     },
     {
@@ -1915,7 +1915,7 @@
         "control_plane_invariant"
       ],
       "evidenceIds": [
-        "skill:skills/paperclip/references/api-reference.md:691"
+        "skill:skills/paperclip/references/api-reference.md:695"
       ]
     },
     {

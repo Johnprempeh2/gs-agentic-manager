@@ -1,10 +1,11 @@
-import { enrichPromotedWakeContext } from "../domain/context.js";
+import { enrichPromotedWakeContext, hasInteractionContinuationWakeContext } from "../domain/context.js";
 import {
   decideQueuedCommentAction,
   decideReleaseRecovery,
   decideWakeAdmission,
   decideWakeOutcome,
   deriveImmediateRecoveryContextLabels,
+  isParentWakeCoverageCandidate,
   isRecoveryOnlyWake,
 } from "../domain/policy.js";
 import {
@@ -218,6 +219,30 @@ async function runReleaseDrain(
         reason: "Recovery wake not needed: the issue waits on a pending card that wakes the assignee",
         now: input.now,
       });
+      continue;
+    }
+
+    // GRE-7018: a child often closes while its parent's run is live. If that
+    // run (or a later one) commented on the parent after the close, the
+    // parked "child closed" wake would only cost a "nothing new" run.
+    const parentWakeReason = candidate.wakeReason ?? candidate.reason;
+    if (
+      isParentWakeCoverageCandidate({
+        wakeReason: parentWakeReason,
+        carriesIndependentInput:
+          candidate.authorizedFailedChatRetry === true ||
+          candidate.payload.mutation === "interaction" ||
+          hasInteractionContinuationWakeContext(candidate.deferredContextSeed) ||
+          candidate.deferredContextSeed.resumeIntent === true,
+      }) &&
+      await ports.transaction.skipCoveredParentWake({
+        companyId: run.companyId,
+        issueId: issue.id,
+        candidate,
+        wakeReason: parentWakeReason!,
+        now: input.now,
+      })
+    ) {
       continue;
     }
 

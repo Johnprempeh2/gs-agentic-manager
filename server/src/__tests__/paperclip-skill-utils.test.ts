@@ -295,6 +295,20 @@ describe("paperclip skill utils", () => {
     await expect(fs.access(path.join(repoRoot, "scripts/paperclip-upload-artifact.sh"))).rejects.toThrow();
   });
 
+  it("tells agents to batch independent human-input questions into one card", async () => {
+    const skillBody = (await fs.readFile(path.join(repoRoot, "skills/paperclip/SKILL.md"), "utf8")).replace(/\s+/g, " ");
+    const referenceBody = (await fs.readFile(path.join(repoRoot, "skills/paperclip/references/api-reference.md"), "utf8"))
+      .replace(/\s+/g, " ");
+    const humanInput = skillBody.split("**Asking a free-text question.**")[1]?.split("```")[0];
+
+    expect(humanInput).toContain("ask them together in one card");
+    expect(humanInput).toContain("Do not post one card per question");
+    expect(humanInput).toContain("only when it depends on an earlier answer");
+    expect(humanInput).toContain("If the user asks for one question at a time, ask only the next unanswered question");
+    expect(referenceBody).toContain("ask them together in one card");
+    expect(referenceBody).toContain("If the user asks for one question at a time, ask only the next unanswered question");
+  });
+
   it("keeps the external-chat shortcut behind the server-verified harness boundary", async () => {
     const skillBody = await fs.readFile(path.join(repoRoot, "skills/paperclip/SKILL.md"), "utf8");
     const shortcut = skillBody.match(

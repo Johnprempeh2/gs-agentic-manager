@@ -326,3 +326,35 @@ test("--advisories-only prints the report and named shas / PRs without the commi
 function readArgs(dir) {
   return execFileSync("cat", [join(dir, ".bin/args.txt")], { encoding: "utf8" });
 }
+
+test("marks decided-adapt commits and counts them; --adapt-only skips the walk", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    // up.taken is in the file too: a landed port drops out of the carried list.
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      `# comment\n${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n` +
+        `${up.security.slice(0, 9)} 2026-11-30 GRE-6000 checks only\n` +
+        `${up.taken.slice(0, 9)} 2026-11-01 GRE-1 already ported\n` +
+        `${up.skipped.slice(0, 9)} 16-11-2026 GRE-2 bad date\n`,
+    );
+    const out = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03");
+    assert.match(out, /^Carried adapt: 2, oldest 17 days\.$/m);
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  adapt \\(since 2026-11-16\\) GRE-5527$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.security)} .*  adapt \\(since 2026-11-30\\) GRE-6000$`, "m"));
+    assert.match(out, /Pending: 2\./, "adapt commits stay pending");
+    const only = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03", "--adapt-only");
+    assert.equal(
+      only.replace(/^(\S+) \S+ .*?  adapt/gm, "$1 adapt"),
+      `Carried adapt: 2, oldest 17 days.\n` +
+        `${short(up.plain)} adapt (since 2026-11-16) GRE-5527\n` +
+        `${short(up.security)} adapt (since 2026-11-30) GRE-6000\n`,
+    );
+    // Once a sync merge brings them into main, nothing is carried.
+    git(dir, "merge", "--quiet", "--no-edit", up.plain);
+    assert.equal(run(dir, "--base", base, "--main", "main", "--adapt-only"), "Carried adapt: 0.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
