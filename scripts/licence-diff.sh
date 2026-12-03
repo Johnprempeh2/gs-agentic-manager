@@ -87,4 +87,4 @@ list() {
 list "$BASE" base
 list "$HEAD" head
 node "$HERE/licence-diff.mjs" "$TMP/base.json" "$TMP/head.json" \
-  "$BASE ($(git rev-parse --short "$BASE"))" "$HEAD ($(git rev-parse --short "$HEAD"))" "${FAIL_ON_CHECK[@]}"
+  "$BASE ($(git rev-parse --short "$BASE"))" "$HEAD ($(git rev-parse --short "$HEAD"))" ${FAIL_ON_CHECK[@]+"${FAIL_ON_CHECK[@]}"}
