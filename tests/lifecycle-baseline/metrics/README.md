@@ -202,7 +202,7 @@ at 48 s). A fix that improves S1 but not S1-work has only moved the comment.
   deliberate: the recovery code is what W2 changes, and the number must not be
   graded by the code it judges.
 
-## Time lost to platform faults — L1 to L4 (GRE-37)
+## Time lost to platform faults — L1 to L5 (GRE-37, GRE-6966)
 
 These count the three faults from the GRE-32 assessment, so the fixes in
 GRE-34, GRE-35 and GRE-36 can be checked with a before and after number.
@@ -214,6 +214,7 @@ pnpm metrics:lost-time                                 # local embedded instance
 pnpm metrics:lost-time --company <id> --since 2026-09-27T00:00:00Z --now 2026-09-28T00:00:00Z
 pnpm metrics:lost-time --silence-minutes 20            # threshold for L1 manual cancels (default 20)
 pnpm metrics:lost-time --run-log-dir <instance>/data/run-logs   # run logs for L1 manual cancels
+pnpm metrics:lost-time --empty-run-max-comments 1      # comments an L5 empty run may post (default 1)
 ```
 
 It writes `.lifecycle-baseline/metrics/lost-time/<stamp>/lost-time.{json,md}`.
@@ -245,9 +246,25 @@ Reports hold identifiers, rule names and timings, never comment bodies.
   run* ("hung", "last run failed", "token expired"). Best effort: it misses
   wording it does not know and can match a comment that is not a relay. Each
   counted comment is listed by id so the rule can be audited.
+- **L5 — empty routine and automation runs, and their minutes.** A succeeded
+  run is eligible when a routine fired it (`issue_assigned` on a task with
+  `origin_kind = 'routine_execution'`) or it was woken by
+  `issue_children_completed` or `issue_blockers_resolved`. It is empty when
+  the run wrote no status change (an `issue.updated` row whose status really
+  changed), document, work product, child task, interaction or attachment
+  (activity rows with its `run_id`), and posted at most
+  `--empty-run-max-comments` comments. Two things every run does are not
+  output: the opening note the execution contract asks for (the first comment,
+  within 120 s of the start, when more followed), and a routine run moving its
+  own routine task to `in_progress` or `done`. Failed runs are left out (L1
+  and R2 cover them). Split by wake and by agent; the report also says how
+  many eligible runs were not empty because of output and how many only
+  because of extra comments. Use it before and after a skip rule (register
+  rows 167 and 171): the empty count should fall and the eligible runs that
+  left output should not.
 
 Each report gives finished runs and agent-minutes in the window, and L1/L3 as a
-share of agent-minutes. Compare windows of the same length, and compare shares
+share of agent-minutes; L5 also as a share of eligible runs. Compare windows of the same length, and compare shares
 as well as raw counts: a busier week has more runs to lose.
 
 Limits: the database alone has no reliable silence signal for a cancelled run

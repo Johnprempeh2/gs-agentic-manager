@@ -1,8 +1,8 @@
 // Reads a local GS Agentic Manager database in a read-only transaction and
-// saves the time lost to platform faults (L1–L4, GRE-37) under
+// saves the time lost to platform faults (L1–L5, GRE-37, GRE-6966) under
 // .lifecycle-baseline/metrics/lost-time/<stamp>/.
 //
-//   pnpm metrics:lost-time [--database-url URL] [--company ID] [--window-days 7] [--since ISO] [--now ISO] [--silence-minutes 20] [--run-log-dir DIR] [--out DIR]
+//   pnpm metrics:lost-time [--database-url URL] [--company ID] [--window-days 7] [--since ISO] [--now ISO] [--silence-minutes 20] [--empty-run-max-comments 1] [--run-log-dir DIR] [--out DIR]
 //
 // The database URL defaults to $GSAM_METRICS_DATABASE_URL, then the embedded
 // local instance. Only loopback hosts are accepted: this never reads a shared
@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { DEFAULT_SILENCE_MINUTES, computeLostTime } from "./lost-time.mjs";
+import { AUTOMATION_WAKE_REASONS, DEFAULT_EMPTY_RUN_MAX_COMMENTS, DEFAULT_SILENCE_MINUTES, computeLostTime } from "./lost-time.mjs";
 import { defaultDatabaseUrl } from "./default-database-url.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -30,6 +30,7 @@ const windowDays = Number(flag("window-days", "7"));
 const now = new Date(flag("now", new Date().toISOString()));
 const sinceFlag = flag("since");
 const silenceMinutes = Number(flag("silence-minutes", String(DEFAULT_SILENCE_MINUTES)));
+const emptyRunMaxComments = Number(flag("empty-run-max-comments", String(DEFAULT_EMPTY_RUN_MAX_COMMENTS)));
 const outFlag = flag("out");
 const runLogDir = resolve(
   flag(
@@ -55,8 +56,10 @@ const snapshot = await sql.begin("read only", async (tx) => {
       r.created_at as "createdAt", r.started_at as "startedAt", r.finished_at as "finishedAt",
       r.last_output_at as "lastOutputAt", r.process_started_at as "processStartedAt",
       r.log_store as "logStore", r.log_ref as "logRef",
-      i.identifier as "issueIdentifier"
+      r.context_snapshot->>'wakeReason' as "wakeReason", ag.name as "agentName",
+      i.id::text as "issueId", i.identifier as "issueIdentifier", i.origin_kind as "issueOriginKind"
     from heartbeat_runs r left join issues i on i.id::text = coalesce(r.context_snapshot->>'issueId', r.context_snapshot->>'taskId')
+      left join agents ag on ag.id = r.agent_id
     where r.finished_at >= ${since} and r.finished_at <= ${now} ${scope("r.company_id")}`;
   const activity = await tx`
     select a.actor_type as "actorType", a.entity_id as "entityId", a.created_at as "createdAt",
@@ -74,7 +77,32 @@ const snapshot = await sql.begin("read only", async (tx) => {
     from issue_comments c join issues i on i.id = c.issue_id
     where c.author_user_id is not null and c.deleted_at is null
       and c.created_at >= ${since} and c.created_at <= ${now} ${scope("c.company_id")}`;
-  return { now, runs, activity, interactions, comments };
+  // L5: what each run in the window left behind. A status row counts only
+  // when the status really changed (an update whose previous values lack a
+  // status left it unchanged).
+  const runEvents = await tx`
+    select a.run_id::text as "runId", a.entity_id as "issueId", a.created_at as "createdAt", a.details->>'status' as status,
+      case a.action
+        when 'issue.updated' then 'status'
+        when 'issue.created' then 'child_task'
+        when 'issue.document_created' then 'document'
+        when 'issue.document_updated' then 'document'
+        when 'issue.work_product_created' then 'work_product'
+        when 'issue.thread_interaction_created' then 'interaction'
+        when 'issue.attachment_added' then 'attachment'
+      end as kind
+    from activity_log a join heartbeat_runs r on r.id = a.run_id
+    where r.finished_at >= ${since} and r.finished_at <= ${now} ${scope("r.company_id")}
+      and a.action in ('issue.created', 'issue.document_created', 'issue.document_updated', 'issue.work_product_created',
+        'issue.thread_interaction_created', 'issue.attachment_added', 'issue.updated')
+      and (a.action <> 'issue.updated' or (a.details ? 'status'
+        and not (a.details ? '_previous' and not (a.details->'_previous') ? 'status')
+        and (a.details->>'status') is distinct from (a.details->'_previous'->>'status')))
+    union all
+    select c.created_by_run_id::text, c.issue_id::text, c.created_at, null, 'comment'
+    from issue_comments c join heartbeat_runs r on r.id = c.created_by_run_id
+    where c.deleted_at is null and r.finished_at >= ${since} and r.finished_at <= ${now} ${scope("r.company_id")}`;
+  return { now, runs, activity, interactions, comments, runEvents };
 });
 await sql.end();
 
@@ -94,7 +122,7 @@ for (const run of snapshot.runs) {
     .map((entry) => entry.ts);
 }
 
-const metrics = computeLostTime(snapshot, { now, windowDays, since: sinceFlag ? since : null, silenceMinutes });
+const metrics = computeLostTime(snapshot, { now, windowDays, since: sinceFlag ? since : null, silenceMinutes, emptyRunMaxComments });
 const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
 const report = {
   schema: "gsam.lost-time/v1",
@@ -106,12 +134,12 @@ const report = {
   ...metrics,
 };
 
-const { totals, l1HungRuns: l1, l2FalseStalls: l2, l3ReassignCancels: l3, l4HumanComments: l4 } = metrics;
+const { totals, l1HungRuns: l1, l2FalseStalls: l2, l3ReassignCancels: l3, l4HumanComments: l4, l5EmptyRuns: l5 } = metrics;
 const pct = (value) => (value == null ? "n/a" : `${value}%`);
 const runLine = (run) => `- ${run.issueIdentifier ?? "no issue"} · run \`${run.id.slice(0, 8)}\` · ${run.status}/${run.errorCode ?? "-"} · ${run.minutes} min`;
 const l1Line = (run) => `${runLine(run)}, silent ${run.silentMinutes} min at stop (${run.silenceSource.replace("_", " ")})`;
 const markdown = [
-  "# Time lost to platform faults — L1 to L4",
+  "# Time lost to platform faults — L1 to L5",
   "",
   `Window: ${report.windowStart} to ${report.windowEnd} · source ${host} (${report.source.companyId}) · commit \`${report.commit.slice(0, 9)}\``,
   `Denominator: ${totals.finishedRuns} runs finished, ${totals.agentMinutes} agent-minutes.`,
@@ -124,6 +152,8 @@ const markdown = [
   `| L3 | Runs cancelled by \`issue_reassigned\` | ${l3.count} | ${l3.overFiveMinutes} ran ≥ 5 min |`,
   `| L3 | Minutes in those runs | ${l3.minutes} | ${pct(l3.shareOfAgentMinutesPct)} of agent-minutes; longest ${l3.maxMinutes} min |`,
   `| L4 | Human comments that ask for or relay status, or recover a run | ${l4.count} | of ${l4.humanComments} human comments; ask ${l4.byRule.asksStatus}, relay ${l4.byRule.relaysStatus}, recover ${l4.byRule.recoversRun} |`,
+  `| L5 | Empty routine and automation runs | ${l5.count} | ${pct(l5.shareOfEligibleRunsPct)} of ${l5.eligibleRuns} succeeded routine and automation runs; ${l5.notEmptyBecause.output} left output, ${l5.notEmptyBecause.commentsOnly} only comments (> ${l5.maxComments}) |`,
+  `| L5 | Minutes in those runs | ${l5.minutes} | ${pct(l5.shareOfAgentMinutesPct)} of agent-minutes |`,
   "",
   "## L1 runs",
   "",
@@ -146,6 +176,18 @@ const markdown = [
   ...(l4.comments.length
     ? l4.comments.map((comment) => `- ${comment.issueIdentifier} ${new Date(comment.createdAt).toISOString().slice(0, 16)} [${comment.rules.join(", ")}] comment \`${String(comment.id).slice(0, 8)}\``)
     : ["None."]),
+  "",
+  "## L5 empty runs",
+  "",
+  `Rule: a succeeded run woken by a routine firing or by ${AUTOMATION_WAKE_REASONS.map((reason) => `\`${reason}\``).join(" or ")} that left no status change, document, work product, child task, interaction or attachment, and at most ${l5.maxComments} comment(s). The opening note (first comment within ${l5.openingNoteSeconds} s of the start, when more followed) and a routine run moving its own task to \`in_progress\` or \`done\` are not output.`,
+  "",
+  "| Wake | Eligible | Empty | Minutes |",
+  "|---|---:|---:|---:|",
+  ...l5.byWake.map((row) => `| ${row.wake} | ${row.eligible} | ${row.count} | ${row.minutes} |`),
+  "",
+  "| Agent | Eligible | Empty | Minutes |",
+  "|---|---:|---:|---:|",
+  ...l5.byAgent.map((row) => `| ${row.agent} | ${row.eligible} | ${row.count} | ${row.minutes} |`),
   "",
 ].join("\n");
 
