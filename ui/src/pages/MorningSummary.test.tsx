@@ -176,16 +176,16 @@ describe("MorningSummary", () => {
     expect(container.textContent).toContain("Deal next steps due");
     expect(container.querySelector('a[href="/pipelines/pipe-1/cases/case-1"]')?.textContent).toContain("Acme: Demo call");
     expect(container.textContent).toContain("Working now");
-    expect(container.querySelector('a[href="/issues/GRE-9"]')?.textContent).toContain("Drafting the deck");
+    expect(container.querySelector('a[href="/issues/GRE-9?view=task"]')?.textContent).toContain("Drafting the deck");
     const text = container.textContent ?? "";
     expect(text).toContain("Approve the brief");
     expect(text).toContain("See all 5");
     expect(text).toContain("Write the one-pager");
     expect(text).toContain("Nothing is stuck.");
-    expect(container.querySelector('a[href="/issues/GRE-1"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/issues/GRE-1?view=task"]')).not.toBeNull();
     expect(text).toContain("Due today");
     expect(text).toContain("Late, due 2 Jan");
-    expect(container.querySelector('a[href="/issues/GRE-8"]')?.textContent).not.toContain("Late");
+    expect(container.querySelector('a[href="/issues/GRE-8?view=task"]')?.textContent).not.toContain("Late");
   });
 
   it("says what each Needs you line asks and opens the request itself", async () => {
@@ -218,7 +218,7 @@ describe("MorningSummary", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const lines = [...container.querySelectorAll("a[data-needs-you-line]")];
     expect(lines.map((line) => line.querySelector("[data-needs-you-action]")?.textContent)).toEqual(["Review", "Question"]);
-    expect(lines[0]!.getAttribute("href")).toBe("/issues/GRE-120");
+    expect(lines[0]!.getAttribute("href")).toBe("/issues/GRE-120?view=task");
     expect(lines[0]!.textContent).toContain("Summit asks you to review the new price list.");
     expect(lines[1]!.getAttribute("href")).toBe("/issues/GRE-44#interaction-int-1");
     expect(lines[1]!.textContent).toContain("When a run is stuck, should I restart it?");

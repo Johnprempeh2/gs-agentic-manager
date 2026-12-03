@@ -35,6 +35,7 @@ import { DeliverableDocumentView, isHtmlDeliverable } from "../deliverables/Deli
 import { ReviewWorkEvidence, reviewDetailOf } from "../ReviewDecisionSummary";
 import { useToastActions } from "../../context/ToastContext";
 import { plainText } from "../../lib/goal-journey";
+import { taskChatHref } from "../../lib/task-chat-href";
 
 export { DECISION_KIND_LABEL, decisionKindLabel };
 
@@ -160,7 +161,7 @@ export function DecisionFeedCard({
   const { pushToast } = useToastActions();
   const taskId = decisionCardTaskId(card);
   const taskIdentifier = card.task?.identifier ?? null;
-  const taskHref = card.task?.href ?? null;
+  const taskHref = taskChatHref(card.task?.href);
   const severity = severityStyle(card.severity);
   const [openActionId, setOpenActionId] = useState<string | null>(null);
   const [clarityOpen, setClarityOpen] = useState(false);

@@ -232,7 +232,7 @@ describe("DecisionFeedCard rendering per kind", () => {
     render(questionCard());
     expect(container.querySelector("[data-testid='inline-question']")?.textContent).toBe("int-1");
     expect(hasButton("Answer")).toBe(false);
-    expect(container.querySelector("a[href='/issues/GRE-44']")).not.toBeNull();
+    expect(container.querySelector("a[href='/issues/GRE-44?view=task']")).not.toBeNull();
   });
 
   it("labels a confirmation Confirmation, once, and embeds its answer without a second header", () => {

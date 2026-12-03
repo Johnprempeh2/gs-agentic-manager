@@ -6,8 +6,8 @@ import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
 import { PageSkeleton } from "../components/PageSkeleton";
 
-/** Add to a task link to open the full task page instead of its tree. */
-export const TASK_PAGE_QUERY = "?view=task";
+export { TASK_PAGE_QUERY, taskChatHref } from "../lib/task-chat-href";
+import { TASK_PAGE_QUERY } from "../lib/task-chat-href";
 
 /** A task with a sub-task or a blocker has a tree worth opening on. */
 export function treeIsWorthOpening(tree: IssueTree): boolean {

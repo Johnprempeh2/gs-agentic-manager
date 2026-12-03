@@ -21,6 +21,7 @@ import { useCopyAction } from "@/lib/use-copy-action";
 import { Button } from "@/components/ui/button";
 import { CopyActionLabel } from "@/components/CopyActionLabel";
 import { plainText } from "../lib/goal-journey";
+import { taskChatHref } from "../lib/task-chat-href";
 
 /** "Good morning", "Good afternoon" or "Good evening" by the person's own clock. */
 export function greeting(now: Date) {
@@ -130,7 +131,7 @@ function NeedsYouLine({ item, ask }: { item: MorningSummaryTask; ask: NeedsYouAs
   const prompt = ask?.prompt && ask.prompt !== item.title ? plainText(ask.prompt) : null;
   return (
     <Link
-      to={ask?.href ?? item.href ?? `/issues/${item.identifier ?? item.id}`}
+      to={taskChatHref(ask?.href ?? item.href ?? `/issues/${item.identifier ?? item.id}`)}
       className="flex min-h-11 flex-col gap-1 py-2 text-sm hover:underline"
       data-needs-you-line
     >
@@ -196,7 +197,7 @@ function Section({
         <ul className="divide-y divide-border">
           {items.map((item) => (
             <li key={item.id}>
-              {asks ? <NeedsYouLine item={item} ask={asks.get(item.id)} /> : <Link to={item.href ?? `/issues/${item.identifier ?? item.id}`} className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline">
+              {asks ? <NeedsYouLine item={item} ask={asks.get(item.id)} /> : <Link to={taskChatHref(item.href ?? `/issues/${item.identifier ?? item.id}`)} className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline">
                 <span className="min-w-0 flex-1 truncate">{plainText(item.title)}</span>
                 {today && lateLabel(item.dueDate, today) ? (
                   <span className="shrink-0 text-xs font-medium text-status-danger">{lateLabel(item.dueDate, today)}</span>
