@@ -47,6 +47,7 @@ import type {
   RunRoutine,
   UpdateRoutine,
   UpdateRoutineTrigger,
+  BlockCheckResult,
 } from "@greatstone/shared";
 import {
   WORKSPACE_BRANCH_ROUTINE_VARIABLE,
@@ -80,6 +81,7 @@ import {
 } from "./instance-settings.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
 import { logActivity } from "./activity-log.js";
+import { BLOCK_CHECK_HUMAN_ASK_AGE_MS, blockCheckService } from "./block-check.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { runtimePublicOrigin } from "./cloud-runtime-identity.js";
 
@@ -718,6 +720,7 @@ export function routineService(
   } = {},
 ) {
   const issueSvc = issueService(db);
+  const blockChecks = blockCheckService(db);
   const secretsSvc = secretService(db);
   const instanceSettings = instanceSettingsService(db);
   const runtimeEnv = deps.runtimeEnv ?? process.env;
@@ -1446,6 +1449,78 @@ export function routineService(
     };
   }
 
+  /**
+   * GRE-7017: a block-check routine runs the check its text calls
+   * (`leadAgentId=me`, or its project when it has no agent) before a scheduled
+   * tick makes a task. It fires only when the check has items and their
+   * fingerprint differs from the last checked run, or an old ask to a person is
+   * due its daily nudge. A check that fails to load fires the run, as before.
+   */
+  async function evaluateBlockCheckGate(routine: typeof routines.$inferSelect, now: Date): Promise<{
+    fire: boolean;
+    reason: "block_check_empty" | "block_check_unchanged" | null;
+    blockCheck: { fingerprint: string; totalItems: number; oldHumanAsks: number } | null;
+  }> {
+    let result: BlockCheckResult;
+    try {
+      result = await blockChecks.check(
+        routine.companyId,
+        routine.assigneeAgentId ? { leadAgentId: routine.assigneeAgentId } : { projectId: routine.projectId ?? undefined },
+        now,
+      );
+    } catch (err) {
+      logger.warn({ err, routineId: routine.id }, "block check gate failed; firing the routine");
+      return { fire: true, reason: null, blockCheck: null };
+    }
+    const fingerprint = crypto.createHash("sha256")
+      .update(result.projects.map((project) => `${project.projectId ?? ""}:${project.fingerprint}`).sort().join("\n"))
+      .digest("hex")
+      .slice(0, 16);
+    const oldHumanAsks = result.projects.reduce(
+      (sum, project) => sum + project.items.filter((item) => item.kind === "old_human_ask").length,
+      0,
+    );
+    const blockCheck = { fingerprint, totalItems: result.totalItems, oldHumanAsks };
+    if (result.totalItems === 0) return { fire: false, reason: "block_check_empty", blockCheck };
+    if (result.truncated) return { fire: true, reason: null, blockCheck };
+
+    // The last run that recorded a check: a gate skip, or a run that made a
+    // task. A failed run, or one folded into a task already open, may not have
+    // worked these items, so it does not count.
+    const lastChecked = await db
+      .select({ fingerprint: sql<string | null>`${routineRuns.triggerPayload} -> 'blockCheck' ->> 'fingerprint'` })
+      .from(routineRuns)
+      .where(and(
+        eq(routineRuns.companyId, routine.companyId),
+        eq(routineRuns.routineId, routine.id),
+        sql`${routineRuns.status} not in ('failed', 'coalesced')`,
+        sql`(${routineRuns.status} <> 'skipped' or ${routineRuns.failureReason} in ('block_check_empty', 'block_check_unchanged'))`,
+        sql`${routineRuns.triggerPayload} -> 'blockCheck' ->> 'fingerprint' is not null`,
+      ))
+      .orderBy(desc(routineRuns.triggeredAt), desc(routineRuns.id))
+      .limit(1)
+      .then((rows) => rows[0] ?? null);
+    if (!lastChecked || lastChecked.fingerprint !== fingerprint) return { fire: true, reason: null, blockCheck };
+    if (oldHumanAsks > 0) {
+      // Same items, but a person's old ask gets one nudge a day.
+      const lastFired = await db
+        .select({ triggeredAt: routineRuns.triggeredAt })
+        .from(routineRuns)
+        .where(and(
+          eq(routineRuns.companyId, routine.companyId),
+          eq(routineRuns.routineId, routine.id),
+          sql`${routineRuns.status} not in ('skipped', 'coalesced', 'failed')`,
+        ))
+        .orderBy(desc(routineRuns.triggeredAt), desc(routineRuns.id))
+        .limit(1)
+        .then((rows) => rows[0] ?? null);
+      if (!lastFired || now.getTime() - lastFired.triggeredAt.getTime() >= BLOCK_CHECK_HUMAN_ASK_AGE_MS) {
+        return { fire: true, reason: null, blockCheck };
+      }
+    }
+    return { fire: false, reason: "block_check_unchanged", blockCheck };
+  }
+
   // Records an automatic firing that was claimed but intentionally not dispatched. The
   // scheduler advances its tick before calling this helper, so suppressed work is never
   // replayed after a setting or project state changes.
@@ -1524,9 +1599,13 @@ export function routineService(
           ? "skipped_paused"
           : input.reason === "no_external_activity"
             ? "skipped_no_activity"
-            : input.reason.startsWith("company_")
-              ? `Skipped because the company is ${input.reason.slice("company_".length)}`
-              : "skipped_worktree_execution_cutoff",
+            : input.reason === "block_check_empty"
+              ? "Skipped because the block check has no items"
+              : input.reason === "block_check_unchanged"
+                ? "Skipped because the block check has not changed since the last run"
+                : input.reason.startsWith("company_")
+                  ? `Skipped because the company is ${input.reason.slice("company_".length)}`
+                  : "skipped_worktree_execution_cutoff",
         nextRunAt: input.nextRunAt,
       }, txDb);
       return createdRun;
@@ -1810,6 +1889,8 @@ export function routineService(
     descriptionAppendix?: string | null;
     nextRunAtOverride?: Date | null;
     actor?: Actor;
+    /** What a schedule gate saw, kept on the run. Not part of the dispatch fingerprint. */
+    gateDetails?: Record<string, unknown> | null;
   }) {
     const projectId = input.projectId ?? input.routine.projectId ?? null;
     const projectWorkspaceId = input.projectWorkspaceId ?? null;
@@ -1947,7 +2028,7 @@ export function routineService(
           status: "received",
           triggeredAt,
           idempotencyKey: input.idempotencyKey ?? null,
-          triggerPayload,
+          triggerPayload: input.gateDetails ? { ...(triggerPayload ?? {}), ...input.gateDetails } : triggerPayload,
           dispatchFingerprint,
           routineRevisionId: input.routine.latestRevisionId,
           responsibleUserId,
@@ -2187,6 +2268,7 @@ export function routineService(
 
   return {
     evaluateActivityGate,
+    evaluateBlockCheckGate,
     get: getRoutineById,
     getTrigger: getTriggerById,
 
@@ -3482,12 +3564,28 @@ export function routineService(
           continue;
         }
 
+        const blockCheckGate = row.routine.activityGatePolicy === "require_block_check_items"
+          ? await evaluateBlockCheckGate(row.routine, now)
+          : null;
+        if (blockCheckGate && !blockCheckGate.fire) {
+          await recordSuppressedAutomaticRun({
+            routine: row.routine,
+            trigger: row.trigger,
+            source: "schedule",
+            reason: blockCheckGate.reason!,
+            nextRunAt: claimedNextRunAt,
+            details: { blockCheck: blockCheckGate.blockCheck },
+          });
+          continue;
+        }
+
         for (let i = 0; i < runCount; i += 1) {
           await dispatchRoutineRun({
             routine: row.routine,
             trigger: row.trigger,
             source: "schedule",
             nextRunAtOverride: claimedNextRunAt,
+            gateDetails: blockCheckGate?.blockCheck ? { blockCheck: blockCheckGate.blockCheck } : null,
           });
           triggered += 1;
         }
