@@ -81,7 +81,7 @@ test("the main pages open without errors", async ({ page, request }) => {
       await page.goto(`/${company.issuePrefix}/${route}`);
       await expect(page.locator("main").first(), route).toBeVisible({ timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
-      for (const marker of ["Page not found", "This page hit an error", "GS Agentic Manager hit an error"]) {
+      for (const marker of ["Page not found", "This page didn't load", "GSAM didn't load"]) {
         await expect(page.getByRole("heading", { name: marker }), `${route}: ${marker}`).toHaveCount(0);
       }
     }
