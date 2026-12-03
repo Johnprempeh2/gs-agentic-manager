@@ -82,6 +82,12 @@ const activityGatePolicyOptions = [
     description:
       "Only start if something has happened since the last time it finished. This saves AI costs when nothing has changed.",
   },
+  {
+    value: "require_block_check_items",
+    title: "Skip when the block check has nothing new",
+    description:
+      "For block check routines. Run the block check first, and only start if it has items that changed since last time, or an old ask is due a nudge.",
+  },
 ];
 
 const activityGateScopeOptions = [
