@@ -5558,6 +5558,7 @@ export function agentRoutes(
       entityId: existing.id,
       details: {
         path: result.file.path,
+        created: Boolean(result.file.createdAt),
         size: result.file.size,
         clearLegacyPromptTemplate: req.body.clearLegacyPromptTemplate === true,
       },
