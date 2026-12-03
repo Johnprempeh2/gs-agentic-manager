@@ -11,13 +11,14 @@ const LEADS_PIPELINE_KEY = "pipedrive-leads";
 
 /** Open value, weighted value, deals needing a next step and won this month, across the DevTools deal pipelines. */
 export function summariseDevtoolsDeals(rows: readonly PipelineCaseChildRow[], now: Date = new Date()) {
-  const open = rows.filter((row) => row.stage.kind !== "done" && row.stage.kind !== "cancelled").map((row) => row.case);
+  const deals = rows.filter((row) => !row.isTestClient);
+  const open = deals.filter((row) => row.stage.kind !== "done" && row.stage.kind !== "cancelled").map((row) => row.case);
   return {
     openCount: open.length,
     openValue: formatDealTotals(sumDealValues(open)),
     weightedValue: formatDealTotals(weightedDealValues(open)),
     needingNextStep: open.filter((item) => getDealNextStepFlag(item, now) !== null).length,
-    wonThisMonth: dealsClosedThisMonth(rows.map((row) => row.case), "won", now),
+    wonThisMonth: dealsClosedThisMonth(deals.map((row) => row.case), "won", now),
   };
 }
 

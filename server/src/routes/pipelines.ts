@@ -1857,6 +1857,8 @@ export function pipelineRoutes(
           key: parentPipeline.key,
           name: parentPipeline.name,
         },
+        // Same fail-closed rule as the server totals (GRE-7004): the card stays, the UI totals skip it.
+        isTestClient: sql<boolean>`not (${notTestClient(pipelineCases.organisationId)})`,
       })
       .from(pipelineCases)
       .innerJoin(pipelineStages, eq(pipelineCases.stageId, pipelineStages.id))
@@ -1896,6 +1898,7 @@ export function pipelineRoutes(
         : null,
       activeWork: activeWork.get(row.case.id) ?? null,
       descendantActiveWorkCount: descendantActiveWorkCounts.get(row.case.id) ?? 0,
+      isTestClient: row.isTestClient === true,
     })));
   });
 

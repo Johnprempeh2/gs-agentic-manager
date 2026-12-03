@@ -202,3 +202,21 @@ describe("averageDaysToWin", () => {
     expect(averageDaysToWin([{ fields: { dealStatus: "Open", addedOn: "2026-09-01" } }], now)).toBeNull();
   });
 });
+
+describe("deal totals leave out the Greatstone Test Client (GRE-7004)", () => {
+  const now = new Date("2026-12-15T09:00:00Z");
+  const deals = [
+    { fields: { dealStatus: "open", dealValue: 1000, dealCurrency: "GBP", probability: 50, expectedCloseDate: "2026-12-20", owner: "Ann" } },
+    { isTestClient: true, fields: { dealStatus: "open", dealValue: 9000, dealCurrency: "GBP", probability: 50, expectedCloseDate: "2026-12-20", owner: "Ann" } },
+    { fields: { dealStatus: "won", dealValue: 500, dealCurrency: "GBP", wonOn: "2026-12-02" } },
+    { isTestClient: true, fields: { dealStatus: "won", dealValue: 7000, dealCurrency: "GBP", wonOn: "2026-12-02" } },
+  ];
+
+  it("sums only the real deals", () => {
+    expect(sumDealValues(deals)).toEqual([{ currency: "GBP", total: 1500 }]);
+    expect(weightedDealValues(deals.slice(0, 2))).toEqual([{ currency: "GBP", total: 500 }]);
+    expect(dealsClosedThisMonth(deals, "won", now)).toEqual({ count: 1, totals: [{ currency: "GBP", total: 500 }] });
+    expect(forecastByCloseMonth(deals, now).find((bucket) => bucket.key === "2026-12")).toMatchObject({ count: 1, totals: [{ currency: "GBP", total: 1000 }] });
+    expect(dealWinRate(deals, now)).toEqual({ won: 1, lost: 0, percent: 100 });
+  });
+});

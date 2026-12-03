@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
+import express from "express";
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   companies,
@@ -17,6 +19,9 @@ import {
 } from "@greatstone/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "@greatstone/db/test-embedded-postgres";
 import type { NeedsMe } from "@greatstone/shared";
+import { errorHandler } from "../middleware/error-handler.js";
+import { pipelineRoutes } from "../routes/pipelines.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
 import { morningSummaryService } from "../services/morning-summary.js";
 import { quietClientsService } from "../services/quiet-clients.js";
 import { GREATSTONE_TEST_CLIENT, resetTestClient, TestClientMarkerError } from "../services/test-client.js";
@@ -91,7 +96,7 @@ describeEmbeddedPostgres("Greatstone Test Client (GRE-2646)", () => {
       { companyId, source: "pipedrive", externalId: `r-${randomUUID()}`, kind: "note", body: "Real note", occurredAt: daysAgo(1), organisationId: real!.id },
       { companyId, source: "pipedrive", externalId: `t-${randomUUID()}`, kind: "note", body: "Test note", occurredAt: daysAgo(1), organisationId: test.organisationId },
     ]);
-    return { realId: real!.id, testId: test.organisationId };
+    return { realId: real!.id, testId: test.organisationId, pipelineId: pipeline!.id };
   }
 
   it("mirrors the website test customer by id, with people linked by website user id and no email", async () => {
@@ -183,5 +188,34 @@ describeEmbeddedPostgres("Greatstone Test Client (GRE-2646)", () => {
 
     const pipeline = await quietClientsService(db).pipelineSummary(companyId, { limit: 10 });
     expect(pipeline.total).toBe(1);
+  });
+
+  it("marks test client rows on the board's case list so the UI totals can skip them (GRE-7004)", async () => {
+    await instanceSettingsService(db).updateExperimental({ enablePipelines: true });
+    const companyId = await createCompany();
+    const { testId, pipelineId } = await seedRealAndTest(companyId);
+    const [unlinked] = await db.select().from(pipelineCases).where(eq(pipelineCases.caseKey, "real-open"));
+    await db.insert(pipelineCases).values({
+      companyId, pipelineId, stageId: unlinked!.stageId, caseKey: "no-org", title: "no org", fields: { dealValue: 10, dealCurrency: "GBP" },
+    });
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.actor = { type: "board", userId: "board-user", source: "local_implicit", isInstanceAdmin: true };
+      next();
+    });
+    app.use("/api", pipelineRoutes(db, { heartbeat: { wakeup: async () => null } }));
+    app.use(errorHandler);
+
+    const list = async () => {
+      const res = await request(app).get(`/api/pipelines/${pipelineId}/cases`);
+      expect(res.status).toBe(200);
+      return Object.fromEntries((res.body as Array<{ case: { title: string }; isTestClient: boolean }>).map((row) => [row.case.title, row.isTestClient]));
+    };
+    expect(await list()).toEqual({ "real open": false, "real won": false, "test open": true, "test won": true, "no org": false });
+
+    // Fail closed: still the test client when linked to the website customer but unmarked.
+    await db.update(organisations).set({ isTestClient: false }).where(eq(organisations.id, testId));
+    expect((await list())["test open"]).toBe(true);
   });
 });
