@@ -30,14 +30,16 @@ import {
   instanceSettings,
   issueWorkProducts,
   issues,
+  organisations,
   pipelineCaseDocumentRequests,
+  pipelineCaseEvents,
   pipelineCaseEvidence,
   pipelineCases,
   pipelineStages,
   pipelines,
   principalPermissionGrants,
 } from "@greatstone/db";
-import type { DeepDiveSyncPayload, WebsiteDataBridgeKey } from "@greatstone/shared";
+import type { DeepDiveSyncPayload, DeepDiveSyncPayloadV2, WebsiteDataBridgeKey } from "@greatstone/shared";
 import { contractErrors } from "./helpers/site-contract.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/error-handler.js";
@@ -57,6 +59,7 @@ if (!embeddedPostgresSupport.supported) {
 
 type Actor = Express.Request["actor"];
 type Pushed = { url: string; method: string; verified: boolean; body: DeepDiveSyncPayload };
+type PushedV2 = Omit<Pushed, "body"> & { body: DeepDiveSyncPayloadV2 };
 
 const GSAM_HOST = "gsam.test";
 
@@ -85,8 +88,10 @@ describeEmbeddedPostgres("website Deep Dive sync (GRE-2439)", () => {
     pushed.push({ url: url.toString(), method: init.method!, verified, body: payload });
     if (!verified) return new Response(JSON.stringify({ error: { code: "bad_signature" } }), { status: 401 });
     // Every push GSAM makes must pass the shared contract the website checks too (GRE-2633).
-    const contractProblem = contractErrors("deepDiveSync", payload);
+    const v2 = url.pathname.startsWith("/api/admin/v1/deep-dive/organisations/");
+    const contractProblem = contractErrors(v2 ? "deepDiveSyncV2" : "deepDiveSync", payload);
     if (contractProblem) throw new Error(`the push breaks the GSAM and website contract: ${contractProblem}`);
+    if (v2) return Response.json({ ok: true, organisationId: (payload as unknown as DeepDiveSyncPayloadV2).organisationId });
     return Response.json({ ok: true, tenantId: payload.tenantId });
   }) as unknown as typeof fetch;
   const options: WebsiteDataBridgeOptions = {
@@ -503,5 +508,158 @@ describeEmbeddedPostgres("website Deep Dive sync (GRE-2439)", () => {
       rc.kpi.id, "B quotes", "mixed", "unlinked", "C quotes"]) {
       expect(wire).not.toContain(other);
     }
+  });
+
+  // GRE-2896: v2 is keyed by the website organisation id and carries the GSAM engagement stage.
+  async function linkOrganisation(companyId: string, caseId: string, websiteOrganisationId: string | null) {
+    const [org] = await db.insert(organisations).values({ companyId, name: `Org ${randomUUID().slice(0, 8)}`, status: "client", websiteOrganisationId }).returning();
+    await db.update(pipelineCases).set({ organisationId: org!.id }).where(eq(pipelineCases.id, caseId));
+    return org!;
+  }
+
+  async function addStage(pipelineId: string, key: string, name: string, kind: "working" | "review" | "done" | "cancelled", position: number) {
+    const [stage] = await db.insert(pipelineStages).values({ pipelineId, key, name, kind, position }).returning();
+    return stage!;
+  }
+
+  const v2Base = (site: { base: string }, websiteOrganisationId: string) => `${site.base}/deep-dive-sync/organisations/${websiteOrganisationId}`;
+
+  it("v2: sends the linked case's snapshot and GSAM stage under the website organisation id; preview and push agree", async () => {
+    const companyId = await seedCompany("Greatstone V2 A");
+    const site = await seedSite(companyId);
+    const a = await seedEngagement(companyId, "Client A");
+    const websiteOrg = randomUUID();
+    await linkOrganisation(companyId, a.client.id, websiteOrg);
+
+    const preview = (await request(app()).get(`${v2Base(site, websiteOrg)}/preview`).expect(200)).body as DeepDiveSyncPayloadV2;
+    expect(preview).toMatchObject({
+      schema: "gs-deep-dive-sync-v2", organisationId: websiteOrg, tenantId: a.client.id, tenantName: "Client A", engagementStageMissing: null,
+      engagementStage: { stageId: a.client.stageId, key: "deep-dive", name: "Deep dive", kind: "working", updatedAt: a.client.createdAt.toISOString() },
+    });
+    expect(contractErrors("deepDiveSyncV2", preview)).toBeNull();
+    // The same snapshot as v1, under the new key.
+    const v1 = (await request(app()).get(`${site.base}/deep-dive-sync/${a.client.id}/preview`).expect(200)).body as DeepDiveSyncPayload;
+    expect(preview.items).toEqual(v1.items);
+    expect(preview.documentRequests).toEqual(v1.documentRequests);
+
+    const res = await request(app()).post(v2Base(site, websiteOrg)).expect(200);
+    expect(res.body).toMatchObject({ organisationId: websiteOrg, tenantId: a.client.id, engagementStage: preview.engagementStage, engagementStageMissing: null });
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({ method: "PUT", verified: true, url: `https://www.greatstone.test/api/admin/v1/deep-dive/organisations/${websiteOrg}` });
+    const body = (pushed[0] as unknown as PushedV2).body;
+    expect(body.engagementStage).toEqual(preview.engagementStage);
+    expect({ ...body, generatedAt: null }).toEqual({ ...preview, generatedAt: null });
+    const [event] = (await db.select().from(activityLog).where(eq(activityLog.companyId, companyId))).filter((e) => e.action === "website.deep_dive_synced");
+    expect(event).toMatchObject({ entityType: "website_organisation", entityId: websiteOrg });
+    expect(event!.details).toMatchObject({ tenantId: a.client.id, stageKey: "deep-dive", stageMissing: null });
+  });
+
+  it("v2: a stage move by staff shows on the next whole-snapshot push, with when it moved", async () => {
+    const companyId = await seedCompany("Greatstone V2 B");
+    const site = await seedSite(companyId);
+    const a = await seedEngagement(companyId, "Client A");
+    const websiteOrg = randomUUID();
+    await linkOrganisation(companyId, a.client.id, websiteOrg);
+    await request(app()).post(v2Base(site, websiteOrg)).expect(200);
+
+    const review = await addStage(a.client.pipelineId, "findings-review", "Findings review", "review", 1);
+    const movedAt = new Date("2026-11-20T10:00:00.000Z");
+    await db.update(pipelineCases).set({ stageId: review.id }).where(eq(pipelineCases.id, a.client.id));
+    await db.insert(pipelineCaseEvents).values({ companyId, caseId: a.client.id, type: "transitioned", actorType: "user", actorUserId: "staff-user",
+      fromStageId: a.client.stageId, toStageId: review.id, createdAt: movedAt });
+    // A later event that is not a move into this stage does not change updatedAt.
+    await db.insert(pipelineCaseEvents).values({ companyId, caseId: a.client.id, type: "updated", actorType: "user", actorUserId: "staff-user",
+      createdAt: new Date("2026-11-21T10:00:00.000Z") });
+    await request(app()).post(v2Base(site, websiteOrg)).expect(200);
+    expect((pushed[0] as unknown as PushedV2).body.engagementStage!.key).toBe("deep-dive");
+    expect((pushed[1] as unknown as PushedV2).body.engagementStage).toEqual({
+      stageId: review.id, key: "findings-review", name: "Findings review", kind: "review", updatedAt: movedAt.toISOString(),
+    });
+  });
+
+  it("v2: never sends another organisation's case, and another company's website organisation is not found", async () => {
+    const companyId = await seedCompany("Greatstone V2 C");
+    const site = await seedSite(companyId);
+    const a = await seedEngagement(companyId, "Client A");
+    const b = await seedEngagement(companyId, "Client B");
+    const orgA = randomUUID();
+    const orgB = randomUUID();
+    await linkOrganisation(companyId, a.client.id, orgA);
+    await linkOrganisation(companyId, b.client.id, orgB);
+    const otherCompany = await seedCompany("Other Co V2");
+    const c = await seedEngagement(otherCompany, "Client C");
+    const orgC = randomUUID();
+    await linkOrganisation(otherCompany, c.client.id, orgC);
+
+    await request(app()).post(v2Base(site, orgA)).expect(200);
+    const body = (pushed[0] as unknown as PushedV2).body;
+    expect(body).toMatchObject({ organisationId: orgA, tenantId: a.client.id });
+    const wire = JSON.stringify(body);
+    for (const other of [orgB, b.client.id, b.shared.id, b.sharedRequest.id, b.published.id, "Client B", orgC, c.client.id, c.shared.id]) {
+      expect(wire).not.toContain(other);
+    }
+    // Another company's website organisation, an unlinked id and a malformed id: not found, nothing sent.
+    await request(app()).get(`${v2Base(site, orgC)}/preview`).expect(404);
+    await request(app()).post(v2Base(site, orgC)).expect(404);
+    await request(app()).post(v2Base(site, randomUUID())).expect(404);
+    await request(app()).get(`${v2Base(site, "not%20an%20id")}/preview`).expect(404);
+    expect(pushed).toHaveLength(1);
+  });
+
+  it("v2: no case sends an empty snapshot with no stage; two open cases send nothing and say why", async () => {
+    const companyId = await seedCompany("Greatstone V2 D");
+    const site = await seedSite(companyId);
+    // No case: a linked organisation with no GSAM case, and one whose only case is retired.
+    const lonely = randomUUID();
+    await db.insert(organisations).values({ companyId, name: "Lonely org", status: "client", websiteOrganisationId: lonely });
+    const retired = await seedEngagement(companyId, "Retired client");
+    const retiredOrg = randomUUID();
+    await linkOrganisation(companyId, retired.client.id, retiredOrg);
+    await db.update(pipelineCases).set({ retiredAt: new Date() }).where(eq(pipelineCases.id, retired.client.id));
+    for (const id of [lonely, retiredOrg]) {
+      const preview = (await request(app()).get(`${v2Base(site, id)}/preview`).expect(200)).body as DeepDiveSyncPayloadV2;
+      expect(preview).toMatchObject({ organisationId: id, tenantId: null, tenantName: null, engagementStage: null, engagementStageMissing: "no_case", items: [], deliverables: [] });
+      const res = await request(app()).post(v2Base(site, id)).expect(200);
+      expect(res.body).toMatchObject({ engagementStage: null, engagementStageMissing: "no_case" });
+    }
+    expect(pushed.map((p) => (p as unknown as PushedV2).body.engagementStageMissing)).toEqual(["no_case", "no_case"]);
+    expect(JSON.stringify(pushed)).not.toContain("Retired client");
+
+    // Two open cases: no stage in the preview, and the push is refused, so the site keeps what it had.
+    const a = await seedEngagement(companyId, "Client A");
+    const second = await seedClient(companyId, "Client A upsell");
+    const twoCases = randomUUID();
+    const org = await linkOrganisation(companyId, a.client.id, twoCases);
+    await db.update(pipelineCases).set({ organisationId: org.id }).where(eq(pipelineCases.id, second.id));
+    const preview = (await request(app()).get(`${v2Base(site, twoCases)}/preview`).expect(200)).body as DeepDiveSyncPayloadV2;
+    expect(preview).toMatchObject({ tenantId: null, engagementStage: null, engagementStageMissing: "ambiguous_case", items: [] });
+    const refused = await request(app()).post(v2Base(site, twoCases)).expect(409);
+    expect(JSON.stringify(refused.body)).toMatch(/more than one GSAM case/);
+    expect(pushed).toHaveLength(2);
+
+    // Once one case is finished, the open one is the engagement; with both finished, it is ambiguous again.
+    await db.update(pipelineCases).set({ terminalAt: new Date(), terminalKind: "done" }).where(eq(pipelineCases.id, second.id));
+    const one = (await request(app()).get(`${v2Base(site, twoCases)}/preview`).expect(200)).body as DeepDiveSyncPayloadV2;
+    expect(one).toMatchObject({ tenantId: a.client.id, engagementStageMissing: null, engagementStage: { key: "deep-dive" } });
+    await db.update(pipelineCases).set({ terminalAt: new Date(), terminalKind: "done" }).where(eq(pipelineCases.id, a.client.id));
+    expect((await request(app()).get(`${v2Base(site, twoCases)}/preview`).expect(200)).body.engagementStageMissing).toBe("ambiguous_case");
+  });
+
+  it("v2: only people with website:publish send; agents may preview", async () => {
+    const companyId = await seedCompany("Greatstone V2 E");
+    const site = await seedSite(companyId);
+    const a = await seedEngagement(companyId, "Client A");
+    const websiteOrg = randomUUID();
+    await linkOrganisation(companyId, a.client.id, websiteOrg);
+    const [agent] = await db.insert(agents)
+      .values({ companyId, name: "Lintel", role: "engineer", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} }).returning();
+    await db.insert(companyMemberships).values({ companyId, principalType: "agent", principalId: agent!.id, status: "active", membershipRole: "member" });
+    for (const key of ["website:view", "website:publish"]) {
+      await db.insert(principalPermissionGrants).values({ companyId, principalType: "agent", principalId: agent!.id, permissionKey: key, scope: null });
+    }
+    const agentActor = { type: "agent", agentId: agent!.id, companyId, source: "agent_key" } as Actor;
+    await request(app(agentActor)).post(v2Base(site, websiteOrg)).expect(403);
+    await request(app(agentActor)).get(`${v2Base(site, websiteOrg)}/preview`).expect(200);
+    expect(pushed).toHaveLength(0);
   });
 });
