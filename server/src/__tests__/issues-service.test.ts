@@ -4193,6 +4193,8 @@ describeEmbeddedPostgres("issueService.create workspace inheritance", () => {
       executionWorkspaceSettings: {
         mode: "isolated_workspace",
         environmentId,
+        sharedWorkspaceConcurrency: "serialize",
+        networkEgress: { allowFqdns: ["registry.npmjs.org"], allowCidrs: [] },
         workspaceStrategy: {
           type: "git_worktree",
           baseRef: "origin/master",
@@ -4216,6 +4218,8 @@ describeEmbeddedPostgres("issueService.create workspace inheritance", () => {
     expect(child.executionWorkspaceSettings).toEqual({
       mode: "isolated_workspace",
       environmentId,
+      sharedWorkspaceConcurrency: "serialize",
+      networkEgress: { allowFqdns: ["registry.npmjs.org"], allowCidrs: [] },
       workspaceStrategy: {
         type: "git_worktree",
         baseRef: "origin/master",
