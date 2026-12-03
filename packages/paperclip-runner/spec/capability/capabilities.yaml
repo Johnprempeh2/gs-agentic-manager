@@ -224,9 +224,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:standalone-decisions:330",
+      "id": "skill:skills/paperclip/SKILL.md:standalone-decisions:331",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:330",
+      "sourceAnchor": "skills/paperclip/SKILL.md:331",
       "title": "Standalone Decisions",
       "expectedSemantics": "Skill guidance headed “Standalone Decisions”.",
       "primaryDisposition": "optional_agent_tool",
@@ -239,9 +239,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:mcp-tool-approval-gates:434",
+      "id": "skill:skills/paperclip/SKILL.md:mcp-tool-approval-gates:435",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:434",
+      "sourceAnchor": "skills/paperclip/SKILL.md:435",
       "title": "MCP Tool Approval Gates",
       "expectedSemantics": "Skill guidance headed “MCP Tool Approval Gates”.",
       "primaryDisposition": "optional_agent_tool",
@@ -254,9 +254,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:niche-workflow-pointers:476",
+      "id": "skill:skills/paperclip/SKILL.md:niche-workflow-pointers:477",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:476",
+      "sourceAnchor": "skills/paperclip/SKILL.md:477",
       "title": "Niche Workflow Pointers",
       "expectedSemantics": "Skill guidance headed “Niche Workflow Pointers”.",
       "primaryDisposition": "optional_agent_tool",
@@ -269,9 +269,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:cases:486",
+      "id": "skill:skills/paperclip/SKILL.md:cases:487",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:486",
+      "sourceAnchor": "skills/paperclip/SKILL.md:487",
       "title": "Cases",
       "expectedSemantics": "Skill guidance headed “Cases”.",
       "primaryDisposition": "optional_agent_tool",
@@ -284,9 +284,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:company-skills-workflow:491",
+      "id": "skill:skills/paperclip/SKILL.md:company-skills-workflow:492",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:491",
+      "sourceAnchor": "skills/paperclip/SKILL.md:492",
       "title": "Company Skills Workflow",
       "expectedSemantics": "Skill guidance headed “Company Skills Workflow”.",
       "primaryDisposition": "optional_agent_tool",
@@ -299,9 +299,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:routines:502",
+      "id": "skill:skills/paperclip/SKILL.md:routines:503",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:502",
+      "sourceAnchor": "skills/paperclip/SKILL.md:503",
       "title": "Routines",
       "expectedSemantics": "Skill guidance headed “Routines”.",
       "primaryDisposition": "optional_agent_tool",
@@ -314,9 +314,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:issue-workspace-runtime-controls:513",
+      "id": "skill:skills/paperclip/SKILL.md:issue-workspace-runtime-controls:514",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:513",
+      "sourceAnchor": "skills/paperclip/SKILL.md:514",
       "title": "Issue Workspace Runtime Controls",
       "expectedSemantics": "Skill guidance headed “Issue Workspace Runtime Controls”.",
       "primaryDisposition": "optional_agent_tool",
@@ -329,9 +329,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:proposing-credentials-safely:520",
+      "id": "skill:skills/paperclip/SKILL.md:proposing-credentials-safely:521",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:520",
+      "sourceAnchor": "skills/paperclip/SKILL.md:521",
       "title": "Proposing Credentials Safely",
       "expectedSemantics": "Skill guidance headed “Proposing Credentials Safely”.",
       "primaryDisposition": "optional_agent_tool",
@@ -344,9 +344,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:reading-granted-secrets:527",
+      "id": "skill:skills/paperclip/SKILL.md:reading-granted-secrets:528",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:527",
+      "sourceAnchor": "skills/paperclip/SKILL.md:528",
       "title": "Reading Granted Secrets",
       "expectedSemantics": "Skill guidance headed “Reading Granted Secrets”.",
       "primaryDisposition": "optional_agent_tool",
@@ -359,9 +359,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:critical-rules:553",
+      "id": "skill:skills/paperclip/SKILL.md:critical-rules:554",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:553",
+      "sourceAnchor": "skills/paperclip/SKILL.md:554",
       "title": "Critical Rules",
       "expectedSemantics": "Skill guidance headed “Critical Rules”.",
       "primaryDisposition": "optional_agent_tool",
@@ -374,9 +374,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:comment-style-required:577",
+      "id": "skill:skills/paperclip/SKILL.md:comment-style-required:578",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:577",
+      "sourceAnchor": "skills/paperclip/SKILL.md:578",
       "title": "Comment Style (Required)",
       "expectedSemantics": "Skill guidance headed “Comment Style (Required)”.",
       "primaryDisposition": "always_agent_tool",
@@ -389,9 +389,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:update:613",
+      "id": "skill:skills/paperclip/SKILL.md:update:614",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:613",
+      "sourceAnchor": "skills/paperclip/SKILL.md:614",
       "title": "Update",
       "expectedSemantics": "Skill guidance headed “Update”.",
       "primaryDisposition": "optional_agent_tool",
@@ -404,9 +404,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:623",
+      "id": "skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:624",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:623",
+      "sourceAnchor": "skills/paperclip/SKILL.md:624",
       "title": "Planning (Required when planning requested)",
       "expectedSemantics": "Skill guidance headed “Planning (Required when planning requested)”.",
       "primaryDisposition": "optional_agent_tool",
@@ -419,9 +419,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:656",
+      "id": "skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:657",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:656",
+      "sourceAnchor": "skills/paperclip/SKILL.md:657",
       "title": "Key Endpoints (Hot Routes)",
       "expectedSemantics": "Skill guidance headed “Key Endpoints (Hot Routes)”.",
       "primaryDisposition": "optional_agent_tool",
@@ -434,9 +434,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:searching-issues:685",
+      "id": "skill:skills/paperclip/SKILL.md:searching-issues:686",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:685",
+      "sourceAnchor": "skills/paperclip/SKILL.md:686",
       "title": "Searching Issues",
       "expectedSemantics": "Skill guidance headed “Searching Issues”.",
       "primaryDisposition": "optional_agent_tool",
@@ -449,9 +449,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:full-reference:695",
+      "id": "skill:skills/paperclip/SKILL.md:full-reference:696",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:695",
+      "sourceAnchor": "skills/paperclip/SKILL.md:696",
       "title": "Full Reference",
       "expectedSemantics": "Skill guidance headed “Full Reference”.",
       "primaryDisposition": "optional_agent_tool",
