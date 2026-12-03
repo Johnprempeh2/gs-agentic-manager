@@ -78,7 +78,8 @@ export type IssueReviewPathFactKind =
   | "human_reviewer"
   | "active_run"
   | "queued_wake"
-  | "recovery";
+  | "recovery"
+  | "blocker";
 
 export interface IssueReviewPathFact {
   kind: IssueReviewPathFactKind;
@@ -237,13 +238,29 @@ export function classifyIssueReviewPaths(
     });
   }
 
+  // GRE-7050: an agent reviewer is not woken while the task has an open
+  // blocker, so it is not a live path then. The blocker is.
+  const openBlocker = input.relations
+    .filter((relation) => relation.blockedIssueId === issue.id && relation.companyId === issue.companyId)
+    .map((relation) => input.issues.find((entry) => entry.id === relation.blockerIssueId))
+    .filter((blocker): blocker is IssueLivenessIssueInput =>
+      Boolean(blocker && blocker.companyId === issue.companyId && blocker.status !== "done"))
+    .sort((left, right) => issueLabel(left).localeCompare(issueLabel(right)))[0];
+  if (openBlocker) {
+    paths.push({ kind: "blocker", ref: openBlocker.id, agentId: null, userId: null, since: null });
+  }
+
   const participant = issue.executionState?.status === "pending"
     ? issue.executionState.currentParticipant
     : null;
   const participantAgentId = readPrincipalAgentId(participant);
   if (participantAgentId) {
     const participantAgent = agentsById.get(participantAgentId);
-    if (participantAgent?.companyId === issue.companyId && isInvokableAgent(participantAgent, agentsById)) {
+    if (
+      !openBlocker &&
+      participantAgent?.companyId === issue.companyId &&
+      isInvokableAgent(participantAgent, agentsById)
+    ) {
       paths.push({
         kind: "execution_participant",
         ref: participantAgentId,
