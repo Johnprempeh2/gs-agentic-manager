@@ -671,4 +671,42 @@ describe("issue graph liveness classifier", () => {
       recoveryIssueId: reviewIssueId,
     });
   });
+
+  // GRE-7052 (row 198): GRE-1673 stayed "covered" for 45 days on wakes that never ran.
+  it("does not count a review wake queued more than 24 hours ago as a live path", () => {
+    const reviewIssueId = "review-1";
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const review = issue({
+      id: reviewIssueId,
+      identifier: "GRE-1673",
+      title: "PR #853 review",
+      status: "in_review",
+      assigneeAgentId: coderId,
+      executionState: null,
+    });
+    const wake = (queuedAt: string) => ({
+      id: `wake-${queuedAt}`,
+      companyId,
+      issueId: reviewIssueId,
+      agentId: coderId,
+      status: "deferred_issue_execution",
+      createdAt: queuedAt,
+    });
+    const classify = (queuedWakeRequests: ReturnType<typeof wake>[]) => {
+      const input = { issues: [review], relations: [], agents: [agent(), manager], queuedWakeRequests, now };
+      return { paths: classifyIssueReviewPaths(input, review), findings: classifyIssueGraphLiveness(input) };
+    };
+
+    const stale = classify([wake("2026-10-19T05:38:44.778Z"), wake("2026-12-02T11:59:59.000Z")]);
+    expect(stale.paths).toEqual([]);
+    expect(stale.findings).toEqual([
+      expect.objectContaining({ state: "in_review_without_action_path", recoveryIssueId: reviewIssueId }),
+    ]);
+
+    const fresh = classify([wake("2026-10-19T05:38:44.778Z"), wake("2026-12-02T12:00:00.000Z")]);
+    expect(fresh.paths).toEqual([
+      expect.objectContaining({ kind: "queued_wake", ref: "wake-2026-12-02T12:00:00.000Z" }),
+    ]);
+    expect(fresh.findings).toEqual([]);
+  });
 });
