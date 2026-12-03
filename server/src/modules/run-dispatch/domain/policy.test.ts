@@ -303,6 +303,15 @@ describe("decideQueuedRunStaleness", () => {
       errorCode: "issue_not_in_progress",
     },
     {
+      name: "issue_not_in_progress (resolved-interaction continuation, unstarted answer on a non-todo task)",
+      overrides: {
+        isResolvedInteractionContinuation: true,
+        isUnstartedTaskQuestionAnswer: true,
+        issueStatus: "backlog",
+      } satisfies Partial<QueuedRunFacts>,
+      errorCode: "issue_not_in_progress",
+    },
+    {
       name: "issue_not_in_progress (max-turn continuation)",
       overrides: {
         retryReasonKind: "max_turn_continuation",
@@ -405,6 +414,15 @@ describe("decideQueuedRunStaleness", () => {
       .toEqual({ stale: false });
     expect(decideQueuedRunStaleness(facts, NOW))
       .toMatchObject({ stale: true, errorCode: "issue_assignee_changed" });
+  });
+
+  it("allows an answer to a question no run asked to start a todo task that has never started", () => {
+    expect(decideQueuedRunStaleness({
+      ...baseStalenessFacts(),
+      isResolvedInteractionContinuation: true,
+      isUnstartedTaskQuestionAnswer: true,
+      issueStatus: "todo",
+    }, NOW)).toEqual({ stale: false });
   });
 
   it("does not cancel a parked continuation summary when the classifier says it does not park the executor", () => {

@@ -265,6 +265,27 @@ describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
     expect(childEnvOf(res).XAI_API_KEY).toMatchObject({ type: "secret_ref", secretId: secret.id });
   });
 
+  it("inherits an opencode_local parent's OPENROUTER_API_KEY reference but no plain config value", async () => {
+    const companyId = await seedCompany();
+    const secret = await createCompanySecret(companyId, "openrouter-parent-key");
+    const parent = await seedParentAgent(companyId, "opencode_local", {
+      OPENROUTER_API_KEY: secretRef(secret.id, { version: "latest" }),
+      OPENCODE_CONFIG_CONTENT: "{\"provider\":{}}",
+    });
+
+    const res = await hire(agentActor(companyId, parent.id), companyId, {
+      name: "OpenCode Child",
+      role: "qa",
+      adapterType: "opencode_local",
+      adapterConfig: { model: "openrouter/anthropic/claude-sonnet-5" },
+    });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const env = childEnvOf(res);
+    expect(env.OPENROUTER_API_KEY).toMatchObject({ type: "secret_ref", secretId: secret.id, version: "latest" });
+    expect(env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+  });
+
   it("inherits a claude_local parent's ANTHROPIC_API_KEY reference", async () => {
     const companyId = await seedCompany();
     const secret = await createCompanySecret(companyId, "ant-parent-key");

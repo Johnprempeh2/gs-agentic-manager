@@ -381,4 +381,30 @@ describe("agent instructions service", () => {
     ]);
     expect(exported.files).toEqual({ "AGENTS.md": "# Managed Agent\n" });
   });
+
+  it("reports a created date for a new file and an updated date for a changed one", async () => {
+    const paperclipHome = await makeTempDir("paperclip-agent-instructions-home-");
+    cleanupDirs.add(paperclipHome);
+    process.env.GSAM_HOME = paperclipHome;
+    process.env.GSAM_INSTANCE_ID = "test-instance";
+    const svc = agentInstructionsService();
+    const agent = makeAgent({ instructionsBundleMode: "managed" });
+
+    const created = await svc.writeFile(agent, "NOTES.md", "# Notes\n");
+    expect(Number.isFinite(Date.parse(created.file.createdAt ?? ""))).toBe(true);
+    expect(created.file.updatedAt).toBeUndefined();
+
+    const managedAgent = { ...agent, adapterConfig: created.adapterConfig };
+    const updated = await svc.writeFile(managedAgent, "NOTES.md", "# Notes v2\n");
+    expect(updated.file.createdAt).toBeUndefined();
+    expect(Number.isFinite(Date.parse(updated.file.updatedAt ?? ""))).toBe(true);
+
+    // Listing and reading expose only the modification date the file system records.
+    const bundle = await svc.getBundle(managedAgent);
+    const listed = bundle.files.find((file) => file.path === "NOTES.md");
+    expect(listed?.createdAt).toBeUndefined();
+    expect(Number.isFinite(Date.parse(listed?.updatedAt ?? ""))).toBe(true);
+    const read = await svc.readFile(managedAgent, "NOTES.md");
+    expect(Number.isFinite(Date.parse(read.updatedAt ?? ""))).toBe(true);
+  });
 });

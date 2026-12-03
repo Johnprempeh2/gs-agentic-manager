@@ -11,6 +11,21 @@ import {
 import type { TaskChatToolItem } from "./task-chat-model";
 import { toolTaxonomy } from "./tool-taxonomy";
 import { useRunningStepElapsed } from "./step-elapsed";
+import { useTaskReferenceLabel, withTaskReference } from "./task-reference";
+
+function ToolTarget({ text }: { text: string }) {
+  return (
+    <span className="task-chat-collapsed-line-fade min-w-0 flex-1 font-mono text-(length:--text-micro) leading-4">
+      {text}
+    </span>
+  );
+}
+
+/** Names the task a call is about by identifier; its UUID is never shown. */
+function TaskReferenceToolTarget({ taskRefId, target }: { taskRefId: string; target?: string }) {
+  const taskLabel = useTaskReferenceLabel(taskRefId);
+  return <ToolTarget text={withTaskReference(target, taskLabel)!} />;
+}
 
 const STATUS_ICON = {
   pending: { Icon: Loader2, spin: false, tone: "text-muted-foreground" },
@@ -59,10 +74,10 @@ export function TaskChatToolCard({ item }: { item: TaskChatToolItem }) {
         </span>
         <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
           <span className="shrink-0 font-medium leading-4">{item.name}</span>
-          {item.target ? (
-            <span className="task-chat-collapsed-line-fade min-w-0 flex-1 font-mono text-(length:--text-micro) leading-4">
-              {item.target}
-            </span>
+          {item.taskRefId ? (
+            <TaskReferenceToolTarget taskRefId={item.taskRefId} target={item.target} />
+          ) : item.target ? (
+            <ToolTarget text={item.target} />
           ) : null}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
