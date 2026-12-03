@@ -33,6 +33,7 @@
     "db:migrate": "pnpm --filter @greatstone/db migrate",
     "issue-references:backfill": "pnpm run preflight:workspace-links && tsx scripts/backfill-issue-reference-mentions.ts",
     "case-organisations:backfill": "pnpm run preflight:workspace-links && tsx scripts/backfill-pipeline-case-organisations.ts",
+    "test-client:reset": "pnpm run preflight:workspace-links && tsx scripts/reset-test-client.ts",
     "codex-run-usage:backfill": "pnpm run preflight:workspace-links && tsx scripts/backfill-codex-run-usage.ts",
     "secrets:migrate-inline-env": "tsx scripts/migrate-inline-env-secrets.ts",
     "db:backup": "./scripts/backup-db.sh",

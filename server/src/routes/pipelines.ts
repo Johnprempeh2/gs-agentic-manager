@@ -168,6 +168,7 @@ import { pipelineCaseCrmHistoryService } from "../services/pipeline-case-crm-his
 import { pipelineCaseFilesService, type ClientEvidenceSourceIssue } from "../services/pipeline-case-files.js";
 import { pipelineCaseJourneyService } from "../services/pipeline-case-journey.js";
 import { pipelineCaseDocumentRequestsService } from "../services/pipeline-case-document-requests.js";
+import { notTestClient } from "../services/test-client.js";
 
 /** Per-stage instructions document keys look like `stage-instructions:{stageId}`. */
 const STAGE_INSTRUCTIONS_PREFIX = "stage-instructions:";
@@ -1015,7 +1016,8 @@ export function pipelineRoutes(
       })
       .from(pipelines)
       .leftJoin(pipelineStages, eq(pipelineStages.pipelineId, pipelines.id))
-      .leftJoin(pipelineCases, eq(pipelineCases.pipelineId, pipelines.id))
+      // Totals leave out the Greatstone Test Client (GRE-2646); its cards still show on the board.
+      .leftJoin(pipelineCases, and(eq(pipelineCases.pipelineId, pipelines.id), notTestClient(pipelineCases.organisationId)))
       .where(eq(pipelines.companyId, companyId))
       .groupBy(pipelines.id)
       .orderBy(asc(pipelines.createdAt));
@@ -1035,7 +1037,11 @@ export function pipelineRoutes(
         ? db
         .select({ stageId: pipelineCases.stageId, count: sql<number>`count(*)::int` })
         .from(pipelineCases)
-        .where(and(inArray(pipelineCases.pipelineId, pipelineIds), isNull(pipelineCases.terminalKind)))
+        .where(and(
+          inArray(pipelineCases.pipelineId, pipelineIds),
+          isNull(pipelineCases.terminalKind),
+          notTestClient(pipelineCases.organisationId),
+        ))
         .groupBy(pipelineCases.stageId)
         : Promise.resolve([]),
     ]);
