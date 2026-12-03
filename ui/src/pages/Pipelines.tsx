@@ -1204,6 +1204,7 @@ type BoardCase = PipelineCase & {
   stageEnteredAt?: Date | string | null;
   descendantActiveWorkCount?: number | null;
   parentCase?: PipelineCaseParentSummary | null;
+  isTestClient?: boolean;
 };
 
 type PipelineTransitionEdge = { fromStageId: string; toStageId: string; label?: string | null };
@@ -1774,6 +1775,7 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
       activeWork: row.activeWork ?? null,
       descendantActiveWorkCount: row.descendantActiveWorkCount ?? 0,
       stageEnteredAt: row.stageEnteredAt ?? null,
+      isTestClient: row.isTestClient ?? false,
     })),
     [casesQuery.data],
   );

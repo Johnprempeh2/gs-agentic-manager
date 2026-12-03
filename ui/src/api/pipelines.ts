@@ -519,6 +519,8 @@ export interface PipelineCaseChildRow {
   descendantActiveWorkCount?: number;
   /** When the case entered its current stage (board list only). */
   stageEnteredAt?: Date | string | null;
+  /** The case belongs to the Greatstone Test Client: shown, but left out of deal totals (board list only). */
+  isTestClient?: boolean;
 }
 
 export type PipelineCaseChildrenResponse = PipelineCaseChildRow[];

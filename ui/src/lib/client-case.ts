@@ -212,10 +212,19 @@ export function caseDealValue(fields: Record<string, unknown> | null | undefined
   return deal.value == null ? null : { value: deal.value, currency: deal.currency ?? "" };
 }
 
+/**
+ * A case as the deal totals read it. `isTestClient` comes from
+ * `GET /pipelines/:id/cases` (GRE-7004): Greatstone Test Client cases stay on
+ * the board for QA but every total leaves them out.
+ */
+export type DealCase = { fields?: Record<string, unknown> | null; isTestClient?: boolean };
+
+const isCountedDeal = (item: DealCase) => item.isTestClient !== true;
+
 /** Deal values summed per currency, largest first, as Pipedrive shows under each stage. */
-export function sumDealValues(cases: Array<{ fields?: Record<string, unknown> | null }>) {
+export function sumDealValues(cases: DealCase[]) {
   const totals = new Map<string, number>();
-  for (const item of cases) {
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = caseDealValue(item.fields);
     if (!deal) continue;
     totals.set(deal.currency, (totals.get(deal.currency) ?? 0) + deal.value);
@@ -231,11 +240,11 @@ export function formatDealTotals(totals: Array<{ currency: string; total: number
 
 /** Deals won or lost in the calendar month of `now` (UTC), with their values per currency. */
 export function dealsClosedThisMonth(
-  cases: Array<{ fields?: Record<string, unknown> | null }>,
+  cases: DealCase[],
   outcome: "won" | "lost",
   now: Date = new Date(),
 ) {
-  const closed = cases.filter((item) => {
+  const closed = cases.filter(isCountedDeal).filter((item) => {
     const deal = readDevtoolsDeal(item.fields);
     if (deal.status?.trim().toLowerCase() !== outcome || !deal.closedOn) return false;
     const closedOn = new Date(deal.closedOn);
@@ -253,9 +262,9 @@ export function dealsClosedThisMonth(
  * first: Pipedrive's "weighted value". Deals without a probability are left
  * out, so the figure never overstates the forecast.
  */
-export function weightedDealValues(cases: Array<{ fields?: Record<string, unknown> | null }>) {
+export function weightedDealValues(cases: DealCase[]) {
   const totals = new Map<string, number>();
-  for (const item of cases) {
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = readDevtoolsDeal(item.fields);
     if (deal.value == null || deal.probability == null) continue;
     const currency = deal.currency ?? "";
@@ -281,7 +290,7 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Se
  * no close date under "No close date". Won, lost and deleted deals are left out.
  */
 export function forecastByCloseMonth(
-  cases: Array<{ fields?: Record<string, unknown> | null }>,
+  cases: DealCase[],
   now: Date = new Date(),
   months = 3,
 ): ForecastBucket[] {
@@ -290,8 +299,8 @@ export function forecastByCloseMonth(
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
     monthKeys.push(`${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`);
   }
-  const groups = new Map<string, Array<{ fields?: Record<string, unknown> | null }>>();
-  for (const item of cases) {
+  const groups = new Map<string, DealCase[]>();
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = readDevtoolsDeal(item.fields);
     if (deal.value == null) continue;
     if (deal.status && deal.status.toLowerCase() !== "open") continue;
@@ -318,11 +327,11 @@ export function forecastByCloseMonth(
  * Pipedrive's win rate: deals won out of deals won or lost in the last `days`
  * days, by their won or lost date. Null when none closed in that window.
  */
-export function dealWinRate(cases: Array<{ fields?: Record<string, unknown> | null }>, now: Date = new Date(), days = 90) {
+export function dealWinRate(cases: DealCase[], now: Date = new Date(), days = 90) {
   const since = now.getTime() - days * DAY_MS;
   let won = 0;
   let lost = 0;
-  for (const item of cases) {
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = readDevtoolsDeal(item.fields);
     const status = deal.status?.trim().toLowerCase();
     if ((status !== "won" && status !== "lost") || !deal.closedOn) continue;
@@ -338,10 +347,10 @@ export function dealWinRate(cases: Array<{ fields?: Record<string, unknown> | nu
  * Pipedrive's sales cycle: average whole days from a deal being added to it
  * being won, over deals won in the last `days` days. Null when none has both dates.
  */
-export function averageDaysToWin(cases: Array<{ fields?: Record<string, unknown> | null }>, now: Date = new Date(), days = 90) {
+export function averageDaysToWin(cases: DealCase[], now: Date = new Date(), days = 90) {
   const since = now.getTime() - days * DAY_MS;
   const cycles: number[] = [];
-  for (const item of cases) {
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = readDevtoolsDeal(item.fields);
     if (deal.status?.trim().toLowerCase() !== "won" || !deal.closedOn) continue;
     const won = new Date(deal.closedOn).getTime();
@@ -370,10 +379,10 @@ export function dealNextStepLabel(fields: Record<string, unknown> | null | undef
 }
 
 /** Why deals were lost in the last `days` days: one row per reason, most common first. */
-export function lostReasonBreakdown(cases: Array<{ fields?: Record<string, unknown> | null }>, now: Date = new Date(), days = 90) {
+export function lostReasonBreakdown(cases: DealCase[], now: Date = new Date(), days = 90) {
   const since = now.getTime() - days * DAY_MS;
-  const groups = new Map<string, Array<{ fields?: Record<string, unknown> | null }>>();
-  for (const item of cases) {
+  const groups = new Map<string, DealCase[]>();
+  for (const item of cases.filter(isCountedDeal)) {
     const deal = readDevtoolsDeal(item.fields);
     if (deal.status?.trim().toLowerCase() !== "lost") continue;
     const time = deal.closedOn ? new Date(deal.closedOn).getTime() : Number.NaN;
@@ -402,10 +411,10 @@ export interface OwnerScorecardRow {
  * gone past their date, and the win rate over the last `days` days. Deals with
  * no owner are grouped under "No owner". Largest open pipeline first.
  */
-export function ownerScorecard(cases: Array<{ fields?: Record<string, unknown> | null }>, now: Date = new Date(), days = 90): OwnerScorecardRow[] {
+export function ownerScorecard(cases: DealCase[], now: Date = new Date(), days = 90): OwnerScorecardRow[] {
   const today = now.toISOString().slice(0, 10);
-  const groups = new Map<string, Array<{ fields?: Record<string, unknown> | null }>>();
-  for (const item of cases) {
+  const groups = new Map<string, DealCase[]>();
+  for (const item of cases.filter(isCountedDeal)) {
     const owner = readDevtoolsDeal(item.fields).owner ?? "No owner";
     groups.set(owner, [...(groups.get(owner) ?? []), item]);
   }
