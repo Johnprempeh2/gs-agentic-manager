@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { githubLauncherSource } from "./github-launcher.js";
 import { processKillGuardFiles, type ProcessKillGuard } from "./process-kill-guard.js";
+import { ACP_PROCESS_TERMINAL_SIGNALS, type ACP_PROCESS_TERMINAL_SOURCES } from "./acpx-engine/constants.js";
 import type { SshRemoteExecutionSpec } from "./ssh.js";
 import {
   prepareCommandManagedRuntime,
@@ -371,8 +372,19 @@ export interface AdapterExecutionTargetPaperclipBridgeHandle {
   stop(): Promise<void>;
 }
 
+// First terminal evidence a sandbox process session observed. Every field is a
+// closed value: no message, command, path, payload, or provider error text.
+export interface AdapterExecutionTargetProcessSessionTerminalEvidence {
+  source: (typeof ACP_PROCESS_TERMINAL_SOURCES)[number];
+  outcome: "exit" | "error";
+  exitCode: number | "unknown";
+  signal: (typeof ACP_PROCESS_TERMINAL_SIGNALS)[number] | "unknown";
+}
+
 export interface AdapterExecutionTargetProcessSessionBridgeHandle {
   agentCommand: string;
+  // Returns null until the session records terminal evidence.
+  readTerminalEvidence?(): AdapterExecutionTargetProcessSessionTerminalEvidence | null;
   stop(): Promise<void>;
 }
 
@@ -2152,6 +2164,20 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
   // corrupts a large prompt on the stdin path.
   let stdinWriteChain: Promise<void> = Promise.resolve();
   let pollTimer: NodeJS.Timeout | null = null;
+  let terminalEvidence: AdapterExecutionTargetProcessSessionTerminalEvidence | null = null;
+  const recordTerminalEvidence = (
+    source: AdapterExecutionTargetProcessSessionTerminalEvidence["source"],
+    event: { type?: string; code?: number | null; signal?: string | null },
+  ) => {
+    if (terminalEvidence) return;
+    // Remote frames are untrusted. Keep the retained diagnostic bounded and
+    // independent of messages, commands, paths, payloads, and provider errors.
+    const outcome = event.type === "exit" ? "exit" : "error";
+    const exitCode = typeof event.code === "number" && Number.isInteger(event.code)
+      && event.code >= 0 && event.code <= 255 ? event.code : "unknown";
+    const signal = ACP_PROCESS_TERMINAL_SIGNALS.find((name) => name === event.signal) ?? "unknown";
+    terminalEvidence = { source, outcome, exitCode, signal };
+  };
   const pendingRemoteEvents: Array<{
     type?: string;
     stream?: "stdout" | "stderr";
@@ -2189,11 +2215,15 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
     return true;
   };
 
-  const deliverRemoteEvent = (event: (typeof pendingRemoteEvents)[number]) => {
+  const deliverRemoteEvent = (
+    event: (typeof pendingRemoteEvents)[number],
+    source: "remote_event" | "output_poll" | "output_stream" = "remote_event",
+  ) => {
     if (event.type === "shutdownAck") {
       signalShutdownAcknowledged();
       return;
     }
+    if (event.type === "exit" || event.type === "error") recordTerminalEvidence(source, event);
     if (socket) {
       writeRemoteEventToSocket(event);
       return;
@@ -2235,6 +2265,7 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
     nextSocket.on("close", () => {
       clearTimeout(authTimer);
       liveSockets.delete(nextSocket);
+      if (authenticated && !stopping) recordTerminalEvidence("proxy_close", { type: "error" });
     });
     nextSocket.on("data", (chunk) => {
       connectionBuffer += chunk;
@@ -2293,6 +2324,7 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
           stdinWriteChain = write.then(() => undefined, () => undefined);
           // Keep the failure behavior: send one error line, then destroy the socket.
           write.catch((error) => {
+            recordTerminalEvidence("input_delivery", { type: "error" });
             nextSocket.write(jsonLine({ type: "error", message: error instanceof Error ? error.message : String(error) }));
             nextSocket.destroy();
           });
@@ -2323,7 +2355,7 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await onLog("stderr", `[gsam] ACP process session bridge poll failed: ${message}\n`);
-      deliverRemoteEvent({ type: "error", message });
+      deliverRemoteEvent({ type: "error", message }, "output_poll");
       return;
     } finally {
       if (!stopping) {
@@ -2449,14 +2481,15 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
             deliverRemoteEvent({
               type: "exit",
               code: typeof result.exitCode === "number" ? result.exitCode : null,
-            });
+              signal: result.signal,
+            }, "output_stream");
           }
         } catch (error) {
           if (!stopping) {
             deliverRemoteEvent({
               type: "error",
               message: error instanceof Error ? error.message : String(error),
-            });
+            }, "output_stream");
           }
         }
       })();
@@ -2505,6 +2538,7 @@ export async function startAdapterExecutionTargetProcessSessionBridge(input: {
 
   return {
     agentCommand,
+    readTerminalEvidence: () => terminalEvidence,
     stop: async () => {
       stopping = true;
       // End the `sandbox.agentProcess` span now, before the caller ends the run
