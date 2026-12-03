@@ -114,7 +114,7 @@ describe("CompanySettings tabs", () => {
 
     expect(tabNames()).toEqual(["Organisation", "Agents and work", "Security", "Backups and data"]);
     expect(container.textContent).toContain("Organisation name");
-    expect(container.textContent).toContain("Require board approval for new hires");
+    expect(container.textContent).toContain("Ask me before a new agent joins");
     expect(container.textContent).toContain("Archive organisation");
     expect(sections()).toEqual(["aiAccessRoute,signOut"]);
     expect(container.querySelector('[data-testid="governance"]')).toBeNull();
