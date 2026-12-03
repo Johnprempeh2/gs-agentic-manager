@@ -87,6 +87,12 @@ const activityGatePolicyOptions = [
     description:
       "On a scheduled tick, only run if something happened since the last run that finished. Lets a watcher-style routine stay asleep while the system is settled instead of burning tokens.",
   },
+  {
+    value: "require_block_check_items",
+    title: "Skip when the block check has nothing new",
+    description:
+      "For block check routines. On a scheduled tick, run the block check first and only start if it has items that changed since the last run, or an old ask is due a nudge.",
+  },
 ];
 
 const activityGateScopeOptions = [
