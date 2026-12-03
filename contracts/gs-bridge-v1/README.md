@@ -129,6 +129,47 @@ same snapshot, so a PUT twice is the same as once.
   `expired` (outside 60 s), `bad_signature`, `replay` (401); `bad_request` (400); `not_found` (404: the tenant is
   not a client of the site's company, or the request was never sent to that tenant).
 
+### v2: keyed by the website organisation, with the engagement stage (GRE-2896, contract 3)
+
+v1 is keyed by GSAM's case id. John's one-client-id rule (25 Oct) keys every client record on the bridge by the
+website organisation id: the site's `customers.id`, the same `organisationId` as the access routes above. v2 keys the
+snapshot that way and adds the client's GSAM engagement stage. v1 is unchanged and stays until the site speaks v2;
+then GSAM stops sending v1 in a later change.
+
+`PUT /api/admin/v1/deep-dive/organisations/:organisationId`, signed as the v1 push with a `write` key. The site checks
+that `body.organisationId` equals the path and answers `{ "ok": true, "organisationId" }`.
+
+```
+{
+  "schema": "gs-deep-dive-sync-v2",
+  "organisationId": "<website customers.id>",
+  "tenantId": "<GSAM case uuid>" | null, "tenantName": "..." | null, "generatedAt": "<iso>",
+  "engagementStage": { "stageId": "<uuid>", "key", "name", "kind": "working" | "review" | "done" | "cancelled", "updatedAt": "<iso>" } | null,
+  "engagementStageMissing": null | "no_case" | "ambiguous_case",
+  "items", "files", "documentRequests", "deliverables", "findings", "opportunities", "kpis": as v1
+}
+```
+
+- **Identity.** GSAM's organisation record holds the website organisation id (`organisations.website_organisation_id`,
+  set only by a person who picks it from the website's customers). GSAM sends a snapshot only for a website
+  organisation linked to an organisation of the site's own company; any other id is not found and nothing is sent.
+- **Which case.** GSAM's cases of that organisation, leaving out retired ones. One open case is the engagement. With
+  no open case, a single finished one still is (its stage is then `done` or `cancelled`). Otherwise there is no case
+  (`no_case`) or more than one (`ambiguous_case`). GSAM never guesses between two cases.
+- **Stage.** `pipeline_cases.stage_id` joined to `pipeline_stages`. `key` is configured per pipeline, so it is not a
+  fixed list: show `name`, and use `kind` for any logic. `updatedAt` is when the case last moved into this stage, or
+  when the case was made if it never moved; it is not when the stage's settings changed.
+- **No stage.** `engagementStage` is null exactly when `engagementStageMissing` names why. With `no_case`, `tenantId`
+  and `tenantName` are null and every array is empty, so the site clears what it held and shows no stage. A push is
+  refused in GSAM with `ambiguous_case` (the site keeps what it had); the GSAM preview shows the reason. The site never
+  works out a stage from items, files, deliverables or interview progress.
+- **How the stage changes.** A person (or an agent allowed to) moves the case in GSAM: `POST /api/cases/:caseId/transition`
+  `{ "toStageKey" }`, recorded as a `transitioned` or `transition_forced` case event. The next push, a whole snapshot,
+  carries the new stage. There is no separate stage call.
+- **Document requests.** The call back above is unchanged: it names the snapshot's `tenantId` (the GSAM case).
+- GSAM's side: `GET .../deep-dive-sync/organisations/:websiteOrganisationId/preview` (website:view) shows exactly what
+  `POST .../deep-dive-sync/organisations/:websiteOrganisationId` (website:publish, people only) sends.
+
 ## People and access (GRE-4082)
 
 Signed as above. Reads use a `read` key. Changes use a `write` key with the `gs-bridge-v2` idempotency key, as every

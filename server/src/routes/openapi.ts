@@ -1712,6 +1712,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/website/sites/{siteId}/data-bridge/key",
   // Sending a client's Deep Dive to the site, and the site's call-back key, are a person's click only (GRE-2439).
   "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/{clientCaseId}",
+  "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/organisations/{websiteOrganisationId}",
   "PUT /api/companies/{companyId}/website/sites/{siteId}/data-bridge/site-key",
   // Approving and publishing, or withdrawing, a client portal document is a person's click only (GRE-4083).
   "POST /api/companies/{companyId}/website/sites/{siteId}/portal-documents/{documentId}/approve-and-publish",
@@ -17825,6 +17826,23 @@ registerCurrentRoute({
   path: `${siteParams}/deep-dive-sync/{clientCaseId}`,
   tags: ["website"],
   summary: "Send one client's Deep Dive snapshot to the site with the write key, replacing what the site held for that client (website:publish, people only). Internal items never leave GSAM",
+  responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
+});
+
+// v2 (GRE-2896): keyed by the website organisation id, with the client's GSAM engagement stage.
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}/preview`,
+  tags: ["website"],
+  summary: "Exactly what a v2 Deep Dive sync would send the site for one website organisation, without sending it: the v1 snapshot of its one GSAM case plus engagementStage, or no stage and engagementStageMissing (no_case, ambiguous_case) (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}`,
+  tags: ["website"],
+  summary: "Send one website organisation's v2 Deep Dive snapshot to the site with the write key (website:publish, people only). Refused (409) when the organisation has more than one GSAM case",
   responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
 });
 

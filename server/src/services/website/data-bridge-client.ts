@@ -11,10 +11,12 @@ import {
   WEBSITE_CLIENT_MEMBER_ROLES,
   WEBSITE_STAFF_ROLES,
   deepDiveSyncSitePath,
+  deepDiveSyncV2SitePath,
   portalPrototypesSitePath,
   websiteAccessChangeCall,
   websiteActivityBatchSchema,
   type DeepDiveSyncPayload,
+  type DeepDiveSyncPayloadV2,
   type PortalPrototypesPayload,
   type WebsiteAccessChange,
   type WebsiteCommerceResource,
@@ -217,6 +219,7 @@ export const bridgePaymentReportSchema = z.object({
   nextCursor: z.string().nullable(),
 }).passthrough().refine((value) => !STRIPE_ID_RE.test(JSON.stringify(value)), "the payment report carried a Stripe id or key");
 export const bridgeSyncAckSchema = z.object({ ok: z.literal(true), tenantId: z.string() });
+export const bridgeSyncV2AckSchema = z.object({ ok: z.literal(true), organisationId: z.string() });
 export const bridgePrototypesAckSchema = z.object({ ok: z.literal(true), customerId: z.string() });
 /** A write's answer: the row as it is after the change (`imports/:id/apply` adds the apply result). */
 export const bridgeWriteSchema = z.object({ item: z.record(z.string(), z.unknown()), result: z.unknown().optional() });
@@ -427,6 +430,9 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
     /** Deep Dive sync (GRE-2439): replace one tenant's snapshot on the site. Needs a `write` key. */
     putDeepDiveTenant: (tenantId: string, payload: DeepDiveSyncPayload, actor: WebsiteBridgeActor) =>
       call("PUT", deepDiveSyncSitePath(tenantId), {}, JSON.stringify(payload), actor, bridgeSyncAckSchema),
+    /** Deep Dive sync v2 (GRE-2896): replace one website organisation's snapshot. Needs a `write` key. */
+    putDeepDiveOrganisation: (organisationId: string, payload: DeepDiveSyncPayloadV2, actor: WebsiteBridgeActor) =>
+      call("PUT", deepDiveSyncV2SitePath(organisationId), {}, JSON.stringify(payload), actor, bridgeSyncV2AckSchema),
     /** Prototypes (14 Nov): replace one client's shared prototypes in its portal. Needs a `write` key. */
     putPortalPrototypes: (customerId: string, payload: PortalPrototypesPayload, actor: WebsiteBridgeActor) =>
       call("PUT", portalPrototypesSitePath(customerId), {}, JSON.stringify(payload), actor, bridgePrototypesAckSchema),

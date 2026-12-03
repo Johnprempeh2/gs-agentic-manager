@@ -11,23 +11,32 @@
 // The site calls back, signed with its own key (gs-bridge-v1), when the client
 // answers a document request; GSAM then marks the request received.
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import {
   cases,
   clientDeliverablePublications,
   deepDiveItemFiles,
+  organisations,
   pipelineCaseDocumentRequests,
+  pipelineCaseEvents,
   pipelineCases,
+  pipelineStages,
   websiteBridgeInboundNonces,
   websiteSite,
 } from "@greatstone/db";
 import {
   DEEP_DIVE_CASE_TYPES,
   DEEP_DIVE_SYNC_SCHEMA,
+  DEEP_DIVE_SYNC_V2_SCHEMA,
+  WEBSITE_ORGANISATION_ID_RE,
+  type DeepDiveEngagementStage,
+  type DeepDiveEngagementStageMissing,
   type DeepDiveSyncDocumentRequest,
   type DeepDiveSyncPayload,
+  type DeepDiveSyncPayloadV2,
   type DeepDiveSyncResult,
+  type DeepDiveSyncV2Result,
   type WebsiteBridgeSiteKey,
   type WebsiteDocumentRequestAnswer,
 } from "@greatstone/shared";
@@ -196,6 +205,83 @@ export async function buildDeepDiveSyncPayload(db: Db, scope: DeepDiveClientScop
   };
 }
 
+// ---- v2 (GRE-2896): keyed by the website organisation, with the engagement stage ----
+
+const STAGE_MOVES = ["transitioned", "transition_forced"];
+
+/**
+ * The one GSAM case of a website organisation, or why there is none. Retired cases never count. One open case is
+ * the engagement; with no open case, a single finished one still is (its stage is then done or cancelled). Anything
+ * else is ambiguous: GSAM does not guess between two cases.
+ */
+async function engagementCaseOf(db: Db, companyId: string, organisationId: string) {
+  const rows = await db
+    .select({ id: pipelineCases.id, terminalAt: pipelineCases.terminalAt })
+    .from(pipelineCases)
+    .where(and(eq(pipelineCases.companyId, companyId), eq(pipelineCases.organisationId, organisationId), isNull(pipelineCases.retiredAt)));
+  const open = rows.filter((row) => !row.terminalAt);
+  const candidates = open.length ? open : rows;
+  if (candidates.length === 1) return { caseId: candidates[0]!.id, missing: null };
+  return { caseId: null, missing: (candidates.length ? "ambiguous_case" : "no_case") as DeepDiveEngagementStageMissing };
+}
+
+/** The case's stage now, and when the case last moved into it (or was made, if it never moved). */
+async function engagementStageOf(db: Db, companyId: string, caseId: string): Promise<DeepDiveEngagementStage> {
+  const [row] = await db
+    .select({
+      stageId: pipelineStages.id, key: pipelineStages.key, name: pipelineStages.name, kind: pipelineStages.kind,
+      caseCreatedAt: pipelineCases.createdAt,
+    })
+    .from(pipelineCases)
+    .innerJoin(pipelineStages, and(eq(pipelineStages.id, pipelineCases.stageId), eq(pipelineStages.pipelineId, pipelineCases.pipelineId)))
+    .where(and(eq(pipelineCases.id, caseId), eq(pipelineCases.companyId, companyId)));
+  if (!row) throw notFound("Client not found");
+  const [moved] = await db
+    .select({ at: pipelineCaseEvents.createdAt })
+    .from(pipelineCaseEvents)
+    .where(and(
+      eq(pipelineCaseEvents.companyId, companyId),
+      eq(pipelineCaseEvents.caseId, caseId),
+      eq(pipelineCaseEvents.toStageId, row.stageId),
+      inArray(pipelineCaseEvents.type, STAGE_MOVES),
+    ))
+    .orderBy(desc(pipelineCaseEvents.createdAt))
+    .limit(1);
+  return {
+    stageId: row.stageId,
+    key: row.key,
+    name: row.name,
+    kind: row.kind as DeepDiveEngagementStage["kind"],
+    updatedAt: (moved?.at ?? row.caseCreatedAt).toISOString(),
+  };
+}
+
+/**
+ * The v2 snapshot of one website organisation of one company. Throws 404 when no organisation of this company is
+ * linked to that website organisation id. With no case, or more than one, the snapshot is empty and says why.
+ */
+export async function buildDeepDiveSyncV2Payload(db: Db, companyId: string, websiteOrganisationId: string, now: Date = new Date()): Promise<DeepDiveSyncPayloadV2> {
+  const organisation = await db
+    .select({ id: organisations.id })
+    .from(organisations)
+    .where(and(eq(organisations.companyId, companyId), eq(organisations.websiteOrganisationId, websiteOrganisationId)))
+    .then((rows) => rows[0] ?? null);
+  if (!organisation) throw notFound("No client here is linked to this website organisation");
+  const { caseId, missing } = await engagementCaseOf(db, companyId, organisation.id);
+  if (!caseId) {
+    return {
+      schema: DEEP_DIVE_SYNC_V2_SCHEMA, organisationId: websiteOrganisationId, tenantId: null, tenantName: null,
+      generatedAt: now.toISOString(), engagementStage: null, engagementStageMissing: missing,
+      items: [], files: [], documentRequests: [], deliverables: [], findings: [], opportunities: [], kpis: [],
+    };
+  }
+  const [{ schema: _v1, ...snapshot }, engagementStage] = await Promise.all([
+    buildDeepDiveSyncPayload(db, { companyId, clientCaseId: caseId }, now),
+    engagementStageOf(db, companyId, caseId),
+  ]);
+  return { ...snapshot, schema: DEEP_DIVE_SYNC_V2_SCHEMA, organisationId: websiteOrganisationId, engagementStage, engagementStageMissing: null };
+}
+
 // ---- the site's call back ----
 
 export type InboundBridgeErrorCode = "bad_key" | "expired" | "bad_signature" | "replay" | "not_found" | "bad_request";
@@ -230,6 +316,18 @@ export interface VerifiedSiteCall {
   customerId: string;
 }
 
+function countsOf(payload: Omit<DeepDiveSyncPayload, "schema" | "tenantId" | "tenantName">): DeepDiveSyncResult["counts"] {
+  return {
+    items: payload.items.length,
+    files: payload.files.length,
+    documentRequests: payload.documentRequests.length,
+    deliverables: payload.deliverables.length,
+    findings: payload.findings.length,
+    opportunities: payload.opportunities.length,
+    kpis: payload.kpis.length,
+  };
+}
+
 export interface DeepDiveSyncOptions extends WebsiteDataBridgeOptions {
   now?: () => number;
 }
@@ -247,18 +345,33 @@ export function deepDiveSyncService(db: Db, options: DeepDiveSyncOptions = {}) {
   async function push(site: BridgeSite, clientCaseId: string, actor: WebsiteBridgeActor): Promise<DeepDiveSyncResult> {
     const payload = await preview(site.companyId, clientCaseId);
     await (await bridge.client(site, "write")).putDeepDiveTenant(payload.tenantId, payload, actor);
+    return { tenantId: payload.tenantId, syncedAt: new Date(now()).toISOString(), counts: countsOf(payload) };
+  }
+
+  async function previewV2(companyId: string, websiteOrganisationId: string) {
+    if (!WEBSITE_ORGANISATION_ID_RE.test(websiteOrganisationId)) throw notFound("No client here is linked to this website organisation");
+    return buildDeepDiveSyncV2Payload(db, companyId, websiteOrganisationId, new Date(now()));
+  }
+
+  /**
+   * Push one website organisation's v2 snapshot. With no GSAM case the empty snapshot goes, so the site clears what
+   * it held. With two or more it is refused: the site keeps what it has until a person closes or retires the extra one.
+   */
+  async function pushV2(site: BridgeSite, websiteOrganisationId: string, actor: WebsiteBridgeActor): Promise<DeepDiveSyncV2Result> {
+    const payload = await previewV2(site.companyId, websiteOrganisationId);
+    if (payload.engagementStageMissing === "ambiguous_case") {
+      throw conflict("This website organisation has more than one GSAM case. Close or retire the extra one, then sync.", {
+        code: "deep_dive_sync_ambiguous_case",
+      });
+    }
+    await (await bridge.client(site, "write")).putDeepDiveOrganisation(payload.organisationId, payload, actor);
     return {
+      organisationId: payload.organisationId,
       tenantId: payload.tenantId,
+      engagementStage: payload.engagementStage,
+      engagementStageMissing: payload.engagementStageMissing,
       syncedAt: new Date(now()).toISOString(),
-      counts: {
-        items: payload.items.length,
-        files: payload.files.length,
-        documentRequests: payload.documentRequests.length,
-        deliverables: payload.deliverables.length,
-        findings: payload.findings.length,
-        opportunities: payload.opportunities.length,
-        kpis: payload.kpis.length,
-      },
+      counts: countsOf(payload),
     };
   }
 
@@ -368,6 +481,6 @@ export function deepDiveSyncService(db: Db, options: DeepDiveSyncOptions = {}) {
     return { requestId, receivedAt: at.toISOString(), repeated: false };
   }
 
-  return { preview, push, setSiteKey, verifySiteCall, answerDocumentRequest };
+  return { preview, push, previewV2, pushV2, setSiteKey, verifySiteCall, answerDocumentRequest };
 }
 export type DeepDiveSyncService = ReturnType<typeof deepDiveSyncService>;
