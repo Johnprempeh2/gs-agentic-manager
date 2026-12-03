@@ -21487,6 +21487,10 @@ export function heartbeatService(
     return recovery.reconcileWaitingDatesPassed(opts);
   }
 
+  async function reconcileStaleAgentQuestions(opts?: { companyId?: string | null; now?: Date }) {
+    return recovery.reconcileStaleAgentQuestions(opts);
+  }
+
   async function reconcileAnsweredCardBlocks(opts?: { companyId?: string | null }) {
     return recovery.reconcileAnsweredCardBlocks(opts);
   }
@@ -33214,6 +33218,7 @@ export function heartbeatService(
 
     reconcileOverdueHumanWaits,
     reconcileWaitingDatesPassed,
+    reconcileStaleAgentQuestions,
     reconcileAnsweredCardBlocks,
 
     scanSilentActiveRuns,

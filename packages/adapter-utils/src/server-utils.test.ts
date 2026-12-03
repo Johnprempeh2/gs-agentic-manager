@@ -2199,6 +2199,52 @@ describe("renderPaperclipWakePrompt", () => {
     expect(prompt).toContain("Carry on with the task using it.");
   });
 
+  it("tells the asker its unanswered question needs action, once (GRE-7019)", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "agent_question_stale",
+      issue: { id: "issue-1", identifier: "PAP-2002", title: "Prepare the NDA pack", status: "blocked" },
+      interactionId: "interaction-1",
+      interactionKind: "ask_agent",
+      interactionStatus: "pending",
+      agentQuestion: {
+        interactionId: "interaction-1",
+        status: "pending",
+        question: "Which client contact signed the NDA?",
+      },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("## Your Question Has Not Been Answered");
+    expect(prompt).toContain("POST /api/issues/issue-1/interactions/interaction-1/withdraw");
+    expect(prompt).toContain("your manager will be woken");
+    expect(prompt).toContain("Which client contact signed the NDA?");
+  });
+
+  it("tells the asker's manager the question is stuck (GRE-7019)", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "agent_question_stale_manager",
+      issue: { id: "issue-1", identifier: "PAP-2002", title: "Prepare the NDA pack", status: "blocked" },
+      interactionId: "interaction-1",
+      interactionKind: "ask_agent",
+      interactionStatus: "pending",
+      agentQuestion: {
+        interactionId: "interaction-1",
+        status: "pending",
+        askedByAgentName: "Ada",
+        question: "Which client contact signed the NDA?",
+      },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("## A Question On Your Report's Task Is Stuck");
+    expect(prompt).toContain("Ada asked another agent a question on this blocked task.");
+    expect(prompt).toContain("Which client contact signed the NDA?");
+  });
+
   it("keeps exactly one execution contract in a composed fresh heartbeat prompt", () => {
     const wakePrompt = renderPaperclipWakePrompt({
       reason: "issue_assigned",
