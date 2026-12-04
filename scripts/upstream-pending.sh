@@ -3,7 +3,7 @@
 # (see doc/GREATSTONE-WAY-OF-WORKING.md, "Taking upstream code").
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
-#                               [--advisories | --advisories-only] [--adapt-only] [--today <YYYY-MM-DD>]
+#                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--today <YYYY-MM-DD>]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -43,6 +43,11 @@
 # header says "Carried adapt: N, oldest X days." so it cannot drop out of view.
 # --adapt-only prints only that header and the carried lines (no commit walk,
 # for the daily note). --today sets the day the age is counted to.
+# With --clash, a conflicting file that an older skipped commit (in
+# doc/upstream-skipped.txt) touched gets "(skipped <sha>, ...)": the skip may be
+# why the commit does not apply.
+# --revisit prints only the skip lines that say "revisit", each followed by the
+# pending commits that touch the same files ("[shares: <files>]").
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -53,6 +58,7 @@ CLASH=0
 ADVISORIES=0
 ADVISORIES_ONLY=0
 ADAPT_ONLY=0
+REVISIT=0
 TODAY="$(date +%Y-%m-%d)"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -64,8 +70,9 @@ while [ "$#" -gt 0 ]; do
     --advisories) ADVISORIES=1; shift ;;
     --advisories-only) ADVISORIES=1; ADVISORIES_ONLY=1; shift ;;
     --adapt-only) ADAPT_ONLY=1; shift ;;
+    --revisit) REVISIT=1; shift ;;
     --today) TODAY="$2"; shift 2 ;;
-    -h|--help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -204,12 +211,25 @@ if [ -f "$TAKEN_FILE" ]; then
 fi
 
 # doc/upstream-skipped.txt: "<sha> <reason>".
+# SKIP_LINES holds "<full sha> <sha> <reason>" lines.
+SKIP_LINES=""
 if [ -f "$SKIP_FILE" ]; then
-  while read -r sha _; do
+  while read -r sha reason; do
     case "$sha" in ''|'#'*) continue ;; esac
     full="$(resolve "$sha" "doc/upstream-skipped.txt")"
-    if [ -n "$full" ]; then add SKIPPED "$full"; fi
+    if [ -n "$full" ]; then add SKIPPED "$full"; SKIP_LINES="$SKIP_LINES$full $sha $reason$NL"; fi
   done < "$SKIP_FILE"
+fi
+
+# For --clash and --revisit: "<full sha> <sha> <file>" for each file a skipped
+# commit touched. Built here, not in clash(), which runs in $(...).
+SKIP_TOUCH=""
+if { [ "$CLASH" -eq 1 ] && [ "$COUNT_ONLY" -eq 0 ]; } || [ "$REVISIT" -eq 1 ]; then
+  while read -r full sha _; do
+    [ -n "$full" ] || continue
+    while IFS= read -r f; do SKIP_TOUCH="$SKIP_TOUCH$full $sha $f$NL"; done \
+      < <(git diff-tree --no-commit-id -r --name-only "$full")
+  done <<< "$SKIP_LINES"
 fi
 
 # doc/upstream-adapt.txt: "<sha> <YYYY-MM-DD decided> <task> <note>".
@@ -298,16 +318,86 @@ advisory_for() {
 SECURITY_SUBJECT_RE='\(auth|secur|vulnerab|xss|csrf|ssrf|inject|traversal|redact|leak|credential|secret|sanitiz|bypass|privilege|authoriz|authenticat|permission|grant|token|ownership'
 SECURITY_ID_RE='cve-[0-9]{4}-[0-9]+|ghsa-[0-9a-z]{4}-'
 
+# The files in $2 (one per line) on one line, each followed by
+# "(skipped <sha>, ...)" when a skipped commit older than $1 touched it.
+name_skipped() {
+  local f full sha path names words=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    names=""
+    while read -r full sha path; do
+      [ -n "$full" ] && [ "$path" = "$f" ] || continue
+      git merge-base --is-ancestor "$full" "$1" || continue
+      names="${names:+$names, }$sha"
+    done <<< "$SKIP_TOUCH"
+    words="${words:+$words }$f${names:+ (skipped $names)}"
+  done <<< "$2"
+  echo "$words"
+}
+
 # "clean" or "conflict: <files>" for cherry-picking $1 alone onto $MAIN.
 clash() {
   local out rc=0
   out="$(git merge-tree --write-tree --name-only --no-messages --merge-base="$1^" "$MAIN" "$1")" || rc=$?
   case "$rc" in
     0) echo "clean" ;;
-    1) echo "conflict: $(printf '%s\n' "$out" | sed 1d | sort -u | paste -sd ' ' -)" ;;
+    1) echo "conflict: $(name_skipped "$1" "$(printf '%s\n' "$out" | sed 1d | sort -u)")" ;;
     *) echo "error: git merge-tree failed on $1 (needs git 2.40+)" >&2; exit 1 ;;
   esac
 }
+
+# --revisit: the skip lines that say "revisit", each with the pending commits
+# that come after the skip (--ancestry-path) and touch its files. One awk pass
+# over the pending log; input lines are "S <skip sha> <file>" (files the skip
+# touched), "D <skip sha> <full sha>" (commits after it) and "X <full sha>"
+# (taken or skipped), tab-separated. It prints "<skip sha>\t  <line>  [shares: <files>]".
+if [ "$REVISIT" -eq 1 ]; then
+  revisit="$(printf '%s' "$SKIP_LINES" | grep -i 'revisit' || true)"
+  tab=$'\t'
+  facts="$(
+    printf '%s' "$SKIP_TOUCH" | while read -r full sha path; do
+      case "$NL$revisit$NL" in *"$NL$full "*) printf 'S\t%s\t%s\n' "$sha" "$path" ;; esac
+    done
+    while read -r full sha _; do
+      [ -n "$full" ] || continue
+      git rev-list --ancestry-path "$full..$UPSTREAM" ^"$MAIN" | awk -v s="$sha" '{ print "D\t" s "\t" $0 }'
+    done <<< "$revisit"
+    printf '%s' "$TAKEN$SKIPPED" | awk 'NF { print "X\t" $0 }'
+  )"
+  shared="$(git log --reverse --no-merges --format='>%H %h %cs %s' --name-only "$BASE..$UPSTREAM" ^"$MAIN" \
+    | awk -F"$tab" '
+        NR == FNR {
+          if ($1 == "S") touch[$3] = touch[$3] " " $2
+          else if ($1 == "D") after[$2, $3] = 1
+          else if ($1 == "X") drop[$2] = 1
+          next
+        }
+        /^>/ { sp = index($0, " "); c = substr($0, 2, sp - 2); line[c] = substr($0, sp + 1); next }
+        $0 == "" || !($0 in touch) || (c in drop) { next }
+        {
+          n = split(touch[$0], s, " ")
+          for (i = 1; i <= n; i++) {
+            if (!((s[i], c) in after)) continue
+            k = s[i] SUBSEP c
+            if (k in files) files[k] = files[k] " " $0
+            else { order[++m] = k; files[k] = $0 }
+          }
+        }
+        END {
+          for (i = 1; i <= m; i++) {
+            split(order[i], p, SUBSEP)
+            print p[1] "\t  " line[p[2]] "  [shares: " files[order[i]] "]"
+          }
+        }' <(printf '#\n%s\n' "$facts") -)"
+  echo "## Revisit ($(printf '%s' "$revisit" | grep -c . || true))"
+  while read -r full sha reason; do
+    [ -n "$full" ] || continue
+    echo "$sha $reason"
+    lines="$(printf '%s\n' "$shared" | awk -F"$tab" -v s="$sha" '$1 == s { print $2 }')"
+    if [ -n "$lines" ]; then printf '%s\n' "$lines"; else echo "  no pending commit touches its files"; fi
+  done <<< "$revisit"
+  exit 0
+fi
 
 MIGRATIONS_DIR="packages/db/src/migrations"
 # Our migration numbers on $MAIN, one per line.

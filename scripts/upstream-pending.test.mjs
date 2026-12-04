@@ -358,3 +358,58 @@ test("marks decided-adapt commits and counts them; --adapt-only skips the walk",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Upstream edits c after the skipped commit that added it, so the edit does not apply on main.
+function fixtureWithSkipDependent() {
+  const f = fixture();
+  const { dir } = f;
+  git(dir, "checkout", "--quiet", "upstream");
+  writeFileSync(join(dir, "c"), "c\nfix\n");
+  git(dir, "add", "c");
+  git(dir, "commit", "--quiet", "-m", "fix: correct the release notes (#11)");
+  f.up.dependent = git(dir, "rev-parse", "HEAD");
+  git(dir, "update-ref", "refs/upstream/master", "upstream");
+  git(dir, "checkout", "--quiet", "main");
+  return f;
+}
+
+test("--clash names the skipped commit that touched a conflicting file", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    writeFileSync(join(dir, "g"), "ours\n");
+    git(dir, "add", "g");
+    git(dir, "commit", "--quiet", "-m", "feat: our own g");
+    const out = run(dir, "--base", base, "--main", "main", "--clash");
+    const short = (sha) => sha.slice(0, 7);
+    assert.match(out, new RegExp(`^${short(up.dependent)} .*\\(#11\\)  \\[conflict: c \\(skipped ${up.skipped.slice(0, 9)}\\)\\]$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  \\[conflict: g\\]$`, "m"), "no note when no skipped commit touched the file");
+    assert.match(out, new RegExp(`^${short(up.security)} .*  \\[clean\\]$`, "m"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--revisit lists the revisit skip lines and the pending commits that share their files", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    const skipShort = up.skipped.slice(0, 9);
+    writeFileSync(
+      join(dir, "doc/upstream-skipped.txt"),
+      `# comment\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `${up.security.slice(0, 9)} grants we do not have\n`,
+    );
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: skip list");
+    const out = run(dir, "--base", base, "--main", "main", "--revisit");
+    assert.equal(
+      out.replace(/^(  \S+) \S+ /gm, "$1 "),
+      `## Revisit (1)\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `  ${up.dependent.slice(0, 7)} fix: correct the release notes (#11)  [shares: c]\n`,
+    );
+    // A revisit line whose files no pending commit touches says so.
+    git(dir, "merge", "--quiet", "--no-edit", up.dependent);
+    assert.match(run(dir, "--base", base, "--main", "main", "--revisit"), /^  no pending commit touches its files$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
