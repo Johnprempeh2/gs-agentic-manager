@@ -20,6 +20,5 @@ c39e07663 2026-11-16 GRE-5527 #18872 keep the cause when an ACPX session closes
 c650f3600 2026-11-16 GRE-5527 #19535 agent profile data fix
 25273aa69 2026-11-16 GRE-5527 #19886 onboarding starts the agent on the first answer
 5eac099fb 2026-11-16 GRE-5527 #19634 batched follow-up question cards
-377bc87df 2026-11-16 GRE-5527 #19845 personal AI account defaults
 7fd98682c 2026-11-16 GRE-5527 #19860 subtask execution workspace inheritance
 05db5fdd9 2026-11-16 GRE-5527 #19977 OpenCode key reference inheritance
