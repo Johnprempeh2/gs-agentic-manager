@@ -1,7 +1,8 @@
 name: Metric budgets
 
 # W1 tracked numbers (see tests/metrics-budgets/README.md).
-# - definitions: the R1/R2/S1 calculators and the budget checker; fast, every PR.
+# - definitions: the R1/R2/S1 calculators and the budget checker. Fork CI runs
+#   the full set (pnpm test:metrics) on every PR in its guard job (GRE-7243).
 # - ui-budgets: measures S2 (issue detail + board p95) and task-chat main-thread
 #   load, plus runtime skill preparation (part of S1), then fails the build if a
 #   CI budget in budgets.json is broken.
@@ -10,7 +11,7 @@ name: Metric budgets
 
 # Manual runs only in the private Greatstone repo: the ui-budgets job takes up
 # to 45 minutes of the repo's Actions allowance, and a daily cron would spend
-# it with nobody asking. Agents run `pnpm test:metrics` locally before a PR.
+# it with nobody asking.
 on:
   workflow_dispatch:
 
