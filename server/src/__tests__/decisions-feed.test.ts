@@ -2208,6 +2208,8 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
           },
         ]);
         await db.insert(issueRelations).values({ companyId: seeded.companyId, issueId: ciFix, relatedIssueId: task, type: "blocks" });
+        // GRE-7242: Keystone is a live reviewer only with a recent run on the fix.
+        await db.insert(heartbeatRuns).values({ companyId: seeded.companyId, agentId: keystoneId, status: "succeeded", contextSnapshot: { issueId: ciFix } });
         // Routed to the lead ten days ago, during an earlier block (as on 25 Oct).
         await routedToLead(seeded.companyId, task, new Date(Date.now() - 10 * 24 * HOUR));
         await routedToLead(seeded.companyId, ciFix, new Date(Date.now() - 25 * HOUR));
