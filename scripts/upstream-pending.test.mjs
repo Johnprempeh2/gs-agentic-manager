@@ -473,3 +473,29 @@ test("--revisit lists the revisit skip lines and the pending commits that share 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("--sorted marks sorted commits, counts unsorted ones and warns on a malformed line", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    const file = join(dir, "sort.txt");
+    writeFileSync(
+      file,
+      `# upstream-sort\n${up.plain.slice(0, 9)} 2026-12-02 skip ui we replaced\n` +
+        `${up.plain.slice(0, 9)} 2026-12-03 take keep pickers in view\n` +
+        `${up.security.slice(0, 9)} 2026-12-03 maybe not a verdict\n`,
+    );
+    const plainOut = run(dir, "--base", base, "--main", "main");
+    const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--sorted", file], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /sort\.txt:4 is not '<sha> <YYYY-MM-DD> take\|adapt\|skip <reason>'/);
+    assert.match(r.stdout, /^Unsorted: 1\.$/m);
+    assert.match(r.stdout, new RegExp(`^${short(up.plain)} .*\\(#7\\)  \\[sorted: take 2026-12-03 keep pickers in view\\]$`, "m"));
+    assert.match(r.stdout, new RegExp(`^${short(up.security)} .*\\(#6\\)$`, "m"), "malformed line leaves the commit unsorted");
+    // Without the flag the output is unchanged.
+    assert.equal(r.stdout.replace(/^Unsorted: 1\.\n/m, "").replace(/  \[sorted: [^\]]*\]/g, ""), plainOut);
+    assert.ok(!plainOut.includes("Unsorted") && !plainOut.includes("[sorted:"), plainOut);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
