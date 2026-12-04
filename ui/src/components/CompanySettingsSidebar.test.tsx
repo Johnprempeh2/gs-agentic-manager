@@ -40,9 +40,6 @@ vi.mock("@/lib/router", () => ({
   }) => <a href={to}>{children}</a>,
 }));
 
-const adminState = vi.hoisted(() => ({ isAdmin: true }));
-vi.mock("../hooks/useIsCompanyAdmin", () => ({ useIsCompanyAdmin: () => adminState.isAdmin }));
-
 vi.mock("@/context/CompanyContext", () => ({
   useCompany: () => ({
     selectedCompanyId: "company-1",
@@ -126,28 +123,6 @@ describe("CompanySettingsSidebar", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.clearAllMocks();
-  });
-
-  it("shows a member who does the work no system pages", async () => {
-    adminState.isAdmin = false;
-    const root = createRoot(container);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <CompanySettingsSidebar />
-        </QueryClientProvider>,
-      );
-    });
-    await flushReact();
-    const labels = sidebarNavItemMock.mock.calls.map(([props]) => props.label);
-    expect(labels).toContain("General");
-    expect(labels).toContain("Members");
-    for (const hidden of ["Secrets", "Environments", "Access", "Export", "Import", "Experimental", "Plugins", "Adapters"]) {
-      expect(labels).not.toContain(hidden);
-    }
-    adminState.isAdmin = true;
-    await act(async () => root.unmount());
   });
 
   it("renders a primary-style settings takeover with a back-to-app link", async () => {

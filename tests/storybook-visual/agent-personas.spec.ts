@@ -116,7 +116,7 @@ for (const id of fullPages) {
     await page.clock.setFixedTime(new Date("2026-09-10T18:00:00Z"));
     await page.goto(`/iframe.html?id=agents-personas-full-pages--${id}&viewMode=story&globals=theme:dark`);
     await expect(page.locator("main")).toBeVisible();
-    await expect(page.locator("main")).not.toContainText("This page didn't load");
+    await expect(page.locator("main")).not.toContainText("This page hit an error");
     await expect(page.locator('img[src*="/agent-avatar-images/"]').first()).toBeAttached();
     if (id === "company-dashboard") await expect(page.getByText("Live now", { exact: true })).toBeVisible();
     await imagesLoaded(page);

@@ -39,27 +39,24 @@ class RouteErrorBoundaryInner extends Component<RouteErrorBoundaryInnerProps, Ro
     if (!error) return this.props.children;
 
     return (
-      <div className="max-w-2xl space-y-4 px-4 py-10" data-testid="route-error">
+      <div className="mx-auto max-w-2xl space-y-4 px-4 py-10">
         <div>
-          <h1 className="text-lg font-semibold">This page didn't load</h1>
+          <h1 className="text-lg font-semibold">This page hit an error</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Something broke on our side, not anything you did. Reloading usually fixes it. If it keeps happening, tell your GSAM admin.
+            Something went wrong while rendering this page. You can go back and try again, or reload.
           </p>
         </div>
+        <pre className="overflow-auto rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive whitespace-pre-wrap">
+          {error.message}
+        </pre>
         <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => window.location.reload()}>
-            Reload page
-          </Button>
           <Button variant="outline" size="sm" onClick={this.props.onReset}>
             Go back
           </Button>
+          <Button size="sm" onClick={() => window.location.reload()}>
+            Reload page
+          </Button>
         </div>
-        <details className="text-sm text-muted-foreground">
-          <summary className="cursor-pointer select-none">Show details</summary>
-          <pre className="mt-2 overflow-auto rounded-md border border-border bg-muted px-3 py-2 text-xs whitespace-pre-wrap">
-            {error.message}
-          </pre>
-        </details>
       </div>
     );
   }

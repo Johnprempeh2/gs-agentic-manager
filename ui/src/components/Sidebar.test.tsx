@@ -151,9 +151,6 @@ vi.mock("../hooks/useReleases", () => ({
   useCanRelease: () => ({ canRelease: mockCanRelease.value, isLoading: false }),
 }));
 
-const mockIsAdmin = vi.hoisted(() => ({ value: true }));
-vi.mock("../hooks/useIsCompanyAdmin", () => ({ useIsCompanyAdmin: () => mockIsAdmin.value }));
-
 vi.mock("./SidebarReleaseFooter", () => ({
   SidebarReleaseFooter: () => <div data-testid="sidebar-release-footer" />,
 }));
@@ -401,7 +398,7 @@ describe("Sidebar", () => {
     ]);
     const root = await renderSidebar();
 
-    await click(textButton("My work"));
+    await click(textButton("Desk"));
     expect(document.body.querySelector('a[href="/dashboard"]')).not.toBeNull();
 
     flushSync(() => {
@@ -412,7 +409,7 @@ describe("Sidebar", () => {
   describe("rail flyouts (GRE-5326)", () => {
     function railDesk() {
       return [...container.querySelectorAll("button[aria-label]")]
-        .find((node) => node.getAttribute("aria-label")?.startsWith("My work"));
+        .find((node) => node.getAttribute("aria-label")?.startsWith("Desk"));
     }
 
     function deskFlyoutOpen() {
@@ -470,7 +467,7 @@ describe("Sidebar", () => {
       const root = await renderSidebar();
 
       await hover(railDesk());
-      expect(mockSidebar.setFlyoutOpen).toHaveBeenLastCalledWith("My work", true);
+      expect(mockSidebar.setFlyoutOpen).toHaveBeenLastCalledWith("Desk", true);
       expect(document.body.style.pointerEvents).not.toBe("none");
       // The page moving focus on its own (a chat focusing its composer) leaves it open.
       const elsewhere = document.createElement("button");
@@ -481,13 +478,13 @@ describe("Sidebar", () => {
       elsewhere.remove();
       document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
       await flushReact();
-      expect(mockSidebar.setFlyoutOpen).toHaveBeenLastCalledWith("My work", false);
+      expect(mockSidebar.setFlyoutOpen).toHaveBeenLastCalledWith("Desk", false);
 
       // Expanded, a click opens it, still without blocking the page.
       mockSidebar.collapsed = false;
       flushSync(() => root.unmount());
       const expanded = await renderSidebar();
-      await click(textButton("My work"));
+      await click(textButton("Desk"));
       expect(deskFlyoutOpen()).toBe(true);
       expect(document.body.style.pointerEvents).not.toBe("none");
 
@@ -686,7 +683,7 @@ describe("Sidebar", () => {
     });
   });
 
-  it("shows the one count on Today, the decisions count, not assigned tasks", async () => {
+  it("shows one count on Desk and Decisions, the decisions count, not assigned tasks", async () => {
     mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: false });
     mockDecisionsFeedApi.needsMe.mockResolvedValue({
       companyId: "company-1",
@@ -700,32 +697,30 @@ describe("Sidebar", () => {
     });
     const root = await renderSidebar();
 
-    expect(container.querySelector('a[href="/today"]')?.textContent).toContain("1");
-    expect(textButton("My work")?.textContent).not.toContain("1");
-    await click(textButton("My work"));
+    expect(textButton("Desk")?.textContent).toContain("1");
+    await click(textButton("Desk"));
     expect(document.body.querySelector('a[href="/desk"]')).not.toBeNull();
-    // One home: no second Decisions row with the same count.
-    expect(document.body.querySelector('a[href="/desk#desk-needs-me"]')).toBeNull();
+    expect(document.body.querySelector('a[href="/desk#desk-needs-me"]')?.textContent).toContain("1");
 
     flushSync(() => {
       root.unmount();
     });
   });
 
-  it("lights My work for the Desk and its Decisions section", async () => {
+  it("lights only one of Decisions and Desk, since both point at the Desk", async () => {
     mockInstanceSettingsApi.getExperimental.mockResolvedValue({});
     const active = () => [...container.querySelectorAll(".gs-nav-item-active")].map((a) => a.textContent?.trim());
 
     mockLocation.pathname = "/PAP/desk";
     let root = await renderSidebar();
-    expect(active()).toEqual([expect.stringMatching(/^My work/)]);
+    expect(active()).toEqual([expect.stringMatching(/^Desk/)]);
     flushSync(() => {
       root.unmount();
     });
 
     mockLocation.hash = "#desk-needs-me";
     root = await renderSidebar();
-    expect(active()).toEqual([expect.stringMatching(/^My work/)]);
+    expect(active()).toEqual([expect.stringMatching(/^Desk/)]);
     flushSync(() => {
       root.unmount();
     });
@@ -738,8 +733,7 @@ describe("Sidebar", () => {
     const root = await renderSidebar();
 
     expect(sectionLabels("Start")).toContain("Calendar");
-    expect(sectionLabels("Start")).toContain("Today");
-    expect(textButton("My work")).toBeTruthy();
+    expect(textButton("Desk")).toBeTruthy();
 
     flushSync(() => {
       root.unmount();
@@ -750,7 +744,8 @@ describe("Sidebar", () => {
     mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableDecisions: false });
     const root = await renderSidebar();
 
-    expect(container.querySelector('a[href="/today"]')).not.toBeNull();
+    await click(textButton("Desk"));
+    expect(document.body.querySelector('a[href="/desk#desk-needs-me"]')).not.toBeNull();
     expect(mockDecisionsFeedApi.needsMe).toHaveBeenCalledWith("company-1");
 
     flushSync(() => {
@@ -909,7 +904,7 @@ describe("Sidebar", () => {
       await startCustomising();
       await click(button("More options for Inbox"));
       await click(menuItem("Move up"));
-      expect(lastSavedLayout()?.sections?.start).toEqual(["today", "inbox", "my-tasks", "decisions", "chats", "calendar"]);
+      expect(lastSavedLayout()?.sections?.start).toEqual(["my-tasks", "inbox", "decisions", "chats", "calendar"]);
 
       await click(button("More options for Agents"));
       await click(menuItem("Pin to top"));
@@ -917,7 +912,7 @@ describe("Sidebar", () => {
       expect(button("Unpin Agents")).not.toBeNull();
 
       await click(textButton("Done"));
-      expect(textButton("My work")).toBeTruthy();
+      expect(textButton("Desk")).toBeTruthy();
       expect(container.querySelector('a[href="/agents"]')?.textContent).toBe("Agents");
       // Pinned items move to the top group; they are not listed twice.
       expect(container.querySelectorAll('a[href="/agents"]')).toHaveLength(1);
@@ -1020,20 +1015,6 @@ describe("Sidebar", () => {
     });
   });
 
-  it("shows a member who does the work no builder or system pages", async () => {
-    mockIsAdmin.value = false;
-    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableIsolatedWorkspaces: true, enableCases: true });
-    const root = await renderSidebar();
-    expect(sectionLabels("Manage")).toEqual(["Cases"]);
-    expect(container.querySelector('a[href="/design-guide"]')).toBeNull();
-    expect(container.querySelector('a[href="/skills"]')).toBeNull();
-    expect(container.querySelector('a[href="/routines"]')).toBeNull();
-    mockIsAdmin.value = true;
-    flushSync(() => {
-      root.unmount();
-    });
-  });
-
   it("groups the navigation into Start, Company, Work and Manage", async () => {
     mockCanRelease.value = true;
     mockInstanceSettingsApi.getExperimental.mockResolvedValue({
@@ -1055,7 +1036,7 @@ describe("Sidebar", () => {
     expect(sectionLabels("Company")).toEqual(["Deep Divebeta", "GS Studio"]);
     expect(sectionLabels("Work")).toEqual(["Tasks", "Projects", "Website", "Goals"]);
     expect(sectionLabels("Manage")).toEqual(["Workspaces", "Cases", "Design guide"]);
-    expect(textButton("My work")).toBeTruthy();
+    expect(textButton("Desk")).toBeTruthy();
     expect(textButton("Clients")).toBeTruthy();
     expect(textButton("Deliverables")).toBeTruthy();
     expect(textButton("Team")).toBeTruthy();

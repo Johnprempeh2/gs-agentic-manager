@@ -4,6 +4,7 @@ import {
   House,
   CircleCheck,
   SquarePen,
+  ListChecks,
   Inbox,
 } from "lucide-react";
 import { useDecisionsCount } from "../hooks/useDecisionsFeed";
@@ -58,11 +59,18 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
   const items = useMemo<MobileNavItem[]>(
     () => [
       // The phone home is Today: what needs you, what is due and what finished.
-      // One home (Dec 2026 review): Today carries the one "needs you" count, so
-      // there is no separate Decisions tab beside it.
-      { type: "link", to: "/today", label: "Today", icon: House, badge: attentionCount },
+      { type: "link", to: "/today", label: "Today", icon: House },
       { type: "link", to: "/issues", label: "Tasks", icon: CircleCheck },
       { type: "action", label: "New Task", icon: SquarePen, onClick: () => openNewIssue() },
+      // Decisions replaced Agents (GRE-66): the bar holds the places a person
+      // acts from; Agents stays one tap away in the sidebar drawer.
+      {
+        type: "link",
+        to: "/desk#desk-needs-me",
+        label: "Decisions",
+        icon: ListChecks,
+        badge: attentionCount,
+      },
       {
         type: "link",
         to: "/inbox",

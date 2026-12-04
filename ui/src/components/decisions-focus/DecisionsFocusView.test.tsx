@@ -370,8 +370,7 @@ describe("DecisionsFocusView", () => {
     expect(container.textContent).toContain("0 of 2 done");
     act(() => button("Skip for now").click());
     // The blocked card shows in place with its actions, Ask for clarity and Not now.
-    // The card title drops the task key (it shows on hover); the key sits in the progress rail.
-    expect(container.textContent).toContain("Move the invoices to the new folder");
+    expect(container.textContent).toContain("GRE-201 Move the invoices to the new folder");
     expect(container.textContent).toContain("blocks 2 tasks");
     for (const label of ["Reassign", "Give an instruction", "Cancel the task", "Ask for clarity", "Not now"]) {
       expect(button(label)).toBeDefined();

@@ -14,7 +14,6 @@ import { AgentContextualSidebar } from "./AgentContextualSidebar";
 import { RoutineContextualSidebar } from "./RoutineContextualSidebar";
 import { SkillsContextualSidebar } from "./SkillsContextualSidebar";
 import { BreadcrumbBar } from "./BreadcrumbBar";
-import { HubTabs } from "./HubTabs";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { CommandPalette } from "./CommandPalette";
 import { FocusTitleTip } from "./FocusTitleTip";
@@ -903,7 +902,6 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
               ) : (
                 <RouteErrorBoundary>
                   {isMobile && !isMobileChatRoute ? <AddToHomeScreen /> : null}
-                  <HubTabs />
                   {/* Pages load when opened; keep the shell up while one arrives. */}
                   <Suspense fallback={<PageSkeleton variant="detail" />}>
                     <Outlet />
