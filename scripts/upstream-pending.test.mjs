@@ -411,7 +411,7 @@ test("--watch lists watched PRs not merged yet and changes nothing", () => {
         "",
       ].join("\n"),
     );
-    assert.match(readArgs(dir), /^pr view 23161 --repo paperclipai\/paperclip /m);
+    assert.ok(readArgs(dir).split("\n").some((l) => l.startsWith("pr view 23161 --repo paperclipai/paperclip ")));
     assert.equal(git(dir, "status", "--porcelain"), before, "working tree unchanged");
     assert.equal(git(dir, "show-ref"), refsBefore, "refs unchanged");
   } finally {
