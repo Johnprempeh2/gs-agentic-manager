@@ -132,10 +132,10 @@ export function PipelineAccessOverview() {
         </ul>
       ) : (
         <Table containerClassName="rounded-lg border border-border" aria-label="Agent access by pipeline">
-          {/* The Agent column stays put while the pipelines scroll, so the header keeps the plain background behind it. */}
-          <TableHeader className="bg-background">
+          {/* The Agent column stays put while the pipelines scroll, so its cells need a solid card background; the header matches so there is no seam. */}
+          <TableHeader className="bg-card">
             <TableRow>
-              <TableHead className="sticky left-0 z-raised min-w-36 bg-background">Agent</TableHead>
+              <TableHead className="sticky left-0 z-raised min-w-36 bg-card">Agent</TableHead>
               {pipelineFilter ? null : <TableHead>All pipelines</TableHead>}
               {pipelines.map((pipeline) => (
                 <TableHead key={pipeline.id}>
@@ -149,7 +149,7 @@ export function PipelineAccessOverview() {
           <TableBody>
             {agents.map((agent) => (
               <TableRow key={agent.agentId}>
-                <TableCell className="sticky left-0 z-raised bg-background align-top">
+                <TableCell className="sticky left-0 z-raised bg-card align-top">
                   <Link to={`${agentUrl({ id: agent.agentId, name: agent.name })}/permissions`} className="font-medium hover:underline">
                     {agent.name}
                   </Link>
