@@ -16,7 +16,8 @@ export const clientPeopleSnapshotSchema = z.object({
     id,
     companyId: id,
     organisationId: id.nullable(),
-    email: z.string().email().nullable(),
+    // Real CRM exports hold malformed emails; those rows are left behind, not a reason to stop the run.
+    email: z.string().nullable(),
     websiteUserId: id.nullable(),
   }).strict()),
   websiteUsers: z.array(z.object({
@@ -89,7 +90,12 @@ export function dryRunClientPeople(input: ClientPeopleSnapshot) {
         websiteUserId: null, candidateUserIds: [] as string[] };
     }
 
-    const email = emailOf(person.email);
+    const email = emailOf(person.email) || null;
+    if (email && !z.string().email().safeParse(email).success) {
+      if (decisions.has(key)) throw new Error(`Decision ${key} is not on the ambiguous review list`);
+      return { ...base, status: "left_behind" as const, reason: "email_invalid", websiteUserId: null,
+        candidateUserIds: [] as string[] };
+    }
     const emailUsers = email ? (usersByEmail.get(email) ?? []) : [];
     const linked = person.websiteUserId ? users.get(person.websiteUserId) : undefined;
     const candidates = [...new Set([...emailUsers.map((user) => user.id), ...(person.websiteUserId ? [person.websiteUserId] : [])])].sort();

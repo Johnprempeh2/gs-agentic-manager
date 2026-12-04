@@ -34,7 +34,9 @@ The report path must be new. The tool writes it with owner-only permissions and 
 
 ## Review decisions
 
-An email match is accepted only when exactly one website user has that email **and** that user belongs to the linked website organisation. A stored website user id is accepted only when its membership agrees with the linked organisation and its email evidence does not conflict. Other candidates go to `reviewList`; missing organisation links or emails stay behind with a reason.
+An email match is accepted only when exactly one website user has that email **and** that user belongs to the linked website organisation. A stored website user id is accepted only when its membership agrees with the linked organisation and its email evidence does not conflict. Other candidates go to `reviewList`; missing organisation links, missing emails and malformed emails (`email_invalid`) stay behind with a reason. A malformed email never stops the run.
+
+`websiteOrganisationId` is the website `customers.id` (GRE-2682), which is `customer_id` on a website membership row, not the tenant `org_id`.
 
 A person may add a `decisions` entry for an ambiguous row, then run the tool again:
 

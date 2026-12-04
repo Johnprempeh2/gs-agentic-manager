@@ -65,4 +65,13 @@ describe("client people dry run", () => {
     expect(report.counts.wouldCreate).toBe(2);
     expect(report.distinctWebsiteUsersToCreate).toBe(1);
   });
+
+  it("leaves a malformed source email behind instead of failing the whole run", () => {
+    const input = snapshot();
+    input.people.push({ kind: "pipedrive_person", id: "6", companyId, organisationId,
+      email: "not an email", websiteUserId: null });
+    const report = dryRunClientPeople(input);
+    expect(report.rows[4]).toMatchObject({ status: "left_behind", reason: "email_invalid", websiteUserId: null });
+    expect(report.counts.leftBehind).toBe(2);
+  });
 });
