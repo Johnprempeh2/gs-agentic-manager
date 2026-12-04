@@ -79,6 +79,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable-panels";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Card,
@@ -594,7 +595,7 @@ export function DesignGuide() {
               {[
                 "avatar", "badge", "breadcrumb", "button", "card", "checkbox", "collapsible",
                 "command", "dialog", "dropdown-menu", "input", "label", "popover", "resizable-panels",
-                "scroll-area", "select", "separator", "sheet", "skeleton", "tabs", "textarea", "tooltip",
+                "scroll-area", "select", "separator", "sheet", "skeleton", "table", "tabs", "textarea", "tooltip",
               ].map((name) => (
                 <Badge key={name} variant="outline" className="font-mono text-(length:--text-nano)">
                   {name}
@@ -2126,35 +2127,77 @@ export function DesignGuide() {
       {/* ============================================================ */}
       {/*  COST TABLE PATTERN                                           */}
       {/* ============================================================ */}
-      <Section title="Cost Table Pattern">
-        <div className="border border-border rounded-lg overflow-hidden">
-          <table className="w-full text-xs">
-            <thead className="border-b border-border bg-accent/20">
-              <tr>
-                <th className="text-left px-3 py-2 font-medium text-muted-foreground">Model</th>
-                <th className="text-left px-3 py-2 font-medium text-muted-foreground">Tokens</th>
-                <th className="text-left px-3 py-2 font-medium text-muted-foreground">Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-border">
-                <td className="px-3 py-2">claude-sonnet-4-20250514</td>
-                <td className="px-3 py-2 font-mono">1.2M</td>
-                <td className="px-3 py-2 font-mono">$18.00</td>
-              </tr>
-              <tr className="border-b border-border">
-                <td className="px-3 py-2">claude-haiku-4-20250506</td>
-                <td className="px-3 py-2 font-mono">500k</td>
-                <td className="px-3 py-2 font-mono">$1.25</td>
-              </tr>
-              <tr>
-                <td className="px-3 py-2 font-medium">Total</td>
-                <td className="px-3 py-2 font-mono">1.7M</td>
-                <td className="px-3 py-2 font-mono font-medium">$19.25</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <Section title="Table">
+        <p className="text-sm text-muted-foreground">
+          <code className="font-mono text-xs">Table</code> from <code className="font-mono text-xs">@/components/ui/table</code> (GRE-7250).
+          The table sits in its own <code className="font-mono text-xs">overflow-x-auto</code> frame, so a wide table scrolls
+          sideways inside its box on a phone instead of being cut off. Give the table a <code className="font-mono text-xs">min-w-(--sz-*)</code> token
+          when its columns must not squash; pass the frame (border, radius, background) through <code className="font-mono text-xs">containerClassName</code>.
+        </p>
+        <SubSection title="Wide table (scrolls sideways in a narrow box)">
+          <div className="max-w-sm">
+            <Table containerClassName="rounded-lg border border-border" className="min-w-(--sz-44rem)">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Connection</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Connected by</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Actions</TableHead>
+                  <TableHead>Last used</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {[
+                  ["GitHub", "OAuth", "John", "Connected", "12 on", "2 hours ago"],
+                  ["Notion", "API key", "Mica", "Needs attention", "4 on", "Yesterday"],
+                  ["Slack", "OAuth", "Everest", "Paused", "0 on", "Never"],
+                ].map(([name, type, by, status, actions, used]) => (
+                  <TableRow key={name}>
+                    <TableCell className="font-medium text-foreground">{name}</TableCell>
+                    <TableCell className="text-xs">{type}</TableCell>
+                    <TableCell className="text-muted-foreground">{by}</TableCell>
+                    <TableCell><Badge variant="outline">{status}</Badge></TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{actions}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{used}</TableCell>
+                    <TableCell className="text-right"><Button size="sm" variant="outline">Permissions</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </SubSection>
+        <SubSection title="Cost table (footer row)">
+          <Table containerClassName="rounded-lg border border-border" className="text-xs">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Model</TableHead>
+                <TableHead>Tokens</TableHead>
+                <TableHead>Cost</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell>claude-sonnet-4-20250514</TableCell>
+                <TableCell className="font-mono">1.2M</TableCell>
+                <TableCell className="font-mono">$18.00</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableCell>claude-haiku-4-20250506</TableCell>
+                <TableCell className="font-mono">500k</TableCell>
+                <TableCell className="font-mono">$1.25</TableCell>
+              </TableRow>
+            </TableBody>
+            <TableFooter>
+              <TableRow>
+                <TableCell>Total</TableCell>
+                <TableCell className="font-mono">1.7M</TableCell>
+                <TableCell className="font-mono">$19.25</TableCell>
+              </TableRow>
+            </TableFooter>
+          </Table>
+        </SubSection>
       </Section>
 
       {/* ============================================================ */}

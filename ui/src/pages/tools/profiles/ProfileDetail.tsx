@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -453,19 +454,19 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
   }
   return (
     <div className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-border bg-muted/40 text-left text-xs font-medium text-muted-foreground">
-            <th className="px-3 py-2 font-medium">Tool</th>
-            <th className="px-3 py-2 font-medium">App</th>
-            <th className="px-3 py-2 font-medium">Capabilities</th>
-            <th className="px-3 py-2 font-medium">Source</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table className="min-w-(--sz-32rem)">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Tool</TableHead>
+            <TableHead>App</TableHead>
+            <TableHead>Capabilities</TableHead>
+            <TableHead>Source</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.slice(0, 80).map((row) => (
-            <tr key={row.id} className={cn("border-b border-border last:border-0", row.degraded && "bg-muted/30 text-muted-foreground")}>
-              <td className="px-3 py-2">
+            <TableRow key={row.id} className={cn(row.degraded && "bg-muted/30 text-muted-foreground")}>
+              <TableCell>
                 <div className="flex flex-col">
                   <span className="font-medium text-foreground">{row.tool}</span>
                   {row.degraded ? (
@@ -475,13 +476,13 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
                     </a>
                   ) : null}
                 </div>
-              </td>
-              <td className="px-3 py-2">
+              </TableCell>
+              <TableCell>
                 <span>{row.app}</span>
                 {row.degraded ? <span className="ml-2 text-xs text-muted-foreground">{row.app} is disconnected</span> : null}
-              </td>
-              <td className="px-3 py-2 text-muted-foreground">{row.capabilities}</td>
-              <td className="px-3 py-2">
+              </TableCell>
+              <TableCell className="text-muted-foreground">{row.capabilities}</TableCell>
+              <TableCell>
                 {row.source.startsWith("added by rule") ? (
                   <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-950">{row.source}</span>
                 ) : (
@@ -492,11 +493,11 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
                     added automatically · {formatShortDate(row.autoAddedAt)}
                   </div>
                 ) : null}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {rows.length > 80 ? (
         <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
           Showing 80 of {rows.length} allowed tools.

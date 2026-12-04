@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 
 const variableTypes: RoutineVariable["type"][] = ["text", "textarea", "number", "boolean", "select", "date"];
@@ -326,28 +327,26 @@ export function RoutineVariablesHint() {
                 These are filled in automatically: no setup needed and they will not appear in the
                 Variables list.
               </p>
-              <div className="overflow-hidden rounded-lg border border-border/70">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-muted/40 text-muted-foreground">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Placeholder</th>
-                      <th className="px-3 py-2 font-medium">Example</th>
-                      <th className="px-3 py-2 font-medium">Description</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {BUILTIN_VARIABLE_DOCS.map((entry) => (
-                      <tr key={entry.name} className="align-top">
-                        <td className="px-3 py-2">
-                          <Badge variant="outline" className="font-mono text-xs">{`{{${entry.name}}}`}</Badge>
-                        </td>
-                        <td className="px-3 py-2 font-mono text-muted-foreground">{entry.example}</td>
-                        <td className="px-3 py-2 text-muted-foreground">{entry.description}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table containerClassName="rounded-lg border border-border/70" className="min-w-(--sz-28rem) text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Placeholder</TableHead>
+                    <TableHead>Example</TableHead>
+                    <TableHead>Description</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {BUILTIN_VARIABLE_DOCS.map((entry) => (
+                    <TableRow key={entry.name} className="align-top">
+                      <TableCell>
+                        <Badge variant="outline" className="font-mono text-xs">{`{{${entry.name}}}`}</Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">{entry.example}</TableCell>
+                      <TableCell className="text-muted-foreground">{entry.description}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </section>
           </div>
         </DialogContent>

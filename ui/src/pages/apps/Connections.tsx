@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { timeAgo } from "@/lib/timeAgo";
 import { AppLogo } from "./AppLogo";
@@ -103,6 +104,9 @@ function statusFor(application: ToolApplication, connections: ToolConnection[]):
 function rowNeedsAttention(row: AppRow): boolean {
   return row.status.tone === "attention";
 }
+
+/** Header cells keep the page's micro uppercase label style on top of the shared TableHead. */
+const HEAD_CLASS = "px-4 py-2.5 text-(length:--text-micro) font-semibold uppercase tracking-wide";
 
 const STATUS_CLASS: Record<AppStatus["tone"], string> = {
   connected: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
@@ -395,139 +399,137 @@ export function Connections() {
             </button>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-border">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border bg-muted/40 text-left text-(length:--text-micro) font-semibold uppercase tracking-wide text-muted-foreground">
-                  <th className="px-4 py-2.5">Connection</th>
-                  <th className="px-4 py-2.5">Type</th>
-                  <th className="px-4 py-2.5">Connected by</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Actions</th>
-                  <th className="px-4 py-2.5">Last used</th>
-                  <th className="px-4 py-2.5" />
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((row) => {
-                  const { application, connection, status } = row;
-                  const attention = rowNeedsAttention(row);
-                  const hint =
-                    connection && isRetiredComposioConnection(connection) ? RETIRED_COMPOSIO_MESSAGE :
-                    status.tone === "attention"
-                      ? connection?.authKind === "oauth"
-                        ? "Reconnect required. Sign in again to restore access."
-                        : "The key stopped working. Reconnect to fix."
-                      : status.tone === "paused"
-                        ? "Paused: agents can’t use it right now."
-                        : status.tone === "not_connected"
-                          ? "Connect it so agents can use it."
-                          : row.displayName !== application.name
-                            ? application.name
-                            : null;
-                  const appHref = connection
-                    ? `/apps/${connection.id}/permissions`
-                    : `/apps/app/${application.id}/permissions`;
-                  const actionLabel = !connection
-                    ? "Connect"
-                    : connection && isRetiredComposioConnection(connection) ? "Review"
-                    : status.tone === "attention"
-                      ? "Reconnect"
-                      : "Permissions";
-                  return (
-                    <tr
-                      key={connection?.id ?? application.id}
-                      onClick={() => navigate(appHref)}
-                      className={cn(
-                        "cursor-pointer border-b border-border transition-colors last:border-0 hover:bg-muted/30",
-                        attention && "bg-amber-500/[0.06]",
-                      )}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <AppLogo
-                            name={row.displayName}
-                            brandKey={row.brandKey}
-                            logoUrl={row.logoUrl}
-                            darkLogoUrl={row.darkLogoUrl}
-                            size={32}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-foreground">{row.displayName}</span>
-                              <ConnectionProvenanceChip connection={row.connection} />
-                            </div>
-                            {hint && (
-                              <div className="truncate text-xs text-muted-foreground">{hint}</div>
-                            )}
+          <Table containerClassName="rounded-lg border border-border" className="min-w-(--sz-44rem)">
+            <TableHeader>
+              <TableRow>
+                <TableHead className={HEAD_CLASS}>Connection</TableHead>
+                <TableHead className={HEAD_CLASS}>Type</TableHead>
+                <TableHead className={HEAD_CLASS}>Connected by</TableHead>
+                <TableHead className={HEAD_CLASS}>Status</TableHead>
+                <TableHead className={HEAD_CLASS}>Actions</TableHead>
+                <TableHead className={HEAD_CLASS}>Last used</TableHead>
+                <TableHead className={HEAD_CLASS} />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleRows.map((row) => {
+                const { application, connection, status } = row;
+                const attention = rowNeedsAttention(row);
+                const hint =
+                  connection && isRetiredComposioConnection(connection) ? RETIRED_COMPOSIO_MESSAGE :
+                  status.tone === "attention"
+                    ? connection?.authKind === "oauth"
+                      ? "Reconnect required. Sign in again to restore access."
+                      : "The key stopped working. Reconnect to fix."
+                    : status.tone === "paused"
+                      ? "Paused: agents can’t use it right now."
+                      : status.tone === "not_connected"
+                        ? "Connect it so agents can use it."
+                        : row.displayName !== application.name
+                          ? application.name
+                          : null;
+                const appHref = connection
+                  ? `/apps/${connection.id}/permissions`
+                  : `/apps/app/${application.id}/permissions`;
+                const actionLabel = !connection
+                  ? "Connect"
+                  : connection && isRetiredComposioConnection(connection) ? "Review"
+                  : status.tone === "attention"
+                    ? "Reconnect"
+                    : "Permissions";
+                return (
+                  <TableRow
+                    key={connection?.id ?? application.id}
+                    onClick={() => navigate(appHref)}
+                    className={cn(
+                      "cursor-pointer hover:bg-muted/30",
+                      attention && "bg-amber-500/[0.06]",
+                    )}
+                  >
+                    <TableCell className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <AppLogo
+                          name={row.displayName}
+                          brandKey={row.brandKey}
+                          logoUrl={row.logoUrl}
+                          darkLogoUrl={row.darkLogoUrl}
+                          size={32}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">{row.displayName}</span>
+                            <ConnectionProvenanceChip connection={row.connection} />
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs font-medium text-foreground">
-                          {connection ? connectionTypeLabel(connection.credentialPolicy) : "Not connected"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <ConnectionOwnerIdentity owner={row.owner} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
-                            STATUS_CLASS[status.tone],
+                          {hint && (
+                            <div className="truncate text-xs text-muted-foreground">{hint}</div>
                           )}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="px-4 py-3">
+                      <span className="text-xs font-medium text-foreground">
+                        {connection ? connectionTypeLabel(connection.credentialPolicy) : "Not connected"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="px-4 py-3">
+                      <ConnectionOwnerIdentity owner={row.owner} />
+                    </TableCell>
+                    <TableCell className="px-4 py-3">
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
+                          STATUS_CLASS[status.tone],
+                        )}
+                      >
+                        {status.label}
+                      </span>
+                    </TableCell>
+                    <TableCell className="px-4 py-3">
+                      <span className="text-xs text-muted-foreground">{row.actionCount} on</span>
+                    </TableCell>
+                    <TableCell className="px-4 py-3">
+                      <span className="text-xs text-muted-foreground">
+                        {row.lastUsedAt ? timeAgo(row.lastUsedAt) : "Never"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="px-4 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant={attention ? "default" : "outline"}
+                          size="sm"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            navigate(appHref);
+                          }}
                         >
-                          {status.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs text-muted-foreground">{row.actionCount} on</span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs text-muted-foreground">
-                          {row.lastUsedAt ? timeAgo(row.lastUsedAt) : "Never"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                          {actionLabel}
+                        </Button>
+                        {connection && (
                           <Button
-                            variant={attention ? "default" : "outline"}
-                            size="sm"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="text-muted-foreground hover:text-destructive"
+                            aria-label={`Delete ${row.displayName} connection`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              navigate(appHref);
+                              setConnectionToDelete({
+                                id: connection.id,
+                                appName: application.name,
+                                remainingConnectionCount: row.remainingAgentAvailableConnectionCount,
+
+                              });
                             }}
                           >
-                            {actionLabel}
+                            <Trash2 className="h-4 w-4" />
                           </Button>
-                          {connection && (
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-destructive"
-                              aria-label={`Delete ${row.displayName} connection`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setConnectionToDelete({
-                                  id: connection.id,
-                                  appName: application.name,
-                                  remainingConnectionCount: row.remainingAgentAvailableConnectionCount,
-
-                                });
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
 
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-muted-foreground">
