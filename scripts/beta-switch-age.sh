@@ -17,8 +17,10 @@
 # switch; Beacon links or clears each group on the scorecard. If the run list
 # cannot reach a switch's "on since" time the line ends "history cut at <time>".
 # The dates come from the `instance.settings.experimental_updated` activity
-# rows of one company (every change is logged for each company). A switch with
-# no logged change shows "unknown"; the script does not guess.
+# rows of one company (every change is logged for each company), plus the
+# `instance.settings.experimental_managed_overlay_applied` row written once when
+# GSAM_MANAGED_CONFIG changes a switch. A switch with no logged change shows
+# "unknown"; the script does not guess.
 #
 # Read-only: it sends only GET requests and changes no setting. The company is
 # GSAM_COMPANY_ID, else the company of the key's agent (GET /api/agents/me).
@@ -29,7 +31,7 @@ ARGS=()
 FAILED_RUNS=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --tests) ARGS+=(--tests) ;;
     --failed-runs) FAILED_RUNS=1 ;;
     --scorecard)
@@ -62,7 +64,7 @@ if [ -z "$COMPANY_ID" ]; then
 fi
 
 get "instance/settings/experimental" "$TMP/settings.json"
-get "companies/$COMPANY_ID/activity?action=instance.settings.experimental_updated&limit=$LIMIT" "$TMP/activity.json"
+get "companies/$COMPANY_ID/activity?action=instance.settings.experimental_updated,instance.settings.experimental_managed_overlay_applied&limit=$LIMIT" "$TMP/activity.json"
 
 REPORT="$(dirname "$0")/beta-switch-age.mjs"
 
