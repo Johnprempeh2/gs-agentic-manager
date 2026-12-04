@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { daysInStage, readDevtoolsDeal } from "../lib/client-case";
 import { csvCell, downloadTextFile } from "../lib/issues-csv";
 import { Link } from "@/lib/router";
@@ -470,73 +471,71 @@ export function DealsList({ cases, stages }: { cases: readonly DealsListCase[]; 
         <span className="text-xs text-muted-foreground">Replaces any next step already booked.</span>
       </form>
     ) : null}
-    <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-sm" aria-label="Deals">
-        <thead>
-          <tr className="bg-muted/30 text-xs text-muted-foreground">
-            <th className="w-10 px-3 py-2">
-              <Checkbox
-                aria-label="Select every deal"
-                checked={allSelected}
-                onCheckedChange={(value) => setSelected(value === true ? new Set(rows.map((row) => row.item.id)) : new Set())}
-              />
-            </th>
-            {COLUMNS.map((column) => {
-              const active = sort.key === column.key;
-              return (
-                <th
-                  key={column.key}
-                  className={cn("px-3 py-2 font-medium", column.numeric ? "text-right" : "text-left")}
-                  aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+    <Table containerClassName="rounded-md border border-border" className="min-w-(--sz-44rem)" aria-label="Deals">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-10">
+            <Checkbox
+              aria-label="Select every deal"
+              checked={allSelected}
+              onCheckedChange={(value) => setSelected(value === true ? new Set(rows.map((row) => row.item.id)) : new Set())}
+            />
+          </TableHead>
+          {COLUMNS.map((column) => {
+            const active = sort.key === column.key;
+            return (
+              <TableHead
+                key={column.key}
+                className={column.numeric ? "text-right" : "text-left"}
+                aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+              >
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 items-center gap-1 hover:text-foreground"
+                  onClick={() =>
+                    setSort((current) => ({
+                      key: column.key,
+                      direction: current.key === column.key && current.direction === "asc" ? "desc" : "asc",
+                    }))
+                  }
                 >
-                  <button
-                    type="button"
-                    className="inline-flex min-h-9 items-center gap-1 hover:text-foreground"
-                    onClick={() =>
-                      setSort((current) => ({
-                        key: column.key,
-                        direction: current.key === column.key && current.direction === "asc" ? "desc" : "asc",
-                      }))
-                    }
-                  >
-                    {column.label}
-                    {active ? (sort.direction === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />) : null}
-                  </button>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.item.id} className="border-t border-border/60" data-testid="deal-row">
-              <td className="px-3 py-2">
-                <Checkbox
-                  aria-label={`Select ${row.item.title}`}
-                  checked={selected.has(row.item.id)}
-                  onCheckedChange={(value) => toggle(row.item.id, value === true)}
-                />
-              </td>
-              <td className="px-3 py-2">
-                <Link to={`/pipelines/${row.item.pipelineId}/items/${row.item.id}`} className="font-medium text-foreground hover:underline">
-                  {row.item.title}
-                </Link>
-              </td>
-              <td className="px-3 py-2 text-muted-foreground">{row.stageName}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{money(row.value, row.currency)}</td>
-              <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{money(row.weighted, row.currency)}</td>
-              <td className="px-3 py-2">{row.owner}</td>
-              <td className="px-3 py-2">{row.expectedClose ? formatCalendarDay(row.expectedClose) : ""}</td>
-              <td className={cn("px-3 py-2", row.nextStep && row.nextStep < today && row.days != null && "text-status-danger-foreground")}>
-                {row.nextStep ? formatCalendarDay(row.nextStep) : ""}
-                {row.nextStepSubject && row.nextStep ? <span className="block text-xs text-muted-foreground">{row.nextStepSubject}</span> : null}
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums">{row.days ?? ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+                  {column.label}
+                  {active ? (sort.direction === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />) : null}
+                </button>
+              </TableHead>
+            );
+          })}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <TableRow key={row.item.id} data-testid="deal-row">
+            <TableCell>
+              <Checkbox
+                aria-label={`Select ${row.item.title}`}
+                checked={selected.has(row.item.id)}
+                onCheckedChange={(value) => toggle(row.item.id, value === true)}
+              />
+            </TableCell>
+            <TableCell>
+              <Link to={`/pipelines/${row.item.pipelineId}/items/${row.item.id}`} className="font-medium text-foreground hover:underline">
+                {row.item.title}
+              </Link>
+            </TableCell>
+            <TableCell className="text-muted-foreground">{row.stageName}</TableCell>
+            <TableCell className="text-right tabular-nums">{money(row.value, row.currency)}</TableCell>
+            <TableCell className="text-right tabular-nums text-muted-foreground">{money(row.weighted, row.currency)}</TableCell>
+            <TableCell>{row.owner}</TableCell>
+            <TableCell>{row.expectedClose ? formatCalendarDay(row.expectedClose) : ""}</TableCell>
+            <TableCell className={cn(row.nextStep && row.nextStep < today && row.days != null && "text-status-danger-foreground")}>
+              {row.nextStep ? formatCalendarDay(row.nextStep) : ""}
+              {row.nextStepSubject && row.nextStep ? <span className="block text-xs text-muted-foreground">{row.nextStepSubject}</span> : null}
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{row.days ?? ""}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
     </div>
   );
 }

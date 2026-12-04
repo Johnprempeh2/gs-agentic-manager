@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { ShieldCheck } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePipelineAccess } from "@/hooks/usePipelineAccess";
 import { timeAgo } from "@/lib/timeAgo";
 import {
@@ -48,41 +49,39 @@ export function PipelineAgentAccessSection({
       ) : rows.length === 0 ? (
         <EmptyState icon={ShieldCheck} message="No agents in this company yet." />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-medium">Agent</th>
-                <th className="px-3 py-2 font-medium">Level</th>
-                <th className="hidden px-3 py-2 font-medium sm:table-cell">Last change</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((agent) => (
-                <tr key={agent.agentId} className="border-t border-border">
-                  <td className="px-3 py-2">
-                    <div className="font-medium">{agent.name}</div>
-                    <div className="text-xs text-muted-foreground sm:hidden">
-                      {pipelineAccessChangeText(agent.lastChanges[pipelineId] ?? null, timeAgo)}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2">
-                    <PipelineAccessLevelSelect
-                      label={`${agent.name} on ${pipelineName}`}
-                      value={agent.levels[pipelineId] ?? "view"}
-                      canEdit={canEdit}
-                      disabled={pendingAgentId === agent.agentId}
-                      onChange={(level) => setLevel.mutate({ agentId: agent.agentId, pipelineId, level })}
-                    />
-                  </td>
-                  <td className="hidden px-3 py-2 text-xs text-muted-foreground sm:table-cell">
+        <Table containerClassName="rounded-lg border border-border" aria-label={`Agent access on ${pipelineName}`}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Agent</TableHead>
+              <TableHead>Level</TableHead>
+              <TableHead className="hidden sm:table-cell">Last change</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((agent) => (
+              <TableRow key={agent.agentId}>
+                <TableCell>
+                  <div className="font-medium">{agent.name}</div>
+                  <div className="text-xs text-muted-foreground sm:hidden">
                     {pipelineAccessChangeText(agent.lastChanges[pipelineId] ?? null, timeAgo)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <PipelineAccessLevelSelect
+                    label={`${agent.name} on ${pipelineName}`}
+                    value={agent.levels[pipelineId] ?? "view"}
+                    canEdit={canEdit}
+                    disabled={pendingAgentId === agent.agentId}
+                    onChange={(level) => setLevel.mutate({ agentId: agent.agentId, pipelineId, level })}
+                  />
+                </TableCell>
+                <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+                  {pipelineAccessChangeText(agent.lastChanges[pipelineId] ?? null, timeAgo)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   );
