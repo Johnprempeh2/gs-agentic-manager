@@ -108,7 +108,7 @@ const FILE_NAME = new RegExp(
   String.raw`(?:~|\.{1,2})\/[\w.@/-]+|\/?(?:[\w.@-]+\/){2,}[\w.@-]*|[\w.@/-]*\.(?:${FILE_EXTENSIONS})\b`,
   "gi",
 );
-const TICKET_ID = /\(\s*[A-Z][A-Z0-9]{1,9}-\d+\s*\)|\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+const TICKET_ID = /\(?\b[A-Z][A-Z0-9]{1,9}-\d+\b\)?/g;
 const HTML_TAG =
   /<\/?(?:a|b|i|u|s|p|br|hr|em|strong|code|pre|kbd|div|span|img|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|details|summary|sub|sup|blockquote)(?:\s*\/?|\s+[^<>]*=[^<>]*)>/gi;
 const SHORT_TITLE_CHARS = 60;

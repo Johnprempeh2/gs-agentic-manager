@@ -7,7 +7,6 @@ import { Link } from "@/lib/router";
 import { cn, relativeTime } from "../lib/utils";
 import { plainTaskStatus } from "../lib/global-search";
 import { useFollowIssue, useIssueFollows } from "../hooks/useIssueFollows";
-import { plainText } from "../lib/goal-journey";
 
 export interface FollowTaskButtonProps {
   following: boolean;
@@ -188,7 +187,7 @@ export function FollowRollupSummary({
                 {update.issueIdentifier ?? update.issueTitle}
               </Link>
               <span className="min-w-0 flex-1 truncate">
-                {update.kind === "status" ? `Moved to ${plainTaskStatus(update.summary).toLowerCase()}` : plainText(update.summary)}
+                {update.kind === "status" ? `Moved to ${plainTaskStatus(update.summary).toLowerCase()}` : update.summary}
               </span>
               <span className="shrink-0 text-muted-foreground">{relativeTime(update.at)}</span>
             </li>

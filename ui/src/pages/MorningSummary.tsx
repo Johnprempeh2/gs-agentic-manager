@@ -20,8 +20,6 @@ import { ShareTextButton } from "../components/ShareTextButton";
 import { useCopyAction } from "@/lib/use-copy-action";
 import { Button } from "@/components/ui/button";
 import { CopyActionLabel } from "@/components/CopyActionLabel";
-import { plainText } from "../lib/goal-journey";
-import { taskChatHref } from "../lib/task-chat-href";
 
 /** "Good morning", "Good afternoon" or "Good evening" by the person's own clock. */
 export function greeting(now: Date) {
@@ -128,10 +126,10 @@ function localToday(now: Date) {
  * differently at a glance. It opens the request itself where there is one.
  */
 function NeedsYouLine({ item, ask }: { item: MorningSummaryTask; ask: NeedsYouAsk | undefined }) {
-  const prompt = ask?.prompt && ask.prompt !== item.title ? plainText(ask.prompt) : null;
+  const prompt = ask?.prompt && ask.prompt !== item.title ? ask.prompt : null;
   return (
     <Link
-      to={taskChatHref(ask?.href ?? item.href ?? `/issues/${item.identifier ?? item.id}`)}
+      to={ask?.href ?? item.href ?? `/issues/${item.identifier ?? item.id}`}
       className="flex min-h-11 flex-col gap-1 py-2 text-sm hover:underline"
       data-needs-you-line
     >
@@ -146,7 +144,7 @@ function NeedsYouLine({ item, ask }: { item: MorningSummaryTask; ask: NeedsYouAs
         </span>
       ) : null}
       {prompt ? <span className="line-clamp-2 font-medium leading-snug">{prompt}</span> : null}
-      <span className={cn("line-clamp-2 leading-snug", prompt && "text-muted-foreground")}>{plainText(item.title)}</span>
+      <span className={cn("line-clamp-2 leading-snug", prompt && "text-muted-foreground")}>{item.title}</span>
     </Link>
   );
 }
@@ -197,8 +195,8 @@ function Section({
         <ul className="divide-y divide-border">
           {items.map((item) => (
             <li key={item.id}>
-              {asks ? <NeedsYouLine item={item} ask={asks.get(item.id)} /> : <Link to={taskChatHref(item.href ?? `/issues/${item.identifier ?? item.id}`)} className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline">
-                <span className="min-w-0 flex-1 truncate">{plainText(item.title)}</span>
+              {asks ? <NeedsYouLine item={item} ask={asks.get(item.id)} /> : <Link to={item.href ?? `/issues/${item.identifier ?? item.id}`} className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline">
+                <span className="min-w-0 flex-1 truncate">{item.title}</span>
                 {today && lateLabel(item.dueDate, today) ? (
                   <span className="shrink-0 text-xs font-medium text-status-danger">{lateLabel(item.dueDate, today)}</span>
                 ) : null}
@@ -359,12 +357,6 @@ export function MorningSummary() {
         more={{ label: "See the scorecard", to: "/scorecard" }}
         tone="success"
       />
-      {data.routineFinished ? (
-        <p className="-mt-3 text-sm text-muted-foreground" data-testid="morning-routine-runs">
-          Routine jobs also ran {data.routineFinished === 1 ? "once" : `${data.routineFinished} times`}. They are left out here.{" "}
-          <Link to="/routines" className="underline underline-offset-2">See routines</Link>
-        </p>
-      ) : null}
       {data.deals ? <DealsSection deals={data.deals} since={since} /> : null}
       <Section
         icon={AlertTriangle}

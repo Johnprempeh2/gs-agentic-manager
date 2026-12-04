@@ -12,7 +12,7 @@ import {
 import { mergeSectionOrder } from "./sidebar-section-order";
 
 const EVERY_DESTINATION = [
-  "today", "decisions", "my-tasks", "inbox", "calendar", "chats",
+  "decisions", "my-tasks", "inbox", "calendar", "chats",
   "organisations", "commerce", "pipelines", "deep-dive", "deliverables", "prototypes", "links", "images",
   "dashboard", "tasks", "projects", "goals", "board", "intelligence", "memory",
   "agents", "scorecard", "weekly-report", "conference-room", "status",
@@ -66,7 +66,7 @@ describe("merging a saved layout with the defaults", () => {
     const resolved = resolveSidebarLayout({
       sections: { today: ["decisions", "deliverables"], clients: ["deliverables", "organisations"] },
     });
-    expect(itemsOf(resolved, "start")).toEqual(["today", "my-tasks", "decisions", "inbox", "chats", "calendar", "deliverables"]);
+    expect(itemsOf(resolved, "start")).toEqual(["my-tasks", "decisions", "inbox", "chats", "calendar", "deliverables"]);
     expect(itemsOf(resolved, "company")).not.toContain("deliverables");
   });
 
@@ -88,10 +88,10 @@ describe("merging a saved layout with the defaults", () => {
 describe("layout changes", () => {
   it("moves an item within a section and across sections", () => {
     let layout = moveSidebarItem({}, "inbox", "start", 0);
-    expect(itemsOf(resolveSidebarLayout(layout), "start")).toEqual(["inbox", "today", "my-tasks", "decisions", "chats", "calendar"]);
+    expect(itemsOf(resolveSidebarLayout(layout), "start")).toEqual(["inbox", "my-tasks", "decisions", "chats", "calendar"]);
     layout = moveSidebarItem(layout, "deliverables", "start", 1);
     const resolved = resolveSidebarLayout(layout);
-    expect(itemsOf(resolved, "start")).toEqual(["inbox", "deliverables", "today", "my-tasks", "decisions", "chats", "calendar"]);
+    expect(itemsOf(resolved, "start")).toEqual(["inbox", "deliverables", "my-tasks", "decisions", "chats", "calendar"]);
     expect(itemsOf(resolved, "company")).not.toContain("deliverables");
     expect(moveSidebarItem(layout, "nope", "today", 0)).toBe(layout);
   });
@@ -100,9 +100,9 @@ describe("layout changes", () => {
     // board sits between goals and intelligence but is switched off.
     const layout = moveSidebarItemBy({}, "intelligence", -1, (id) => id !== "board");
     expect(itemsOf(resolveSidebarLayout(layout), "work")?.slice(3, 6)).toEqual(["goals", "intelligence", "dashboard"]);
-    expect(moveSidebarItemBy({}, "today", -1)).toEqual({});
+    expect(moveSidebarItemBy({}, "my-tasks", -1)).toEqual({});
     expect(itemsOf(resolveSidebarLayout(moveSidebarItemBy({}, "decisions", 1)), "start")).toEqual([
-      "today", "my-tasks", "inbox", "decisions", "chats", "calendar",
+      "my-tasks", "inbox", "decisions", "chats", "calendar",
     ]);
   });
 

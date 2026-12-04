@@ -81,12 +81,6 @@ export interface MorningSummary {
   dueToday: { count: number; items: MorningSummaryTask[] };
   finished: { count: number; items: MorningSummaryTask[] };
   stuck: { count: number; items: MorningSummaryTask[] };
-  /**
-   * Routine runs (tasks a routine opens on a timer) finished since `since`.
-   * Finished and Stuck leave them out; the page says how many ran.
-   * Optional: older servers do not send it.
-   */
-  routineFinished?: number;
   /** Tasks an agent is working on right now. Optional: older servers do not send it. */
   workingNow?: { count: number; items: MorningSummaryTask[] };
   /** Client deals won or lost since `since`, newest first. Optional: older servers do not send it. */

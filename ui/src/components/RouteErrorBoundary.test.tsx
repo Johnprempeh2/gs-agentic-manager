@@ -76,7 +76,7 @@ describe("RouteErrorBoundary", () => {
       );
     });
 
-    expect(container.textContent).toContain("This page didn't load");
+    expect(container.textContent).toContain("This page hit an error");
     expect(container.textContent).toContain("Maximum update depth exceeded");
     expect(container.querySelector("pre")).not.toBeNull();
 
@@ -120,7 +120,7 @@ describe("RouteErrorBoundary", () => {
         </RouteErrorBoundary>,
       );
     });
-    expect(container.textContent).toContain("This page didn't load");
+    expect(container.textContent).toContain("This page hit an error");
 
     // Simulate back-navigation to a different route, then re-render with a
     // healthy child — the boundary should reset off the new resetKey.
@@ -134,7 +134,7 @@ describe("RouteErrorBoundary", () => {
     });
 
     expect(container.textContent).toContain("Agents list");
-    expect(container.textContent).not.toContain("This page didn't load");
+    expect(container.textContent).not.toContain("This page hit an error");
 
     act(() => {
       root.unmount();

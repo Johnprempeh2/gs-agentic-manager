@@ -134,9 +134,6 @@ describe("morning summary service", () => {
       { companyId, title: "Late invoice", status: "in_progress", dueDate: "2026-10-14" },
       { companyId, title: "Due tomorrow", status: "todo", dueDate: "2026-10-17" },
       { companyId, title: "Done today", status: "done", dueDate: "2026-10-16" },
-      { companyId, title: "Block check (every 30 min)", status: "done", originKind: "routine_execution", completedAt: new Date("2026-10-15T21:00:00Z") },
-      { companyId, title: "Block check (every 30 min)", status: "done", originKind: "routine_execution", completedAt: new Date("2026-10-15T21:30:00Z") },
-      { companyId, title: "Nightly sync", status: "blocked", originKind: "routine_execution" },
     ]);
     const [agent] = await db.insert(agents).values({ companyId, name: "Writer" }).returning();
     const [running, finished] = await db
@@ -200,13 +197,6 @@ describe("morning summary service", () => {
     expect(built.stuck.count).toBe(1);
     expect(built.stuck.items.map((item) => item.title)).toEqual(["Import contacts"]);
     expect(built.needsYou.count).toBe(2);
-  });
-
-  it("leaves routine runs out of Finished and Stuck and counts them apart", async () => {
-    const built = await service().build(companyId, "john", now);
-    expect(built.finished.items.map((item) => item.title)).not.toContain("Block check (every 30 min)");
-    expect(built.stuck.items.map((item) => item.title)).not.toContain("Nightly sync");
-    expect(built.routineFinished).toBe(2);
   });
 
   it("counts client deals won and lost since yesterday, newest first", async () => {

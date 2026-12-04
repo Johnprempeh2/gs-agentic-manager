@@ -35,7 +35,6 @@ import { usePluginSlots } from "@/plugins/slots";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { ContextualSidebarFrame } from "./ContextualSidebarFrame";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
-import { useIsCompanyAdmin } from "../hooks/useIsCompanyAdmin";
 
 /**
  * Sandbox-provider-only plugins (e.g. E2B, exe.dev, Modal) have no per-plugin
@@ -52,10 +51,7 @@ function isSandboxProviderOnly(plugin: PluginRecord): boolean {
 export function CompanySettingsSidebar() {
   const { selectedCompanyId } = useCompany();
   const { hidden: hiddenSettings } = useHiddenSettings();
-  // System pages are for the people who run GSAM, not members who do the work.
-  const isAdmin = useIsCompanyAdmin(selectedCompanyId);
-  const SYSTEM_PAGES = new Set(["company.secrets", "company.export", "company.import", "instance.environments", "instance.access", "instance.experimental", "instance.plugins", "instance.adapters"]);
-  const showPage = (pageKey: string) => !hiddenSettings.has(pageKey) && (isAdmin || !SYSTEM_PAGES.has(pageKey));
+  const showPage = (pageKey: string) => !hiddenSettings.has(pageKey);
   const showPlugins = showPage("instance.plugins");
   // Fleet (GRE-1083): only on the Greatstone hub, to its instance admins.
   const showFleet = useIsFleetHub();
@@ -99,7 +95,7 @@ export function CompanySettingsSidebar() {
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
-  const showPipelinesAccess = isAdmin && experimentalSettings?.enablePipelines === true;
+  const showPipelinesAccess = experimentalSettings?.enablePipelines === true;
 
   return (
     <ContextualSidebarFrame

@@ -357,25 +357,17 @@ export function CompanySettings() {
                 <div className="flex-1 space-y-3">
                   <Field
                     label="Logo"
-                    hint="PNG, JPEG, WEBP, GIF or SVG. A square image works best."
+                    hint="Upload a PNG, JPEG, WEBP, GIF, or SVG logo image."
                   >
                     <div className="space-y-2">
-                      {/* A real button, not the browser's bare "Choose File / No file chosen". */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button size="sm" variant="outline" asChild>
-                          <label className="cursor-pointer focus-within:ring-2 focus-within:ring-ring">
-                            {logoUploadMutation.isPending ? "Uploading..." : logoUrl ? "Change logo" : "Upload logo"}
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                              onChange={handleLogoFileChange}
-                              className="sr-only"
-                              data-testid="company-settings-logo-input"
-                            />
-                          </label>
-                        </Button>
+                      <Input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        onChange={handleLogoFileChange}
+                        className="h-auto px-2.5 py-1.5 text-sm file:mr-4 file:h-auto file:rounded-md file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-normal"
+                      />
                       {logoUrl && (
-                        <>
+                        <div className="flex items-center gap-2">
                           <Button
                             size="sm"
                             variant="outline"
@@ -384,9 +376,8 @@ export function CompanySettings() {
                           >
                             {clearLogoMutation.isPending ? "Removing..." : "Remove logo"}
                           </Button>
-                        </>
+                        </div>
                       )}
-                      </div>
                       {(logoUploadMutation.isError || logoUploadError) && (
                         <span className="text-xs text-destructive">
                           {logoUploadError ??
@@ -437,8 +428,8 @@ export function CompanySettings() {
             </div>
             <div>
               <ToggleField
-                label="Ask me before a new agent joins"
-                hint="A new agent waits in Decisions until someone who runs the organisation approves it."
+                label="Require board approval for new hires"
+                hint="New agent hires stay pending until approved by board."
                 checked={!!selectedCompany.requireBoardApprovalForNewAgents}
                 onChange={(v) => settingsMutation.mutate(v)}
                 toggleTestId="company-settings-team-approval-toggle"
