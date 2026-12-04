@@ -3,16 +3,24 @@
     "date": "2026-09-27",
     "commit": "3bf9b37fe",
     "machine": "Apple silicon Mac (darwin arm64), local; CI runners need their own calibration (see README)",
-    "host": { "platform": "darwin", "arch": "arm64", "label": "Apple silicon Mac" },
+    "host": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "label": "Apple silicon Mac"
+    },
     "task": "GRE-2 baseline document"
   },
-  "reportMaxAgeHours": { "weekly": 48, "ci": 6 },
+  "reportMaxAgeHours": {
+    "weekly": 48,
+    "ci": 6
+  },
   "reportMaxAgeNote": "A row fails when its report's measuredAt is older than this, or missing (GRE-837). Weekly: the routine collects then checks in one run, so 2 days only trips when a collect step was skipped. ci / S2: measured in the same job or merge check, so 6 hours.",
   "inputs": {
     "s2": "test-results/issue-detail-perf/metrics.json",
     "taskChatTail": "test-results/task-chat-perf/metrics-tail-only.json",
     "taskChatReprojected": "test-results/task-chat-perf/metrics-reprojected.json",
-    "lifecycle": ".lifecycle-baseline/metrics/latest.json"
+    "lifecycle": ".lifecycle-baseline/metrics/latest.json",
+    "skillPrep": "test-results/skill-prep/metrics.json"
   },
   "budgets": [
     {
@@ -118,6 +126,34 @@
       "baseline": 34.3,
       "margin": "+50%. 5 runs ranged 33.3-34.5 %; same reasoning as tail-only.",
       "max": 51.5
+    },
+    {
+      "id": "skill-prep-warm-median",
+      "number": "S1",
+      "group": "ci",
+      "input": "skillPrep",
+      "path": "skillPrep.warm.medianMs",
+      "samplesPath": "skillPrep.warm.n",
+      "minSamples": 10,
+      "baseline": 388.5,
+      "baselineSamples": 100,
+      "baselineWindow": "10 runs of `pnpm bench:skill-prep` on 2026-12-04, Linux x64 WSL2 Keystone host, 24 cpu, load ~1 (GRE-7191); 114 skills (15 bundled + 99 fixtures), 10 warm samples per run (9 in-process, 1 new process)",
+      "margin": "+50% (388.5 -> 585 ms). Warm medians of the 10 runs: 385.4, 385.6, 386.1, 387.3, 388.1, 388.7, 388.9, 388.9, 389.2, 392.1 ms (spread 1.7%, worst 1.01x). Skill preparation runs before every wake, so it sits inside S1; this catches a slower runtime skill cache before it shows up as S1 drift. A slower CI runner needs its own calibration (see README, Margins).",
+      "max": 585
+    },
+    {
+      "id": "skill-prep-warm-max",
+      "number": "S1",
+      "group": "ci",
+      "input": "skillPrep",
+      "path": "skillPrep.warm.maxMs",
+      "samplesPath": "skillPrep.warm.n",
+      "minSamples": 10,
+      "baseline": 451,
+      "baselineSamples": 100,
+      "baselineWindow": "10 runs of `pnpm bench:skill-prep` on 2026-12-04, Linux x64 WSL2 Keystone host, 24 cpu, load ~1 (GRE-7191); 114 skills (15 bundled + 99 fixtures), 10 warm samples per run (9 in-process, 1 new process)",
+      "margin": "+100% (451 -> 900 ms). Warm max of the 10 runs: 440.2, 444.6, 445.1, 445.1, 445.6, 456.0, 458.9, 461.3, 462.0, 474.9 ms (worst 1.05x). The slowest of 10 samples is the noisiest value, so it gets the wider margin, like the S2 p95 rows.",
+      "max": 900
     },
     {
       "id": "r1-stranded-trees-weekly",

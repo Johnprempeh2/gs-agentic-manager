@@ -1,4 +1,9 @@
-/** Isolated, repeatable preparation benchmark. Run with pnpm --filter @greatstone/server exec tsx ../scripts/benchmark-skill-preparation.ts. */
+/**
+ * Isolated, repeatable preparation benchmark. Run with `pnpm bench:skill-prep`.
+ * Writes test-results/skill-prep/metrics.json, which `pnpm metrics:budgets --group ci`
+ * judges (GRE-7191). `--slow[=ms]` adds a delay (default 1000 ms) inside every timed
+ * call, to show the budget failing; `--out <file>` writes the report elsewhere.
+ */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -6,11 +11,19 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { buildSkillPrepReport } from "./skill-prep-metrics.mjs";
 import { companies, companySkills, createDb, startEmbeddedPostgresTestDatabase } from "../packages/db/src/index.js";
 import { removeRuntimeSkillCache } from "../server/src/services/runtime-skill-cache.js";
 import { companySkillService } from "../server/src/services/company-skills.js";
 
 const child = process.argv.includes("--warm-child");
+// Company skills added on top of the bundled ones: 33 remote (28 github, 5 skills_sh), 1 url, 21 catalog, 44 local.
+const FIXTURE_SKILLS = 99;
+const slowArg = process.argv.find((arg) => arg === "--slow" || arg.startsWith("--slow="));
+const slowMs = child ? Number(process.env.SKILL_BENCH_SLOW_MS ?? 0) : slowArg ? Number(slowArg.split("=")[1] ?? 1000) : 0;
+assert.ok(Number.isFinite(slowMs) && slowMs >= 0, `--slow needs a number of ms, got ${slowArg}`);
+const outIndex = process.argv.indexOf("--out");
+const outFile = outIndex > 0 ? path.resolve(process.argv[outIndex + 1]) : fileURLToPath(new URL("../test-results/skill-prep/metrics.json", import.meta.url));
 const home = child ? process.env.GSAM_HOME! : await fs.mkdtemp(path.join(os.tmpdir(), "skill-preparation-benchmark-"));
 process.env.GSAM_HOME = home;
 process.env.GSAM_INSTANCE_ID = "default";
@@ -34,13 +47,14 @@ fs.mkdtemp = ((prefix: string, ...args: unknown[]) => {
   return Reflect.apply(originalMkdtemp, fs, [prefix, ...args]);
 }) as typeof fs.mkdtemp;
 
-async function measure(label: string) {
+async function measure(label: string, expectedEntries: number) {
   upstreamFetches = inventoryRefreshes = rebuilds = 0;
   const start = performance.now();
   const entries = await svc.listRuntimeSkillEntries(companyId);
+  if (slowMs) await new Promise((resolve) => setTimeout(resolve, slowMs));
   const durationMs = performance.now() - start;
   const missingEntries = entries.filter((entry) => entry.sourceStatus === "missing").length;
-  assert.equal(entries.length, 114);
+  assert.equal(entries.length, expectedEntries);
   assert.equal(missingEntries, 0, `Missing runtime skills: ${JSON.stringify(entries.filter((entry) => entry.sourceStatus === "missing").slice(0, 3).map((entry) => [entry.key, entry.missingDetail]))}`);
   assert.equal(inventoryRefreshes, 1);
   if (label !== "cold") { assert.equal(upstreamFetches, 0); assert.equal(rebuilds, 0); }
@@ -58,15 +72,14 @@ async function measure(label: string) {
 
 try {
   if (child) {
-    console.log(JSON.stringify(await measure("warm-new-process")));
+    console.log(JSON.stringify(await measure("warm-new-process", Number(process.env.SKILL_BENCH_EXPECTED_ENTRIES))));
   } else {
     await db.insert(companies).values({ id: companyId, name: "Skill benchmark", issuePrefix: "BENCH" });
-    const bundled = await svc.listFull(companyId);
-    const additional = 114 - bundled.length;
-    assert.ok(additional >= 6, "Bundled inventory leaves insufficient room for mixed benchmark fixtures");
+    const bundled = (await svc.listFull(companyId)).length;
+    const additional = FIXTURE_SKILLS;
+    const expectedEntries = bundled + additional;
     const remoteCount = 33;
     const catalogCount = 21;
-    assert.ok(additional > remoteCount + catalogCount, "Bundled inventory leaves no room for local fixtures");
     const filesPerRemote = Math.max(9, Math.ceil(400 / remoteCount));
     for (let index = 0; index < additional; index++) {
       const slug = `fixture-${index}`;
@@ -86,11 +99,11 @@ try {
         fileInventory: [{ path: "SKILL.md", kind: "skill" }, ...Array.from({ length: index < remoteCount ? filesPerRemote - 1 : 0 }, (_, file) => ({ path: `references/${file}.md`, kind: "reference" as const }))],
       });
     }
-    const samples = [await measure("cold")];
-    for (let index = 0; index < 9; index++) samples.push(await measure(`warm-${index + 1}`));
+    const samples = [await measure("cold", expectedEntries)];
+    for (let index = 0; index < 9; index++) samples.push(await measure(`warm-${index + 1}`, expectedEntries));
     const childOutput = await new Promise<string>((resolve, reject) => {
       const proc = spawn(process.execPath, ["--import", fileURLToPath(new URL("../server/node_modules/tsx/dist/loader.mjs", import.meta.url)), fileURLToPath(import.meta.url), "--warm-child"], {
-        env: { ...process.env, SKILL_BENCH_DATABASE_URL: database!.connectionString, SKILL_BENCH_COMPANY_ID: companyId },
+        env: { ...process.env, SKILL_BENCH_DATABASE_URL: database!.connectionString, SKILL_BENCH_COMPANY_ID: companyId, SKILL_BENCH_EXPECTED_ENTRIES: String(expectedEntries), SKILL_BENCH_SLOW_MS: String(slowMs) },
         stdio: ["ignore", "pipe", "inherit"],
       });
       let output = "";
@@ -99,9 +112,13 @@ try {
       proc.on("exit", (code) => code === 0 ? resolve(output) : reject(new Error(`Warm subprocess failed: ${code}`)));
     });
     samples.push(JSON.parse(childOutput.trim().split("\n").at(-1)!));
-    const warm = samples.slice(1).map((sample) => sample.durationMs).sort((a, b) => a - b);
-    console.log(JSON.stringify({ inventory: 114, materializedRemoteFiles: remoteCount * filesPerRemote,
-      warmMedianMs: (warm[4] + warm[5]) / 2, warmMaxMs: warm.at(-1), samples }, null, 2));
+    const report = buildSkillPrepReport({ samples, slowMs, materializedRemoteFiles: remoteCount * filesPerRemote,
+      inventory: { bundled, fixtures: additional, total: expectedEntries } });
+    await fs.mkdir(path.dirname(outFile), { recursive: true });
+    await fs.writeFile(outFile, `${JSON.stringify(report, null, 2)}\n`);
+    const { coldMs, warm } = report.skillPrep;
+    console.log(`skill prep: ${expectedEntries} skills (${bundled} bundled), cold ${coldMs} ms, warm median ${warm.medianMs} ms, max ${warm.maxMs} ms (n=${warm.n})${slowMs ? `, slowed by ${slowMs} ms` : ""}`);
+    console.log(`wrote ${path.relative(process.cwd(), outFile)}`);
   }
 } finally {
   globalThis.fetch = originalFetch;

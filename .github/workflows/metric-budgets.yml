@@ -3,7 +3,8 @@ name: Metric budgets
 # W1 tracked numbers (see tests/metrics-budgets/README.md).
 # - definitions: the R1/R2/S1 calculators and the budget checker; fast, every PR.
 # - ui-budgets: measures S2 (issue detail + board p95) and task-chat main-thread
-#   load, then fails the build if a CI budget in budgets.json is broken.
+#   load, plus runtime skill preparation (part of S1), then fails the build if a
+#   CI budget in budgets.json is broken.
 # R1, R2 and S1 need a real instance's run history, so their budgets are enforced
 # by the weekly routine (`pnpm metrics:collect && pnpm metrics:budgets --group weekly`).
 
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24
-      - run: node --test tests/lifecycle-baseline/metrics/compute.test.mjs tests/metrics-budgets/check.test.mjs
+      - run: node --test tests/lifecycle-baseline/metrics/compute.test.mjs tests/metrics-budgets/check.test.mjs tests/metrics-budgets/skill-prep-metrics.test.mjs
 
   ui-budgets:
     runs-on: ubuntu-latest
@@ -49,6 +50,8 @@ jobs:
         run: pnpm perf:issue-detail
       - name: Measure task-chat main-thread load
         run: pnpm perf:task-chat
+      - name: Measure skill preparation (part of S1)
+        run: pnpm bench:skill-prep
       - name: Enforce CI budgets
         run: pnpm metrics:budgets --group ci --budgets "${METRIC_BUDGETS_FILE:-tests/metrics-budgets/budgets.json}"
         env:
@@ -62,3 +65,4 @@ jobs:
             test-results/issue-detail-perf/baseline.json
             test-results/issue-detail-perf/metrics.json
             test-results/task-chat-perf/
+            test-results/skill-prep/
