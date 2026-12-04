@@ -35,14 +35,11 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, AppErro
     return (
       <div className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center space-y-4 px-4 py-10">
         <div>
-          <h1 className="text-lg font-semibold">GS Agentic Manager hit an error</h1>
+          <h1 className="text-lg font-semibold">GSAM didn't load</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Something went wrong while running the app. Reloading usually fixes this.
+            Something broke on our side, not anything you did. Reloading usually fixes it. If it keeps happening, tell your GSAM admin.
           </p>
         </div>
-        <pre className="overflow-auto rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive whitespace-pre-wrap">
-          {error.message}
-        </pre>
         <div>
           <button
             type="button"
@@ -52,6 +49,12 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, AppErro
             Reload page
           </button>
         </div>
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer select-none">Show details</summary>
+          <pre className="mt-2 overflow-auto rounded-md border border-border bg-muted px-3 py-2 text-xs whitespace-pre-wrap">
+            {error.message}
+          </pre>
+        </details>
       </div>
     );
   }

@@ -281,9 +281,9 @@ test("a group flyout holds still while the pointer moves into it, from the rail 
     await expect(menu).toBeVisible();
   };
 
-  // From the rail: rest on the Desk icon past the peek delay, click it, go to the list.
+  // From the rail: rest on the My work icon past the peek delay, click it, go to the list.
   await page.mouse.move(1400, 400);
-  const desk = (await page.locator("button[data-tour=nav-decisions]").boundingBox())!;
+  const desk = (await page.locator("button[data-tour=nav-my-work]").boundingBox())!;
   const icon = { x: desk.x + desk.width / 2, y: desk.y + desk.height / 2 };
   await page.mouse.move(icon.x + 60, icon.y, { steps: 4 });
   await page.mouse.move(icon.x, icon.y, { steps: 4 });
@@ -293,19 +293,19 @@ test("a group flyout holds still while the pointer moves into it, from the rail 
   await page.mouse.down();
   await page.mouse.up();
   await travelInto(icon);
-  await menu.getByRole("menuitem", { name: /Decisions/ }).click();
-  await expect(page).toHaveURL(/\/desk#desk-needs-me$/);
+  await menu.getByRole("menuitem", { name: /Inbox/ }).click();
+  await expect(page).toHaveURL(/\/inbox(\/[a-z]+)?$/);
   await expect(menu).toHaveCount(0);
   await page.waitForTimeout(400);
   expect(await glassWidth(), "choosing an item does not open the rail under the pointer").toBeLessThan(100);
 
-  // From the peek: rest on the rail away from a group, then click Desk in the open sidebar.
+  // From the peek: rest on the rail away from a group, then click My work in the open sidebar.
   await page.mouse.move(1400, 400);
   const brand = (await page.locator('[data-slot="sidebar-brand-header"]').boundingBox())!;
   await page.mouse.move(brand.x + 20, brand.y + brand.height / 2, { steps: 6 });
   await expect.poll(glassWidth).toBeGreaterThan(150);
   await page.waitForTimeout(400); // the 220ms open ease has settled
-  const row = (await page.locator("button[data-tour=nav-decisions]").boundingBox())!;
+  const row = (await page.locator("button[data-tour=nav-my-work]").boundingBox())!;
   const label = { x: row.x + 30, y: row.y + row.height / 2 };
   await page.mouse.move(label.x, label.y, { steps: 4 });
   await page.mouse.down();
