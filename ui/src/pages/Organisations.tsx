@@ -35,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
@@ -230,64 +231,62 @@ export function Organisations() {
           ))}
         </ul>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm" aria-label="Organisations">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-medium">Name</th>
-                <th className="px-3 py-2 font-medium">Industry</th>
-                <th className="px-3 py-2 font-medium">Country</th>
-                <th className="px-3 py-2 font-medium">Country owner</th>
-                <th className="px-3 py-2 font-medium">Account owner</th>
-                <th className="px-3 py-2 font-medium">Segment</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Pipeline and stage</th>
-                <th className="px-3 py-2 font-medium">Key contacts</th>
-                <th className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((organisation) => (
-                <tr key={organisation.id} className="border-t border-border hover:bg-accent/40">
-                  <td className="px-3 py-2">
-                    <Link to={`/organisations/${organisation.id}`} className="font-medium hover:underline">
-                      {organisation.name}
-                    </Link>
-                    {organisation.domain ? <div className="text-xs text-muted-foreground">{organisation.domain}</div> : null}
-                    {organisation.tags.length > 0 ? (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {organisation.tags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-2">{organisation.industry ?? "Not set"}</td>
-                  <td className="px-3 py-2">{organisation.country ?? "Not set"}</td>
-                  <td className="px-3 py-2">{organisation.countryOwner ?? "Not set"}</td>
-                  <td className="px-3 py-2">{owners.labelFor(accountOwnerValue(organisation)) ?? "Not set"}</td>
-                  <td className="px-3 py-2">{organisation.segment ?? "Not set"}</td>
-                  <td className="px-3 py-2">
-                    <Badge variant={ORGANISATION_STATUS_BADGE[organisation.status]}>{ORGANISATION_STATUS_LABELS[organisation.status]}</Badge>
-                  </td>
-                  <td className="px-3 py-2">
-                    <OrganisationPipelineStages stages={organisation.pipelines} />
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">{keyContactText(organisation)}</td>
-                  <td className="px-3 py-2 text-right">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      aria-label={`Edit ${organisation.name}`}
-                      onClick={() => setEditing(organisation)}
-                    >
-                      Edit
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table containerClassName="rounded-lg border border-border" className="min-w-(--sz-44rem)" aria-label="Organisations">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Industry</TableHead>
+              <TableHead>Country</TableHead>
+              <TableHead>Country owner</TableHead>
+              <TableHead>Account owner</TableHead>
+              <TableHead>Segment</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Pipeline and stage</TableHead>
+              <TableHead>Key contacts</TableHead>
+              <TableHead><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((organisation) => (
+              <TableRow key={organisation.id}>
+                <TableCell>
+                  <Link to={`/organisations/${organisation.id}`} className="font-medium hover:underline">
+                    {organisation.name}
+                  </Link>
+                  {organisation.domain ? <div className="text-xs text-muted-foreground">{organisation.domain}</div> : null}
+                  {organisation.tags.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {organisation.tags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
+                    </div>
+                  ) : null}
+                </TableCell>
+                <TableCell>{organisation.industry ?? "Not set"}</TableCell>
+                <TableCell>{organisation.country ?? "Not set"}</TableCell>
+                <TableCell>{organisation.countryOwner ?? "Not set"}</TableCell>
+                <TableCell>{owners.labelFor(accountOwnerValue(organisation)) ?? "Not set"}</TableCell>
+                <TableCell>{organisation.segment ?? "Not set"}</TableCell>
+                <TableCell>
+                  <Badge variant={ORGANISATION_STATUS_BADGE[organisation.status]}>{ORGANISATION_STATUS_LABELS[organisation.status]}</Badge>
+                </TableCell>
+                <TableCell>
+                  <OrganisationPipelineStages stages={organisation.pipelines} />
+                </TableCell>
+                <TableCell className="text-muted-foreground">{keyContactText(organisation)}</TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`Edit ${organisation.name}`}
+                    onClick={() => setEditing(organisation)}
+                  >
+                    Edit
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
 
       {selectedCompanyId ? <PeopleSearch companyId={selectedCompanyId} /> : null}

@@ -8,6 +8,7 @@ import {
 } from "@/components/PipelineAccessLevelSelect";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
 import { useIsPhone } from "@/hooks/useIsPhone";
@@ -130,60 +131,59 @@ export function PipelineAccessOverview() {
           ))}
         </ul>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm" aria-label="Agent access by pipeline">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="sticky left-0 z-raised min-w-36 bg-background px-3 py-2 font-medium">Agent</th>
-                {pipelineFilter ? null : <th className="px-3 py-2 font-medium">All pipelines</th>}
-                {pipelines.map((pipeline) => (
-                  <th key={pipeline.id} className="px-3 py-2 font-medium">
-                    <Link to={`/pipelines/${pipeline.id}/settings`} className="hover:text-foreground hover:underline">
-                      {pipeline.name}
-                    </Link>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {agents.map((agent) => (
-                <tr key={agent.agentId} className="border-t border-border">
-                  <td className="sticky left-0 z-raised bg-background px-3 py-2 align-top">
-                    <Link to={`${agentUrl({ id: agent.agentId, name: agent.name })}/permissions`} className="font-medium hover:underline">
-                      {agent.name}
-                    </Link>
-                  </td>
-                  {pipelineFilter ? null : (
-                    <td className="px-3 py-2 align-top">
-                      <PipelineAccessLevelSelect
-                        label={`${agent.name} on all pipelines`}
-                        value={agent.allPipelinesLevel}
-                        mixedLabel="Per pipeline"
-                        canEdit={canEdit}
-                        disabled={pending?.agentId === agent.agentId}
-                        onChange={(level) => setLevel.mutate({ agentId: agent.agentId, level })}
-                      />
-                    </td>
-                  )}
-                  {pipelines.map((pipeline) => (
-                    <td key={pipeline.id} className="px-3 py-2 align-top">
-                      <PipelineAccessLevelSelect
-                        label={`${agent.name} on ${pipeline.name}`}
-                        value={agent.levels[pipeline.id] ?? "view"}
-                        canEdit={canEdit}
-                        disabled={pending?.agentId === agent.agentId}
-                        onChange={(level) => setLevel.mutate({ agentId: agent.agentId, pipelineId: pipeline.id, level })}
-                      />
-                      <div className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
-                        {pipelineAccessChangeShort(agent.lastChanges[pipeline.id] ?? null, timeAgo)}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
+        <Table containerClassName="rounded-lg border border-border" aria-label="Agent access by pipeline">
+          {/* The Agent column stays put while the pipelines scroll, so its cells need a solid card background; the header matches so there is no seam. */}
+          <TableHeader className="bg-card">
+            <TableRow>
+              <TableHead className="sticky left-0 z-raised min-w-36 bg-card">Agent</TableHead>
+              {pipelineFilter ? null : <TableHead>All pipelines</TableHead>}
+              {pipelines.map((pipeline) => (
+                <TableHead key={pipeline.id}>
+                  <Link to={`/pipelines/${pipeline.id}/settings`} className="hover:text-foreground hover:underline">
+                    {pipeline.name}
+                  </Link>
+                </TableHead>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {agents.map((agent) => (
+              <TableRow key={agent.agentId}>
+                <TableCell className="sticky left-0 z-raised bg-card align-top">
+                  <Link to={`${agentUrl({ id: agent.agentId, name: agent.name })}/permissions`} className="font-medium hover:underline">
+                    {agent.name}
+                  </Link>
+                </TableCell>
+                {pipelineFilter ? null : (
+                  <TableCell className="align-top">
+                    <PipelineAccessLevelSelect
+                      label={`${agent.name} on all pipelines`}
+                      value={agent.allPipelinesLevel}
+                      mixedLabel="Per pipeline"
+                      canEdit={canEdit}
+                      disabled={pending?.agentId === agent.agentId}
+                      onChange={(level) => setLevel.mutate({ agentId: agent.agentId, level })}
+                    />
+                  </TableCell>
+                )}
+                {pipelines.map((pipeline) => (
+                  <TableCell key={pipeline.id} className="align-top">
+                    <PipelineAccessLevelSelect
+                      label={`${agent.name} on ${pipeline.name}`}
+                      value={agent.levels[pipeline.id] ?? "view"}
+                      canEdit={canEdit}
+                      disabled={pending?.agentId === agent.agentId}
+                      onChange={(level) => setLevel.mutate({ agentId: agent.agentId, pipelineId: pipeline.id, level })}
+                    />
+                    <div className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
+                      {pipelineAccessChangeShort(agent.lastChanges[pipeline.id] ?? null, timeAgo)}
+                    </div>
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </div>
   );
