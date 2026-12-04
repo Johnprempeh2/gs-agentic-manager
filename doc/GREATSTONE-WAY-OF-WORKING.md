@@ -403,14 +403,18 @@ Merging does not change the live app. A version goes live in these steps.
 
    ```sh
    scripts/greatstone-preview.sh start rc-YYYY-MM-DD.N   # http://localhost:3200; returns at once, runs on in the background
+   scripts/greatstone-preview.sh wait                    # waits until up (exit 0) or failed (exit 1); --timeout-seconds N, default 900
    scripts/greatstone-preview.sh status                  # Start: starting, up or failed; tag, commit, migrations, agent runs
    scripts/greatstone-preview.sh switch-tests            # tests of every Experimental switch on in live
    scripts/greatstone-preview.sh script walk.mjs         # your own Playwright walk-through (never in ~/GSAM/live)
    ```
 
    `start` takes 8 to 12 minutes and goes on after your run ends (log:
-   `~/GSAM/preview/start.log`). Check it on your next wake with `status`;
-   do not start it again while it says "starting". A start that has not
+   `~/GSAM/preview/start.log`). Wait for it with `wait` instead of a loop of
+   your own; give `--timeout-seconds` below your tool's time limit, or run it
+   in the background (it only reads, so stopping it changes nothing). Or check
+   it on your next wake with `status`. Do not start it again while it says
+   "starting". A start that has not
    ended after 30 minutes stops its step and says "failed" with the last
    lines of its log.
 
