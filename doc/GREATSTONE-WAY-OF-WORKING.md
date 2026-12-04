@@ -146,6 +146,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
   daily note. Remove the line when the port lands or the commit is skipped. An
   item that misses 2 Monday syncs goes back to Beacon once for take or skip.
+- **Watched pull requests** (security-relevant upstream PRs not merged yet) go
+  in `doc/upstream-watch.txt`: `#<PR> <YYYY-MM-DD added> <reason>`. When one
+  merges, the pending list puts its commit under "Security-looking" with
+  `[watch: <reason>]`. The daily note lists the open ones with
+  `--watch` (read-only `gh pr view`). Remove the line when the commit is taken
+  or skipped.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
 (`01d9a1218`) that none of these records name, security-looking ones first,
