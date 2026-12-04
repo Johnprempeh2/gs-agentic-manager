@@ -35,8 +35,8 @@ export const WELCOME_TOUR: TourDefinition = {
     },
     {
       target: "nav-decisions",
-      title: "Where approvals wait",
-      body: "When an agent needs your answer or your sign-off, it waits in Decisions. The number shows how many are waiting. Start each day here.",
+      title: "Start each day on Today",
+      body: "Today shows what needs your answer or sign-off, what is due and what the team finished. The number shows how many things wait on you.",
     },
     {
       // Website sits in Work: point at the fold when the row is not showing.

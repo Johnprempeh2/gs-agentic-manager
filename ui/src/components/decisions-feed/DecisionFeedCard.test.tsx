@@ -167,10 +167,11 @@ describe("DecisionFeedCard rendering per kind", () => {
     render(card);
     const text = container.textContent ?? "";
     expect(text).toContain(kindLabel);
-    expect(text).toContain(card.title);
+    // The task key is left out of the visible title (it shows on hover).
+    expect(text).toContain(card.title.replace(/^[A-Z]+-\d+\s+/, ""));
     // A question answered on the card shows its question once, in the question box, not twice.
     if (card.kind === "question") expect(container.querySelector("[data-decision-sentence]")).toBeNull();
-    else expect(container.querySelector("[data-decision-sentence]")?.textContent).toBe(card.decision);
+    else expect(container.querySelector("[data-decision-sentence]")?.textContent).toBe(card.decision.replace(/\b[A-Z]+-\d+\s+/g, ""));
     expect(container.querySelector("[data-decision-why]")?.textContent).toContain(card.why.text);
     expect(container.querySelector("[data-decision-why]")?.textContent).toMatch(/Waiting for \d+ days\./);
     // On a review the agent did the work; the board is the one waited on (GRE-1421).
@@ -231,7 +232,7 @@ describe("DecisionFeedCard rendering per kind", () => {
     render(questionCard());
     expect(container.querySelector("[data-testid='inline-question']")?.textContent).toBe("int-1");
     expect(hasButton("Answer")).toBe(false);
-    expect(container.querySelector("a[href='/issues/GRE-44']")).not.toBeNull();
+    expect(container.querySelector("a[href='/issues/GRE-44?view=task']")).not.toBeNull();
   });
 
   it("labels a confirmation Confirmation, once, and embeds its answer without a second header", () => {
@@ -617,12 +618,21 @@ describe("DecisionFeedCard on a phone", () => {
 });
 
 describe("compact card on the phone Desk (GRE-1918)", () => {
+  it("reads in plain words: no markdown marks or task keys in the title and reason", () => {
+    const card = { ...stalledReviewCard(), title: "GRE-5310 **Option A:** delete the six forks", reason: "Ben deletes the `forks` (GRE-4943) once he is a Team Owner." };
+    render(card, { compact: true });
+    const article = container.querySelector("[data-decision-compact]")!;
+    expect(article.querySelector("h3")?.textContent).toBe("Option A: delete the six forks");
+    expect(article.querySelector("h3 a")?.getAttribute("title")).toBe(card.title);
+    expect(container.querySelector("[data-decision-reason]")?.textContent).toBe("Ben deletes the forks once he is a Team Owner.");
+  });
+
   it("shows the title, reason, owner and one main action; the rest waits behind Details", async () => {
     const card = stalledReviewCard();
     render(card, { compact: true });
     const article = container.querySelector("[data-decision-compact]")!;
     expect(article).not.toBeNull();
-    expect(article.querySelector("h3")?.textContent).toBe(card.title);
+    expect(article.querySelector("h3")?.textContent).toBe(card.title.replace(/^[A-Z]+-\d+\s+/, ""));
     expect(container.querySelector("[data-decision-reason]")?.textContent).toBe(card.reason);
     expect(container.querySelector("[data-decision-owner]")?.textContent).toContain(card.waiting!.name);
     expect(hasButton("Approve")).toBe(true);

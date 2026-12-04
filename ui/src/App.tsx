@@ -760,8 +760,9 @@ function CompanyRootRedirect() {
     return <NoCompaniesStartPage />;
   }
 
-  // On a phone the day starts with what needs you, not the full dashboard.
-  return <Navigate to={`/${targetCompany.issuePrefix}/${isPhone ? "today" : "dashboard"}`} replace />;
+  // One home on every screen (Dec 2026 review): the day starts with Today, what
+  // needs you, what is due and what finished. The Dashboard is one click away.
+  return <Navigate to={`/${targetCompany.issuePrefix}/today`} replace />;
 }
 
 function StatusCardsLegacyRedirect() {

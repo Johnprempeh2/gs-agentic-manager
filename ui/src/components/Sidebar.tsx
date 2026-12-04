@@ -1,6 +1,7 @@
 import {
   Inbox,
   ListChecks,
+  House,
   CircleCheck,
   Target,
   Landmark,
@@ -125,6 +126,7 @@ import { GreatstoneLogo } from "./GreatstoneLogo";
 import { SidebarReleaseFooter } from "./SidebarReleaseFooter";
 import { useHasBillingAccount } from "../hooks/useBillingAccount";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
+import { useIsCompanyAdmin } from "../hooks/useIsCompanyAdmin";
 
 /** One sidebar destination. `node` is null while its feature switch is off: it then shows nowhere. */
 interface SidebarItemDef {
@@ -188,7 +190,7 @@ function SidebarNavGroup({
           type="button"
           aria-label={rail ? `${label}${hasBadge ? `, ${badge} decisions` : ""}` : undefined}
           aria-expanded={open}
-          data-tour={label === "Desk" ? "nav-decisions" : undefined}
+          data-tour={label === "My work" ? "nav-my-work" : undefined}
           onPointerEnter={() => { if (rail) setOpen(true); }}
           onPointerDown={(event) => {
             if (!rail || event.button !== 0 || event.ctrlKey) return;
@@ -545,13 +547,19 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     [currentPath, location.hash, openIssue],
   );
   // Every destination, keyed by its layout id (lib/sidebar-layout.ts holds the default places).
+  // Members who do the work, not run GSAM, see no builder or system pages.
+  const isAdmin = useIsCompanyAdmin(selectedCompanyId);
   const items: Record<string, SidebarItemDef> = {
     // Decisions (attention home, PAP-13481) graduated out of Experimental (GRE-66): always shown.
     // Decisions live in the Desk's Decisions section: one list, one count.
     // Both rows point at /desk, so the hash decides which one is lit: never both (lib/sidebar-active).
-    decisions: link("/desk#desk-needs-me", "Decisions", ListChecks, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:decisions", tourId: "nav-decisions" }),
-    // The Desk (was My tasks); the layout id stays "my-tasks" so saved sidebars keep it in place.
-    "my-tasks": link("/desk", "Desk", UserCheck, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:my-tasks" }),
+    // One home (Dec 2026 review): Today is the start of the day on every screen
+    // and carries the one "needs you" count. Decisions stays a section of the
+    // Desk (reached from Today's "See all"), not a second row with the same count.
+    today: link("/today", "Today", House, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:today", tourId: "nav-decisions" }),
+    decisions: gated(false, link("/desk#desk-needs-me", "Decisions", ListChecks, { activeKey: "item:decisions" })),
+    // The Desk (was My tasks) is now My work: pinned and assigned. The layout id stays "my-tasks".
+    "my-tasks": link("/desk", "My work", UserCheck, { activeKey: "item:my-tasks" }),
     // Unread task updates only: messages, not decisions. Approvals, failed
     // runs and join requests are decision cards, counted on Decisions.
     inbox: link("/inbox", "Inbox", Inbox, {
@@ -616,19 +624,19 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     // Greatstone (GRE-1622, GRE-1633): Status Cards graduated from Experimental;
     // shown unless a client plan turns it off.
     status: gated(showStatusCards, link("/status", "Status", LayoutGrid)),
-    skills: link("/skills", "Skills", Boxes),
+    skills: gated(isAdmin, link("/skills", "Skills", Boxes)),
     connectors: link("/apps", "Connectors", Unplug),
-    routines: link("/routines", "Routines", Repeat),
-    workflows: link("/workflows", "Workflows", Workflow),
-    workspaces: gated(showWorkspacesLink, link("/workspaces", "Workspaces", GitBranch)),
+    routines: gated(isAdmin, link("/routines", "Routines", Repeat)),
+    workflows: gated(isAdmin, link("/workflows", "Workflows", Workflow)),
+    workspaces: gated(isAdmin && showWorkspacesLink, link("/workspaces", "Workspaces", GitBranch)),
     artifacts: link("/artifacts", "Artifacts", Package),
     cases: gated(showCases, link("/cases", "Cases", Layers)),
     website: gated(showWebsite, link("/website", "Website", Globe, { tourId: "nav-website" })),
-    activity: link("/activity", "Audit", History),
+    activity: gated(isAdmin, link("/activity", "Audit", History)),
     billing: gated(hasBillingAccount, link("/billing", "Billing", CreditCard)),
     // Settings, Releases, Tutorials and What's new live in the account menu
     // (bottom left, sidebar v2), so they are not repeated here.
-    "design-guide": link("/design-guide", "Design guide", Palette),
+    "design-guide": gated(isAdmin, link("/design-guide", "Design guide", Palette)),
   };
   const available = (id: string) => Boolean(items[id]?.node);
   const isCurrent = (id: string) => {
@@ -642,7 +650,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const pinnedSet = new Set(pinned);
   const shown = (id: string) => available(id) && !hidden.has(id) && !pinnedSet.has(id);
   const groups = {
-    "my-tasks": { label: "Desk", icon: UserCheck, items: ["my-tasks", "decisions", "inbox", "dashboard"] },
+    "my-tasks": { label: "My work", icon: UserCheck, items: ["my-tasks", "inbox", "dashboard"] },
     organisations: { label: "Clients", icon: Building2, items: ["organisations", "pipelines"] },
     deliverables: { label: "Deliverables", icon: FileCheck2, items: ["deliverables", "prototypes", "links", "artifacts"] },
     agents: { label: "Team", icon: Users, items: ["agents", "scorecard", "weekly-report", "status", "conference-room"] },
@@ -664,14 +672,13 @@ export function Sidebar({ children }: { children?: ReactNode }) {
         label: entry.label,
         icon: entry.icon,
         to: entry.to,
-        badge: entryId === "decisions" ? attentionCount : undefined,
+        badge: undefined,
       }];
     });
     const active = entries.some((entry) => currentPath === entry.to || currentPath.startsWith(`${entry.to}/`));
     return (
       <SidebarNavGroup
         active={active}
-        badge={id === "my-tasks" ? attentionCount : undefined}
         entries={entries}
         icon={group.icon}
         label={group.label}

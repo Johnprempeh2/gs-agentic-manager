@@ -482,6 +482,10 @@ export function IssueRow({
           {desktopTrailing}
           {actions ? <span data-slot="task-row-actions" className="flex shrink-0 items-center gap-1">{actions}</span> : null}
           {onArchive ? <InboxArchiveButton onArchive={onArchive} disabled={archiveDisabled} compact /> : null}
+          {/* The status in words, as on the phone: the glyph alone meant nothing to a new reader. */}
+          <span data-slot="task-row-status-word" className="w-24 shrink-0 @max-xl:hidden truncate text-right text-xs text-muted-foreground">
+            {statusDisplayLabel(issue.status, issue.externalConversationState)}
+          </span>
           {showIdentifier ? (
             <span data-slot="task-row-identifier" className="w-20 shrink-0 text-right font-mono text-xs text-muted-foreground">
               {identifier}

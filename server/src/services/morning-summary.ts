@@ -30,6 +30,19 @@ function userWork() {
 }
 
 /**
+ * Work a person reads about: user work minus the runs a routine opens on a
+ * timer ("Block check, every 30 min"). Those ran 50 times a day on live and
+ * buried the real work in Finished and Stuck; they are counted separately.
+ */
+function personWork() {
+  return and(userWork(), or(isNull(issues.originKind), sql`${issues.originKind} <> 'routine_execution'`));
+}
+
+function routineWork() {
+  return and(executionIssueCondition(), eq(issues.originKind, "routine_execution"));
+}
+
+/**
  * Needs you, in the order the Desk shows it: decisions, then overdue waits,
  * then expired questions, then assigned tasks the user is blocking. Other
  * assigned tasks are not "needs you"; they are on the Desk as tasks. Pair with `needsMe.decisionCount`, the one count.
@@ -213,28 +226,32 @@ export function morningSummaryService(db: Db, options: { buildNeedsMe?: (company
         .innerJoin(pipelineStages, eq(pipelineStages.id, pipelineCases.stageId))
         .where(dealsDue),
     ]);
+    const routineFinishedCount = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(issues)
+      .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, since), routineWork()));
     const [mine, finishedRows, finishedCount, stuckRows, stuckCount, dueRows, dueCount, workingRows, workingCount, dealRows, dealCounts] = await Promise.all([
       buildNeedsMe(companyId, userId),
       db
         .select({ id: issues.id, identifier: issues.identifier, title: issues.title })
         .from(issues)
-        .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, since), userWork()))
+        .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, since), personWork()))
         .orderBy(desc(issues.completedAt))
         .limit(ITEM_LIMIT),
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(issues)
-        .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, since), userWork())),
+        .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, since), personWork())),
       db
         .select({ id: issues.id, identifier: issues.identifier, title: issues.title })
         .from(issues)
-        .where(and(eq(issues.companyId, companyId), eq(issues.status, "blocked"), userWork()))
+        .where(and(eq(issues.companyId, companyId), eq(issues.status, "blocked"), personWork()))
         .orderBy(desc(issues.updatedAt))
         .limit(ITEM_LIMIT),
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(issues)
-        .where(and(eq(issues.companyId, companyId), eq(issues.status, "blocked"), userWork())),
+        .where(and(eq(issues.companyId, companyId), eq(issues.status, "blocked"), personWork())),
       db
         .select({ id: issues.id, identifier: issues.identifier, title: issues.title, dueDate: issues.dueDate })
         .from(issues)
@@ -286,6 +303,7 @@ export function morningSummaryService(db: Db, options: { buildNeedsMe?: (company
       dueToday: { count: dueCount[0]?.count ?? 0, items: dueRows },
       finished: { count: finishedCount[0]?.count ?? 0, items: finishedRows },
       stuck: { count: stuckCount[0]?.count ?? 0, items: stuckRows },
+      routineFinished: routineFinishedCount[0]?.count ?? 0,
       workingNow: { count: workingCount[0]?.count ?? 0, items: workingRows },
       deals: { won: dealCount("done"), lost: dealCount("cancelled"), items: dealItems },
       dealNextSteps: {
