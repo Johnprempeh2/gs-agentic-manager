@@ -1,5 +1,5 @@
 import type { Db } from "@greatstone/db";
-import { companies, instanceSettings } from "@greatstone/db";
+import { activityLog, companies, instanceSettings } from "@greatstone/db";
 
 /**
  * A `Db` or an open transaction handle — the subset of query builders the
@@ -37,9 +37,10 @@ import {
   isRetiredInstanceFeatureKey,
   stripOperatorGeneralEchoes,
 } from "@greatstone/shared";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { logger } from "../middleware/logger.js";
 import { getManagedInstanceConfig, type ManagedInstanceConfig } from "./managed-config.js";
-import { applyEntitlementsToExperimental } from "./entitlement-runtime.js";
+import { applyClientInstallRules, applyEntitlementsToExperimental } from "./entitlement-runtime.js";
 import { getOperatorSettingDefaults } from "./setting-defaults.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
@@ -473,6 +474,114 @@ export function applyManagedExperimentalOverlay(
   return { experimental: next, managedKeys };
 }
 
+export const MANAGED_OVERLAY_APPLIED_ACTION = "instance.settings.experimental_managed_overlay_applied";
+
+export type ManagedOverlayChange = {
+  key: ManagedExperimentalFeatureKey;
+  oldValue: unknown;
+  newValue: unknown;
+};
+
+/**
+ * Greatstone (GRE-7145): managed keys whose effective value differs from what
+ * it would be without the overlay. `withoutOverlay` and `withOverlay` are both
+ * fully resolved views (entitlements and dependencies applied), so a managed
+ * "on" that an entitlement still turns off is not a change.
+ */
+export function managedOverlayChanges(
+  withoutOverlay: InstanceExperimentalSettings,
+  withOverlay: InstanceExperimentalSettings,
+  managedKeys: ManagedExperimentalKeyMetadata,
+): ManagedOverlayChange[] {
+  const changes: ManagedOverlayChange[] = [];
+  for (const key of Object.keys(managedKeys).sort() as ManagedExperimentalFeatureKey[]) {
+    const oldValue = withoutOverlay[key];
+    const newValue = withOverlay[key];
+    if (oldValue !== newValue) changes.push({ key, oldValue, newValue });
+  }
+  return changes;
+}
+
+// Per database: overlay changes already checked against the activity log in
+// this process, keyed `key=value`, so later reads do no extra queries.
+const recordedManagedOverlayChanges = new WeakMap<Db, Map<string, Promise<void>>>();
+
+/**
+ * The overlay is never persisted, so without this nothing records when a
+ * managed config turned a switch on and `scripts/beta-switch-age.mjs` shows
+ * "on since: unknown" for it. Write one activity row per company the first
+ * time the overlay changes a key's effective value; skip companies whose
+ * latest row for that key already carries the same value (so restarts do not
+ * write again). Failures are logged, never thrown: a read must not fail
+ * because its audit row could not be written.
+ */
+async function recordManagedOverlayChanges(db: Db, entityId: string, changes: ManagedOverlayChange[]) {
+  if (changes.length === 0) return;
+  let seen = recordedManagedOverlayChanges.get(db);
+  if (!seen) {
+    seen = new Map();
+    recordedManagedOverlayChanges.set(db, seen);
+  }
+  const pending: Promise<void>[] = [];
+  for (const change of changes) {
+    const memoKey = `${change.key}=${JSON.stringify(change.newValue)}`;
+    let recording = seen.get(memoKey);
+    if (!recording) {
+      recording = recordManagedOverlayChange(db, entityId, change).catch((err) => {
+        seen.delete(memoKey);
+        logger.warn({ err, key: change.key }, "could not record managed overlay change");
+      });
+      seen.set(memoKey, recording);
+    }
+    pending.push(recording);
+  }
+  await Promise.all(pending);
+}
+
+async function recordManagedOverlayChange(db: Db, entityId: string, change: ManagedOverlayChange) {
+  // Imported here: activity-log imports this module.
+  const { logActivity } = await import("./activity-log.js");
+  const companyIds = await db
+    .select({ id: companies.id })
+    .from(companies)
+    .then((rows) => rows.map((row) => row.id));
+  if (companyIds.length === 0) return;
+  const previous = await db
+    .select({ companyId: activityLog.companyId, details: activityLog.details })
+    .from(activityLog)
+    .where(
+      and(
+        eq(activityLog.action, MANAGED_OVERLAY_APPLIED_ACTION),
+        sql`${activityLog.details}->>'key' = ${change.key}`,
+      ),
+    )
+    .orderBy(desc(activityLog.createdAt));
+  const latestByCompany = new Map<string, unknown>();
+  for (const row of previous) {
+    if (!latestByCompany.has(row.companyId)) latestByCompany.set(row.companyId, row.details?.newValue);
+  }
+  await Promise.all(
+    companyIds
+      .filter((companyId) => latestByCompany.get(companyId) !== change.newValue)
+      .map((companyId) =>
+        logActivity(db, {
+          companyId,
+          actorType: "system",
+          actorId: "managed-config",
+          action: MANAGED_OVERLAY_APPLIED_ACTION,
+          entityType: "instance_settings",
+          entityId,
+          details: {
+            key: change.key,
+            oldValue: change.oldValue,
+            newValue: change.newValue,
+            managedBy: GSAM_CLOUD_MANAGED_BY,
+          },
+        }),
+      ),
+  );
+}
+
 /**
  * Preference keys whose stored value is ignored (GRE-1621) and that a managed
  * config cannot carry. In a client install the Cloud default (off) always
@@ -573,27 +682,41 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
     return applyOperatorGeneralDefaults(normalizeGeneralSettings(raw), operatorDefaults);
   }
 
-  function toExperimentalView(raw: unknown): InstanceExperimentalSettingsWithManaged {
-    const overlaid = applyManagedExperimentalOverlay(
-      applyCloudCatalogDefaults(normalizeExperimentalSettings(raw), raw, managedConfig),
-      managedConfig,
-    );
+  // GRE-1078: the signed entitlement document narrows managed product
+  // features last, so neither a stored nor a managed "on" passes it.
+  // GRE-1382: a dependent switch (Board on Strategy) reads off without what
+  // it needs, whichever layer turned that off.
+  // GRE-2346: in a client install the Website screens need the signed key,
+  // and Greatstone-only switches read off whatever any layer says.
+  const resolveExperimental = (experimental: InstanceExperimentalSettings) => {
+    const narrowed = applyEntitlementsToExperimental(experimental);
+    return applyFeatureDependencies(managedConfig ? applyClientInstallRules(narrowed) : narrowed);
+  };
+
+  async function toExperimentalView(
+    row: Pick<typeof instanceSettings.$inferSelect, "id" | "experimental">,
+  ): Promise<InstanceExperimentalSettingsWithManaged> {
+    const raw = row.experimental;
+    const base = applyCloudCatalogDefaults(normalizeExperimentalSettings(raw), raw, managedConfig);
+    const overlaid = applyManagedExperimentalOverlay(base, managedConfig);
     const managedKeys = overlaid.managedKeys;
-    // GRE-1078: the signed entitlement document narrows managed product
-    // features last, so neither a stored nor a managed "on" passes it.
-    // GRE-1382: a dependent switch (Board on Strategy) reads off without what
-    // it needs, whichever layer turned that off.
-    const experimental = applyFeatureDependencies(applyEntitlementsToExperimental(overlaid.experimental));
+    const experimental = resolveExperimental(overlaid.experimental);
+    if (!managedConfig) return experimental;
+    await recordManagedOverlayChanges(
+      db,
+      row.id,
+      managedOverlayChanges(resolveExperimental(base), experimental, managedKeys),
+    );
     // Self-hosted responses stay byte-identical: no managedKeys field at all.
-    return managedConfig ? { ...experimental, managedKeys } : experimental;
+    return { ...experimental, managedKeys };
   }
 
-  function toInstanceSettings(row: typeof instanceSettings.$inferSelect): InstanceSettings {
+  async function toInstanceSettings(row: typeof instanceSettings.$inferSelect): Promise<InstanceSettings> {
     return {
       id: row.id,
       defaultEnvironmentId: row.defaultEnvironmentId ?? null,
       general: toGeneralView(row.general),
-      experimental: toExperimentalView(row.experimental),
+      experimental: await toExperimentalView(row),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     } as InstanceSettings;
@@ -674,7 +797,7 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
       readOptions?: { db?: InstanceSettingsWriteDb },
     ): Promise<InstanceExperimentalSettingsWithManaged> => {
       const row = await getOrCreateRow(readOptions?.db);
-      return toExperimentalView(row.experimental);
+      return toExperimentalView(row);
     },
 
     updateGeneral: async (patch: PatchInstanceGeneralSettings): Promise<InstanceSettings> => {
