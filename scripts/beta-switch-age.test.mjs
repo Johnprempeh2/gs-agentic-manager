@@ -69,6 +69,37 @@ test("cut-off history: a run that reaches the oldest row is open-ended", () => {
   assert.equal(rows.onShort.ruleMet, "unknown");
 });
 
+// GRE-7145: a switch turned on by GSAM_MANAGED_CONFIG has no
+// experimental_updated row; its one managed-overlay row gives the date.
+function overlay(daysAgo, key, newValue, oldValue = !newValue) {
+  return {
+    action: "instance.settings.experimental_managed_overlay_applied",
+    createdAt: ago(daysAgo),
+    details: { key, oldValue, newValue, managedBy: "gsam-cloud" },
+  };
+}
+
+test("a managed-overlay row gives a switch turned on by the managed config a real on-since date", () => {
+  const settings = { managedOn: true, managedShort: true, managedOff: false };
+  const activity = [overlay(3, "managedShort", true), overlay(16, "managedOn", true), ...ACTIVITY];
+  const rows = byKey(switchAges(settings, activity, { now: NOW }));
+  assert.deepEqual(rows.managedOn, { key: "managedOn", state: "on", onSince: "2026-09-18", days: 16, ruleMet: "yes", sinceAt: ago(16), openStart: false });
+  assert.equal(rows.managedShort.onSince, "2026-10-01");
+  assert.equal(rows.managedShort.ruleMet, "no");
+  // No row for it: still unknown, not a guess.
+  assert.equal(rows.managedOff.onSince, "unknown");
+  // Without the overlay row the same switch is unknown (the old behaviour).
+  assert.equal(byKey(switchAges(settings, ACTIVITY, { now: NOW })).managedOn.onSince, "unknown");
+});
+
+test("managed-overlay and experimental_updated rows share one timeline", () => {
+  // Turned off by a person 20 days ago, then on by the managed config 9 days ago.
+  const activity = [overlay(9, "mixed", true), change(20, ["mixed"], { mixed: false })];
+  assert.equal(byKey(switchAges({ mixed: true }, activity, { now: NOW })).mixed.days, 9);
+  // A managed row whose value is not the current one is not used as a start.
+  assert.equal(byKey(switchAges({ mixed: false }, [overlay(9, "mixed", true)], { now: NOW })).mixed.ruleMet, "unknown");
+});
+
 test("non-switch values and managedKeys", () => {
   const rows = switchAges({ maxThing: 3, managedKeys: ["x"] }, [], { now: NOW });
   assert.deepEqual(rows, [{ key: "maxThing", state: "3", onSince: "unknown", days: null, ruleMet: "n/a", sinceAt: null }]);
@@ -153,7 +184,10 @@ test("shell script sends only GET requests and prints one row per switch", async
   assert.deepEqual(requests.map((r) => r.method), ["GET", "GET", "GET"]);
   assert.ok(requests.every((r) => r.auth === "Bearer test-key"));
   const activityUrl = new URL(requests[2].url, "http://x");
-  assert.equal(activityUrl.searchParams.get("action"), "instance.settings.experimental_updated");
+  assert.equal(
+    activityUrl.searchParams.get("action"),
+    "instance.settings.experimental_updated,instance.settings.experimental_managed_overlay_applied",
+  );
 
   const lines = stdout.trim().split("\n");
   assert.equal(lines.length, 1 + Object.keys(SETTINGS).length);

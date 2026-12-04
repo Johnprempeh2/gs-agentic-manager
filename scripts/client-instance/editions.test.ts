@@ -117,6 +117,25 @@ test("signed-key-only switches are not pinned by either edition (GRE-2346)", () 
   }
 });
 
+test("editions leave Runner and Conference Room Chat at the always-on default (GRE-2398)", () => {
+  const keys = ["enableNativeRunner", "enableConferenceRoomChat"] as const;
+  for (const edition of ["managed", "managed-plus"] as const) {
+    const values = buildEditionValues({ edition, catalogVersion });
+    const parsed = parseManagedConfigEnv({ GSAM_MANAGED_CONFIG: values.managedConfig });
+    assert.ok(parsed);
+    const { experimental } = applyManagedExperimentalOverlay(
+      applyCloudCatalogDefaults(normalizeExperimentalSettings({}), {}, parsed),
+      parsed,
+    );
+    for (const key of keys) {
+      // Verify fails on a new instance when the edition expects off what the app reads on.
+      assert.equal(Object.hasOwn(parsed.features, key), false, `${edition}: ${key} is pinned`);
+      assert.ok(!values.expectOff.includes(key), `${edition}: ${key} is expected off`);
+      assert.equal(experimental[key], true, `${edition}: ${key}`);
+    }
+  }
+});
+
 test("client installs keep Chat and Memory connectors off; Greatstone and self-hosted read them on (GRE-1620, GRE-1633)", () => {
   const keys = ["enableChatConnectors", "enableMemoryConnectors"] as const;
   for (const edition of ["managed", "managed-plus"] as const) {

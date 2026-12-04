@@ -1,6 +1,7 @@
 // Report for scripts/beta-switch-age.sh: how long each beta (experimental)
 // switch has been in its current state, from the
-// `instance.settings.experimental_updated` activity rows.
+// `instance.settings.experimental_updated` activity rows and, for a switch
+// set by GSAM_MANAGED_CONFIG, `instance.settings.experimental_managed_overlay_applied`.
 //
 //   node scripts/beta-switch-age.mjs <settings.json> <activity.json> [--limit <n>] [--tests] [--scorecard <file>] [--failed-runs <runs.json>]
 //   node scripts/beta-switch-age.mjs <settings.json> <activity.json> [--limit <n>] --earliest-on-since
@@ -26,14 +27,29 @@ const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
  * `activity` is the activity list as the API returns it (any order).
  * `truncated` means the API hit its row limit, so older changes may be missing.
  */
-export function switchAges(settings, activity, { now = Date.now(), truncated = false, retired = [], graduated = [] } = {}) {
-  const events = activity
-    .filter((row) => row?.action === "instance.settings.experimental_updated")
-    .map((row) => ({
-      at: new Date(row.createdAt).getTime(),
+export const UPDATED_ACTION = "instance.settings.experimental_updated";
+// Written once when GSAM_MANAGED_CONFIG changes a switch's value (GRE-7145).
+export const MANAGED_OVERLAY_ACTION = "instance.settings.experimental_managed_overlay_applied";
+
+function toEvent(row) {
+  const at = new Date(row?.createdAt).getTime();
+  if (row?.action === UPDATED_ACTION) {
+    return {
+      at,
       changedKeys: Array.isArray(row.details?.changedKeys) ? row.details.changedKeys : [],
       state: row.details?.experimental ?? {},
-    }))
+    };
+  }
+  if (row?.action === MANAGED_OVERLAY_ACTION && typeof row.details?.key === "string") {
+    return { at, changedKeys: [row.details.key], state: { [row.details.key]: row.details.newValue } };
+  }
+  return null;
+}
+
+export function switchAges(settings, activity, { now = Date.now(), truncated = false, retired = [], graduated = [] } = {}) {
+  const events = activity
+    .map(toEvent)
+    .filter((event) => event !== null)
     .filter((event) => Number.isFinite(event.at))
     .sort((a, b) => a.at - b.at);
 
