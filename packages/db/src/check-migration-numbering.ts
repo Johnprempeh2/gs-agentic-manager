@@ -1,8 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-
-const migrationsDir = fileURLToPath(new URL("./migrations", import.meta.url));
-const journalPath = fileURLToPath(new URL("./migrations/meta/_journal.json", import.meta.url));
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 type JournalFile = {
   entries?: Array<{
@@ -63,7 +61,8 @@ function ensureJournalMatchesFiles(migrationFiles: string[], journalTags: string
   }
 }
 
-async function main() {
+export async function checkMigrationNumbering(migrationsDir: string) {
+  const journalPath = join(migrationsDir, "meta", "_journal.json");
   const migrationFiles = (await readdir(migrationsDir))
     .filter((entry) => entry.endsWith(".sql"))
     .sort();
@@ -86,4 +85,6 @@ async function main() {
   ensureJournalMatchesFiles(migrationFiles, journalTags);
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await checkMigrationNumbering(fileURLToPath(new URL("./migrations", import.meta.url)));
+}
