@@ -1,3 +1,4 @@
+// Unrouted (no route renders this page); kept for upstream parity: upstream master still has it (GRE-7264).
 import { isRetiredComposioConnection, RETIRED_COMPOSIO_MESSAGE } from "@greatstone/shared";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
