@@ -63,6 +63,15 @@ tag_regex() { local t="${1//./\\.}"; printf '(^|[^0-9A-Za-z.-])(%s)([^0-9]|$)' "
 # tags_at <commit> <pattern>: the tags that point at <commit>, space-separated.
 tags_at() { git -C "$RELEASE_REPO" tag --points-at "$1" --list "$2" | sort -V | paste -sd ' ' -; }
 
+# previous_live_tag: the live-* tag before the newest one, by creatordate
+# (ties broken by tag version, newest first: two tags cut within the same
+# second sort by creatordate alone in an undefined order), or nothing when
+# there is one live-* tag or none. This is the rollback target when live is
+# broken (doc/GREATSTONE-WAY-OF-WORKING.md:615).
+previous_live_tag() {
+  git -C "$RELEASE_REPO" for-each-ref --sort=-v:refname --sort=-creatordate --format='%(refname:short)' 'refs/tags/live-*' | sed -n '2p'
+}
+
 # verdict <live-commit> <task-commit>: match, live moved past task (<tag>) or live behind task.
 verdict() {
   local live="$1" task="$2" at
@@ -115,6 +124,12 @@ if git -C "$RELEASE_REPO" cat-file -e "$LIVE_COMMIT^{commit}" 2>/dev/null; then
   fi
 else
   say "  (the release repo does not have this commit; fetch origin)"
+fi
+PREV_LIVE_TAG="$(previous_live_tag)"
+if [ -n "$PREV_LIVE_TAG" ]; then
+  say "  previous live tag: $PREV_LIVE_TAG (rollback: scripts/greatstone-release.sh $PREV_LIVE_TAG)"
+else
+  say "  previous live tag: none"
 fi
 
 TASK_LINES="$(issues "John: release")" || die "the issue search on $LIVE_URL failed (see above)."

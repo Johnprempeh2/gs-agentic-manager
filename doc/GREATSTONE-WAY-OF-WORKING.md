@@ -613,7 +613,9 @@ Merging does not change the live app. A version goes live in these steps.
    lines. Visual and screenshot lines are proven in the preview report linked
    above. Flint spot-checks the changes in live and reports on the release
    issue. Keystone closes it, or gives John the rollback command if live is
-   broken.
+   broken: `scripts/greatstone-release-audit.sh` names the previous live tag
+   and the rollback command on its "previous live tag" line, so Flint does
+   not find it by hand.
 
 ### The release queue
 
