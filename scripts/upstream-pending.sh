@@ -4,7 +4,7 @@
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
 #                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
-#                               [--today <YYYY-MM-DD>]
+#                               [--today <YYYY-MM-DD>] [--sorted <file>]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -57,6 +57,12 @@
 # <date> <reason> -- <title>"), read with `gh pr view` (read-only), and a
 # "MERGED" line for each one merged but still in the file. No commit walk, no
 # upstream ref; always exits 0. Use it for the daily note.
+# --sorted <file> reads the daily check's verdicts (the "upstream-sort" document
+# on GRE-82, saved to a file): "<sha> <YYYY-MM-DD> take|adapt|skip <reason>",
+# a later line for the same sha wins. Each listed commit gets
+# "[sorted: <verdict> <date> <reason>]" and the header adds "Unsorted: N." (the
+# pending commits with no verdict). A malformed line gets a warning and is
+# ignored. The Monday sync moves the skip lines into doc/upstream-skipped.txt.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -70,6 +76,7 @@ ADAPT_ONLY=0
 REVISIT=0
 WATCH_ONLY=0
 TODAY="$(date +%Y-%m-%d)"
+SORTED_FILE=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -83,7 +90,8 @@ while [ "$#" -gt 0 ]; do
     --revisit) REVISIT=1; shift ;;
     --watch) WATCH_ONLY=1; shift ;;
     --today) TODAY="$2"; shift 2 ;;
-    -h|--help) sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --sorted) SORTED_FILE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -296,6 +304,34 @@ if [ -f "$ADAPT_FILE" ]; then
     if [ -n "$full" ]; then ADAPT="$ADAPT$full $since ${task:-?}$NL"; fi
   done < "$ADAPT_FILE"
 fi
+
+# --sorted: "<sha> <YYYY-MM-DD> take|adapt|skip <reason>". SORTED holds
+# "<full sha> <verdict> <date> <reason>" lines; the last one for a sha wins.
+SORTED=""
+if [ -n "$SORTED_FILE" ]; then
+  if [ ! -f "$SORTED_FILE" ]; then echo "error: --sorted $SORTED_FILE is not a file" >&2; exit 2; fi
+  n=0
+  while read -r sha since verdict reason; do
+    n=$((n + 1))
+    case "$sha" in ''|'#'*|'```'*) continue ;; esac
+    if ! [[ "$sha" =~ ^[0-9a-fA-F]{7,40}$ && "$since" =~ $DATE_RE && "$verdict" =~ ^(take|adapt|skip)$ && -n "$reason" ]]; then
+      echo "warning: $SORTED_FILE:$n is not '<sha> <YYYY-MM-DD> take|adapt|skip <reason>'" >&2
+      continue
+    fi
+    full="$(resolve "$sha" "$SORTED_FILE:$n")"
+    if [ -n "$full" ]; then SORTED="$SORTED$full $verdict $since $reason$NL"; fi
+  done < "$SORTED_FILE"
+fi
+UNSORTED=0
+
+# "  [sorted: <verdict> <date> <reason>]" for $1 (full sha), else nothing.
+sorted_mark() {
+  local entry
+  case "$NL$SORTED" in *"$NL$1 "*) ;; *) return 0 ;; esac
+  entry="$NL$SORTED"; entry="${entry##*"$NL$1 "}"; entry="${entry%%"$NL"*}"
+  printf '  [sorted: %s]' "$entry"
+}
+
 if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
 
 # Day number of a YYYY-MM-DD date (days from civil, no `date -d` on macOS).
@@ -486,6 +522,10 @@ while read -r sha; do
     line="$line  [$(clash "$sha")]"
   fi
   if has "$PARTIAL" "$sha"; then partial+=("$line"); continue; fi
+  if [ -n "$SORTED_FILE" ]; then
+    mark="$(sorted_mark "$sha")"
+    if [ -n "$mark" ]; then line="$line$mark"; else UNSORTED=$((UNSORTED + 1)); fi
+  fi
   ghsa="$(advisory_for "$sha")$(watch_for "$sha")"
   if [ -n "$ghsa" ]; then
     security+=("$line$ghsa")
@@ -508,6 +548,7 @@ echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --s
 # The newest upstream commit in main: the last sync merge, or the fork point.
 echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
+[ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
 carried_line
 section() {
   local title="$1"; shift
