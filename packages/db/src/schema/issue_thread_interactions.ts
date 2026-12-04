@@ -56,6 +56,10 @@ export const issueThreadInteractions = pgTable(
     payload: jsonb("payload").$type<IssueThreadInteractionPayload>().notNull(),
     result: jsonb("result").$type<IssueThreadInteractionResult>(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    // GRE-7019: an ask_agent question left unanswered wakes its asker once,
+    // then the asker's manager once. Each column is that wake's claim.
+    staleAskerWokenAt: timestamp("stale_asker_woken_at", { withTimezone: true }),
+    staleManagerWokenAt: timestamp("stale_manager_woken_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

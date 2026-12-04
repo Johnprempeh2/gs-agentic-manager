@@ -30,6 +30,7 @@ import {
   useEngagementCase,
 } from "@/components/OrganisationHub";
 import { PageTabBar } from "@/components/PageTabBar";
+import { BuildsSection } from "@/components/builds/BuildList";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -128,7 +129,7 @@ export function OrganisationPage() {
   const websiteOrganisationId = websiteOrganisationIdOf(organisation);
   // Until the engagement is known, a tab cannot tell "no engagement" from "not loaded yet".
   const engagementLoading = history.isLoading || (Boolean(caseId) && engagement.query.isLoading);
-  const needsEngagement = !["overview", "interviews", "billing", "commerce"].includes(tab);
+  const needsEngagement = !["overview", "interviews", "billing", "commerce", "prototypes"].includes(tab);
 
   return (
     <div className="flex max-w-5xl flex-col gap-6">
@@ -183,7 +184,7 @@ export function OrganisationPage() {
         </label>
       ) : null}
 
-      {websiteOrganisationId ? null : <WebsiteLinkNotice />}
+      {websiteOrganisationId ? null : <WebsiteLinkNotice companyId={companyId} />}
 
       <div>
         <Tabs value={tab} onValueChange={(value) => openTab(value as OrganisationHubTab)} className="mb-4">
@@ -202,12 +203,13 @@ export function OrganisationPage() {
             </>
           ) : null}
           {!engagementLoading && tab === "discovery" ? <DiscoveryPanel detail={engagement.detail} stages={engagement.stages} history={history.data} /> : null}
-          {tab === "interviews" ? <InterviewsPanel companyId={companyId} websiteOrganisationId={websiteOrganisationId} /> : null}
+          {tab === "interviews" ? <InterviewsPanel companyId={companyId} caseIds={caseIds} websiteOrganisationId={websiteOrganisationId} /> : null}
           {!engagementLoading && tab === "deep-dive" ? <DeepDivePanel companyId={companyId} caseIds={caseIds} shared={shared} /> : null}
           {!engagementLoading && tab === "documents" ? (
             <DocumentsPanel caseId={clientCaseId} organisationId={organisation.id} history={history.data} shared={shared} />
           ) : null}
           {!engagementLoading && tab === "deliverables" ? <DeliverablesPanel caseId={clientCaseId} companyId={companyId} /> : null}
+          {tab === "prototypes" ? <BuildsSection companyId={companyId} organisationId={organisation.id} /> : null}
           {tab === "commerce" ? <CommercePanel companyId={companyId} websiteOrganisationId={websiteOrganisationId} /> : null}
           {tab === "billing" ? <BillingPanel companyId={companyId} websiteOrganisationId={websiteOrganisationId} /> : null}
           {!engagementLoading && tab === "activity" ? <ActivityPanel detail={engagement.detail} stages={engagement.stages} history={history.data} websiteOrganisationId={websiteOrganisationId} /> : null}

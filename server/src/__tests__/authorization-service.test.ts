@@ -1947,6 +1947,44 @@ describeEmbeddedPostgres("authorization service", () => {
     });
   });
 
+  it("honors a board-recorded hiring denial on a CEO instead of the CEO title", async () => {
+    const company = await createCompany(db, "CeoHireDenied");
+    const actorAgent = await createAgent(db, company.id, {
+      role: "ceo",
+      permissions: { canCreateAgents: false, canCreateSkills: true, ceoHiringDeniedBy: { actorType: "user", actorId: "board-user", at: "2026-11-08T00:00:00.000Z" } },
+    });
+
+    const decision = await authorizationService(db).decide({
+      actor: { type: "agent", agentId: actorAgent.id, companyId: company.id, source: "agent_jwt" },
+      action: "agents:create",
+      resource: { type: "company", companyId: company.id },
+    });
+
+    expect(decision).toMatchObject({
+      allowed: false,
+      reason: "deny_missing_grant",
+      explanation: "Missing permission: agents:create.",
+    });
+  });
+
+  it("keeps CEO hiring when a false was saved without a board-recorded denial", async () => {
+    // Stale full-object saves, import updates and the low-trust default can
+    // all save false on a CEO without the board choosing to restrict it.
+    const company = await createCompany(db, "CeoUnrecordedFalse");
+    const actorAgent = await createAgent(db, company.id, {
+      role: "ceo",
+      permissions: { canCreateAgents: false, canCreateSkills: true },
+    });
+
+    const decision = await authorizationService(db).decide({
+      actor: { type: "agent", agentId: actorAgent.id, companyId: company.id, source: "agent_jwt" },
+      action: "agents:create",
+      resource: { type: "company", companyId: company.id },
+    });
+
+    expect(decision).toMatchObject({ allowed: true, reason: "allow_legacy_agent_creator" });
+  });
+
   it("grants hire authority through the persisted new-agent default", async () => {
     const company = await createCompany(db, "DefaultHire");
     // The service create path persists the create-context default
@@ -2067,6 +2105,56 @@ describeEmbeddedPostgres("authorization service", () => {
       reason: "deny_scope",
     });
     expect(denied.explanation).toContain("does not cover the requested scope");
+  });
+
+  it("fails closed on every connection-management selector and unknown keys", async () => {
+    const company = await createCompany(db, "ConnectionScope");
+    const agent = await createAgent(db, company.id);
+    const connectionId = randomUUID();
+    const targetAgentId = randomUUID();
+    const scope = {
+      connectionId,
+      provider: "github",
+      purpose: "tool",
+      operation: "configure",
+      targetAgentId,
+    };
+    await grantAgentPermission(db, company.id, agent.id, "tools:manage_connections", scope);
+    const decide = (requested: Record<string, unknown>) => authorizationService(db).decidePrincipalGrant({
+      companyId: company.id,
+      principalType: "agent",
+      principalId: agent.id,
+      action: "tools:manage_connections",
+      permissionKey: "tools:manage_connections",
+      scope: requested,
+    });
+    expect((await decide(scope)).allowed).toBe(true);
+    for (const key of Object.keys(scope)) {
+      expect((await decide({ ...scope, [key]: "different" })).reason).toBe("deny_scope");
+      const missing = { ...scope } as Record<string, unknown>;
+      delete missing[key];
+      expect((await decide(missing)).reason).toBe("deny_scope");
+    }
+    for (const malformed of [
+      { ...scope, provider: "slack", providers: ["github"] },
+      { ...scope, provider: ["github"] },
+      { ...scope, providers: "github" },
+      { ...scope, providers: ["github", 42] },
+      { ...scope, providers: ["github", ""] },
+    ]) {
+      await db.update(principalPermissionGrants).set({ scope: malformed })
+        .where(and(eq(principalPermissionGrants.companyId, company.id), eq(principalPermissionGrants.principalId, agent.id)));
+      expect((await decide(scope)).reason).toBe("deny_scope");
+    }
+    await db.update(principalPermissionGrants).set({ scope: [] as unknown as Record<string, unknown> })
+      .where(and(eq(principalPermissionGrants.companyId, company.id), eq(principalPermissionGrants.principalId, agent.id)));
+    expect((await decide(scope)).reason).toBe("deny_scope");
+    await db.update(principalPermissionGrants).set({ scope: { ...scope, providers: ["github", "slack"] } })
+      .where(and(eq(principalPermissionGrants.companyId, company.id), eq(principalPermissionGrants.principalId, agent.id)));
+    expect((await decide(scope)).allowed).toBe(true);
+    await db.update(principalPermissionGrants).set({ scope: { ...scope, futurePermission: "all" } })
+      .where(and(eq(principalPermissionGrants.companyId, company.id), eq(principalPermissionGrants.principalId, agent.id)));
+    expect((await decide(scope)).reason).toBe("deny_scope");
   });
 
   it("treats unknown grant scope metadata as unconstrained", async () => {

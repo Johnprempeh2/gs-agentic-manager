@@ -1701,19 +1701,19 @@ describe.sequential("issue thread interaction routes", () => {
         idempotencyKey: null,
         sourceCommentId: null,
         sourceRunId: RUN_1,
-        payload: { version: 1, purpose: "Email to Indago", body: "Dear Martyn, thanks" },
+        payload: { version: 1, purpose: "Email to Acme", body: "Dear Sam, thanks" },
         result: {
           version: 1,
           outcome: "accepted",
           draft: {
-            originalBody: "Dear Martyn, thanks",
-            finalBody: "Hi Martyn, thanks",
+            originalBody: "Dear Sam, thanks",
+            finalBody: "Hi Sam, thanks",
             edited: true,
             changeCount: 1,
             diff: [
               { type: "removed", text: "Dear" },
               { type: "added", text: "Hi" },
-              { type: "same", text: " Martyn, thanks" },
+              { type: "same", text: " Sam, thanks" },
             ],
             editSummary: "1 change, 1 words removed, 1 words added.",
             learnFromEdits: true,
@@ -1727,13 +1727,13 @@ describe.sequential("issue thread interaction routes", () => {
     });
     const res = await request(await createApp())
       .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions/interaction-draft/accept")
-      .send({ editedBody: "Hi Martyn, thanks", learnFromEdits: true });
+      .send({ editedBody: "Hi Sam, thanks", learnFromEdits: true });
 
     expect(res.status).toBe(200);
     expect(mockInteractionService.acceptInteraction).toHaveBeenCalledWith(
       expect.objectContaining({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }),
       "interaction-draft",
-      { editedBody: "Hi Martyn, thanks", learnFromEdits: true },
+      { editedBody: "Hi Sam, thanks", learnFromEdits: true },
       expect.objectContaining({ userId: "local-board" }),
     );
     expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
@@ -1743,7 +1743,7 @@ describe.sequential("issue thread interaction routes", () => {
           interactionKind: "request_draft_review",
           paperclipAgentMessage: expect.objectContaining({
             source: "draft_review",
-            text: expect.stringMatching(/Hi Martyn, thanks[\s\S]*removed "Dear", added "Hi"[\s\S]*memory_contribute/),
+            text: expect.stringMatching(/Hi Sam, thanks[\s\S]*removed "Dear", added "Hi"[\s\S]*memory_contribute/),
           }),
         }),
       }),
@@ -2566,6 +2566,55 @@ describe.sequential("issue thread interaction routes", () => {
     );
   });
 
+  it("passes replacePending to the service and returns the superseded card ids (GRE-7060)", async () => {
+    const app = await createApp({
+      type: "agent",
+      agentId: CREATED_AGENT_ID,
+      companyId: "company-1",
+      runId: RUN_1,
+    });
+    mockInteractionService.create.mockResolvedValueOnce({
+      id: "interaction-2",
+      companyId: "company-1",
+      issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "ask_user_questions",
+      status: "pending",
+      continuationPolicy: "wake_assignee",
+      payload: { version: 1, questions: [] },
+      result: null,
+      supersededInteractionIds: ["interaction-old"],
+    });
+
+    const question = {
+      kind: "ask_user_questions",
+      payload: {
+        version: 1,
+        questions: [{
+          id: "q",
+          prompt: "Which one?",
+          selectionMode: "single",
+          options: [{ id: "a", label: "A" }],
+        }],
+      },
+    };
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
+      .send({ ...question, replacePending: false });
+
+    expect(res.status).toBe(201);
+    expect(res.body.supersededInteractionIds).toEqual(["interaction-old"]);
+    expect(mockInteractionService.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ replacePending: false }),
+      expect.anything(),
+    );
+
+    const invalid = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
+      .send({ ...question, replacePending: "no" });
+    expect(invalid.status).toBe(400);
+  });
+
   describe("approval cards for visual work (GRE-451)", () => {
     const agentActor = {
       type: "agent",
@@ -2619,6 +2668,28 @@ describe.sequential("issue thread interaction routes", () => {
 
       expect(res.status).toBe(201);
       expect(mockIssueHasApprovalEvidence).not.toHaveBeenCalled();
+    });
+
+    it("creates a card for an action with nothing attached when only its details name documents (GRE-3726)", async () => {
+      mockIssueHasApprovalEvidence.mockResolvedValue(false);
+      const app = await createApp(agentActor);
+
+      const res = await request(app)
+        .post(`/api/issues/${ISSUE_ID}/interactions`)
+        .send({
+          kind: "request_confirmation",
+          idempotencyKey: "confirmation:repo-public-1",
+          payload: {
+            version: 1,
+            prompt:
+              "Do you approve that Everest makes the repository public now?\n\n" +
+              "- Code, database migrations and docs that name the client.\n\n" +
+              "If you accept: Everest makes it public, reruns CI, and reports the result.",
+          },
+        });
+
+      expect(res.status).toBe(201);
+      expect(mockInteractionService.create).toHaveBeenCalled();
     });
 
     it("does not apply to board users", async () => {

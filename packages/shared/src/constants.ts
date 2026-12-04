@@ -230,7 +230,8 @@ export const ISSUE_UNBLOCK_WAITING_ON = ["client", "board", "outside"] as const;
 export type IssueUnblockWaitingOn = (typeof ISSUE_UNBLOCK_WAITING_ON)[number];
 export const ISSUE_WORK_MODES = ["standard", "ask", "planning", "skill_test"] as const;
 export type IssueWorkMode = (typeof ISSUE_WORK_MODES)[number];
-export const ISSUE_HARNESS_KINDS = ["skill_test"] as const;
+// onboarding_practice: a new person's Getting started practice task. Hidden from every list, never wakes an agent.
+export const ISSUE_HARNESS_KINDS = ["skill_test", "onboarding_practice"] as const;
 export type IssueHarnessKind = (typeof ISSUE_HARNESS_KINDS)[number];
 export const MAX_ISSUE_REQUEST_DEPTH = 1024;
 
@@ -410,6 +411,8 @@ export const ISSUE_ORIGIN_KINDS = [
   "decision_stall_recovery",
   // Website: a release Pending for 30 minutes (GRE-2132, copy `alert.pending_long`). originId: the release id.
   "website_pending_long",
+  // Project tree: an agent's "Place … in the project tree" housekeeping task. originId: the placed task id.
+  "project_task_placement",
 ] as const;
 export type BuiltInIssueOriginKind = (typeof ISSUE_ORIGIN_KINDS)[number];
 export type PluginIssueOriginKind = `plugin:${string}`;
@@ -677,6 +680,8 @@ export type GoalStatus = (typeof GOAL_STATUSES)[number];
 /** Which way is good for a KPI: "up" (revenue) or "down" (churn, cost). */
 export const KPI_DIRECTIONS = ["up", "down"] as const;
 export type KpiDirection = (typeof KPI_DIRECTIONS)[number];
+export const KPI_PATHS = ["straight_line", "target_by_date"] as const;
+export type KpiPath = (typeof KPI_PATHS)[number];
 
 /**
  * Where a KPI reading came from. Owners report their own numbers; an agent
@@ -781,7 +786,11 @@ export type RoutineConcurrencyPolicy = (typeof ROUTINE_CONCURRENCY_POLICIES)[num
 export const ROUTINE_CATCH_UP_POLICIES = ["skip_missed", "enqueue_missed_with_cap"] as const;
 export type RoutineCatchUpPolicy = (typeof ROUTINE_CATCH_UP_POLICIES)[number];
 
-export const ROUTINE_ACTIVITY_GATE_POLICIES = ["always", "require_external_activity"] as const;
+/**
+ * `require_block_check_items` (GRE-7017): a scheduled tick runs the block check
+ * first, and skips when it has no items or nothing changed since the last run.
+ */
+export const ROUTINE_ACTIVITY_GATE_POLICIES = ["always", "require_external_activity", "require_block_check_items"] as const;
 export type RoutineActivityGatePolicy = (typeof ROUTINE_ACTIVITY_GATE_POLICIES)[number];
 
 export const ROUTINE_ACTIVITY_GATE_SCOPES = ["company", "project"] as const;
@@ -846,6 +855,16 @@ export const APPROVAL_TYPES = [
   // An agent or a person asks for a refund on a website order; the site records the request and a person with
   // website:commerce decides it on the card, in their own name. GSAM moves no money (GRE-2354 2c(b)).
   "commerce_refund_request",
+  // An agent asks to publish or archive a catalogue record; a person with website:commerce approves it and GSAM
+  // publishes it in their name. A change to the record after the ask voids the card (GRE-4089).
+  "commerce_publish_request",
+  // An agent asks to change a website's staff role, portal approver or client member; a person with website:publish
+  // approves it and GSAM makes the change in their name. A change to the row after the ask voids the card (GRE-4085).
+  "website_access_change",
+  // An agent asks for a commerce settings change that only a person may make (a client email, a licence key, a
+  // client's tier, sharing a timeline item, deleting a lead); a person with website:commerce approves it and GSAM
+  // makes it in their name (GRE-4783).
+  "commerce_change_request",
 ] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 
@@ -1158,6 +1177,17 @@ export const HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS: Record<HumanCompanyMembership
   viewer: "Viewer",
 };
 
+/** What each role can do, in plain words, for the member and invite screens. */
+export const HUMAN_COMPANY_MEMBERSHIP_ROLE_DESCRIPTIONS: Record<HumanCompanyMembershipRole, string> = {
+  owner:
+    "Sees and can do everything: decides any approval, can take over anyone's decisions, sees each member's Desk and activity, manages people, money, secrets and settings.",
+  admin:
+    "Runs the company day to day: manages agents, secrets, budgets and settings, and decides any approval. Cannot change people's permissions.",
+  operator:
+    "Works with agents and tasks: decides the approvals and reviews routed to them, can escalate anything to the owner. Cannot hire agents, change secrets or budgets, export the company or delete work.",
+  viewer: "Reads only: can see work and ask the board's agents questions, but cannot change anything.",
+};
+
 export const INSTANCE_USER_ROLES = ["instance_admin"] as const;
 export type InstanceUserRole = (typeof INSTANCE_USER_ROLES)[number];
 
@@ -1219,6 +1249,10 @@ export const PERMISSION_KEYS = [
   "strategy:board_chair",
   // Intelligence page: write daily reports, board snapshots and recommendations.
   "intelligence:write",
+  // A limit, not a right: the agents this person may wake, chat with or assign
+  // work to. Scope: { agentIds: string[] }. No row = every agent (owners and
+  // admins are never limited). People only; set by the owner.
+  "agents:allowlist",
   // Approve or send back a review that waits on someone else. People only:
   // owners hold it implicitly, anyone else needs a grant.
   "reviews:override",
@@ -1228,6 +1262,9 @@ export const PERMISSION_KEYS = [
   "website:view",
   "website:edit",
   "website:publish",
+  // Deploy and Roll back of the public site (John, 11 Nov 2026): starts the production workflow with a signed ticket.
+  // People only, no role default: held by explicit grant (John first). Never granted to or held by an agent.
+  "website:deploy",
   // Commerce changes on the site through the bridge's write and refund keys (GRE-2354 2c(b)). Role default: owner
   // and admin. An agent needs an explicit grant, and even then the people-only operations refuse it.
   "website:commerce",

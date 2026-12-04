@@ -6,7 +6,7 @@ import { toolConnections } from "@greatstone/db";
 import { aiConnectionService } from "../services/ai-connections.js";
 import { defaultAiConnectionForHire } from "../services/agent-ai-connection-default.js";
 import { assertAiConnectionCreateAccess, canInstallSharedAiConnectionForNewAgent, responsibleUserForAiRequest, validateAiApiKey } from "./ai-connections.js";
-import { isAiConnectionCompatible, normalizeAgentApiKeyScope } from "@greatstone/shared";
+import { agentWebsiteAccess, isAiConnectionCompatible, normalizeAgentApiKeyScope } from "@greatstone/shared";
 import type { PermissionKey } from "@greatstone/shared";
 import { applyConnectorSkills, resolveConnectorAssignments, annotateConnectorSkills, isConnectorSkill } from "../services/connector-runtime.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
@@ -18,7 +18,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Db } from "@greatstone/db";
 import type { ChatChannelService } from "../services/chat-channels.js";
-import { activityLog, agents as agentsTable, approvals as approvalsTable, chatConversations, companies, heartbeatRuns, issues as issuesTable, projects as projectsTable } from "@greatstone/db";
+import { activityLog, agents as agentsTable, approvals as approvalsTable, chatConversations, companies, heartbeatRuns, issues as issuesTable, projects as projectsTable, websiteSite } from "@greatstone/db";
 import { and, desc, eq, inArray, not, sql } from "drizzle-orm";
 import { sha256Digest } from "../services/feedback-redaction.js";
 import { rankDirectory } from "../services/agent-directory.js";
@@ -88,7 +88,7 @@ import {
 } from "../services/index.js";
 import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { setAgentPipelineAccess } from "../services/agent-pipeline-access.js";
-import { setAgentWebsiteAccess } from "../services/agent-website-access.js";
+import { setAgentWebsiteAccess, syncAgentCommerceAccess } from "../services/agent-website-access.js";
 import { ONBOARDING_FIRST_TASK_SKILL_KEY, GSAM_CORE_SKILL_KEYS } from "../services/company-skills.js";
 import { createRunSecretRedactionRegistry } from "../services/run-secret-redaction.js";
 import { runTranscriptDigestService } from "../services/run-transcript-digests.js";
@@ -116,6 +116,7 @@ import { getDisabledAdapterTypes } from "../services/adapter-plugin-store.js";
 import { skillVersionSelectionMap } from "../services/runtime-skill-selections.js";
 import { isFixedClaudeOAuthBinding, secretService } from "../services/secrets.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
+import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial, normalizeAgentPermissions } from "../services/agent-permissions.js";
 import { providerTraceStore } from "../services/provider-trace-store.js";
 import {
   persistReprojectedWorkspaceDiffs,
@@ -259,6 +260,7 @@ import { managedAgentProfileService } from "../services/managed-agent-profiles.j
 import { remoteAgentProfileService } from "../services/remote-agent-profiles.js";
 import { ensureGoalCheckInRoutine } from "../services/goal-check-in-routine.js";
 import { memoryLinkPerson } from "../services/memory-gateway/service.js";
+import { assertCanApproveAsPerson } from "../services/approval-authority.js";
 
 const AGENT_SKILL_ASSIGNMENT_MODES = ["add", "remove", "replace"] as const;
 
@@ -2584,6 +2586,9 @@ export function agentRoutes(
     claude_local: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
     codex_local: ["OPENAI_API_KEY", "CODEX_API_KEY"],
     grok_local: ["XAI_API_KEY"],
+    // OpenCode reaches its models through OpenRouter, the provider account
+    // AI connections bind for opencode_local.
+    opencode_local: ["OPENROUTER_API_KEY"],
   };
 
   function isInheritableCredentialReference(value: unknown): value is Record<string, unknown> {
@@ -4525,6 +4530,10 @@ export function agentRoutes(
     if (!rollbackConfig) {
       throw unprocessable("Invalid revision snapshot");
     }
+    // Budgets are board-only, the same as PATCH /agents/:id/budgets (upstream paperclipai/paperclip#20213).
+    if (typeof rollbackConfig.budgetMonthlyCents === "number" && rollbackConfig.budgetMonthlyCents !== existing.budgetMonthlyCents) {
+      assertBoard(req);
+    }
     assertProviderTraceSettingTransition(
       req,
       rollbackConfig.runtimeConfig,
@@ -4615,10 +4624,7 @@ export function agentRoutes(
     if (!agent) return;
     await assertBoardCanManageAgentsForCompany(req, agent.companyId);
 
-    const taskKey =
-      typeof req.body.taskKey === "string" && req.body.taskKey.trim().length > 0
-        ? req.body.taskKey.trim()
-        : null;
+    const taskKey: string | null = req.body.taskKey ?? null;
     const state = await heartbeat.resetRuntimeSession(id, { taskKey });
 
     await logActivity(db, {
@@ -4764,6 +4770,9 @@ export function agentRoutes(
       res.status(404).json({ error: "Company not found" });
       return;
     }
+    // Budgets are board-only. An agent may propose one in a hire that waits for
+    // board approval; the approving board user then activates it (upstream paperclipai/paperclip#20213).
+    if (!company.requireBoardApprovalForNewAgents && req.body.budgetMonthlyCents > 0) assertBoard(req);
 
     // Idempotency within a run: if this run already created a hire from this
     // exact request, return that hire instead of creating a duplicate. The
@@ -4966,6 +4975,8 @@ export function agentRoutes(
   router.post("/companies/:companyId/agents", validate(createAgentSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertCanCreateAgentsForCompany(req, companyId);
+    // Creation with a budget sets the hard stop, so it is board-only (upstream paperclipai/paperclip#20213).
+    if (req.body.budgetMonthlyCents > 0) assertBoard(req);
 
     const company = await db
       .select()
@@ -5151,6 +5162,13 @@ export function agentRoutes(
         res.status(403).json({ error: "Only CEO can manage permissions" });
         return;
       }
+      // Hiring authority is granted only by an actor that holds it. A CEO the
+      // board denied hiring must not restore it for itself or pass it to
+      // another agent to hire through (upstream c0fc7608e).
+      const savedCanCreateAgents = normalizeAgentPermissions(existing.permissions, { role: existing.role }).canCreateAgents;
+      if (typeof req.body.canCreateAgents === "boolean" && req.body.canCreateAgents !== savedCanCreateAgents) {
+        await assertCanCreateAgentsForCompany(req, existing.companyId);
+      }
     } else {
       await assertBoardCanManageAgentsForCompany(req, existing.companyId);
     }
@@ -5162,17 +5180,21 @@ export function agentRoutes(
       canApproveMemory,
       pipelineAccess,
       websiteAccess,
+      websiteSiteId,
+      canUseCommerce,
       ...permissionFlags
     } = req.body;
-    // Pipeline access levels (GRE-1072) and website access (GRE-2239) are
-    // changed only by board users who may manage permissions. Checked before
-    // anything is written.
-    if (pipelineAccess || websiteAccess) {
+    // Pipeline access levels (GRE-1072), website access (GRE-2239) and
+    // Commerce (GRE-4814) are changed only by board users who may manage
+    // permissions. Checked before anything is written.
+    if (pipelineAccess || websiteAccess || typeof canUseCommerce === "boolean") {
       if (req.actor.type !== "board") {
         throw forbidden(
           pipelineAccess
             ? "Only board users with users:manage_permissions can change pipeline access"
-            : "Only board users with users:manage_permissions can change website access",
+            : websiteAccess
+              ? "Only board users with users:manage_permissions can change website access"
+              : "Only board users with users:manage_permissions can change Commerce",
         );
       }
       const decision = await access.decide({
@@ -5181,6 +5203,21 @@ export function agentRoutes(
         resource: { type: "company", companyId: existing.companyId },
       });
       if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
+    }
+    // A site-limited grant names a site of this agent's company (GRE-3992).
+    if (websiteSiteId) {
+      const site = await db
+        .select({ id: websiteSite.id })
+        .from(websiteSite)
+        .where(and(eq(websiteSite.companyId, existing.companyId), eq(websiteSite.id, websiteSiteId)))
+        .then((rows) => rows[0] ?? null);
+      if (!site) throw unprocessable("Website site not found in this company");
+    }
+    // Commerce needs website access view or higher, as it is after this save.
+    if (canUseCommerce === true) {
+      const level = websiteAccess
+        ?? agentWebsiteAccess(await access.listPrincipalGrants(existing.companyId, "agent", existing.id)).level;
+      if (level === "none") throw unprocessable("Commerce needs website access view or higher");
     }
     // Memory rights have one writer: the owner-only grant service (G3,
     // GRE-933). This route cannot write them, so it must not answer 200 for
@@ -5191,7 +5228,17 @@ export function agentRoutes(
       });
       return;
     }
-    const agent = await svc.updatePermissions(id, permissionFlags);
+    // Saving a CEO's hiring as off here is the board's restriction, since this
+    // control shows the effective value; record who and when, so it is told
+    // apart from a false saved by other writes. Keep an earlier record.
+    const permissionsPatch = existing.role === "ceo" && permissionFlags.canCreateAgents === false
+      ? { ...permissionFlags, [CEO_HIRING_DENIAL_KEY]: ceoHiringDenial(existing.permissions) ?? {
+          actorType: req.actor.type === "agent" ? "agent" : "user",
+          actorId: (req.actor.type === "agent" ? req.actor.agentId : req.actor.userId) ?? null,
+          at: new Date().toISOString(),
+        } }
+      : permissionFlags;
+    const agent = await svc.updatePermissions(id, permissionsPatch);
     if (!agent) {
       res.status(404).json({ error: "Agent not found" });
       return;
@@ -5200,6 +5247,11 @@ export function agentRoutes(
     const effectiveCanAssignTasks =
       agent.role === "ceo" || Boolean(agent.permissions?.canCreateAgents) || req.body.canAssignTasks;
     await access.ensureMembership(agent.companyId, "agent", agent.id, "member", "active");
+    // The toggle is the visible hiring control: turning it off also removes an
+    // explicit agents:create grant that would otherwise still allow hiring.
+    if (permissionFlags.canCreateAgents === false) {
+      await access.setPrincipalPermission(agent.companyId, "agent", agent.id, "agents:create", false, null);
+    }
     const grantedByUserId = req.actor.type === "board" ? (req.actor.userId ?? null) : null;
     const changeGrants: Array<[PermissionKey, boolean | undefined]> = [
       ["agents:configure", canConfigureAgents],
@@ -5230,11 +5282,36 @@ export function agentRoutes(
           companyId: agent.companyId,
           agentId: agent.id,
           level: websiteAccess,
+          siteId: websiteSiteId ?? null,
+          grantedByUserId,
+        })
+      : null;
+    // Run after website access so the grant takes its new site scope, or is
+    // cleared when website access goes to none.
+    const commerceChange = websiteAccess || typeof canUseCommerce === "boolean"
+      ? await syncAgentCommerceAccess(access, {
+          companyId: agent.companyId,
+          agentId: agent.id,
+          enabled: canUseCommerce,
           grantedByUserId,
         })
       : null;
 
     const actor = getActorInfo(req);
+    if (commerceChange) {
+      await logActivity(db, {
+        companyId: agent.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        agentApiKeyId: actor.agentApiKeyId,
+        action: "agent.commerce_access_updated",
+        entityType: "agent",
+        entityId: agent.id,
+        details: { before: commerceChange.before, after: commerceChange.after },
+      });
+    }
     if (websiteAccessChange) {
       await logActivity(db, {
         companyId: agent.companyId,
@@ -5481,6 +5558,7 @@ export function agentRoutes(
       entityId: existing.id,
       details: {
         path: result.file.path,
+        created: Boolean(result.file.createdAt),
         size: result.file.size,
         clearLegacyPromptTemplate: req.body.clearLegacyPromptTemplate === true,
       },
@@ -5526,10 +5604,47 @@ export function agentRoutes(
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!existing) return;
+    // A budget change is the board-only budget control (PATCH /agents/:id/budgets),
+    // so PATCH is never a way around it (upstream paperclipai/paperclip#20213).
+    if (hasOwn(req.body as object, "budgetMonthlyCents") && req.body.budgetMonthlyCents !== existing.budgetMonthlyCents) {
+      assertBoard(req);
+    }
 
     if (hasOwn(req.body as object, "permissions")) {
       res.status(422).json({ error: "Use /api/agents/:id/permissions for permission changes" });
       return;
+    }
+
+    // The live designer flag lets an agent run live design on any task's page (GRE live design):
+    // only a person sets it, never an agent (itself or another).
+    if (req.actor.type === "agent" && hasOwn(req.body as object, "metadata")) {
+      const next = asRecord((req.body as Record<string, unknown>).metadata)?.liveDesigner;
+      const current = asRecord(existing.metadata)?.liveDesigner;
+      if (next !== current) {
+        res.status(403).json({ error: "Only a person can choose the live designer." });
+        return;
+      }
+    }
+
+    // Termination is board-only and irreversible on every route, not just POST /terminate
+    // (upstream paperclipai/paperclip#19955).
+    if ((req.body as Record<string, unknown>).status === "terminated" && req.actor.type !== "board") {
+      throw forbidden("Board access required: only a board user can terminate an agent. Ask a person with board access to terminate it from the agent's profile.");
+    }
+    // Pause is board-only and resume needs the change grant and a valid org chain,
+    // the same as POST /pause and POST /resume (upstream paperclipai/paperclip#20164).
+    const requestedStatus = (req.body as Record<string, unknown>).status;
+    if (requestedStatus === "paused" && req.actor.type !== "board") {
+      throw forbidden("Board access required: only a board user can pause an agent. Ask a person with board access to pause it from the agent's profile.");
+    }
+    if (requestedStatus === "idle") {
+      await assertCanResumeAgent(req, existing);
+      if (existing.orgChainHealth?.status === "invalid_org_chain") {
+        res.status(409).json({
+          error: existing.orgChainHealth?.repairGuidance ?? "Repair this agent's reporting chain before resuming it",
+        });
+        return;
+      }
     }
 
     const patchData = { ...(req.body as Record<string, unknown>) };
@@ -5849,6 +5964,14 @@ export function agentRoutes(
     // approval record exists (e.g. agents created before approvals were tracked).
     const decidedByUserId = req.actor.userId ?? "board";
     const openApproval = await approvalsSvc.findOpenHireApprovalForAgent(existing.companyId, id);
+
+    // Same rule as the approvals route: a hire needs agents:create, and nobody
+    // but the owner approves their own request.
+    await assertCanApproveAsPerson(db, access, req.actor, openApproval ?? {
+      type: "hire_agent",
+      companyId: existing.companyId,
+      requestedByUserId: null,
+    });
 
     let agent: Awaited<ReturnType<typeof svc.getById>> | null = null;
     if (openApproval) {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import { NavLink, useLocation } from "@/lib/router";
 import {
   House,
@@ -15,6 +15,8 @@ import { cn } from "../lib/utils";
 import { useInboxBadge } from "../hooks/useInboxBadge";
 import { useAppBadge } from "../hooks/usePushNotifications";
 import { Badge } from "@/components/ui/badge";
+import { EverestTab } from "./EverestOrb";
+import { mobileTabStyles } from "./mobile-tab-styles";
 
 interface MobileBottomNavProps {
   visible: boolean;
@@ -93,28 +95,32 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
       )}
       aria-label="Mobile navigation"
     >
-      <div className="grid h-16 grid-cols-5 px-1">
+      {/* Columns follow the tabs: Everest is a sixth tab when the team has a lead. */}
+      <div className="grid h-16 auto-cols-fr grid-flow-col px-1">
         {items.map((item) => {
           if (item.type === "action") {
             const Icon = item.icon;
             const active = /\/issues\/new(?:\/|$)/.test(location.pathname);
             return (
+              <Fragment key={item.label}>
               <button
-                key={item.label}
                 type="button"
                 onClick={item.onClick}
                 className={cn(
-                  "relative flex min-w-0 select-none flex-col items-center justify-center gap-1 rounded-md text-(length:--text-nano) font-medium transition-[color,transform] duration-(--motion-press) active:scale-95",
+                  mobileTabStyles.tab,
                   active
                     ? "text-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span className="flex h-7 w-12 items-center justify-center rounded-full">
+                <span className={mobileTabStyles.iconSlot}>
                   <Icon className="h-(--sz-18px) w-(--sz-18px)" />
                 </span>
                 <span className="truncate">{item.label}</span>
               </button>
+              {/* Everest sits beside New Task: the two ways to hand over work. */}
+              <EverestTab />
+              </Fragment>
             );
           }
 
@@ -134,7 +140,7 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
               }}
               className={({ isActive }) =>
                 cn(
-                  "relative flex min-w-0 select-none flex-col items-center justify-center gap-1 rounded-md text-(length:--text-nano) font-medium transition-[color,transform] duration-(--motion-press) active:scale-95",
+                  mobileTabStyles.tab,
                   isActive
                     ? "text-foreground"
                     : "text-muted-foreground hover:text-foreground",
@@ -145,7 +151,8 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
                 <>
                   <span
                     className={cn(
-                      "relative flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-(--motion-press)",
+                      mobileTabStyles.iconSlot,
+                      "transition-colors duration-(--motion-press)",
                       isActive && "bg-primary/15 text-primary",
                     )}
                   >

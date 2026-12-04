@@ -288,7 +288,7 @@ export function WebsiteMediaPicker({
       { siteId: site.id, item: picked, alt: fields.alt, caption: fields.caption, focalPoint: fields.focalPoint },
       {
         onSuccess: () => {
-          onAdded(`Added from ${sourceLabel}. It is now in Website media and goes live with the next Publish.`, {
+          onAdded(`Added from ${sourceLabel}. It is now in Website media and goes live after the next Publish and Deploy.`, {
             assetId: picked.assetId,
             contentPath: picked.contentPath,
             alt,
@@ -352,7 +352,7 @@ export function WebsiteMediaPicker({
 
         {tab === "library" ? (
           libraryItems.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No media yet. Images added as media entries show here.</p>
+            <p className="text-sm text-muted-foreground">No media yet. Upload images, or pick from GS Studio or the animation studio.</p>
           ) : (
             <>
               <p className="text-xs text-muted-foreground">

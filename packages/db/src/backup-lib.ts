@@ -27,7 +27,10 @@ export type RunDatabaseBackupOptions = {
   includeMigrationJournal?: boolean;
   excludeTables?: string[];
   nullifyColumns?: Record<string, string[]>;
-  backupEngine?: "auto" | "pg_dump" | "javascript";
+  /** Table -> SQL condition: only rows matching it are copied (the table and its schema still are). */
+  rowFilters?: Record<string, string>;
+  /** "copy" is the built-in engine with COPY data blocks, never pg_dump: fast to restore with psql. */
+  backupEngine?: "auto" | "pg_dump" | "javascript" | "copy";
 };
 
 export type RunDatabaseBackupResult = {
@@ -252,7 +255,8 @@ function nonSystemSchemaPredicate(identifier: string): string {
 
 function hasBackupTransforms(opts: RunDatabaseBackupOptions): boolean {
   return (opts.excludeTables?.length ?? 0) > 0 ||
-    Object.keys(opts.nullifyColumns ?? {}).length > 0;
+    Object.keys(opts.nullifyColumns ?? {}).length > 0 ||
+    Object.keys(opts.rowFilters ?? {}).length > 0;
 }
 
 function formatPostgresArrayElement(value: unknown): string {
@@ -533,6 +537,9 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
   const canUsePgDump = !hasBackupTransforms(opts);
   const excludedTableNames = normalizeTableNameSet(opts.excludeTables);
   const nullifiedColumnsByTable = normalizeNullifyColumnMap(opts.nullifyColumns);
+  const rowFilterByTable = new Map(
+    Object.entries(opts.rowFilters ?? {}).map(([table, condition]) => [normalizeTableSelector(table), condition]),
+  );
   let sql = postgres(opts.connectionString, { max: 1, connect_timeout: connectTimeout });
   let sqlClosed = false;
   const closeSql = async () => {
@@ -782,23 +789,23 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
     }
 
     // Unique constraints must exist before foreign keys that reference them.
+    // pg_get_constraintdef keeps NULLS NOT DISTINCT, INCLUDE and DEFERRABLE,
+    // which a definition rebuilt from the column list drops.
     const allUniqueConstraints = await sql<{
       constraint_name: string;
       schema_name: string;
       tablename: string;
-      column_names: string[];
+      definition: string;
     }[]>`
       SELECT c.conname AS constraint_name,
              n.nspname AS schema_name,
              t.relname AS tablename,
-             array_agg(a.attname ORDER BY array_position(c.conkey, a.attnum)) AS column_names
+             pg_get_constraintdef(c.oid) AS definition
       FROM pg_constraint c
       JOIN pg_class t ON t.oid = c.conrelid
       JOIN pg_namespace n ON n.oid = t.relnamespace
-      JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
       WHERE c.contype = 'u'
         AND ${sql.unsafe(nonSystemSchemaPredicate("n.nspname"))}
-      GROUP BY c.conname, n.nspname, t.relname
       ORDER BY n.nspname, t.relname, c.conname
     `;
     const uniques = allUniqueConstraints.filter((entry) => includedTableNames.has(tableKey(entry.schema_name, entry.tablename)));
@@ -806,8 +813,9 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
     if (uniques.length > 0) {
       emit("-- Unique constraints");
       for (const u of uniques) {
-        const cols = u.column_names.map((c) => `"${c}"`).join(", ");
-        emitStatement(`ALTER TABLE ${quoteQualifiedName(u.schema_name, u.tablename)} ADD CONSTRAINT "${u.constraint_name}" UNIQUE (${cols});`);
+        emitStatement(
+          `ALTER TABLE ${quoteQualifiedName(u.schema_name, u.tablename)} ADD CONSTRAINT ${quoteIdentifier(u.constraint_name)} ${u.definition};`,
+        );
       }
       emit("");
     }
@@ -943,7 +951,9 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
     for (const { schema_name, tablename } of tables) {
       const currentTableKey = tableKey(schema_name, tablename);
       const qualifiedTableName = quoteQualifiedName(schema_name, tablename);
-      const count = await sql.unsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${qualifiedTableName}`);
+      const rowFilter = rowFilterByTable.get(currentTableKey);
+      const rowSource = rowFilter ? `${qualifiedTableName} WHERE ${rowFilter}` : qualifiedTableName;
+      const count = await sql.unsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${rowSource}`);
       if (excludedTableNames.has(currentTableKey) || (count[0]?.n ?? 0) === 0) continue;
 
       // Get column info for this table
@@ -964,7 +974,9 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
         const copySql = postgres(opts.connectionString, { max: 1, connect_timeout: connectTimeout });
         try {
           const copyStream = await copySql
-            .unsafe(`COPY ${qualifiedTableName} (${colNames}) TO STDOUT`)
+            .unsafe(rowFilter
+              ? `COPY (SELECT ${colNames} FROM ${rowSource}) TO STDOUT`
+              : `COPY ${qualifiedTableName} (${colNames}) TO STDOUT`)
             .readable();
           for await (const chunk of copyStream) {
             await writer.writeRaw(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
@@ -979,7 +991,7 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
       }
 
       const rowCursor = sql
-        .unsafe(`SELECT * FROM ${qualifiedTableName}`)
+        .unsafe(`SELECT * FROM ${rowSource}`)
         .values()
         .cursor(BACKUP_DATA_CURSOR_ROWS) as AsyncIterable<unknown[][]>;
       for await (const rows of rowCursor) {

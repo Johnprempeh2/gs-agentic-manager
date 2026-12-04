@@ -603,7 +603,7 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "paperclipAskUserQuestions",
-      "Create an ask_user_questions interaction on an issue",
+      "Create an ask_user_questions interaction on an issue. Ask independent questions together in one interaction instead of one per card.",
       mcpToolHints("write"),
       createAskUserQuestionsToolSchema,
       async ({ issueId, ...body }) =>

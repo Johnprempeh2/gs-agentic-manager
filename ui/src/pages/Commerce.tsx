@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Building2, ShoppingBag, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, ExternalLink, ShoppingBag, X } from "lucide-react";
 import { organisationsApi } from "@/api/organisations";
 import { websiteDataBridgeApi } from "@/api/website-data-bridge";
+import { DownloadFileButton } from "@/components/commerce/CommerceWriteParts";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { PageSkeleton } from "@/components/PageSkeleton";
@@ -11,16 +12,27 @@ import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
+import { LicenceActivationSteps } from "@/components/commerce/CommerceActivationSteps";
+import { CatalogueList, CatalogueRecord, type CatalogueResource } from "@/components/commerce/CommerceCatalogue";
+import { ClientList, ClientRecord, CustomerTierList, EnquiryList, OrderLineLicences, ReceiptList } from "@/components/commerce/CommerceClients";
+import { CommerceCurrency } from "@/components/commerce/CommerceCurrency";
+import { CommerceImportJob, CommerceImports } from "@/components/commerce/CommerceImports";
+import { CommercePayments } from "@/components/commerce/CommercePayments";
+import { DraftInvoiceActions, QuoteActions, RefundRequest, isDraftInvoice } from "@/components/commerce/CommerceSalesActions";
+import { LicenceActions, OrderStatusActions } from "@/components/commerce/CommerceSettingsActions";
 import { useCommerceCustomers, useCommerceSite } from "@/hooks/useCommerceSite";
+import { CATALOGUE_COPY } from "@/lib/commerce-catalogue";
 import {
   COMMERCE_COPY,
   COMMERCE_RESOURCES,
   formatMinor,
+  invoiceWebsiteUrl,
   isCommerceResource,
   maskedLicenceKey,
   newestFirst,
   organisationFor,
   recordTime,
+  recordCode,
   recordTitle,
   recordTotal,
   statusLabel,
@@ -34,11 +46,54 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "@/lib/r
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
 
 // The Commerce area (GRE-2383, Phase A of GRE-2326): the website's quotes, orders, invoices and licences, read
-// through the admin bridge. Read only: there is no button here that changes the site, moves money or calls Stripe.
+// through the admin bridge. Phase C (GRE-3972) adds the catalogue, currency, price-book import and the payment
+// report, and the changes the bridge allows: drafts for anyone with Commerce rights, the rest for a person. Nothing
+// here moves money or calls Stripe; a refund is a request a person decides on a card.
 
 const PAGE_SIZE = 50;
 const RECORD_LINK = "inline-flex w-fit items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const TABS = COMMERCE_RESOURCES.map((value) => ({ value, label: COMMERCE_COPY[value].label }));
+
+const CATALOGUE_SECTIONS = ["offerings", "vendors", "categories", "pricing-rules", "customer-tiers", "currency", "imports"] as const;
+type CatalogueSection = (typeof CATALOGUE_SECTIONS)[number];
+// Clients, enquiries and portal receipts (GRE-4784): the website admin's settings beside sales and the catalogue.
+const CLIENT_SECTIONS = ["customers", "enquiries", "portal-acceptances"] as const;
+type ClientSection = (typeof CLIENT_SECTIONS)[number];
+type CommerceSection = CommerceResource | "payments" | CatalogueSection | ClientSection;
+type CommerceArea = "sales" | "catalogue" | "clients";
+
+const SECTION_LABEL: Record<CommerceSection, string> = {
+  ...Object.fromEntries(COMMERCE_RESOURCES.map((value) => [value, COMMERCE_COPY[value].label])) as Record<CommerceResource, string>,
+  payments: "Payments",
+  offerings: CATALOGUE_COPY.offerings.label,
+  vendors: CATALOGUE_COPY.vendors.label,
+  categories: CATALOGUE_COPY.categories.label,
+  "pricing-rules": CATALOGUE_COPY["pricing-rules"].label,
+  "customer-tiers": CATALOGUE_COPY["customer-tiers"].label,
+  currency: "Currency",
+  imports: "Price-book import",
+  customers: "Client companies",
+  enquiries: "Enquiries and leads",
+  "portal-acceptances": "Portal receipts",
+};
+const AREA_SECTIONS: Record<CommerceArea, readonly CommerceSection[]> = {
+  sales: [...COMMERCE_RESOURCES, "payments"],
+  catalogue: CATALOGUE_SECTIONS,
+  clients: CLIENT_SECTIONS,
+};
+const AREA_TABS = [{ value: "sales", label: "Sales" }, { value: "catalogue", label: "Catalogue" }, { value: "clients", label: "Clients" }];
+const AREA_COPY: Record<CommerceArea, string> = {
+  sales: "The website's quotes, orders, invoices, licences and Stripe payments",
+  catalogue: "The website's offerings, vendors, categories, pricing, currency and price-book imports",
+  clients: "The website's client companies, enquiries and leads, and portal receipts",
+};
+
+function sectionOf(value: string | undefined): CommerceSection | null {
+  return value && value in SECTION_LABEL ? (value as CommerceSection) : null;
+}
+const areaOf = (section: CommerceSection): CommerceArea => ((CATALOGUE_SECTIONS as readonly string[]).includes(section) ? "catalogue"
+  : (CLIENT_SECTIONS as readonly string[]).includes(section) ? "clients" : "sales");
+const isCatalogueResource = (section: CommerceSection): section is CatalogueResource =>
+  ["offerings", "vendors", "categories", "pricing-rules"].includes(section);
 
 function StatusPill({ status }: { status: unknown }) {
   const value = text(status);
@@ -140,7 +195,10 @@ export function CommerceList({ companyId, siteId, resource }: { companyId: strin
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{recordTitle(resource, record)}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{rowMeta(resource, record, customers)}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {recordCode(resource, record) ? <span className="font-mono">{recordCode(resource, record)} · </span> : null}
+                      {rowMeta(resource, record, customers)}
+                    </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
                     {total ? <span className="text-sm font-medium tabular-nums">{total}</span> : null}
@@ -213,12 +271,16 @@ function LineItems({ record }: { record: CommerceRecord }) {
       <h2 className="text-sm font-semibold">Items</h2>
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {items.map((item, index) => {
-          const name = [text(item.offering_name), text(item.variant_name)].filter(Boolean).join(", ") || "Item";
+          const name = [text(item.offering_name), text(item.variant_name)].filter(Boolean).join(", ") || text(item.sku) || "Item";
+          const code = text(item.sku) && text(item.sku) !== name ? text(item.sku) : null;
           const unit = formatMinor(item.unit_price_minor ?? item.captured_price_minor ?? item.list_price_minor, item.currency);
           const line = formatMinor(item.line_total_minor, item.currency);
           return (
             <li key={text(item.id) ?? index} className="flex min-w-0 items-baseline gap-3 px-4 py-2.5 text-sm">
-              <span className="min-w-0 flex-1 break-words sm:truncate">{name}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block break-words font-medium sm:truncate">{name}</span>
+                {code ? <span className="block truncate font-mono text-xs text-muted-foreground">{code}</span> : null}
+              </span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {text(item.qty) ?? "1"} × {unit ?? "No price"}
               </span>
@@ -244,11 +306,13 @@ function relatedLinks(resource: CommerceResource, record: CommerceRecord) {
   return links;
 }
 
-export function CommerceRecordView({ companyId, siteId, resource, recordId }: {
+export function CommerceRecordView({ companyId, siteId, resource, recordId, domain }: {
   companyId: string;
   siteId: string;
   resource: CommerceResource;
   recordId: string;
+  /** The website's address, for the printable invoice. */
+  domain?: string | null;
 }) {
   const [searchParams] = useSearchParams();
   const customers = useCustomerMap(companyId, siteId);
@@ -280,6 +344,7 @@ export function CommerceRecordView({ companyId, siteId, resource, recordId }: {
   });
   const total = recordTotal(resource, record);
   const related = relatedLinks(resource, record);
+  const invoiceUrl = resource === "invoices" || resource === "orders" ? invoiceWebsiteUrl(record, domain) : null;
 
   return (
     <div className="space-y-6" data-testid="commerce-record">
@@ -294,9 +359,19 @@ export function CommerceRecordView({ companyId, siteId, resource, recordId }: {
             {title}
             <StatusPill status={record.status} />
           </h2>
+          {recordCode(resource, record) ? <p className="font-mono text-xs text-muted-foreground">{recordCode(resource, record)}</p> : null}
         </div>
-        {total ? <p className="text-xl font-semibold tabular-nums">{total}</p> : null}
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          {total ? <p className="text-xl font-semibold tabular-nums">{total}</p> : null}
+          {invoiceUrl ? (
+            <a href={invoiceUrl} target="_blank" rel="noreferrer" className={cn(RECORD_LINK, "gap-1.5")} data-testid="commerce-invoice-website">
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              Print or save the invoice on the website
+            </a>
+          ) : null}
+        </div>
       </header>
+      {invoiceUrl ? <p className="text-xs text-muted-foreground">The website's printable VAT invoice opens in a new tab. You sign in there as staff.</p> : null}
 
       {resource === "licences" ? (
         <section className="rounded-xl border border-border bg-card p-4" aria-label="Licence key">
@@ -315,7 +390,29 @@ export function CommerceRecordView({ companyId, siteId, resource, recordId }: {
         ) : null}
       </section>
 
+      {(resource === "quotes" || resource === "orders") && record.has_po_document === true ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4" aria-label="Purchase order file"
+          data-tour="commerce-po-document">
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="text-sm font-semibold">Purchase order file</h2>
+            <p className="text-xs text-muted-foreground">The buyer uploaded it with {resource === "orders" ? "the quote for this order" : "this quote"}. It comes to you only, never as a public link.</p>
+          </div>
+          <DownloadFileButton url={websiteDataBridgeApi.fileUrl(companyId, siteId, resource, recordId, "po-document")}
+            label="Download PO" ariaLabel={`Download the purchase order file for ${title}`} testId="commerce-po-download" />
+        </section>
+      ) : null}
+
       <LineItems record={record} />
+
+      {resource === "licences" ? <LicenceActions companyId={companyId} siteId={siteId} licence={record} /> : null}
+      {resource === "licences" ? <LicenceActivationSteps companyId={companyId} siteId={siteId} licence={record} /> : null}
+      {resource === "quotes" ? <QuoteActions companyId={companyId} siteId={siteId} quote={record} /> : null}
+      {resource === "orders" ? <OrderStatusActions companyId={companyId} siteId={siteId} order={record} /> : null}
+      {resource === "orders" && !isDraftInvoice(record) ? <OrderLineLicences companyId={companyId} siteId={siteId} order={record} /> : null}
+      {resource === "orders" && isDraftInvoice(record) ? <DraftInvoiceActions companyId={companyId} siteId={siteId} order={record} /> : null}
+      {resource === "orders" && !isDraftInvoice(record) && Number(record.total_minor ?? 0) > 0 ? (
+        <RefundRequest companyId={companyId} siteId={siteId} order={record} />
+      ) : null}
 
       <section className="space-y-2" aria-label="Customer">
         <h2 className="text-sm font-semibold">Customer</h2>
@@ -329,6 +426,12 @@ export function CommerceRecordView({ companyId, siteId, resource, recordId }: {
             </Link>
           ) : customer ? (
             <span className="text-xs text-muted-foreground">No organisation in GSAM has this customer's domain or name.</span>
+          ) : null}
+          {customerId ? (
+            <Link to={`/commerce/customers/${encodeURIComponent(customerId)}`} className={cn(RECORD_LINK, "sm:shrink-0")}>
+              Open client
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
           ) : null}
           {customerId ? (
             <Link to={`/commerce/${resource}?customer=${encodeURIComponent(customerId)}`} className={cn(RECORD_LINK, "sm:shrink-0")}>
@@ -361,14 +464,21 @@ export function CommercePage() {
   const { resource: param, recordId } = useParams<{ resource?: string; recordId?: string }>();
   const companyId = selectedCompanyId ?? "";
   const { commerce, isLoading } = useCommerceSite(companyId);
+  const section = sectionOf(param);
   const resource = isCommerceResource(param) ? param : null;
 
   useEffect(() => {
     const crumbs: { label: string; href?: string }[] = [{ label: "Commerce", href: "/commerce" }];
-    if (resource) crumbs.push({ label: COMMERCE_COPY[resource].label, href: recordId ? `/commerce/${resource}` : undefined });
-    if (recordId) crumbs.push({ label: resource ? COMMERCE_COPY[resource].singular : "Record" });
+    if (section) crumbs.push({ label: SECTION_LABEL[section], href: recordId ? `/commerce/${section}` : undefined });
+    if (recordId) {
+      crumbs.push({
+        label: resource ? COMMERCE_COPY[resource].singular
+          : section && isCatalogueResource(section) ? (recordId === "new" ? "New" : CATALOGUE_COPY[section].singular)
+            : section === "imports" ? "Import" : section === "customers" ? "Client" : "Record",
+      });
+    }
     setBreadcrumbs(crumbs);
-  }, [setBreadcrumbs, resource, recordId]);
+  }, [setBreadcrumbs, section, resource, recordId]);
 
   if (!selectedCompanyId) return <EmptyState icon={ShoppingBag} message="Choose an organisation to see its Commerce area." />;
   if (isLoading) return <PageSkeleton variant="list" />;
@@ -381,32 +491,64 @@ export function CommercePage() {
       />
     );
   }
-  if (!resource) return <Navigate to={`/commerce/quotes${searchParams.toString() ? `?${searchParams}` : ""}`} replace />;
+  if (!section) return <Navigate to={`/commerce/quotes${searchParams.toString() ? `?${searchParams}` : ""}`} replace />;
 
+  const siteId = commerce.site.id;
+  const area = areaOf(section);
   const customer = searchParams.get("customer");
-  const openTab = (next: string) => navigate(`/commerce/${next}${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`);
+  const openSection = (next: string) => navigate(`/commerce/${next}${customer && isCommerceResource(next) ? `?customer=${encodeURIComponent(customer)}` : ""}`);
+  const openArea = (next: string) => navigate(`/commerce/${AREA_SECTIONS[next as CommerceArea][0]}`);
+  const tabs = AREA_SECTIONS[area].map((value) => ({ value, label: SECTION_LABEL[value] }));
+
+  let body: ReactNode;
+  if (resource) {
+    body = recordId
+      ? <CommerceRecordView key={`${resource}:${recordId}`} companyId={companyId} siteId={siteId} resource={resource} recordId={recordId} domain={commerce.site?.domain} />
+      : <CommerceList key={resource} companyId={companyId} siteId={siteId} resource={resource} />;
+  } else if (isCatalogueResource(section)) {
+    body = recordId
+      ? <CatalogueRecord key={`${section}:${recordId}`} companyId={companyId} siteId={siteId} resource={section} recordId={recordId} domain={commerce.site?.domain} />
+      : <CatalogueList key={section} companyId={companyId} siteId={siteId} resource={section} />;
+  } else if (section === "customer-tiers") {
+    body = <CustomerTierList companyId={companyId} siteId={siteId} />;
+  } else if (section === "customers") {
+    body = recordId
+      ? <ClientRecord key={recordId} companyId={companyId} siteId={siteId} clientId={recordId} />
+      : <ClientList companyId={companyId} siteId={siteId} />;
+  } else if (section === "enquiries") {
+    body = <EnquiryList companyId={companyId} siteId={siteId} />;
+  } else if (section === "portal-acceptances") {
+    body = <ReceiptList companyId={companyId} siteId={siteId} />;
+  } else if (section === "imports") {
+    body = recordId
+      ? <CommerceImportJob key={recordId} companyId={companyId} siteId={siteId} jobId={recordId} />
+      : <CommerceImports companyId={companyId} siteId={siteId} />;
+  } else if (section === "currency") {
+    body = <CommerceCurrency companyId={companyId} siteId={siteId} />;
+  } else {
+    body = <CommercePayments companyId={companyId} siteId={siteId} />;
+  }
 
   return (
     <div className="w-full max-w-5xl space-y-6" data-testid="commerce-page">
-      <header className="space-y-1">
-        <h1 className="flex items-center gap-2 text-xl font-bold">
-          <ShoppingBag className="size-5 text-muted-foreground" aria-hidden="true" />
-          Commerce
-        </h1>
-        {recordId ? null : (
-          <p className="text-sm text-muted-foreground">
-            The website's quotes, orders, invoices and licences, read from {commerce.site.domain}. Read only: changes are still made on the site.
-          </p>
-        )}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h1 className="flex items-center gap-2 text-xl font-bold">
+            <ShoppingBag className="size-5 text-muted-foreground" aria-hidden="true" />
+            Commerce
+          </h1>
+          {recordId ? null : (
+            <p className="text-sm text-muted-foreground">{AREA_COPY[area]}, from {commerce.site.domain}.</p>
+          )}
+        </div>
+        <Tabs value={area} onValueChange={openArea}>
+          <PageTabBar items={AREA_TABS} value={area} onValueChange={openArea} align="start" ariaLabel="Commerce area" mobileLabel="Area" />
+        </Tabs>
       </header>
-      <Tabs value={resource} onValueChange={openTab}>
-        <PageTabBar items={TABS} value={resource} onValueChange={openTab} align="start" ariaLabel="Commerce records" />
+      <Tabs value={section} onValueChange={openSection}>
+        <PageTabBar items={tabs} value={section} onValueChange={openSection} align="start" ariaLabel="Commerce records" mobileLabel="Section" />
       </Tabs>
-      {recordId ? (
-        <CommerceRecordView key={`${resource}:${recordId}`} companyId={companyId} siteId={commerce.site.id} resource={resource} recordId={recordId} />
-      ) : (
-        <CommerceList key={resource} companyId={companyId} siteId={commerce.site.id} resource={resource} />
-      )}
+      {body}
     </div>
   );
 }

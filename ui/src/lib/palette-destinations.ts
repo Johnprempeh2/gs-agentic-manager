@@ -21,9 +21,8 @@ export interface PaletteDestination {
 /** Pages, in the order the empty palette lists them. Labels match the sidebar. */
 export const PALETTE_PAGES: readonly PaletteDestination[] = [
   { kind: "page", id: "desk", label: "Desk", path: "/desk", keywords: ["my tasks", "home"] },
-  { kind: "page", id: "decisions", label: "Decisions", path: "/desk#desk-needs-me", keywords: ["needs me", "approvals"] },
+  { kind: "page", id: "decisions", label: "Decisions", path: "/desk#desk-needs-me", keywords: ["needs me", "needed from you", "waiting on me", "approvals"] },
   { kind: "page", id: "pinned", label: "Pinned", path: "/desk", keywords: ["pins", "followed"] },
-  { kind: "page", id: "needed", label: "Needed from you", path: "/needed", keywords: ["waiting on me"] },
   { kind: "page", id: "inbox", label: "Inbox", path: "/inbox", keywords: ["unread", "messages"] },
   { kind: "page", id: "calendar", label: "Calendar", path: "/calendar", keywords: ["deadlines", "dates"] },
   { kind: "page", id: "dashboard", label: "Dashboard", path: "/dashboard", keywords: ["overview"] },
@@ -32,6 +31,8 @@ export const PALETTE_PAGES: readonly PaletteDestination[] = [
   { kind: "page", id: "goals", label: "Goals", path: "/goals", keywords: ["objectives", "kpi"] },
   { kind: "page", id: "agents", label: "Agents", path: "/agents", keywords: ["team"] },
   { kind: "page", id: "deliverables", label: "Deliverables", path: "/deliverables", keywords: ["documents"] },
+  { kind: "page", id: "prototypes", label: "Prototypes", path: "/prototypes", keywords: ["demos", "netlify", "clickable", "mockups"] },
+  { kind: "page", id: "links", label: "Links", path: "/links", keywords: ["netlify", "sites", "urls", "portals", "previews"] },
   { kind: "page", id: "studio", label: "GS Studio", path: "/images", keywords: ["images", "video", "pictures"] },
   { kind: "page", id: "scorecard", label: "Scorecard", path: "/scorecard" },
   { kind: "page", id: "this-week", label: "This week", path: "/weekly-report", keywords: ["weekly report"] },

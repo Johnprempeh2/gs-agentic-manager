@@ -10,12 +10,13 @@ import {
   type RecentlyOpenedIssue,
 } from "@greatstone/shared";
 import { Check, CheckCircle2, ChevronRight, CircleDot, ClipboardList, Network, RotateCcw } from "lucide-react";
-import { Link, useActiveCompanyPrefix, useLocation } from "@/lib/router";
+import { Link, useActiveCompanyPrefix, useLocation, useNavigate } from "@/lib/router";
 import { applyCompanyPrefix } from "@/lib/company-routes";
 import { useCopyAction } from "@/lib/use-copy-action";
 import { Button } from "@/components/ui/button";
 import { IconTip } from "@/components/ui/tooltip";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
+import { DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 import { myTasksListText } from "../lib/my-tasks-text";
 import { issuesApi } from "../api/issues";
 import { agentsApi } from "../api/agents";
@@ -23,6 +24,7 @@ import { projectsApi } from "../api/projects";
 import { authApi } from "../api/auth";
 import { accessApi } from "../api/access";
 import { canOverrideReviews } from "../components/issue-properties/ReviewOverrideActions";
+import { MemberDeskView } from "../components/desk/MemberDeskView";
 import { WaitingOutsideButton } from "../components/decisions-feed/WaitingOutsideButton";
 import { DecisionFeedCard, decisionCardTaskId } from "../components/decisions-feed/DecisionFeedCard";
 import { NeedsMeList } from "../components/NeedsMeList";
@@ -52,7 +54,7 @@ import {
 import { IssuesList, type IssuesCustomGrouping } from "../components/IssuesList";
 import { EntityRow } from "../components/EntityRow";
 import { EmptyState } from "../components/EmptyState";
-import { PageSkeleton } from "../components/PageSkeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ISSUES_ROW_PRESENTATION, ISSUES_TOOLBAR_PRESENTATION } from "./Issues";
 import { ErrorState } from "../components/ErrorState";
 import { useDialogActions } from "../context/DialogContext";
@@ -72,9 +74,10 @@ import { useIsPhone } from "../hooks/useIsPhone";
 import { FollowRollupSummary, FollowTaskToggle } from "../components/FollowTask";
 import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
-import { useIssueFollows, useRecentlyOpenedIssues } from "../hooks/useIssueFollows";
+import { useIssueFollows, useRecentlyOpenedIssuesQuery } from "../hooks/useIssueFollows";
 import { SHOW_TASK_PRIORITY_UI } from "../lib/ui-flags";
 import { relativeTime } from "../lib/utils";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 /** Desk rows carry no decision rows of their own: decisions are cards. */
 const NO_DECISION_ISSUES: ReadonlyMap<string, Issue | null> = new Map();
@@ -137,6 +140,7 @@ export function Desk() {
   const { selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { pushToast } = useToastActions();
   const [askOpenId, setAskOpenId] = useState<string | null>(null);
@@ -150,13 +154,20 @@ export function Desk() {
     writeShowRoutine(value);
   };
   // Pinned = followed in the API. Open ones only; a finished task leaves the top.
-  const { follows } = useIssueFollows(selectedCompanyId);
+  const {
+    follows,
+    isLoading: followsLoading,
+    error: followsError,
+    refetch: refetchFollows,
+    isFetching: followsFetching,
+  } = useIssueFollows(selectedCompanyId);
   const pinned = useMemo(
     () => follows.filter(({ issue }) => issue.status !== "done" && issue.status !== "cancelled"),
     [follows],
   );
   const pinnedIds = useMemo(() => new Set(pinned.map(({ issueId }) => issueId)), [pinned]);
-  const recentlyOpened = useRecentlyOpenedIssues(selectedCompanyId);
+  const recentQuery = useRecentlyOpenedIssuesQuery(selectedCompanyId);
+  const recentlyOpened = useMemo(() => recentQuery.data ?? [], [recentQuery.data]);
 
   useEffect(() => {
     // Named as in the sidebar.
@@ -244,6 +255,9 @@ export function Desk() {
     [allDecisionCards],
   );
   // The Decisions links land on #desk-needs-me: scroll there once it has rendered.
+  // Pinned is not part of this: its slot loads and fails on its own. Gating the
+  // page on it looped (IssuesList's follows observer refetched the failed
+  // query on mount, the page fell back to the skeleton, and so on).
   const deskLoaded = !isLoading && !decisionsLoading;
   useEffect(() => {
     if (deskLoaded && location.hash === "#desk-needs-me") {
@@ -256,6 +270,23 @@ export function Desk() {
     queryFn: () => accessApi.getCurrentBoardAccess(),
   });
   const mayOverrideReviews = selectedCompanyId ? canOverrideReviews(selectedCompanyId, boardAccess) : false;
+  // The owner can open any member's Desk ("View Ben That's Desk").
+  const isOwner = Boolean(selectedCompanyId && boardAccess && (
+    boardAccess.source === "local_implicit"
+    || boardAccess.memberships?.some((m) => m.companyId === selectedCompanyId && m.status === "active" && m.membershipRole === "owner")
+  ));
+  const { data: companyMembers } = useQuery({
+    queryKey: queryKeys.access.companyMembers(selectedCompanyId ?? ""),
+    queryFn: () => accessApi.listMembers(selectedCompanyId!),
+    enabled: !!selectedCompanyId && isOwner,
+  });
+  const otherMembers = useMemo(
+    () => (companyMembers?.members ?? []).filter((m) =>
+      m.principalType === "user" && m.status === "active" && m.principalId !== currentUserId),
+    [companyMembers, currentUserId],
+  );
+  const memberParam = new URLSearchParams(location.search).get("member");
+  const viewedMember = memberParam ? otherMembers.find((m) => m.principalId === memberParam) ?? null : null;
 
   const { data: agents } = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId!),
@@ -288,9 +319,12 @@ export function Desk() {
   }, [merged.issues, touchedIssues, doneIssues, currentUserId]);
   // Pinned tasks already sit at the top, and a task with a decision card is
   // that card: neither shows again as a row.
+  // A task you are blocking sits in Decisions too, so it is not repeated here.
+  const blockingIds = useMemo(() => new Set((needsMe?.blockingTasks ?? []).map((task) => task.id)), [needsMe]);
   const listedIssues = useMemo(
-    () => [...deskIssueById.values()].filter((issue) => !pinnedIds.has(issue.id) && !cardTaskIds.has(issue.id)),
-    [deskIssueById, pinnedIds, cardTaskIds],
+    () => [...deskIssueById.values()].filter((issue) =>
+      !pinnedIds.has(issue.id) && !cardTaskIds.has(issue.id) && !blockingIds.has(issue.id)),
+    [deskIssueById, pinnedIds, cardTaskIds, blockingIds],
   );
 
   // Routine chores (schedules, digests, self-checks) stay hidden unless asked for.
@@ -728,15 +762,15 @@ export function Desk() {
   if (!selectedCompanyId) {
     return <EmptyState icon={CircleDot} message="Choose an organisation to view your tasks." />;
   }
-  if (isLoading || decisionsLoading) {
-    return <PageSkeleton variant="list" />;
+  if (!deskLoaded) {
+    return <DeskSkeleton />;
   }
 
   if (error && !issues) {
     return <ErrorState error={error} onRetry={() => void refetch()} />;
   }
 
-  const waits = needsMe && ((needsMe.overdueWaits?.length ?? 0) > 0 || (needsMe.expiredCards?.length ?? 0) > 0)
+  const waits = needsMe && ((needsMe.overdueWaits?.length ?? 0) > 0 || (needsMe.expiredCards?.length ?? 0) > 0 || (needsMe.blockingTasks?.length ?? 0) > 0)
     ? needsMe
     : null;
   const nothingNeedsYou = visibleIssues.length === 0 && allDecisionCards.length === 0 && !waits;
@@ -755,9 +789,26 @@ export function Desk() {
     />
   ) : null;
 
+  const copyTasksText = () =>
+    myTasksListText(
+      visibleIssues,
+      (issue) => myTasksGroupOf(issue, merged.reasonsById.get(issue.id) ?? []),
+      (href) => `${window.location.origin}${applyCompanyPrefix(href, companyPrefix)}`,
+    );
+  // On a phone with tasks listed, the list's own toolbar is the only row: the
+  // routine switch and the copy move into its More menu (GRE-5834).
+  const toolsInListMenu = isPhone && liveIssues.length > 0;
+  const routineMenuItem = (
+    <DropdownMenuCheckboxItem checked={showRoutine} onCheckedChange={setShowRoutine} data-desk-routine-menu-item>
+      <span className="flex-1">Show routine tasks</span>
+      {!showRoutine && routineCount > 0 ? (
+        <span className="text-xs text-muted-foreground">{routineCount} hidden</span>
+      ) : null}
+    </DropdownMenuCheckboxItem>
+  );
   // Task tools ride on the Your tasks heading row, on the right, so the
   // page opens on Pinned or Decisions rather than on a row of switches.
-  const pageTools = (
+  const pageTools = toolsInListMenu ? null : (
     <div className="flex flex-wrap items-center justify-end gap-3">
       <label className="inline-flex items-center gap-2 text-sm">
         <ToggleSwitch
@@ -778,18 +829,10 @@ export function Desk() {
           variant="outline"
           size="sm"
           title="Copy your tasks as a list with links, grouped by who acts next, ready to paste into a message"
-          onClick={() =>
-            void listCopy.copy(
-              myTasksListText(
-                visibleIssues,
-                (issue) => myTasksGroupOf(issue, merged.reasonsById.get(issue.id) ?? []),
-                (href) => `${window.location.origin}${applyCompanyPrefix(href, companyPrefix)}`,
-              ),
-            )
-          }
+          onClick={() => void listCopy.copy(copyTasksText())}
         >
           {listCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
-          {listCopy.copied ? "Copied" : listCopy.failed ? "Could not copy" : "Copy as a list"}
+          <CopyActionLabel copy={listCopy}>Copy as a list</CopyActionLabel>
         </Button>
       )}
     </div>
@@ -800,8 +843,40 @@ export function Desk() {
     </Link>
   );
 
+  const memberPicker = isOwner && otherMembers.length > 0 ? (
+    <label className="flex items-center gap-2 text-sm">
+      <span className="text-muted-foreground">View a member's Desk</span>
+      <select
+        className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+        value=""
+        aria-label="View a member's Desk"
+        onChange={(event) => {
+          if (event.target.value) navigate(`/desk?member=${encodeURIComponent(event.target.value)}`);
+        }}
+      >
+        <option value="">Choose…</option>
+        {otherMembers.map((m) => (
+          <option key={m.principalId} value={m.principalId}>
+            {m.user?.name || m.user?.email || m.principalId}
+          </option>
+        ))}
+      </select>
+    </label>
+  ) : null;
+
+  if (isOwner && viewedMember) {
+    return (
+      <MemberDeskView
+        companyId={selectedCompanyId}
+        member={{ userId: viewedMember.principalId, name: viewedMember.user?.name || viewedMember.user?.email || "This member" }}
+        currentUserId={currentUserId}
+      />
+    );
+  }
+
   const page = (
     <div className="min-w-0 flex-1 space-y-6">
+      {memberPicker ? <div className="flex justify-end" data-desk-member-picker>{memberPicker}</div> : null}
       {error && <ErrorState error={error} onRetry={() => void refetch()} compact />}
       {decisionsError && (
         <ErrorState
@@ -812,8 +887,22 @@ export function Desk() {
           retrying={decisionsFetching}
         />
       )}
-
-      {pinned.length > 0 ? (
+      {/* Pinned holds its slot while it loads and shows its own error there. */}
+      {followsLoading ? (
+        <DeskSection id="desk-pinned" title="Pinned">
+          <DeskRowsSkeleton rows={3} />
+        </DeskSection>
+      ) : followsError && pinned.length === 0 ? (
+        <DeskSection id="desk-pinned" title="Pinned">
+          <ErrorState
+            compact
+            error={followsError}
+            title="Pinned tasks did not load"
+            onRetry={() => void refetchFollows()}
+            retrying={followsFetching}
+          />
+        </DeskSection>
+      ) : pinned.length > 0 ? (
         <DeskSection id="desk-pinned" title="Pinned">
           <DeskPinned
             companyId={selectedCompanyId}
@@ -910,6 +999,9 @@ export function Desk() {
                 renderRowLeading={renderRowLeading}
                 renderRowActions={renderRowActions}
                 renderRowFooter={renderRowFooter}
+                phoneOneRowToolbar
+                copyListText={toolsInListMenu ? copyTasksText : undefined}
+                toolbarMenuItems={toolsInListMenu ? routineMenuItem : undefined}
                 onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}
               />
             )}
@@ -919,7 +1011,13 @@ export function Desk() {
       </DeskSection>
 
       <DeskSection id="desk-recent" title="Recently opened">
-        <DeskRecent entries={visibleRecent} />
+        <DeskRecent
+          entries={visibleRecent}
+          loading={recentQuery.isLoading}
+          error={recentQuery.error}
+          retrying={recentQuery.isFetching}
+          onRetry={() => void recentQuery.refetch()}
+        />
       </DeskSection>
     </div>
   );
@@ -1058,10 +1156,27 @@ function DeskPinned({
   );
 }
 
-function DeskRecent({ entries }: { entries: RecentlyOpenedIssue[] }) {
+function DeskRecent({
+  entries,
+  loading,
+  error,
+  retrying,
+  onRetry,
+}: {
+  entries: RecentlyOpenedIssue[];
+  loading: boolean;
+  error: unknown;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
   const { selectedCompanyId } = useCompany();
   // A queued run shows a clock, not the in-progress spinner (GRE-2246).
   const runStates = useTaskRunStates(selectedCompanyId);
+  // Loading and failed must not read as "you have opened nothing".
+  if (loading) return <DeskRowsSkeleton rows={3} />;
+  if (error && entries.length === 0) {
+    return <ErrorState compact error={error} title="Recently opened did not load" onRetry={onRetry} retrying={retrying} />;
+  }
   if (entries.length === 0) {
     return <p className="text-sm text-muted-foreground">Tasks you open show up here, on any device.</p>;
   }
@@ -1077,6 +1192,37 @@ function DeskRecent({ entries }: { entries: RecentlyOpenedIssue[] }) {
           trailing={<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(viewedAt)}</span>}
         />
       ))}
+    </div>
+  );
+}
+
+/** Placeholder rows the height of an EntityRow, so the list lands without a jump. */
+function DeskRowsSkeleton({ rows }: { rows: number }) {
+  return (
+    <div className="space-y-1" aria-hidden="true" data-desk-rows-skeleton>
+      {Array.from({ length: rows }).map((_, i) => (
+        <Skeleton key={i} className="h-10 w-full" />
+      ))}
+    </div>
+  );
+}
+
+/** The Desk's own shape while it loads: the same sections and headings, so nothing moves. */
+function DeskSkeleton() {
+  return (
+    <div className="min-w-0 flex-1 space-y-6" aria-busy="true" aria-label="Loading your Desk" data-desk-skeleton>
+      <DeskSection id="desk-needs-me-loading" title="Decisions">
+        <div className="space-y-4">
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
+        </div>
+      </DeskSection>
+      <DeskSection id="desk-tasks-loading" title="Your tasks" trailing={<Skeleton className="h-8 w-56" />}>
+        <DeskRowsSkeleton rows={5} />
+      </DeskSection>
+      <DeskSection id="desk-recent-loading" title="Recently opened">
+        <DeskRowsSkeleton rows={3} />
+      </DeskSection>
     </div>
   );
 }

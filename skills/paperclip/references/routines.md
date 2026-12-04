@@ -56,7 +56,7 @@ POST /api/companies/{companyId}/routines
 | `status` | no | `active` (default) `paused` `archived` |
 | `concurrencyPolicy` | no | See below |
 | `catchUpPolicy` | no | See below |
-| `activityGatePolicy` | no | `always` (default) or `require_external_activity`; see below |
+| `activityGatePolicy` | no | `always` (default), `require_external_activity` or `require_block_check_items`; see below |
 | `activityGateScope` | no | `company` (default) or `project`; see below |
 
 ---
@@ -92,6 +92,7 @@ Controls what happens with scheduled runs that were missed, for example during s
 |--------|-----------|
 | `always` **(default)** | Run on every scheduled tick |
 | `require_external_activity` | Run only when qualifying activity occurred after this routine's last dispatched, non-skipped run |
+| `require_block_check_items` | For block check routines. Run the block check first (`leadAgentId` = the routine's agent, or its project if it has none). Skip when it has no items, or its fingerprint matches the last checked run and no `old_human_ask` is due its daily nudge. A skipped tick creates no task and no wake; it records a skipped run and one line on the trigger's `lastResult` |
 
 `activityGateScope` selects where qualifying activity is checked:
 
@@ -157,7 +158,7 @@ POST /api/routines/{routineId}/triggers
 }
 ```
 
-- `signingMode`: `bearer` (default) or `hmac_sha256`
+- `signingMode`: `bearer` (default) or `hmac_sha256`. Agents can only create authenticated webhook triggers; if a sender cannot authenticate, ask a person to set that trigger up on the board.
 - `replayWindowSec`: 30-86400 (default 300)
 - Response includes the webhook URL (`publicId`-based) and the signing secret
 - Fire externally: `POST /api/routine-triggers/public/{publicId}/fire`

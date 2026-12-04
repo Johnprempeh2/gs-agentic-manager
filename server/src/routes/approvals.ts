@@ -7,11 +7,15 @@ import {
   OPERATOR_APPROVAL_REQUIRED_ERROR_CODE,
   WEBSITE_PUBLISH_APPROVAL_TYPE,
   COMMERCE_REFUND_REQUEST_APPROVAL_TYPE,
+  COMMERCE_PUBLISH_REQUEST_APPROVAL_TYPE,
+  COMMERCE_CHANGE_REQUEST_APPROVAL_TYPE,
+  WEBSITE_ACCESS_CHANGE_APPROVAL_TYPE,
   addApprovalCommentSchema,
   createApprovalSchema,
   requestApprovalRevisionSchema,
   resolveApprovalSchema,
   resubmitApprovalSchema,
+  escalateToOwnerSchema,
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { logger } from "../middleware/logger.js";
@@ -44,9 +48,20 @@ import {
 } from "../services/permission-grant-requests.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
 import { forbidden, unprocessable } from "../errors.js";
+import {
+  assertCanApproveAsPerson,
+  assertMayDecideRouted,
+  companyOwnerUserId,
+  personName as personNameOf,
+  routeApprovalTo,
+} from "../services/approval-authority.js";
+import { approvals as approvalsTable } from "@greatstone/db";
 import { REVIEW_PATH_RECOVERY_INSTRUCTION } from "../services/recovery/review-path-recovery.js";
 import { websitePublishApprovals } from "../services/website/publish-approval.js";
 import { commerceRefundApprovals } from "../services/website/commerce-refund-approval.js";
+import { commercePublishApprovals, type TellRequester } from "../services/website/commerce-publish-approval.js";
+import { websiteAccessService } from "../services/website/access.js";
+import { commerceChangeApprovals } from "../services/website/commerce-change-approval.js";
 import type { WebsiteDataBridgeOptions } from "../services/website/data-bridge.js";
 
 function redactApprovalPayload<T extends { payload: Record<string, unknown> }>(approval: T): T {
@@ -87,6 +102,31 @@ export function approvalRoutes(
   });
   const websitePublish = websitePublishApprovals(db);
   const commerceRefunds = commerceRefundApprovals(db, options.websiteDataBridge);
+  // GRE-4089, GRE-4085: a rejected or void ask (publish, access change) is told to the asker, on its task and with a wake.
+  const tellRequester = (kind: string): TellRequester => async (approval, message, outcome, userId) => {
+    const linkedIssues = await issueApprovalsSvc.listIssuesForApproval(approval.id);
+    for (const issue of linkedIssues) await issuesSvc.addComment(issue.id, message, { userId });
+    if (!approval.requestedByAgentId) return;
+    const issueId = linkedIssues[0]?.id ?? null;
+    const wakeReason = `approval_${outcome}`;
+    try {
+      await heartbeat.wakeup(approval.requestedByAgentId, {
+        source: "automation",
+        triggerDetail: "system",
+        reason: wakeReason,
+        idempotencyKey: `${kind}:${approval.id}:${outcome}`,
+        payload: { approvalId: approval.id, approvalStatus: outcome, issueId, message },
+        requestedByActorType: "user",
+        requestedByActorId: userId,
+        contextSnapshot: { source: `approval.${outcome}`, approvalId: approval.id, approvalStatus: outcome, issueId, taskId: issueId, wakeReason },
+      });
+    } catch (err) {
+      logger.warn({ err, approvalId: approval.id, requestedByAgentId: approval.requestedByAgentId }, "failed to wake the requester");
+    }
+  };
+  const commercePublish = commercePublishApprovals(db, options.websiteDataBridge, tellRequester("commerce-publish-request"));
+  const websiteAccess = websiteAccessService(db, options.websiteDataBridge, tellRequester("website-access-change"));
+  const commerceChanges = commerceChangeApprovals(db, options.websiteDataBridge, tellRequester("commerce-change-request"));
   const strictSecretsMode = process.env.GSAM_SECRETS_STRICT_MODE === "true";
 
   async function lostReviewPathIssueIds(
@@ -204,7 +244,11 @@ export function approvalRoutes(
   async function assertCanDecideSpendingApproval(req: Request, approval: { type: string; companyId: string; payload: unknown }) {
     if (approval.type === "budget_override_required") {
       const authority = await budgetAuthorityService(db).get(approval.companyId);
-      assertCanResolveBudgetOverride(authority, { userId: req.actor.userId ?? null, operator: isHostingOperator(req) });
+      assertCanResolveBudgetOverride(authority, {
+        userId: req.actor.userId ?? null,
+        operator: isHostingOperator(req),
+        clientAdmin: hasCompanyOwnerOrAdminRole(req, approval.companyId),
+      });
       return;
     }
     // GRE-1371: a top-up card is decided only by the side it waits on.
@@ -225,6 +269,35 @@ export function approvalRoutes(
     if (requestedAiRoute((approval.payload ?? {}) as Record<string, unknown>) === undefined) {
       throw unprocessable("This AI route change names no valid route");
     }
+  }
+
+  const personName = (userId: string | null | undefined) => personNameOf(db, userId);
+
+  /**
+   * The owner (or an admin) deciding an approval routed to someone else takes
+   * it over: recorded on the row, as a comment the routed person sees, and in
+   * activity.
+   */
+  async function recordTakeOver(
+    req: Request,
+    approval: { id: string; companyId: string; approverUserId?: string | null },
+    decision: string,
+  ) {
+    const deciderId = req.actor.userId ?? null;
+    const routedTo = approval.approverUserId ?? null;
+    if (!deciderId || !routedTo || routedTo === deciderId) return;
+    await db.update(approvalsTable).set({ decidedOnBehalfOfUserId: routedTo }).where(eq(approvalsTable.id, approval.id));
+    const [decider, routed] = await Promise.all([personName(deciderId), personName(routedTo)]);
+    await svc.addComment(approval.id, `${decider} took this over and ${decision} it on behalf of ${routed}.`, { userId: deciderId });
+    await logActivity(db, {
+      companyId: approval.companyId,
+      actorType: "user",
+      actorId: deciderId,
+      action: "approval.taken_over",
+      entityType: "approval",
+      entityId: approval.id,
+      details: { onBehalfOfUserId: routedTo, decision },
+    });
   }
 
   async function requireApprovalAccess(req: Request, id: string) {
@@ -319,6 +392,18 @@ export function approvalRoutes(
     if (approvalInput.type === COMMERCE_REFUND_REQUEST_APPROVAL_TYPE) {
       throw unprocessable("Ask for a refund with POST /api/companies/:companyId/website/sites/:siteId/commerce/refund-requests");
     }
+    // GRE-4089: the card holds the record as the site gave it, never a caller's copy.
+    if (approvalInput.type === COMMERCE_PUBLISH_REQUEST_APPROVAL_TYPE) {
+      throw unprocessable("Ask to publish with POST /api/companies/:companyId/website/sites/:siteId/commerce/publish-requests");
+    }
+    // GRE-4085: the card holds the row as the site gave it, never a caller's copy.
+    if (approvalInput.type === WEBSITE_ACCESS_CHANGE_APPROVAL_TYPE) {
+      throw unprocessable("Ask for an access change with POST /api/companies/:companyId/website/sites/:siteId/access/change-requests");
+    }
+    // GRE-4783: the card keeps a licence key in the vault, never in a caller's payload.
+    if (approvalInput.type === COMMERCE_CHANGE_REQUEST_APPROVAL_TYPE) {
+      throw unprocessable("Ask for a commerce change with POST /api/companies/:companyId/website/sites/:siteId/commerce/change-requests");
+    }
     const normalizedPayload =
       approvalInput.type === "hire_agent"
         ? await secretsSvc.normalizeHireApprovalPayloadForPersistence(
@@ -329,12 +414,18 @@ export function approvalRoutes(
         : approvalInput.payload;
 
     const actor = getActorInfo(req);
+    const requestedByAgentId = approvalInput.requestedByAgentId ?? (actor.actorType === "agent" ? actor.actorId : null);
     const approval = await svc.create(companyId, {
       ...approvalInput,
       payload: normalizedPayload,
       requestedByUserId: actor.actorType === "user" ? actor.actorId : null,
-      requestedByAgentId:
-        approvalInput.requestedByAgentId ?? (actor.actorType === "agent" ? actor.actorId : null),
+      requestedByAgentId,
+      // An agent working on a person's task asks that person; anything else asks the owner.
+      approverUserId: await routeApprovalTo(db, companyId, {
+        requestedByAgentId: actor.actorType === "agent" ? requestedByAgentId : null,
+        issueIds: uniqueIssueIds,
+        runId: actor.actorType === "agent" ? actor.runId ?? null : null,
+      }),
       status: "pending",
       decisionNote: null,
       decidedByUserId: null,
@@ -385,6 +476,12 @@ export function approvalRoutes(
     await websitePublish.assertCanDecide(req.actor, existing);
     await websitePublish.assertCanStart(existing);
     await commerceRefunds.assertCanDecide(req.actor, existing);
+    await commercePublish.assertCanDecide(req.actor, existing);
+    await websiteAccess.assertCanDecide(req.actor, existing);
+    await commerceChanges.assertCanDecide(req.actor, existing);
+    // After the type checks, so a refusal names the most specific reason.
+    await assertCanApproveAsPerson(db, access, req.actor, existing);
+    await assertMayDecideRouted(db, req.actor, existing);
     const decidedByUserId = req.actor.userId ?? "board";
     const resolved = await svc.approve(id, decidedByUserId, req.body.decisionNote);
     const { applied } = resolved;
@@ -392,6 +489,12 @@ export function approvalRoutes(
     let approval = applied ? await websitePublish.startApprovedPublish(resolved.approval, decidedByUserId) : resolved.approval;
     // GRE-2354 2c(b): the refund decision goes to the site in the approver's name; if it cannot land, the card reopens.
     if (applied) approval = await commerceRefunds.applyDecision(approval, "approved", decidedByUserId);
+    // GRE-4089: the catalogue change is published in the approver's name, once; a changed record voids the card.
+    if (applied) approval = await commercePublish.applyApproval(approval, decidedByUserId);
+    // GRE-4085: the access change is made in the approver's name, once; a changed row voids the card.
+    if (applied) approval = await websiteAccess.applyApproval(approval, decidedByUserId);
+    // GRE-4783: the commerce settings change is made in the approver's name, once; the site's refusal closes the card.
+    if (applied) approval = await commerceChanges.applyApproval(approval, decidedByUserId);
     // Applied after the card: the budget sweep settles it if the server stops in between.
     if (applied && approval.type === BUDGET_TOP_UP_APPROVAL_TYPE) await topUps.settleApproval(approval);
 
@@ -497,6 +600,7 @@ export function approvalRoutes(
         requestedByUserId: req.actor.userId ?? "board",
       });
     }
+    if (applied) await recordTakeOver(req, existing, "approved");
 
     res.json(redactApprovalPayload(approval));
   });
@@ -513,10 +617,18 @@ export function approvalRoutes(
     await assertCanDecideSpendingApproval(req, existing);
     await websitePublish.assertCanDecide(req.actor, existing);
     await commerceRefunds.assertCanDecide(req.actor, existing);
+    await commercePublish.assertCanDecide(req.actor, existing);
+    await websiteAccess.assertCanDecide(req.actor, existing);
+    await commerceChanges.assertCanDecide(req.actor, existing);
+    await assertMayDecideRouted(db, req.actor, existing);
     const decidedByUserId = req.actor.userId ?? "board";
     const rejected = await svc.reject(id, decidedByUserId, req.body.decisionNote);
     const { applied } = rejected;
+    if (applied) await recordTakeOver(req, existing, "rejected");
     const approval = applied ? await commerceRefunds.applyDecision(rejected.approval, "rejected", decidedByUserId) : rejected.approval;
+    if (applied) await commercePublish.applyRejection(approval, decidedByUserId, req.body.decisionNote);
+    if (applied) await websiteAccess.applyRejection(approval, decidedByUserId, req.body.decisionNote);
+    if (applied) await commerceChanges.applyRejection(approval, decidedByUserId, req.body.decisionNote);
     if (applied && approval.type === BUDGET_TOP_UP_APPROVAL_TYPE) await topUps.settleApproval(approval);
 
     if (applied) {
@@ -564,10 +676,21 @@ export function approvalRoutes(
       if (existing.type === COMMERCE_REFUND_REQUEST_APPROVAL_TYPE) {
         throw unprocessable("A refund request can only be approved or rejected");
       }
+      if (existing.type === COMMERCE_PUBLISH_REQUEST_APPROVAL_TYPE) {
+        throw unprocessable("A publish request can only be approved or rejected");
+      }
+      if (existing.type === WEBSITE_ACCESS_CHANGE_APPROVAL_TYPE) {
+        throw unprocessable("An access change can only be approved or rejected");
+      }
+      if (existing.type === COMMERCE_CHANGE_REQUEST_APPROVAL_TYPE) {
+        throw unprocessable("A commerce change can only be approved or rejected");
+      }
       await assertCanDecideSpendingApproval(req, existing);
       await websitePublish.assertCanDecide(req.actor, existing);
+      await assertMayDecideRouted(db, req.actor, existing);
       const decidedByUserId = req.actor.userId ?? "board";
       const approval = await svc.requestRevision(id, decidedByUserId, req.body.decisionNote);
+      await recordTakeOver(req, existing, "sent back");
 
       await logActivity(db, {
         companyId: approval.companyId,
@@ -583,6 +706,43 @@ export function approvalRoutes(
     },
   );
 
+  // "Escalate to owner": the person it waits on hands it to the owner with a
+  // short note. The owner's Desk shows it; activity records who and why.
+  router.post("/approvals/:id/escalate", validate(escalateToOwnerSchema), async (req, res) => {
+    assertBoard(req);
+    const id = req.params.id as string;
+    const existing = await requireApprovalAccess(req, id);
+    if (!existing) {
+      res.status(404).json({ error: "Approval not found" });
+      return;
+    }
+    if (existing.status !== "pending" && existing.status !== "revision_requested") {
+      throw unprocessable("Only an open approval can be escalated");
+    }
+    const userId = req.actor.userId;
+    if (!userId) throw forbidden("A person escalates.");
+    const ownerId = await companyOwnerUserId(db, existing.companyId);
+    if (!ownerId) throw unprocessable("This company has no owner to escalate to");
+    if (ownerId === existing.approverUserId) throw unprocessable("This is already with the owner");
+    const note = String(req.body.note).trim();
+    const [updated] = await db
+      .update(approvalsTable)
+      .set({ approverUserId: ownerId, escalatedByUserId: userId, escalationNote: note, updatedAt: new Date() })
+      .where(eq(approvalsTable.id, existing.id))
+      .returning();
+    await svc.addComment(existing.id, `Escalated to ${await personName(ownerId)} by ${await personName(userId)}: ${note}`, { userId });
+    await logActivity(db, {
+      companyId: existing.companyId,
+      actorType: "user",
+      actorId: userId,
+      action: "approval.escalated",
+      entityType: "approval",
+      entityId: existing.id,
+      details: { fromUserId: existing.approverUserId ?? null, toUserId: ownerId, note },
+    });
+    res.json(redactApprovalPayload(updated!));
+  });
+
   router.post("/approvals/:id/resubmit", validate(resubmitApprovalSchema), async (req, res) => {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Approval not found");
@@ -595,6 +755,15 @@ export function approvalRoutes(
     }
     if (existing.type === WEBSITE_PUBLISH_APPROVAL_TYPE && req.body.payload) {
       throw unprocessable("A Publish proposal is built by the server. Propose again with POST /api/companies/:companyId/website/sites/:siteId/publish-proposals");
+    }
+    if (existing.type === WEBSITE_ACCESS_CHANGE_APPROVAL_TYPE) {
+      throw unprocessable("An access change is not resubmitted. Ask again with POST /api/companies/:companyId/website/sites/:siteId/access/change-requests");
+    }
+    if (existing.type === COMMERCE_CHANGE_REQUEST_APPROVAL_TYPE) {
+      throw unprocessable("A commerce change is not resubmitted. Ask again with POST /api/companies/:companyId/website/sites/:siteId/commerce/change-requests");
+    }
+    if (existing.type === COMMERCE_PUBLISH_REQUEST_APPROVAL_TYPE) {
+      throw unprocessable("A publish request is not resubmitted. Ask again with POST /api/companies/:companyId/website/sites/:siteId/commerce/publish-requests");
     }
     if (existing.type === COMMERCE_REFUND_REQUEST_APPROVAL_TYPE && req.body.payload) {
       throw unprocessable("A refund request card is built by the server. Ask again with POST /api/companies/:companyId/website/sites/:siteId/commerce/refund-requests");

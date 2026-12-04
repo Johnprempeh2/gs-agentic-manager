@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette } from "@greatstone/shared";
+import { AGENT_GEM_CUTS, AGENT_GEM_STYLES, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance } from "@greatstone/shared";
 import { AgentAppearanceEditor } from "./AgentAppearanceEditor";
 import { AgentAppearancePicker } from "./AgentAppearancePicker";
 
@@ -51,26 +51,26 @@ describe("AgentAppearanceEditor", () => {
       <QueryClientProvider client={client}><AgentAppearanceEditor agent={agent} companyId="company-1" /></QueryClientProvider>,
     ));
 
-    await act(async () => button("Change Everest's colour").click());
+    await act(async () => button("Change Everest's look").click());
     const dialog = document.body.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain("Agent colour");
+    expect(dialog?.textContent).toContain("Agent look");
     expect(radio("Violet ember").checked).toBe(true);
     expect(document.activeElement).toBe(radio("Violet ember"));
-    expect(button("Save colour").disabled).toBe(true);
+    expect(button("Save look").disabled).toBe(true);
 
     await act(async () => radio("Lime").click());
     expect(radio("Lime").checked).toBe(true);
-    expect(document.body.textContent).toContain("Lime, Greatstone");
-    expect(button("Save colour").disabled).toBe(false);
+    expect(document.body.textContent).toContain("Refined emerald gem, Lime, Greatstone");
+    expect(button("Save look").disabled).toBe(false);
 
-    await act(async () => button("Save colour").click());
+    await act(async () => button("Save look").click());
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/api/agents/agent-1?companyId=company-1");
     expect(init?.method).toBe("PATCH");
     expect(JSON.parse(String(init?.body))).toEqual({
-      appearance: { schemaVersion: 1, characterVersion: "cap-v1", paletteId: "gs-lime" },
+      appearance: gemAppearance("gs-lime", "refined", "emerald"),
     });
     // Every avatar of this agent reads its palette from these queries.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["agents", "detail"] });
@@ -86,15 +86,15 @@ describe("AgentAppearanceEditor", () => {
     await act(async () => root.render(
       <QueryClientProvider client={client}><AgentAppearanceEditor agent={agent} companyId="company-1" /></QueryClientProvider>,
     ));
-    await act(async () => button("Change Everest's colour").click());
+    await act(async () => button("Change Everest's look").click());
     await act(async () => radio("Tide").click());
-    await act(async () => button("Save colour").click());
+    await act(async () => button("Save look").click());
     expect(document.body.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
 
     await act(async () => button("Cancel").click());
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    await act(async () => button("Change Everest's colour").click());
+    await act(async () => button("Change Everest's look").click());
     expect(radio("Violet ember").checked).toBe(true);
   });
 });
@@ -102,22 +102,47 @@ describe("AgentAppearanceEditor", () => {
 describe("AgentAppearancePicker", () => {
   it("offers every palette as one labelled radio group, Greatstone first", async () => {
     await act(async () => root.render(
-      <AgentAppearancePicker value={appearanceForPalette("deep-tide")} agentName="Atlas" onSave={() => undefined}>
+      <AgentAppearancePicker value={gemAppearance("deep-tide")} agentName="Atlas" onSave={() => undefined}>
         <button type="button">Open</button>
       </AgentAppearancePicker>,
     ));
     await act(async () => button("Open").click());
     const legends = [...document.body.querySelectorAll("fieldset > legend")].map((legend) => legend.textContent);
-    expect(legends).toEqual(["Greatstone", "Classic"]);
-    const radios = [...document.body.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(legends).toEqual(["Style", "Cut", "Greatstone", "Classic"]);
+    expect(document.body.querySelector('input[aria-label="Character"]')).toBeNull();
+    const radios = [...document.body.querySelectorAll<HTMLInputElement>('[data-palette-id] input[type="radio"]')];
     expect(radios).toHaveLength(AGENT_PALETTE_IDS.length);
     expect(new Set(radios.map((input) => input.name)).size).toBe(1);
     expect(radios.slice(0, GREATSTONE_AGENT_PALETTE_IDS.length).map((input) => input.value)).toEqual([...GREATSTONE_AGENT_PALETTE_IDS]);
     expect(radios.every((input) => input.getAttribute("aria-label"))).toBe(true);
     const preview = document.body.querySelector('[role="img"]');
-    expect(preview?.getAttribute("aria-label")).toBe("Atlas in Deep tide");
+    expect(preview?.getAttribute("aria-label")).toBe("Atlas: Refined brilliant gem, Deep tide, Classic");
     await act(async () => radio("Orchid").click());
-    expect(document.body.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Atlas in Orchid");
-    expect(document.body.querySelector('[role="img"] img')?.getAttribute("src")).toContain("/cap-v1/gs-orchid/rest.png?size=64");
+    expect(document.body.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Atlas: Refined brilliant gem, Orchid, Greatstone");
+  });
+
+  it("shows an old character as a gem, offers styles and cuts, and saves the whole look", async () => {
+    const onSave = vi.fn();
+    await act(async () => root.render(
+      <AgentAppearancePicker value={appearanceForPalette("gs-orchid")} agentName="Keystone" onSave={onSave}>
+        <button type="button">Open</button>
+      </AgentAppearancePicker>,
+    ));
+    await act(async () => button("Open").click());
+    expect(document.body.querySelectorAll('[data-option] input[type="radio"]')).toHaveLength(AGENT_GEM_STYLES.length + AGENT_GEM_CUTS.length);
+    expect(radio("Refined").checked).toBe(true);
+    // Opening on a converted look is not a change.
+    expect(button("Save look").disabled).toBe(true);
+
+    await act(async () => radio("Obsidian").click());
+    await act(async () => radio("Heart").click());
+    await act(async () => radio("Tide").click());
+    expect(document.body.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Keystone: Obsidian heart gem, Tide, Greatstone");
+    // Colour previews follow the chosen look.
+    expect(document.body.querySelector('[data-palette-id="gs-lime"] [data-slot="agent-avatar"]')?.getAttribute("data-gem-style")).toBe("obsidian");
+    expect(document.body.querySelector('[data-palette-id="gs-lime"] [data-slot="agent-avatar"]')?.getAttribute("data-gem-cut")).toBe("heart");
+
+    await act(async () => button("Save look").click());
+    expect(onSave).toHaveBeenCalledWith(gemAppearance("gs-tide", "obsidian", "heart"));
   });
 });

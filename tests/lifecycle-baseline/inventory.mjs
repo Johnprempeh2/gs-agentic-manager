@@ -7,12 +7,22 @@ export const lanes = {
       "tests/lifecycle-baseline/authority.test.ts",
       "tests/lifecycle-baseline/accounting.test.ts",
       "tests/lifecycle-baseline/github-setup-guidance.test.ts",
+      "tests/lifecycle-baseline/project-git-consent.test.ts",
+      "tests/lifecycle-baseline/preview-update-git-token.test.ts",
       // GRE-1781: a reviewer wake names the PATCH that records the decision.
       "tests/lifecycle-baseline/review-decision-wake.test.ts",
       // GRE-1897: an opening "I will check now" comment does not hide the final report.
       "tests/lifecycle-baseline/acknowledgement-reply.test.ts",
       // GRE-1903: approval does not strand on a stage only the work owner reviews.
       "tests/lifecycle-baseline/review-handoff-owner-stage.test.ts",
+      // GRE-3062: copied runs remain listable when preview cannot decrypt live-key redaction material.
+      "tests/lifecycle-baseline/preview-run-redaction.test.ts",
+      // GRE-3200: failed preview run reads never count as zero agent runs.
+      "tests/lifecycle-baseline/preview-status-count.test.ts",
+      // GRE-3340: a stored attachment with consecutive dots remains privately readable.
+      "tests/lifecycle-baseline/attachment-readback.test.ts",
+      // GRE-5251: an exited child between PID discovery and kill is successful cleanup.
+      "tests/lifecycle-baseline/process-cleanup-race.test.ts",
       // GRE-2049 / GRE-2161 / GRE-2164: a review stage stays with its listed participants; a loop raises one notice.
       "tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts",
       "server/src/services/execution-recovery-attempt.test.ts",
@@ -52,6 +62,8 @@ export const lanes = {
       `${server}native-status-arbiter-corpus.test.ts`,
       `${server}heartbeat-issue-liveness-escalation.test.ts`,
       `${server}heartbeat-retry-scheduling.test.ts`,
+      // GRE-3026: runtime skill tests drain heartbeat writes before truncating their fixture.
+      `${server}heartbeat-runtime-skills.test.ts`,
       `${server}heartbeat-stale-queue-invalidation.test.ts`,
       `${server}issue-monitor-scheduler.test.ts`,
       `${server}question-response-delivery.test.ts`,
@@ -70,6 +82,20 @@ export const lanes = {
       `${server}budget-top-ups.test.ts`,
       // GRE-1896: a task whose last blocker closes goes to todo and its owner gets one wake with the closing comment.
       `${server}blocker-done-returns-dependent-to-todo.test.ts`,
+      // GRE-2813: the weekly website release path stays readable through a scoped staging site and read key.
+      `${server}website-data-bridge-routes.test.ts`,
+      // GRE-3646: an ask_agent question to a non-assignee runs instead of being cancelled as a reassignment.
+      `${server}agent-question-non-assignee-wake.test.ts`,
+      // GRE-3652: an ask_agent question on a dependency-blocked task runs in bounded interaction mode.
+      `${server}agent-question-dependency-blocked-wake.test.ts`,
+      // GRE-7019: an unanswered agent question stops hiding a blocked task after 24h or the asked agent's run; asker then manager get one wake each.
+      `${server}agent-question-stale-attention.test.ts`,
+      // GRE-7018: a child-closed wake the agent already covered with a later run or comment creates no run.
+      `${server}heartbeat-parent-wake-coverage.test.ts`,
+      // GRE-7050: an in-review task with an open blocker shows the end of its blocker chain, not stalled_review or its reviewer.
+      `${server}in-review-blocked-chain-attention.test.ts`,
+      // GRE-7052: a review kept alive only by wakes queued over 24h ago shows as stalled, not covered.
+      `${server}issue-review-attention.test.ts`,
     ],
   },
   grading: {

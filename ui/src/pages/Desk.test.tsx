@@ -22,6 +22,8 @@ const dismissLooksFinishedMock = vi.fn<(id: string) => Promise<unknown>>();
 let boardAccess: Record<string, unknown> = { source: "session", memberships: [] };
 let follows: IssueFollowWithRollup[] = [];
 let recent: RecentlyOpenedIssue[] = [];
+let followsError: Error | null = null;
+let recentError: Error | null = null;
 
 vi.mock("@/lib/router", () => ({
   Link: ({ to, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string; children: ReactNode }) => (
@@ -29,6 +31,7 @@ vi.mock("@/lib/router", () => ({
   ),
   useLocation: () => ({ pathname: "/my-tasks", search: "", hash: "" }),
   useActiveCompanyPrefix: () => null,
+  useNavigate: () => () => undefined,
 }));
 vi.mock("../context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "company-1" }) }));
 vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }) }));
@@ -39,13 +42,14 @@ vi.mock("../context/ToastContext", () => ({
 }));
 vi.mock("../api/auth", () => ({ authApi: { getSession: async () => ({ user: { id: ME } }) } }));
 // Decisions now live in Needs me: the feed and the one count.
+let blockingTasks: Array<{ id: string; identifier: string; title: string; status: string; priority: string; updatedAt: string; blocksCount: number; dueDate: string | null }> = [];
 let decisionCards: Array<{ id: string; task: { id: string } | null; decision: string; severity: string; atDesk?: { command: string | null } | null }> = [];
 vi.mock("../api/decisionsFeed", () => ({
   decisionsFeedApi: {
     get: async () => ({ companyId: "company-1", count: decisionCards.length, cards: decisionCards, assignableAgents: [] }),
     needsMe: async () => ({
       companyId: "company-1", count: decisionCards.length, decisionCount: decisionCards.filter((card) => !card.atDesk).length, assignedTaskCount: 0,
-      decisions: decisionCards, assignedTasks: [], overdueWaits: [], expiredCards: [],
+      decisions: decisionCards, assignedTasks: [], overdueWaits: [], expiredCards: [], blockingTasks,
     }),
   },
 }));
@@ -57,7 +61,9 @@ vi.mock("../components/decisions-feed/DecisionFeedCard", async (importOriginal) 
   ),
 }));
 vi.mock("../api/projects", () => ({ projectsApi: { list: async () => [] } }));
-vi.mock("../api/access", () => ({ accessApi: { getCurrentBoardAccess: async () => boardAccess } }));
+vi.mock("../api/access", () => ({
+  accessApi: { getCurrentBoardAccess: async () => boardAccess, listMembers: async () => ({ members: [], access: null }) },
+}));
 vi.mock("../api/agents", () => ({
   agentsApi: {
     list: async () => [
@@ -76,8 +82,14 @@ vi.mock("../api/issues", () => ({
     listComments: (id: string, filters?: Record<string, unknown>) => listCommentsMock(id, filters),
     markRead: (id: string) => markReadMock(id),
     dismissLooksFinished: (id: string) => dismissLooksFinishedMock(id),
-    listFollows: async () => follows,
-    listRecentlyOpened: async () => recent,
+    listFollows: async () => {
+      if (followsError) throw followsError;
+      return follows;
+    },
+    listRecentlyOpened: async () => {
+      if (recentError) throw recentError;
+      return recent;
+    },
     follow: vi.fn(),
     unfollow: vi.fn(),
   },
@@ -101,15 +113,28 @@ vi.mock("../components/IssueChatThread", () => ({
   ),
 }));
 
+let phone = false;
+vi.mock("../hooks/useIsPhone", () => ({ useIsPhone: () => phone }));
+let lastListToolbar: { phoneOneRowToolbar?: boolean; copyListText?: () => string; toolbarMenuItems?: ReactNode } = {};
+
 // The real list is covered elsewhere; this stub shows the groups and the page's row slots.
-vi.mock("../components/IssuesList", () => ({
+vi.mock("../components/IssuesList", async () => {
+  // Like the real list, it watches the follows query (GRE-5820 storm repro).
+  const { useIssueFollows } = await import("../hooks/useIssueFollows");
+  return {
   IssuesList: (props: {
+    phoneOneRowToolbar?: boolean;
+    copyListText?: () => string;
+    toolbarMenuItems?: ReactNode;
     issues: Issue[];
     customGrouping: IssuesCustomGrouping;
     renderRowLeading: (issue: Issue) => ReactNode;
     renderRowActions: (issue: Issue) => ReactNode;
     renderRowFooter: (issue: Issue) => ReactNode;
-  }) => (
+  }) => {
+    useIssueFollows("company-1");
+    lastListToolbar = props;
+    return (
     <div>
       {props.customGrouping.groups.map((group) => {
         const rows = props.issues.filter((issue) => props.customGrouping.groupKeyForIssue(issue) === group.key);
@@ -128,8 +153,10 @@ vi.mock("../components/IssuesList", () => ({
         );
       })}
     </div>
-  ),
-}));
+    );
+  },
+  };
+});
 
 function makeIssue(id: string, overrides: Partial<Issue> = {}): Issue {
   return {
@@ -198,10 +225,13 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 beforeEach(() => {
+  blockingTasks = [];
   window.localStorage.clear();
   decisionCards = [];
   follows = [];
   recent = [];
+  followsError = null;
+  recentError = null;
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -508,7 +538,7 @@ describe("Desk sections", () => {
     follows = [{
       issueId: "p1",
       followedAt: new Date("2026-10-20T00:00:00.000Z"),
-      issue: summary("p1", { title: "Indago portal" }),
+      issue: summary("p1", { title: "Acme portal" }),
       counts: { total: 5, done: 2, inProgress: 1, waitingOnYou: 1, blocked: 1 },
       latestUpdates: [{
         kind: "comment",
@@ -526,7 +556,7 @@ describe("Desk sections", () => {
     expect(headings).toEqual(["Pinned", "Decisions", "Your tasks", "Recently opened"]);
     expect(section("desk-tasks")?.querySelector('[data-row="1"]')).not.toBeNull();
     const pinned = section("desk-pinned");
-    expect(pinned?.textContent).toContain("Indago portal");
+    expect(pinned?.textContent).toContain("Acme portal");
     expect(pinned?.textContent).toContain("2 of 5 done");
     expect(pinned?.textContent).toContain("1 waiting on you");
     expect(pinned?.textContent).toContain("1 blocked");
@@ -557,6 +587,17 @@ describe("Desk sections", () => {
     expect(needsMe.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([...needsMe.querySelectorAll("a")].find((a) => a.textContent === "Focus and history")?.getAttribute("href")).toBe("/decisions/focus");
     expect(container.textContent).not.toContain("Nothing needs you right now.");
+  });
+
+  it("shows a task you are blocking once, in Decisions, not again in Your tasks", async () => {
+    openIssues = [makeIssue("1"), makeIssue("5", { title: "Approve the brief" })];
+    blockingTasks = [{ id: "5", identifier: "GRE-5", title: "Approve the brief", status: "todo", priority: "high", updatedAt: "2026-11-01T00:00:00.000Z", blocksCount: 1, dueDate: null }];
+    await renderPage();
+
+    expect(section("desk-needs-me")!.querySelector('[data-testid="needs-me-blocking-task"]')?.textContent).toContain("Approve the brief");
+    const tasks = section("desk-tasks")!;
+    expect(tasks.querySelector('[data-row="5"]')).toBeNull();
+    expect(tasks.querySelector('[data-row="1"]')).not.toBeNull();
   });
 
   it("keeps At your desk cards in their own labelled group, outside the one count (GRE-450)", async () => {
@@ -633,6 +674,27 @@ describe("Desk sections", () => {
     expect(container.querySelector('[data-row="3"]')).not.toBeNull();
     expect(section("desk-recent")?.textContent).toContain("Daily release candidate");
     expect(window.localStorage.getItem("paperclip:desk-show-routine")).toBe("true");
+  });
+
+  it("on a phone puts the routine switch and the copy in the list's one toolbar row", async () => {
+    phone = true;
+    try {
+      openIssues = [
+        makeIssue("1", { title: "Sign off the Q3 pack" }),
+        makeIssue("2", { title: "Loose ends", originKind: "routine_execution" }),
+      ];
+      await renderPage();
+
+      expect(container.querySelector('[data-row="1"]')).not.toBeNull();
+      // Nothing above the list's own toolbar in the Your tasks heading.
+      expect(section("desk-tasks")?.querySelector("[data-desk-routine-toggle]")).toBeNull();
+      expect(section("desk-tasks")?.textContent).not.toContain("Copy as a list");
+      expect(lastListToolbar.phoneOneRowToolbar).toBe(true);
+      expect(lastListToolbar.toolbarMenuItems).toBeTruthy();
+      expect(lastListToolbar.copyListText?.()).toContain("Sign off the Q3 pack");
+    } finally {
+      phone = false;
+    }
   });
 });
 
@@ -730,5 +792,74 @@ describe("Tidy desk", () => {
     expect(quiet?.open).toBe(false);
     expect(quiet?.querySelector("summary")?.textContent).toContain("Gone quiet (1)");
     expect(quiet?.textContent).toContain("When a client is near");
+  });
+});
+
+describe("Desk states (GRE-5820)", () => {
+  it("loads in the Desk's own shape: the same section headings, no generic list", async () => {
+    issuesListMock.mockImplementation(() => new Promise<Issue[]>(() => {}));
+    await renderPage();
+    const skeleton = container.querySelector("[data-desk-skeleton]");
+    expect(skeleton).not.toBeNull();
+    const headings = Array.from(skeleton!.querySelectorAll("h2")).map((h) => h.textContent);
+    expect(headings).toEqual(["Decisions", "Your tasks", "Recently opened"]);
+  });
+
+  it("shows the page while Pinned loads, with Pinned's slot held by placeholder rows", async () => {
+    let releaseFollows: (value: IssueFollowWithRollup[]) => void = () => {};
+    const followsPromise = new Promise<IssueFollowWithRollup[]>((resolve) => { releaseFollows = resolve; });
+    const { issuesApi } = await import("../api/issues");
+    const listFollows = vi.spyOn(issuesApi, "listFollows").mockReturnValue(followsPromise);
+    openIssues = [makeIssue("1")];
+    await renderPage();
+    expect(container.querySelector("[data-desk-skeleton]")).toBeNull();
+    expect(container.querySelector('[data-desk-section="desk-tasks"]')).not.toBeNull();
+    const pinnedSlot = container.querySelector('[data-desk-section="desk-pinned"]');
+    expect(pinnedSlot?.querySelector("[data-desk-rows-skeleton]")).not.toBeNull();
+    releaseFollows([]);
+    await flush();
+    expect(container.querySelector('[data-desk-section="desk-pinned"]')).toBeNull();
+    listFollows.mockRestore();
+  });
+
+  it("a failed Pinned shows the rest of the page and its error in the Pinned slot, after one request", async () => {
+    followsError = new Error("Pins unavailable");
+    recentError = new Error("Recent unavailable");
+    openIssues = [makeIssue("1")];
+    const { issuesApi } = await import("../api/issues");
+    const listFollows = vi.spyOn(issuesApi, "listFollows");
+    const listRecent = vi.spyOn(issuesApi, "listRecentlyOpened");
+    await renderPage();
+    await flush();
+    expect(container.querySelector("[data-desk-skeleton]")).toBeNull();
+    expect(container.querySelector('[data-row="1"]')).not.toBeNull();
+    const pinnedSlot = container.querySelector('[data-desk-section="desk-pinned"]');
+    expect(pinnedSlot?.textContent).toContain("Pinned tasks did not load");
+    // It settles: no refetch loop between the page and the list's own follows observer.
+    expect(listFollows).toHaveBeenCalledTimes(1);
+    expect(listRecent).toHaveBeenCalledTimes(1);
+    listFollows.mockRestore();
+    listRecent.mockRestore();
+  });
+
+  it("says Pinned did not load and offers a retry, instead of hiding it", async () => {
+    followsError = new Error("Pins unavailable");
+    await renderPage();
+    expect(container.textContent).toContain("Pinned tasks did not load");
+    expect(container.textContent).toContain("Pins unavailable");
+    followsError = null;
+    const retry = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Try again"));
+    click(retry);
+    await flush();
+    expect(container.textContent).not.toContain("Pinned tasks did not load");
+  });
+
+  it("a failed Recently opened says so, not 'Tasks you open show up here'", async () => {
+    recentError = new Error("Recent unavailable");
+    await renderPage();
+    const section = container.querySelector('[data-desk-section="desk-recent"]')!;
+    expect(section.textContent).toContain("Recently opened did not load");
+    expect(section.textContent).not.toContain("Tasks you open show up here");
+    expect(section.querySelector("button")?.textContent).toContain("Try again");
   });
 });

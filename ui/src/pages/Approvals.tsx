@@ -25,6 +25,7 @@ import { useCopyAction } from "../lib/use-copy-action";
 import { applyCompanyPrefix } from "../lib/company-routes";
 import { approvalLabel } from "../components/ApprovalPayload";
 import { Checkbox } from "@/components/ui/checkbox";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 type StatusFilter = "pending" | "all";
 
@@ -186,7 +187,7 @@ export function Approvals() {
             { value: "pending", label: <>Pending{pendingCount > 0 && (
               <Badge variant="ghost" className={cn(
                 "ml-1.5 px-1.5 text-(length:--text-nano)",
-                "bg-yellow-500/20 text-yellow-500"
+                "bg-status-warning-soft text-status-warning-foreground"
               )}>
                 {pendingCount}
               </Badge>
@@ -224,7 +225,7 @@ export function Approvals() {
             }
           >
             {listCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
-            {listCopy.copied ? "Copied" : listCopy.failed ? "Could not copy" : "Copy as a list"}
+            <CopyActionLabel copy={listCopy}>Copy as a list</CopyActionLabel>
           </Button>
         </div>
       ) : null}

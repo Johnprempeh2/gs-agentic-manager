@@ -65,6 +65,7 @@ export type {
   DecisionCardActionInput,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardRequest,
   DecisionClarityRequest,
@@ -76,6 +77,7 @@ export type {
   DecisionCardSetup,
   NeedsMe,
   NeedsMeTask,
+  NeedsMeBlockingTask,
   NeedsMeOverdueWait,
   NeedsMeExpiredCard,
 } from "./decisions-feed.js";
@@ -414,7 +416,7 @@ export type {
   DocumentTextRange,
   UpdateDocumentAnnotationThreadRequest,
 } from "./document-annotation.js";
-export type { Project, ProjectRepository, ProjectRepositoryOptions, ProjectBudgetSummary, ProjectCodebase, ProjectCodebaseOrigin, ProjectGoalRef, ProjectManagedByPlugin, ProjectWorkspace, ProjectWorkspaceCheckoutHead, ProjectWorkspacePreviewUpdateState, ProjectWorkspacePreviewUpdateStatus, ProjectWorkspacePreviewUpdateTrigger } from "./project.js";
+export type { Project, ProjectRepository, ProjectRepositoryOptions, ProjectGitAuthorization, ProjectBudgetSummary, ProjectCodebase, ProjectCodebaseOrigin, ProjectGoalRef, ProjectManagedByPlugin, ProjectWorkspace, ProjectWorkspaceCheckoutHead, ProjectWorkspacePreviewUpdateState, ProjectWorkspacePreviewUpdateStatus, ProjectWorkspacePreviewUpdateTrigger } from "./project.js";
 export type {
   CompanySearchCountType,
   CompanySearchExtractIssueResult,
@@ -873,6 +875,7 @@ export type {
   ConnectionIntentInteraction,
   AskAgentInteraction,
   IssueThreadInteraction,
+  CreatedIssueThreadInteraction,
   IssueThreadInteractionPayload,
   IssueThreadInteractionResult,
   IssueDocument,
@@ -940,6 +943,7 @@ export type {
   StrategyBoardViewerRights,
   StrategyBoardEmail,
   StrategyBoardEmailKind,
+  StrategyBoardPeriod,
   StrategyBoardSettings,
 } from "./strategy-board.js";
 export type { Approval, ApprovalComment } from "./approval.js";
@@ -1020,7 +1024,7 @@ export type {
   RoutineExecutionIssueOrigin,
   RoutineListItem,
 } from "./routine.js";
-export type { CostEvent, CostSummary, IssueCostSummary, IssueCostModelRow, CostByAgent, CostByProviderModel, CostByBiller, CostByAgentModel, CostWindowSpendRow, CostByProject, CostByBillingCode, CompanySubscription, DetectedSubscriptionProvider, CompanySubscriptionsResult, ApiEquivalentModelRow, ApiEquivalentProviderRow, ApiEquivalentAgentRow, ApiEquivalentSummary, CostLedgerBasis, CostLedgerLine, CostLedgerTotal, CostLedger } from "./cost.js";
+export type { CostEvent, CostSummary, IssueCostSummary, IssueCostModelRow, CostByAgent, CostByProviderModel, CostByBiller, CostByAgentModel, CostWindowSpendRow, CostByProject, UsageWorkKind, UsageBreakdownRow, UsageTurnaround, UsageBreakdown, CostByBillingCode, CompanySubscription, DetectedSubscriptionProvider, CompanySubscriptionsResult, ApiEquivalentModelRow, ApiEquivalentProviderRow, ApiEquivalentAgentRow, ApiEquivalentSummary, CostLedgerBasis, CostLedgerLine, CostLedgerTotal, CostLedger } from "./cost.js";
 export type { FinanceEvent, FinanceSummary, FinanceByBiller, FinanceByKind } from "./finance.js";
 export type {
   AgentWakeupResponse,

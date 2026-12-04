@@ -24,19 +24,22 @@ import { formatDateTime } from "@/lib/utils";
 import { PageTabBar } from "../../PageTabBar";
 import { ErrorState, errorStateMessage } from "../../ErrorState";
 import { SitemapBoardView } from "./SitemapBoard";
-import { pagesLookup } from "./model";
+import { countOf, nodeStatus, pagesLookup } from "./model";
 import { SitemapCompareView } from "./SitemapCompare";
+import { SitemapNow, type SitemapFraming } from "./SitemapNow";
+import { useWebsiteContentLive, WebsiteContentLiveContext } from "@/lib/website-status";
 import { SitemapTreeView } from "./SitemapTree";
 import { Pill, SitemapJourneysView, SitemapListView, SitemapMenusView } from "./SitemapViews";
 
 // The Sitemap section (GRE-2111): see, compare, edit and approve the site's
 // structure. Every view edits one local draft of the chosen option; Save
 // writes it, Approve (people who can publish) makes it the site's pages and
-// menus, live with the next Publish.
+// menus, live when you Deploy.
 
-export type SitemapView = "tree" | "board" | "menus" | "journeys" | "list" | "compare" | "xml";
+export type SitemapView = "now" | "tree" | "board" | "menus" | "journeys" | "list" | "compare" | "xml";
 
 export const SITEMAP_VIEWS: { value: SitemapView; label: string }[] = [
+  { value: "now", label: "Site now" },
   { value: "tree", label: "Tree" },
   { value: "board", label: "Board" },
   { value: "menus", label: "Menus" },
@@ -46,9 +49,13 @@ export const SITEMAP_VIEWS: { value: SitemapView; label: string }[] = [
   { value: "xml", label: "sitemap.xml" },
 ];
 
-/** The view a person last chose, kept per person in this browser (GRE-2509). The vertical Tree is the default. */
+/**
+ * The view a person last chose, kept per person in this browser (GRE-2509).
+ * "Site now" (the pages that exist) is the default; the other views edit a plan.
+ * The key is v2 so everyone meets "Site now" once, then their own choice sticks.
+ */
 export function sitemapViewKey(userId: string) {
-  return `gsam.sitemap.view.${userId}`;
+  return `gsam.sitemap.view.v2.${userId}`;
 }
 
 function readSitemapView(userId: string | null): SitemapView | null {
@@ -65,7 +72,7 @@ export function useSitemapView(): [SitemapView, (view: SitemapView) => void] {
   const session = useQuery({ queryKey: queryKeys.auth.session, queryFn: () => authApi.getSession(), retry: false });
   const userId = session.data?.user?.id ?? null;
   const [chosen, setChosen] = useState<SitemapView | null>(null);
-  const view = chosen ?? readSitemapView(userId) ?? "tree";
+  const view = chosen ?? readSitemapView(userId) ?? "now";
   const choose = (next: SitemapView) => {
     setChosen(next);
     if (!userId) return;
@@ -140,6 +147,13 @@ export function approvalImpact(tree: WebsiteSitemapTree, pages: WebsitePage[]) {
   return { created, archived: pages.filter((page) => !matched.has(page.id)).length };
 }
 
+/** The approve confirm's impact line, with singular forms. */
+export function approveImpactText(impact: { created: number; archived: number } | null): string {
+  const created = impact?.created ?? 0;
+  const archived = impact?.archived ?? 0;
+  return `${countOf(created, "new page")} ${created === 1 ? "is" : "are"} planned and ${countOf(archived, "page")} that ${archived === 1 ? "is" : "are"} not in it ${archived === 1 ? "is" : "are"} archived (not deleted).`;
+}
+
 /** The one approve step, opened from the header and from Compare alike. */
 function ApproveDialog({ option, pages, pending, error, onCancel, onApprove }: {
   option: WebsiteSitemapOption | null;
@@ -156,7 +170,7 @@ function ApproveDialog({ option, pages, pending, error, onCancel, onApprove }: {
         <AlertDialogHeader className="text-left sm:text-left">
           <AlertDialogTitle className="text-base leading-snug">Approve {option?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its pages become the site's pages and menus: {impact?.created ?? 0} new pages are planned and {impact?.archived ?? 0} pages that are not in it are archived (not deleted). Visitors see it after the next Publish.
+            Its pages become the site's pages and menus: {approveImpactText(impact)} Visitors see it after the next Publish and Deploy.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error ? <p role="alert" className="text-sm text-status-danger">{errorStateMessage(error)}</p> : null}
@@ -182,7 +196,13 @@ export function useSitemapData(companyId: string, siteId: string | null) {
     queryFn: () => websiteModuleApi.pages(companyId, siteId!),
     enabled: !!siteId,
   });
-  return { options, pages };
+  // The Home tab's read, shared from its cache: only its frame check is used here.
+  const home = useQuery({
+    queryKey: queryKeys.website.home(companyId, siteId ?? ""),
+    queryFn: () => websiteModuleApi.home(companyId, siteId!),
+    enabled: !!siteId,
+  });
+  return { options, pages, framing: home.data ?? null };
 }
 
 /** Starts the first option: from the site's pages when it has some, else a Home page. */
@@ -212,8 +232,10 @@ export function StartSitemap({ companyId, site, pages }: { companyId: string; si
   );
 }
 
-export function SitemapSection({ companyId, site, options, pages, canApprove, canEdit, onEditPage }: {
+export function SitemapSection({ companyId, site, options, pages, framing, canApprove, canEdit, onEditPage }: {
   companyId: string;
+  /** The site's frame check, for the small page previews on "Site now". */
+  framing?: SitemapFraming | null;
   /** Edit page on a row with a page: the full-screen editor (GRE-2296). */
   onEditPage?: (pageId: string) => void;
   site: WebsiteSite;
@@ -240,6 +262,8 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
   const tree = draft ?? option.tree;
   const pagesById = useMemo(() => pagesLookup(pages), [pages]);
   const readOnly = !canEdit || option.status === "archived";
+  // An entry is a page only once it is built: the rest of the plan is ideas.
+  const builtCount = useMemo(() => tree.nodes.filter((node) => ["drafted", "live"].includes(nodeStatus(node, pagesById))).length, [tree, pagesById]);
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -293,7 +317,7 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
       setApprovingId(null);
       setOptionId(result.option.id);
       setNotice(
-        `Approved ${result.option.name}: ${result.summary.created} new pages planned, ${result.summary.updated} updated, ${result.summary.archived} archived. It goes live with the next Publish.`,
+        `Approved ${result.option.name}: ${countOf(result.summary.created, "new page")} planned, ${result.summary.updated} updated, ${result.summary.archived} archived. It goes live after the next Publish and Deploy.`,
       );
       refresh();
     },
@@ -310,10 +334,26 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
   const busy = save.isPending || copy.isPending || mix.isPending || approve.isPending || archive.isPending;
 
   const canApproveThis = canApprove && option.status !== "archived" && (option.status !== "approved" || option.changedSinceApproval);
+  const onLive = useWebsiteContentLive(companyId, site);
 
   return (
-    <div className="space-y-6" data-testid="website-sitemap-section">
+    <WebsiteContentLiveContext.Provider value={onLive}>
+    <div className="space-y-4" data-testid="website-sitemap-section">
+      {/* The view bar leads: "Site now" is the site as it is, every other view edits a plan. */}
+      <Tabs value={view} onValueChange={(value) => setView(value as SitemapView)}>
+        <PageTabBar items={SITEMAP_VIEWS} value={view} onValueChange={(value) => setView(value as SitemapView)} align="start" ariaLabel="Sitemap view" />
+      </Tabs>
+      {view === "now" ? (
+        <>
+          {draft ? <p role="status" className="text-sm text-status-warning-foreground">You have unsaved changes to {option.name}. Open Tree to save or discard them.</p> : null}
+          <SitemapNow site={site} pages={pages} approvedTree={approved?.tree ?? null} framing={framing} onEditPage={onEditPage} />
+        </>
+      ) : null}
+      {view === "now" ? null : (
       <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          This is the plan. Changing it changes nothing on the site until a person approves it, and editing or publishing a page never needs an approval here.
+        </p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-w-0 flex-col gap-1 text-sm">
             <span className="font-medium">Option</span>
@@ -335,7 +375,7 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
             {statusPill(option)}
             {draft ? <Pill className="bg-status-warning-soft text-status-warning-foreground">Unsaved changes</Pill> : null}
             <span className="text-xs text-muted-foreground">
-              {tree.nodes.length} pages, {tree.journeys.length} journeys
+              {countOf(tree.nodes.length, "entry", "entries")}, {builtCount} built, {countOf(tree.journeys.length, "journey")}
               {option.approvedAt ? `, approved ${formatDateTime(option.approvedAt)}` : ""}
             </span>
           </div>
@@ -397,11 +437,8 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
         {notice ? <p role="status" className="text-sm text-status-success-foreground">{notice}</p> : null}
         {error ? <p role="alert" className="text-sm text-status-danger">{errorStateMessage(error)}</p> : null}
       </div>
+      )}
       <div>
-        {/* The view bar sits 16px above the view it switches (DESIGN.md page rhythm). */}
-        <Tabs value={view} onValueChange={(value) => setView(value as SitemapView)} className="mb-4">
-          <PageTabBar items={SITEMAP_VIEWS} value={view} onValueChange={(value) => setView(value as SitemapView)} align="start" ariaLabel="Sitemap view" />
-        </Tabs>
         {view === "tree" ? (
           <SitemapTreeView key={option.id} tree={tree} onChange={setDraft} pagesById={pagesById} readOnly={readOnly} onEditPage={onEditPage} features={features.data ?? []} />
         ) : null}
@@ -432,6 +469,7 @@ export function SitemapSection({ companyId, site, options, pages, canApprove, ca
         {view === "xml" ? <SitemapXmlView companyId={companyId} site={site} /> : null}
       </div>
     </div>
+    </WebsiteContentLiveContext.Provider>
   );
 }
 
@@ -444,7 +482,7 @@ function SitemapXmlView({ companyId, site }: { companyId: string; site: WebsiteS
   return (
     <div className="space-y-3" data-testid="sitemap-xml">
       <p className="text-sm text-muted-foreground">
-        The sitemap.xml the approved sitemap makes for {site.domain}: every page that is not marked noindex. Publishing puts it on the site.
+        The sitemap.xml the approved sitemap makes for {site.domain}: every page that is not marked noindex. The next Publish puts it on the site.
       </p>
       <pre className="max-h-(--sz-70vh) overflow-auto rounded-xl border border-border bg-muted p-4 font-mono text-xs text-foreground">
         {xml.isLoading ? "Loading" : xml.data}

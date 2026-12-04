@@ -25,6 +25,10 @@
 #              scripts/greatstone-github-gate.mjs lets a commit go live only
 #              when this run is green for it (or for the pull request run that
 #              tested the same files)
+#   licences   pull requests that change pnpm-lock.yaml only: the licence diff
+#              (scripts/licence-diff.sh) in the job summary; a `check` line
+#              fails it (GRE-7023). Not part of the Fork CI result: Harbor
+#              clears a `check` line with a note on the pull request
 #   Fork CI    a single result to require in branch protection
 #
 # Triggers: pull requests, pushes to main, and manual runs. Since the
@@ -36,6 +40,9 @@
 # a pull request cancels its older run (the concurrency group below). The
 # runner's Rust tests stay manual. Every push to main gets the full matrix too
 # (main runs are never cancelled), so each merge is tested on its exact commit.
+# On main the matrix runs at most 6 shards at a time (about 36 minutes instead
+# of 18), so merges that land close together leave job slots for pull
+# requests (GRE-3725, see the test job).
 # The PC's test gate (scripts/greatstone-test-gate.sh) is only the fallback
 # when GitHub cannot be asked.
 #
@@ -48,9 +55,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The nightly full run on main: the safety net now that a merge whose files a
+  # pull request run already tested skips its own run (the dedupe job).
+  schedule:
+    - cron: "30 2 * * *"
 
 permissions:
   contents: read
+  # The dedupe job reads earlier runs, their logs and the merged pull request.
+  actions: read
+  pull-requests: read
 
 # One group per pull request (a newer push cancels the older run), and one
 # per main commit: a group keeps only one waiting run, so a shared main group
@@ -60,8 +74,37 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A push to main whose files a passed pull request run already tested (the
+  # release gate's own rule 2, scripts/greatstone-github-gate.mjs) skips the
+  # matrix: the same files would run the same tests again, 35 to 49 minutes,
+  # and hold job slots that pull requests need. Anything else runs in full;
+  # if GitHub cannot be asked, it runs in full.
+  dedupe:
+    name: Already tested
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          sparse-checkout: scripts
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GSAM_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" = push ] && node scripts/greatstone-github-gate.mjs "${{ github.sha }}"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   guard:
     name: Rebrand and workflow guard
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,6 +112,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The pull request's merge commit and its base (HEAD^1), for the hygiene diff.
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -103,8 +148,89 @@ jobs:
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
 
+      # GRE-7023: the licence diff the Licence check job runs, including its
+      # `check` line failing the step (--fail-on-check), on fixtures.
+      - name: Licence diff script tests
+        run: node --test scripts/licence-diff.test.mjs
+
+      # GRE-6167: the repository is public. Only the lines this pull request adds
+      # are checked for secrets and blocklisted client names (a second or two).
+      - name: No secrets or client names in added lines
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-repo-hygiene.mjs --base HEAD^1 && node --test scripts/check-repo-hygiene.test.mjs
+
+  # GRE-7023: on a pull request that changes pnpm-lock.yaml, list the npm
+  # packages that are new or changed their licence (scripts/licence-diff.sh,
+  # GRE-624) in the job summary. A `check` line (GPL, unknown, ...) fails this
+  # job. It is left out of the Fork CI result on purpose: Harbor reads the
+  # summary and clears the line with a note on the pull request, then the
+  # merge goes ahead. Read-only: the script copies the two lockfiles into a
+  # temp dir and `--fetch` only downloads tarballs into the pnpm store.
+  licences:
+    name: Licence check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request's merge commit (HEAD) and the base branch tip it
+          # merges into (HEAD^1, origin/main for a pull request to main).
+          fetch-depth: 2
+
+      - name: Lockfile changed?
+        id: lock
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- pnpm-lock.yaml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "pnpm-lock.yaml is unchanged in this pull request: licence check skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.lock.outputs.changed == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        if: steps.lock.outputs.changed == 'true'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 9.15.4
+
+      - name: Licence diff
+        if: steps.lock.outputs.changed == 'true'
+        run: |
+          set +e
+          scripts/licence-diff.sh HEAD^1 HEAD --fetch --fail-on-check > "$RUNNER_TEMP/licences.txt" 2> "$RUNNER_TEMP/licences.err"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/licences.txt" "$RUNNER_TEMP/licences.err"
+          {
+            echo "### Licence diff (pnpm-lock.yaml changed)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/licences.txt" "$RUNNER_TEMP/licences.err"
+            echo '```'
+            if [ "$status" -eq 3 ]; then
+              echo
+              echo "A \`check\` line needs Harbor: Harbor clears it with a note on the pull request."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 3 ]; then
+            echo "::error title=Licence check::A new or changed package has a licence to check. Harbor clears it with a note on the pull request."
+          fi
+          exit "$status"
+
   typecheck:
     name: Typecheck
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -136,6 +262,8 @@ jobs:
 
   build:
     name: Build
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -157,7 +285,7 @@ jobs:
         with:
           workspaces: packages/paperclip-runner/runner -> target
           shared-key: fork-runner
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
 
       - name: Build every workspace
         run: pnpm build
@@ -196,7 +324,8 @@ jobs:
   # pull request that adds it. The rest of the server suite stays manual.
   server-security:
     name: Tests (server security)
-    if: github.event_name != 'workflow_dispatch'
+    needs: dedupe
+    if: github.event_name != 'workflow_dispatch' && needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -218,6 +347,8 @@ jobs:
   # switch, through the built UI against a throwaway local_trusted instance.
   journeys:
     name: Core journeys (e2e)
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -247,6 +378,8 @@ jobs:
 
   test:
     name: Tests (${{ matrix.label }})
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -257,6 +390,16 @@ jobs:
       # scripts/serialized-shard-durations.json, so any count balances.
       # One server shard also builds the runner with cargo (the native runner
       # suite), which is why the server shards get the Rust toolchain.
+      #
+      # Pushes to main run at most 6 shards at a time; pull requests and manual
+      # runs are not capped (256 is GitHub's matrix limit). On 26 Oct merges close
+      # together each queued the whole run (about 18 jobs) and a pull request
+      # waited over an hour behind them for the 20 job limit. With the cap a main
+      # run holds at most 11 slots for its first 6 minutes (the 5 other lanes)
+      # and 6 after that, so two main runs at once leave 8 slots free and three
+      # leave 2. The shards hold about 170 minutes of work, so a main run takes
+      # about 36 minutes instead of 18 (GSAM_GITHUB_GATE_WAIT_SECONDS allows 50).
+      max-parallel: ${{ github.event_name == 'push' && 6 || 256 }}
       matrix:
         include:
           - { label: "server 1/6", mode: general, group: general-server-without-chat, shard_index: 0, shard_count: 6, rust: true }
@@ -308,7 +451,7 @@ jobs:
   result:
     name: Fork CI
     if: always()
-    needs: [guard, typecheck, build, server-security, journeys, runner, test]
+    needs: [dedupe, guard, typecheck, build, server-security, journeys, runner, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

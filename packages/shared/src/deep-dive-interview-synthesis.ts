@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEEP_DIVE_GIF, type DeepDiveGifKey } from "./deep-dive.js";
 import { websiteUserIdSchema } from "./deep-dive-interview-invites.js";
 
 /**
@@ -98,6 +99,32 @@ export const gsInterviewWithdrawalSchema = z.object({
   at: textOrNull,
 });
 export type GsInterviewWithdrawal = z.infer<typeof gsInterviewWithdrawalSchema>;
+
+/**
+ * `GET rounds/{roundId}/events`: one item of the round's outbox. GSAM reads only
+ * `participant_withdrawn` (GRE-4304); the other events carry insights and
+ * transcripts, so their payload is never parsed.
+ */
+export const gsInterviewEventItemSchema = z.object({
+  cursor: z.union([z.string().min(1).max(200), z.number()]).transform(String),
+  event: z.string().nullable().optional(),
+  payload: z.unknown(),
+});
+export const GS_INTERVIEW_PARTICIPANT_WITHDRAWN = "participant_withdrawn";
+/** The round-level fields only: unknown keys are dropped. The site sends no name, email or id of the person. */
+export const gsInterviewParticipantWithdrawnSchema = z.object({
+  type: z.literal(GS_INTERVIEW_PARTICIPANT_WITHDRAWN),
+  released_affected: z.boolean().optional().transform((v) => v ?? false),
+  withdrawn_at: z.string().max(64).nullable().optional()
+    .transform((v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null)),
+});
+export interface GsInterviewParticipantWithdrawnEvent {
+  /** The outbox row's cursor: opaque, and unique in the round. */
+  cursor: string;
+  withdrawnAt: string | null;
+  /** The site took the person out of a synthesis that existed, so the client may have seen their content. */
+  releasedAffected: boolean;
+}
 
 // ---------------------------------------------------------------------------
 // Rule 1: two voices
@@ -625,9 +652,55 @@ export interface DeepDiveInterviewProposal {
   decidedByUserId: string | null;
   decidedAt: string | null;
   createdAt: string;
+  /** The Deep Dive record an accepted theme or person became; null for a quote (see its theme). */
+  record: DeepDiveProposalRecord | null;
 }
 
+// ---------------------------------------------------------------------------
+// Accepting: each item becomes its Deep Dive record (GRE-2756)
+// ---------------------------------------------------------------------------
+
+export const DEEP_DIVE_PROPOSAL_RECORD_TYPES = ["finding", "person", "process"] as const;
+export type DeepDiveProposalRecordType = (typeof DEEP_DIVE_PROPOSAL_RECORD_TYPES)[number];
+
+export interface DeepDiveProposalRecord {
+  type: DeepDiveProposalRecordType;
+  /** Null when someone removed the record later; the decision stays. */
+  id: string | null;
+}
+
+/**
+ * What accepting makes. A pain or a finding: a proposed finding in the stream
+ * and GIF cell the person picks. A process: a process candidate on the
+ * process board. A person: a person and role on the organisation board, named
+ * live from the website. A quote: qualitative evidence for its theme's record.
+ * Everything made is Internal.
+ */
+export function deepDiveProposalBecomes(kind: DeepDiveProposalKind): DeepDiveProposalRecordType | "evidence" {
+  if (kind === "pain" || kind === "finding") return "finding";
+  if (kind === "process") return "process";
+  if (kind === "person") return "person";
+  return "evidence";
+}
+
+export const DEEP_DIVE_PROPOSAL_BECOMES_LABELS: Record<DeepDiveProposalRecordType | "evidence", string> = {
+  finding: "a proposed finding",
+  process: "a process candidate",
+  person: "a person on the organisation board",
+  evidence: "qualitative evidence for its theme",
+};
+
+/** The GIF cell an accepted pain or finding goes in unless the person picks another: what exists today. */
+export const DEEP_DIVE_PROPOSAL_DEFAULT_GIF: DeepDiveGifKey = "current-state";
+
+const gifKeys = DEEP_DIVE_GIF.map((gif) => gif.key) as [DeepDiveGifKey, ...DeepDiveGifKey[]];
+
 export const decideDeepDiveInterviewProposalSchema = z
-  .object({ decision: z.enum(["accepted", "rejected"]) })
+  .object({
+    decision: z.enum(["accepted", "rejected"]),
+    /** Accepting a pain or a finding: the Investigation Stream and GIF cell of the finding it becomes. */
+    streamCaseId: z.string().guid().optional(),
+    gifKey: z.enum(gifKeys).optional(),
+  })
   .strict();
 export type DecideDeepDiveInterviewProposal = z.infer<typeof decideDeepDiveInterviewProposalSchema>;

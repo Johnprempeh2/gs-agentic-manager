@@ -1,5 +1,6 @@
+import { Kbd } from "@/components/ui/kbd";
 import { Link, useNavigate } from "@/lib/router";
-import { ChevronLeft, Menu, MessageCircle, PanelRightClose, PanelRightOpen, Search } from "lucide-react";
+import { ChevronLeft, Menu, PanelRightClose, PanelRightOpen, Search } from "lucide-react";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useSidebar } from "../context/SidebarContext";
 import { useCompany } from "../context/CompanyContext";
@@ -18,11 +19,9 @@ import { PluginSlotOutlet, usePluginSlots } from "@/plugins/slots";
 import { PluginLauncherOutlet, usePluginLaunchers } from "@/plugins/launchers";
 import { cn } from "../lib/utils";
 import { goBackOr, mobileBackFallback } from "../lib/mobile-back";
-import { MobileEverestButton, useLeadAgent } from "./MobileEverestButton";
 import { PageTourButton } from "./PageTourButton";
 import { FeatureTour } from "./FeatureTour";
 import { SEARCH_ASK_TOUR } from "../lib/search-ask-tour";
-import { openAskEverest } from "../lib/ask-everest-events";
 import { openCommandPalette } from "../lib/global-search";
 import { IconTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -53,7 +52,6 @@ function GlobalToolbar({
       <FeatureTour tour={SEARCH_ASK_TOUR} className="hidden" />
       {pageToolbar}
       <GlobalSearchButton />
-      <GlobalAskButton />
       {slots.length > 0 ? (
         <PluginSlotOutlet slotTypes={["globalToolbarButton"]} context={context} className="flex items-center gap-1" />
       ) : null}
@@ -88,35 +86,10 @@ function GlobalSearchButton() {
     >
       <Search className="h-4 w-4" aria-hidden="true" />
       <span className="@max-4xl/bar:sr-only">Search</span>
-      <kbd className="rounded border border-border bg-muted px-1 font-sans text-(length:--text-nano) @max-4xl/bar:hidden">{shortcut}</kbd>
+      <Kbd className="@max-4xl/bar:hidden">{shortcut}</Kbd>
     </button>
       </TooltipTrigger>
       <TooltipContent side="bottom">Search everything ({shortcut})</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/** "Ask Everest" on every page's top bar (desktop): opens the Ask panel (Ctrl/Cmd+J). */
-function GlobalAskButton() {
-  const lead = useLeadAgent();
-  if (!lead) return null;
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-    <button
-      type="button"
-      onClick={() => openAskEverest()}
-      data-testid="global-ask-button"
-      data-tour="global-ask"
-      aria-keyshortcuts="Control+J Meta+J"
-      className="hidden h-8 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-(length:--text-compact) font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-(length:--rad-3) focus-visible:ring-ring md:inline-flex @max-2xl/bar:size-8 @max-2xl/bar:justify-center @max-2xl/bar:px-0 @max-xl/bar:hidden"
-    >
-      <MessageCircle className="h-4 w-4" aria-hidden="true" />
-      <span className="@max-2xl/bar:sr-only">Ask {lead.name}</span>
-    </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">Ask {lead.name} ({isMac ? "⌘J" : "Ctrl J"})</TooltipContent>
     </Tooltip>
   );
 }
@@ -128,7 +101,7 @@ function MobileBackButton({ fallbackHref }: { fallbackHref: string }) {
     <Button
       variant="ghost"
       size="icon-sm"
-      className="-ml-2 mr-1 size-10 shrink-0"
+      className="-ml-3 mr-0.5 size-11 shrink-0"
       onClick={() => goBackOr(navigate, fallbackHref)}
       aria-label="Back"
     >
@@ -185,7 +158,7 @@ export function BreadcrumbBar({ taskDetailLayout = false }: { taskDetailLayout?:
     <Button
       variant="ghost"
       size="icon"
-      className="mr-2 shrink-0"
+      className="-ml-0.5 mr-1.5 size-11 shrink-0"
       onClick={toggleSidebar}
       aria-label="Open sidebar"
     >
@@ -207,6 +180,7 @@ export function BreadcrumbBar({ taskDetailLayout = false }: { taskDetailLayout?:
           <span className="min-w-0 truncate" title={currentCrumb.label}>{currentCrumb.label}</span>
           <CrumbIdentifier identifier={currentCrumb.identifier} />
         </h1>
+        {currentCrumb.trailing ? <span className="flex shrink-0 items-center">{currentCrumb.trailing}</span> : null}
         {globalToolbarSlots}
       </div>
     );
@@ -315,7 +289,6 @@ export function BreadcrumbBar({ taskDetailLayout = false }: { taskDetailLayout?:
           )}
         </div>
         {globalToolbarSlots}
-        {isMobile ? <MobileEverestButton /> : null}
       </div>
     );
   }

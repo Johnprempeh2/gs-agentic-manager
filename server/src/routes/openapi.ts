@@ -9,6 +9,8 @@ import { issueReviewOverrideFieldsSchema } from "../services/review-override.js"
 import { z } from "zod";
 import {
   createAiConnectionSchema,
+  createMemberTeamSchema,
+  updateMemberTeamSchema,
   aiConnectionLoginIntentSchema,
   localAiConnectionSchema,
   localAiLoginStartSchema,
@@ -56,6 +58,12 @@ import {
   updateIssueWorkProductSchema,
   createDeliverableSchema,
   markDeliverableSchema,
+  moveDeliverableSchema,
+  buildsQuerySchema,
+  prototypesQuerySchema,
+  setIssueBuildSchema,
+  setPrototypeStatusSchema,
+  setPrototypeVisibilitySchema,
   createGeneratedImageSchema,
   createGeneratedImageVariationsSchema,
   updateGeneratedImageCoverSchema,
@@ -82,6 +90,8 @@ import {
   submitClientPublicationSchema,
   withdrawClientPublicationSchema,
   deliverablesQuerySchema,
+  importLinksSchema,
+  updateLinkSchema,
   createDeliverableCommentSchema,
   updateDeliverableCommentSchema,
   upsertIssueDocumentSchema,
@@ -180,6 +190,7 @@ import {
   resolveApprovalSchema,
   requestApprovalRevisionSchema,
   resubmitApprovalSchema,
+  escalateToOwnerSchema,
   addApprovalCommentSchema,
   // Cost / budget
   createCostEventSchema,
@@ -309,6 +320,8 @@ import {
   workspaceFileResourceQuerySchema,
   // Tool access
   connectToolAppSchema,
+  delegatedToolConnectionCreateSchema,
+  delegatedToolConnectionConfigureSchema,
   configureRailwaySshSchema,
   createToolApplicationSchema,
   updateToolApplicationSchema,
@@ -381,6 +394,9 @@ import {
   updateNotificationPreferencesSchema,
   decideDeepDiveFindingSchema,
   listDeepDiveFindingsQuerySchema,
+  logDeepDiveInterviewSchema,
+  proposeDeepDiveRecordSchema,
+  decideDeepDiveDraftSchema,
   proposeDeepDiveFindingSchema,
   setDeepDiveFindingVisibilitySchema,
   addDeepDiveSessionQuestionSchema,
@@ -460,13 +476,29 @@ import {
   saveWebsiteContentSchema,
   createWebsiteEntrySchema,
   updateWebsiteEntrySchema,
+  websiteRedirectInputSchema,
+  saveWebsiteRedirectSchema,
+  renameWebsiteMediaSchema,
   sendBackWebsiteContentSchema,
+  approveWebsiteReviewSchema,
   createWebsiteSitemapOptionSchema,
   importWebsiteSitemapOptionSchema,
   updateWebsiteSitemapOptionSchema,
   createWebsiteFeatureSchema,
   createWebsiteDataBridgeKeySchema,
   websiteCommerceRefundRequestSchema,
+  websiteCommercePublishRequestSchema,
+  websiteCommerceChangeRequestSchema,
+  websiteAccessChangeRequestSchema,
+  websiteClientMemberAddSchema,
+  websiteClientMemberRoleSchema,
+  websitePortalApproverSchema,
+  websiteStaffRoleSchema,
+  websiteVendorActivationStepsSchema,
+  websitePortalDocumentApproveSchema,
+  websitePortalDocumentCreateSchema,
+  websitePortalDocumentEditSchema,
+  websitePortalDocumentStepSchema,
   setWebsiteBridgeSiteKeySchema,
   websiteDocumentRequestAnswerSchema,
   updateWebsiteFeatureSchema,
@@ -526,6 +558,13 @@ import {
   clientSupportInboxSchema,
   fleetSupportAttachmentRequestSchema,
 } from "@greatstone/shared/fleet-support";
+import {
+  fleetActivateRequestSchema,
+  fleetBillingLinkSchema,
+  fleetEntitlementInputSchema,
+  fleetLicenceCreateSchema,
+  fleetOrderCreateSchema,
+} from "@greatstone/shared/fleet";
 import {
   createCaseContactSchema,
   createProjectLinkSchema,
@@ -1538,6 +1577,10 @@ const PUBLIC_OPERATIONS = new Set([
   "POST /api/fleet/spoke/check-in",
   "POST /api/fleet/spoke/revoke",
   "POST /api/fleet/spoke/delete",
+  // GSAM for Mac licence activation: the one-use licence key is the authorization.
+  "POST /api/fleet/spoke/activate",
+  // GSAM for Mac P3: Stripe events; the HMAC signature (GSAM_BILLING_EVENTS_SECRET) is the authorization.
+  "POST /api/fleet/billing/events",
   "GET /api/health",
   "GET /api/openapi.json",
   "GET /api/board-claim/{token}",
@@ -1579,8 +1622,22 @@ const BOARD_ONLY_PREFIXES = [
   "/api/instance/",
 ];
 
+const AGENT_RUN_OPERATIONS = new Set([
+  "POST /api/mcp/project-tools",
+  "POST /api/mcp/memory-tools",
+  "POST /api/companies/{companyId}/slack/tasks/{issueId}/tools",
+  "POST /api/agents/me/tool-connections",
+  "GET /api/agents/me/tool-connections/{connectionId}",
+  "PATCH /api/agents/me/tool-connections/{connectionId}",
+  "POST /api/agents/me/tool-connections/{connectionId}/reconnect",
+  "POST /api/agents/me/tool-connections/{connectionId}/installs/{targetAgentId}",
+]);
+
 const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/agents/{id}/project-access",
+  "GET /api/agents/{id}/runtime-state",
+  "POST /api/agents/{id}/runtime-state/reset-session",
+  "GET /api/agents/{id}/task-sessions",
   "POST /api/agents/{id}/project-access",
   "DELETE /api/generated-images/{id}",
   "DELETE /api/generated-videos/{id}",
@@ -1603,6 +1660,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/crm-sync/conflicts/{conflictId}/accept-proposal",
   "POST /api/crm-sync/conflicts/{conflictId}/dismiss",
   "PATCH /api/intelligence/recommendations/{id}",
+  "GET /api/companies/{companyId}/chats",
   "GET /api/companies/{companyId}/team-chats",
   "POST /api/companies/{companyId}/team-chats",
   "POST /api/companies/{companyId}/team-chats/direct",
@@ -1641,6 +1699,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "PUT /api/companies/{companyId}/pipeline-access/agents/{agentId}",
   "POST /api/companies/{companyId}/website/properties",
   "PATCH /api/companies/{companyId}/website/properties/{propertyId}",
+  "DELETE /api/companies/{companyId}/website/properties/{propertyId}",
   "POST /api/companies/{companyId}/website/properties/{propertyId}/google/connect",
   "POST /api/companies/{companyId}/website/properties/{propertyId}/google/disconnect",
   "POST /api/companies/{companyId}/website/properties/{propertyId}/pull",
@@ -1653,7 +1712,11 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/website/sites/{siteId}/data-bridge/key",
   // Sending a client's Deep Dive to the site, and the site's call-back key, are a person's click only (GRE-2439).
   "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/{clientCaseId}",
+  "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/organisations/{websiteOrganisationId}",
   "PUT /api/companies/{companyId}/website/sites/{siteId}/data-bridge/site-key",
+  // Approving and publishing, or withdrawing, a client portal document is a person's click only (GRE-4083).
+  "POST /api/companies/{companyId}/website/sites/{siteId}/portal-documents/{documentId}/approve-and-publish",
+  "POST /api/companies/{companyId}/website/sites/{siteId}/portal-documents/{documentId}/withdraw",
   "POST /api/companies/{companyId}/workflow-templates",
   "PATCH /api/workflow-templates/{id}",
   "GET /api/companies/{companyId}/releases",
@@ -1672,8 +1735,15 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "PUT /api/companies/{companyId}/ai-connections/default",
   "GET /api/companies/{companyId}/ai-connections/{connectionId}/active-runs",
   "GET /api/companies/{companyId}/ai-connections/login/{sessionId}",
+  "GET /api/companies/{companyId}/member-teams",
+  "POST /api/companies/{companyId}/member-teams",
+  "PATCH /api/companies/{companyId}/member-teams/{teamId}",
+  "DELETE /api/companies/{companyId}/member-teams/{teamId}",
+  "GET /api/companies/{companyId}/ai-access",
 
   "GET /api/companies/{companyId}/project-repositories",
+  "GET /api/projects/{id}/git-authorization",
+  "PUT /api/projects/{id}/git-authorization",
   "PUT /api/projects/{id}/repositories",
   "DELETE /api/issues/{id}/documents/{key}",
   "GET /api/companies/{companyId}/decisions",
@@ -1685,13 +1755,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/import/jobs/{jobId}",
   "POST /api/board-claim/{token}/claim",
   "GET /api/cli-auth/me",
-  "POST /api/companies/{companyId}/invites",
-  "GET /api/companies/{companyId}/invites",
   "POST /api/companies/{companyId}/openclaw/invite-prompt",
-  "GET /api/companies/{companyId}/join-requests",
-  "POST /api/companies/{companyId}/join-requests/{requestId}/approve",
-  "POST /api/companies/{companyId}/join-requests/{requestId}/reject",
-  "GET /api/companies/{companyId}/members",
   "PATCH /api/companies/{companyId}/members/{memberId}",
   "PATCH /api/companies/{companyId}/members/{memberId}/role-and-grants",
   "POST /api/companies/{companyId}/members/{memberId}/archive",
@@ -1889,6 +1953,12 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/chat-endpoints/{endpointId}/publications/{publicationId}/replay",
   "POST /api/chat-endpoints/{endpointId}/publications/{publicationId}/resolve",
   "POST /api/chat-endpoints/{endpointId}/actions/{actionId}/resolve",
+  "GET /api/issues/{id}/tree-control/state",
+  "POST /api/issues/{id}/tree-control/preview",
+  "GET /api/issues/{id}/tree-holds",
+  "POST /api/issues/{id}/tree-holds",
+  "GET /api/issues/{id}/tree-holds/{holdId}",
+  "POST /api/issues/{id}/tree-holds/{holdId}/release",
   "POST /api/chat-endpoints/{endpointId}/conversations/{conversationId}/publications",
   "GET /api/chat-endpoints/{endpointId}/conversations/{conversationId}/publications/{publicationId}/status",
   "GET /api/issues/{issueId}/chat-binding",
@@ -1906,6 +1976,15 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "POST /api/fleet/instances/{id}/revoke",
   "DELETE /api/fleet/instances/{id}",
   "GET /api/fleet/instances/{id}/check-ins",
+  "POST /api/fleet/licences",
+  "PUT /api/fleet/instances/{id}/entitlement",
+  "GET /api/fleet/instances/{id}/operator-login",
+  "POST /api/fleet/instances/{id}/orders",
+  "GET /api/fleet/catalogue",
+  "POST /api/fleet/catalogue",
+  "PUT /api/fleet/catalogue/{id}",
+  "DELETE /api/fleet/catalogue/{id}",
+  "PUT /api/fleet/instances/{id}/billing",
   "POST /api/companies",
   "POST /api/plugins/install",
   "POST /api/instance/database-backups",
@@ -1919,6 +1998,10 @@ const CREATED_OPERATIONS = new Set([
   "POST /api/fleet/instances",
   "POST /api/fleet/instances/{id}/registration-code",
   "POST /api/fleet/spoke/register",
+  "POST /api/fleet/licences",
+  "POST /api/fleet/spoke/activate",
+  "POST /api/fleet/instances/{id}/orders",
+  "POST /api/fleet/catalogue",
   "POST /api/adapters/install",
   "POST /api/chat-endpoints/{endpointId}/setup-secret",
   "POST /api/companies/{companyId}/agent-hires",
@@ -1927,6 +2010,7 @@ const CREATED_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/approvals",
   "POST /api/approvals/{id}/comments",
   "POST /api/companies/{companyId}/assets/images",
+  "POST /api/companies/{companyId}/references",
   "POST /api/companies/{companyId}/logo",
   "POST /api/companies/{companyId}/onboarding-seed",
   "POST /api/cli-auth/challenges",
@@ -2024,7 +2108,7 @@ function resolveOperationAuthLevel(
 ): OpenApiAuthLevel {
   const key = operationKey(method, path);
   if (PUBLIC_OPERATIONS.has(key)) return "public";
-  if (key === "POST /api/mcp/project-tools" || key === "POST /api/mcp/memory-tools" || key === "POST /api/companies/{companyId}/slack/tasks/{issueId}/tools") return "agent_run";
+  if (AGENT_RUN_OPERATIONS.has(key)) return "agent_run";
   if (RUNTIME_TOOLS_OPERATIONS.has(key)) return "runtime_tools";
   if (INSTANCE_ADMIN_OPERATIONS.has(key)) return "instance_admin";
   if (
@@ -5365,6 +5449,78 @@ registry.registerPath({
 
 registry.registerPath({
   method: "post",
+  path: "/api/companies/{companyId}/deliverables/{id}/move",
+  tags: ["issues"],
+  summary: "Move every version of a deliverable to another project. People only: agents get 403. Logged as issue.deliverable_moved",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }), body: jsonBody(moveDeliverableSchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/deliverables/{id}/screenshot/upload",
+  tags: ["issues"],
+  summary: "Upload a screenshot for a link deliverable (multipart field file: PNG, JPEG or WebP), for a site the browser cannot reach",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/builds",
+  tags: ["issues"],
+  summary: "List builds (tasks marked as a build, or owning a prototype deliverable) for a project or client, with their live link and subtask counts",
+  request: { params: z.object({ companyId: z.string() }), query: buildsQuerySchema },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/builds/{issueId}",
+  tags: ["issues"],
+  summary: "Mark a task as a build ({ build: true }) or take it off the builds list ({ build: false }). Tasks under a build are its subtasks. Logged as issue.build_marked or issue.build_unmarked",
+  request: { params: z.object({ companyId: z.string(), issueId: z.string() }), body: jsonBody(setIssueBuildSchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/prototypes",
+  tags: ["issues"],
+  summary: "List prototypes (link deliverables of kind prototype) with client, status, owner and whether the client sees it in their portal",
+  request: { params: z.object({ companyId: z.string() }), query: prototypesQuerySchema },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/prototypes/{id}",
+  tags: ["issues"],
+  summary: "Get one prototype",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/companies/{companyId}/prototypes/{id}/status",
+  tags: ["issues"],
+  summary: "Set a prototype to draft, in_review or retired. Retiring takes it out of the client portal",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }), body: jsonBody(setPrototypeStatusSchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/prototypes/{id}/visibility",
+  tags: ["issues"],
+  summary: "Show or hide a prototype in its client's website portal. People only: agents get 403. organisationId must be the prototype's client. Logged as issue.prototype_shared or issue.prototype_unshared",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }), body: jsonBody(setPrototypeVisibilitySchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
   path: "/api/companies/{companyId}/deliverables/{id}/screenshot",
   tags: ["issues"],
   summary: "Take a new screenshot of a link deliverable's site for its card",
@@ -5830,6 +5986,30 @@ registry.registerPath({
 });
 
 // ─── Projects ────────────────────────────────────────────────────────────────
+
+const projectGitAuthorizationResponse = z.object({
+  grantId: z.string().uuid().nullable(),
+  authorizedByUserId: z.string().nullable(),
+  options: z.array(z.object({ grantId: z.string().uuid(), connectionName: z.string(), login: z.string() })),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/projects/{id}/git-authorization",
+  tags: ["projects"],
+  summary: "Read explicit background project Git consent and eligible personal GitHub grants",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(projectGitAuthorizationResponse), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/projects/{id}/git-authorization",
+  tags: ["projects"],
+  summary: "Select or revoke the signed-in project writer's personal GitHub grant",
+  request: { params: z.object({ id: z.string() }), body: jsonBody(z.object({ grantId: z.string().uuid().nullable() }).strict()) },
+  responses: { 200: r.ok(projectGitAuthorizationResponse), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
 
 registry.registerPath({
   method: "get",
@@ -7513,6 +7693,47 @@ registry.registerPath({
 
 registry.registerPath({
   method: "post",
+  path: "/api/approvals/{id}/escalate",
+  tags: ["approvals"],
+  summary: "Escalate an approval to the owner with a short note",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(escalateToOwnerSchema),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/escalate",
+  tags: ["issues"],
+  summary: "Escalate a task, or a review waiting on you, to the owner with a short note",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(escalateToOwnerSchema),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/members/{userId}/activity",
+  tags: ["activity"],
+  summary: "One member's activity trail (owner only): actions, decisions, escalations, comments, runs, chats, sign-ins",
+  request: {
+    params: z.object({ companyId: z.string(), userId: z.string() }),
+    query: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+      types: z.string().optional(),
+      limit: z.string().optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
   path: "/api/approvals/{id}/resubmit",
   tags: ["approvals"],
   summary: "Resubmit an approval",
@@ -7574,6 +7795,52 @@ for (const segment of costSummaryPaths) {
     responses: { 200: r.ok(), 401: r.unauthorized },
   });
 }
+
+const usageBreakdownRowSchema = z.object({
+  key: z.string(),
+  apiEquivalentCents: z.number(),
+  outputTokens: z.number(),
+  runCount: z.number(),
+  runtimeMs: z.number(),
+});
+
+const usageTurnaroundSchema = z.object({
+  count: z.number(),
+  medianHours: z.number().nullable(),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/costs/usage-breakdown",
+  tags: ["costs"],
+  summary: "Usage by role, kind of work and turnaround",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+      projectId: z.string().optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      from: z.string().nullable(),
+      to: z.string().nullable(),
+      projectId: z.string().nullable(),
+      total: usageBreakdownRowSchema,
+      byRole: z.array(usageBreakdownRowSchema),
+      byWork: z.array(usageBreakdownRowSchema),
+      daily: z.array(usageBreakdownRowSchema.extend({ day: z.string() })),
+      turnaround: z.object({
+        withAgentReview: usageTurnaroundSchema,
+        withoutAgentReview: usageTurnaroundSchema,
+      }),
+    })),
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
 
 const costLedgerMonthQuery = z.object({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
@@ -8107,7 +8374,7 @@ registry.registerPath({
   tags: ["inbox"],
   summary: "List the one Decisions feed: one card per task, stale cards cleared, with actions",
   description:
-    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`) and reach a person only when the lead asks them, the owning agent's latest comment names them and an action, or the stall outlives 24 hours.",
+    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`). A stall a live agent owns stays with the lead and never becomes a card: a person sees it only through a card or an unblock step addressed to them. After 7 days with no status change, comment or blocker change it shows to the lead's sweep as a `quiet_lead_stall` item in `GET /api/companies/{companyId}/block-check`, still not here. A stall no live agent owns reaches a person when the owning agent's latest comment names them and an action, or 24 hours after it was handed to the lead with no change.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
@@ -8139,7 +8406,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Block check for project leads: unexplained or stale blocks, conditions in titles, and asks to a person older than a day",
   description:
-    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") and `old_human_ask` (a card or a recorded ask to a person or the board older than a day). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
+    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") `old_human_ask` (a card or a recorded ask to a person or the board older than a day) and `quiet_lead_stall` (a stall a live agent owns, handed to the lead, with no status change, comment or blocker change for 7 days; read only, it adds no Decisions card and no wake). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
   request: {
     params: z.object({ companyId: z.string() }),
     query: z.object({
@@ -8828,6 +9095,49 @@ registry.registerPath({
   },
 });
 
+const questState = z.object({
+  role: z.string(),
+  roleLabel: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  done: z.number().int(),
+  total: z.number().int(),
+  autoOpen: z.boolean(),
+  practiceIssueId: z.string().nullable(),
+  practiceArchived: z.boolean(),
+  features: z.record(z.string(), z.boolean()),
+  chapters: z.array(z.record(z.string(), z.unknown())),
+  control: z.record(z.string(), z.unknown()),
+});
+for (const [method, path, summary, body] of [
+  ["get", "/api/companies/{companyId}/onboarding/me", "The current user's Getting started quest, progress and what they control", null],
+  ["post", "/api/companies/{companyId}/onboarding/me/start", "Start Getting started: the start mark and one practice task, idempotent", null],
+  ["post", "/api/companies/{companyId}/onboarding/me/visits", "Record a page visit that completes a visit step", z.object({ step: z.string() })],
+  ["post", "/api/companies/{companyId}/onboarding/me/chapters", "Skip a chapter, or bring it back", z.object({ chapter: z.string(), skipped: z.boolean() })],
+  ["post", "/api/companies/{companyId}/onboarding/me/practice/clear", "Archive the current user's practice items", null],
+  ["post", "/api/companies/{companyId}/onboarding/me/replay", "Clear Getting started and start again with fresh practice items", null],
+  ["get", "/api/companies/{companyId}/members/{memberId}/onboarding", "A member's Getting started progress, for people who manage access", null],
+] as const) {
+  registry.registerPath({
+    method,
+    path,
+    tags: ["access"],
+    summary,
+    description: "People only; agents cannot call it.",
+    request: {
+      params: path.includes("{memberId}") ? z.object({ companyId: z.string(), memberId: z.string() }) : z.object({ companyId: z.string() }),
+      ...(body ? { body: jsonBody(body) } : {}),
+    },
+    responses: {
+      200: { ...r.ok(questState), headers: privateNoStoreHeaders },
+      400: r.badRequest,
+      401: r.unauthorized,
+      403: r.forbidden,
+      404: r.notFound,
+    },
+  });
+}
+
 registry.registerPath({
   method: "get",
   path: "/api/sidebar-preferences/me/sections",
@@ -9340,6 +9650,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/invites",
   tags: ["access"],
   summary: "List company invites",
+  description: "Board members or agents holding users:invite in this company. Lists invite records; it never returns invite tokens.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
@@ -9349,6 +9660,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/invites",
   tags: ["access"],
   summary: "Create a company invite",
+  description: "Board members or agents holding users:invite in this company. Creates a shareable join link (inviteUrl) that the person who should join opens; it does not send email and has no email field. Write the returned inviteUrl as a Markdown link in your reply. Membership starts only after the person accepts the link (and a join request is approved when required). humanRole defaults to operator.",
   request: {
     params: z.object({ companyId: z.string() }),
     body: jsonBody(createCompanyInviteSchema),
@@ -9361,6 +9673,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/join-requests",
   tags: ["access"],
   summary: "List company join requests",
+  description: "Board members or agents holding joins:approve in this company.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
@@ -9370,6 +9683,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/join-requests/{requestId}/approve",
   tags: ["access"],
   summary: "Approve a company join request",
+  description: "Board members or agents holding joins:approve in this company.",
   request: {
     params: z.object({ companyId: z.string(), requestId: z.string() }),
   },
@@ -9381,6 +9695,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/join-requests/{requestId}/reject",
   tags: ["access"],
   summary: "Reject a company join request",
+  description: "Board members or agents holding joins:approve in this company.",
   request: {
     params: z.object({ companyId: z.string(), requestId: z.string() }),
   },
@@ -9427,6 +9742,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/members",
   tags: ["access"],
   summary: "List company members",
+  description: "Board members or agents holding users:manage_permissions in this company. Returns each member's role, status and explicit grants. Changing a member's role, grants or status is done by a person on the Members page at /<prefix>/company/settings/members (prefix = the company's issue prefix); link that page as a Markdown link.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
@@ -9620,6 +9936,7 @@ registry.registerPath({
   path: "/api/cli-auth/me",
   tags: ["access"],
   summary: "Get current CLI auth session",
+  description: "Board-credential read used by `npx gsam auth whoami` in the person's own terminal. Agent API keys receive 401: an agent cannot sign a terminal in as a person. To connect someone's terminal, see POST /api/cli-auth/challenges.",
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
 
@@ -9639,7 +9956,8 @@ registry.registerPath({
   method: "post",
   path: "/api/cli-auth/challenges",
   tags: ["access"],
-  summary: "Create a CLI auth challenge",
+  summary: "Connect a person's terminal to GS Agentic Manager: create a CLI auth challenge for terminal login",
+  description: "Called by the GS Agentic Manager CLI in a person's own terminal, never by an agent on their behalf. To connect someone's terminal to GS Agentic Manager as themselves, tell them to run `npx gsam auth login --api-base <this GS Agentic Manager URL>` in that terminal (add `--company-id <companyId>` to name the company). The URL is the address the person already opens GS Agentic Manager at in their browser; leave it as that placeholder instead of looking it up, because addresses an agent can see (such as a runner-local API URL) may not be reachable from the person's machine. The CLI prints an approval link; they open it in a browser where they are signed in, review the requesting command, company and Board access, and approve. Only that CLI receives the resulting Board credential. `npx gsam auth whoami` confirms who it is signed in as and `npx gsam auth logout` revokes it. Agent API keys are a separate identity: never hand out an agent key, create or approve a challenge yourself, or ask for the person's password in chat.",
   request: { body: jsonBody(createCliAuthChallengeSchema) },
   responses: { 200: r.ok(), 400: r.badRequest },
 });
@@ -9649,6 +9967,7 @@ registry.registerPath({
   path: "/api/cli-auth/challenges/{id}/approve",
   tags: ["access"],
   summary: "Approve a CLI auth challenge",
+  description: "Only the signed-in person approves, from the approval page their own CLI printed; agent API keys receive 401. To connect someone's terminal, give them the `npx gsam auth login` command (see POST /api/cli-auth/challenges).",
   request: {
     params: z.object({ id: cliAuthChallengeIdParamSchema }),
     body: jsonBody(resolveCliAuthChallengeSchema),
@@ -9678,6 +9997,7 @@ registry.registerPath({
   path: "/api/cli-auth/revoke-current",
   tags: ["access"],
   summary: "Revoke current CLI auth session",
+  description: "Used by `npx gsam auth logout` with the CLI's own Board credential; it revokes only that credential and leaves agent API keys untouched.",
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
 
@@ -9841,6 +10161,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/managed-agent-profiles",
   tags: ["agents"],
   summary: "Create or operator-attest a Claude Managed Agent profile",
+  description: "Board only: agent credentials get 403. A Claude Managed Agent runs on Anthropic's managed-agents beta. A board operator creates the company profile with an Anthropic API-key secret and a limited environment (no hosts, no packages), attests its qualification and explicitly acknowledges stateful retention before it can be enabled.",
   request: {
     params: z.object({ companyId: z.string() }),
     body: jsonBody(
@@ -10709,6 +11030,7 @@ registry.registerPath({
   path: "/api/issues/{id}/tree-holds",
   tags: ["issues"],
   summary: "Create an issue tree hold",
+  description: "Board-only. An agent cannot pause, cancel or resume a task tree, and this denial is final for agents. A person pauses the parent task and all of its sub-tasks on the company-prefixed task page /{prefix}/issues/{identifier}: More task actions, then Pause task and sub-tasks. The person resumes it later on the same page with Resume task and sub-tasks. Link that task page. Moving tasks to backlog or changing assignees is not a tree pause.",
   request: {
     params: z.object({ id: z.string() }),
     body: jsonBody(createIssueTreeHoldSchema),
@@ -10807,6 +11129,51 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/attachments/{attachmentId}/annotate",
+  tags: ["assets"],
+  summary: "An HTML attachment with the review tools (pins, drawing, text edits) inside its sandbox",
+  request: { params: z.object({ attachmentId: z.string() }) },
+  responses: { 200: { description: "HTML page" }, 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/attachments/{attachmentId}/annotate/render",
+  tags: ["assets"],
+  summary: "Render an HTML attachment with review markup drawn on it, as a PNG",
+  request: { params: z.object({ attachmentId: z.string() }) },
+  responses: { 200: { description: "PNG image" }, 204: { description: "No headless browser on this server" }, 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+// Live design (Impeccable's page tools; GSAM stands in for its helper).
+const liveSession = z.object({ sessionId: z.string() });
+for (const [method, path, summary, extra] of [
+  ["post", "/api/attachments/{attachmentId}/live", "Start (or rejoin) live design on an HTML attachment and wake the task's agent", { 422: r.unprocessable }],
+  ["get", "/api/live-design/{sessionId}", "A live design session: status, chat and versions", {}],
+  ["post", "/api/live-design/{sessionId}/helper", "One call from Impeccable's page scripts to their helper, answered by GSAM", { 400: r.badRequest }],
+  ["get", "/api/live-design/{sessionId}/stream", "Long-poll the helper events for the live page", {}],
+  ["post", "/api/live-design/{sessionId}/steer", "A note from the board to the live design agent", { 400: r.badRequest, 409: r.conflict }],
+  ["post", "/api/live-design/{sessionId}/undo", "Take back the newest edit not saved yet", { 409: r.conflict }],
+  ["post", "/api/live-design/{sessionId}/redo", "Put back the edit Undo took", { 409: r.conflict }],
+  ["post", "/api/live-design/{sessionId}/quick", "Make a simple change at once, as an edit not saved yet; anything else goes to the agent", { 400: r.badRequest, 409: r.conflict }],
+  ["post", "/api/live-design/{sessionId}/end", "End live design, which lets the agent's run finish", {}],
+  ["post", "/api/live-design/{sessionId}/restore", "Bring back an earlier version of the page as its newest version", { 400: r.badRequest, 409: r.conflict, 422: r.unprocessable }],
+  ["get", "/api/live-design/{sessionId}/poll", "The session's agent: long-poll the next live design event", { 403: r.forbidden }],
+  ["get", "/api/live-design/{sessionId}/page", "The page being designed, as HTML, for the session's agent or a person on it", { 403: r.forbidden, 409: r.conflict }],
+  ["post", "/api/live-design/{sessionId}/reply", "The session's agent: send versions, a note, a saved page or an error", { 400: r.badRequest, 403: r.forbidden }],
+] as const) {
+  registry.registerPath({
+    method,
+    path,
+    tags: ["assets"],
+    summary,
+    request: { params: path.includes("{attachmentId}") ? z.object({ attachmentId: z.string() }) : liveSession },
+    responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, ...extra },
+  });
+}
+
+registry.registerPath({
   method: "delete",
   path: "/api/attachments/{attachmentId}",
   tags: ["assets"],
@@ -10824,6 +11191,106 @@ registry.registerPath({
   summary: "Upload an image asset",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+// The reference studio: labelled images people and agents refer to.
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/references",
+  tags: ["assets"],
+  summary: "List the reference studio's images (optional ?tag=)",
+  request: { params: z.object({ companyId: z.string() }), query: z.object({ tag: z.string().optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/references",
+  tags: ["assets"],
+  summary: "File an uploaded image in the reference studio with a title, notes and tags",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 201: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/companies/{companyId}/references/{id}",
+  tags: ["assets"],
+  summary: "Update a reference's title, notes or tags",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/references/{id}",
+  tags: ["assets"],
+  summary: "Archive a reference",
+  request: { params: z.object({ companyId: z.string(), id: z.string() }) },
+  responses: { 204: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+// The links register (GRE-4252): every shared link, by client and project.
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/links",
+  tags: ["links"],
+  summary: "List and search the links register (q, clientCaseId, projectId, type, status, includeArchived)",
+  query: z.object({
+    q: z.string().optional(),
+    clientCaseId: z.string().optional(),
+    projectId: z.string().optional(),
+    type: z.string().optional(),
+    status: z.string().optional(),
+    includeArchived: z.string().optional(),
+    limit: z.string().optional(),
+  }),
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/links/{id}",
+  tags: ["links"],
+  summary: "Get one link",
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/links",
+  tags: ["links"],
+  summary: "Add a link; the same URL again updates the stored row (201 created, 200 updated)",
+  responses: { 200: r.ok(), 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/links/{id}",
+  tags: ["links"],
+  summary: "Update a link's title, client, project, type, status, notes or date",
+  body: updateLinkSchema,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/links/{id}/archive",
+  tags: ["links"],
+  summary: "Archive a link (status archived; rows are never deleted)",
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/links/import",
+  tags: ["links"],
+  summary: "Import a CSV export of the Notion link register ({ csv })",
+  body: importLinksSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/links/backfill",
+  tags: ["links"],
+  summary: "Fill the register from existing link deliverables and previews (safe to run again)",
 });
 
 registry.registerPath({
@@ -12255,6 +12722,130 @@ registry.registerPath({
   summary: "Spoke: upload one file for one of its own support tickets",
   request: { body: jsonBody(fleetSupportAttachmentRequestSchema) },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/fleet/licences",
+  tags: ["fleet"],
+  summary: "Make a licence key (shown once) for a new pending instance with its first signed entitlement document",
+  request: { body: jsonBody(fleetLicenceCreateSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/fleet/instances/{id}/entitlement",
+  tags: ["fleet"],
+  summary: "Issue a newer signed entitlement document; the install gets it with its next check-in answer",
+  request: { params: fleetIdParams, body: jsonBody(fleetEntitlementInputSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/fleet/instances/{id}/operator-login",
+  tags: ["fleet"],
+  summary: "The Greatstone operator log-in of a licensed install, for remote help",
+  request: { params: fleetIdParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/fleet/instances/{id}/orders",
+  tags: ["fleet"],
+  summary: "Sign an operator order (pause, resume, stop, update); it rides on the install's next check-in answer",
+  request: { params: fleetIdParams, body: jsonBody(fleetOrderCreateSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/fleet/spoke/activate",
+  tags: ["fleet"],
+  summary: "Spoke: activate a licence key (one use, rate limited per address)",
+  request: { body: jsonBody(fleetActivateRequestSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 404: r.notFound, 409: r.conflict, 429: r.tooManyRequests, 503: { description: "The hub has no entitlement signing key" } },
+});
+
+// GSAM for Mac (P3): payments and modules.
+
+// Plain object (the shared schema has refinements); the route validates with fleetBillingItemInputSchema.
+const fleetBillingItemBody = z.object({
+  kind: z.enum(["module", "package", "deal"]),
+  name: z.string(),
+  description: z.string().nullable().optional(),
+  features: z.array(z.string()).optional().describe("Module only: governed feature keys"),
+  limits: z.record(z.string(), z.number().int()).optional(),
+  moduleIds: z.array(z.string().uuid()).optional().describe("Package or deal: its modules"),
+  monthlyAmount: z.number().int().nullable().optional().describe("Minor units; null: not sold monthly"),
+  annualAmount: z.number().int().nullable().optional().describe("Minor units; null: not sold annually"),
+  currency: z.string().optional(),
+  stripeCustomerId: z.string().nullable().optional().describe("Deal only: the one Stripe customer it is for"),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/fleet/catalogue",
+  tags: ["fleet"],
+  summary: "List modules, packages and deals, with their active Stripe prices",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/fleet/catalogue",
+  tags: ["fleet"],
+  summary: "Add a module, package or deal and mirror it to Stripe",
+  request: { body: jsonBody(fleetBillingItemBody) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 502: { description: "Saved on the hub; Stripe refused the mirror" } },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/fleet/catalogue/{id}",
+  tags: ["fleet"],
+  summary: "Change a catalogue item; a new price archives the old Stripe price and makes a new one",
+  request: { params: fleetIdParams, body: jsonBody(fleetBillingItemBody) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 502: { description: "Saved on the hub; Stripe refused the mirror" } },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/fleet/catalogue/{id}",
+  tags: ["fleet"],
+  summary: "Archive a catalogue item and its Stripe product and prices (subscriptions on it keep their features)",
+  request: { params: fleetIdParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 502: { description: "Stripe refused the archive" } },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/fleet/instances/{id}/billing",
+  tags: ["fleet"],
+  summary: "Link an install to its Stripe customer, so that customer's checkout and events drive it",
+  request: { params: fleetIdParams, body: jsonBody(fleetBillingLinkSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/fleet/billing/events",
+  tags: ["fleet"],
+  summary: "A Stripe event, signed with the shared billing secret (Stripe-Signature header: t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>); re-signs the install's document. Idempotent on the event id",
+  request: {
+    body: jsonBody(z.object({ id: z.string(), type: z.string(), created: z.number().int(), data: z.object({ object: z.record(z.string(), z.unknown()) }) })),
+  },
+  responses: {
+    200: r.ok(),
+    400: r.badRequest,
+    401: r.unauthorized,
+    404: r.notFound,
+    409: r.conflict,
+    502: { description: "Stripe could not be read; send again" },
+    503: { description: "The hub has no billing secret, Stripe key or signing key" },
+  },
 });
 
 // ─── LLM text endpoints ───────────────────────────────────────────────────────
@@ -13905,7 +14496,64 @@ registerCurrentRoute({
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
+// --- Teams of people and AI access ------------------------------------------
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/member-teams",
+  tags: ["ai-connections"],
+  summary: "List the company's teams of people",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/member-teams",
+  tags: ["ai-connections"],
+  summary: "Create a team of people",
+  body: createMemberTeamSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/member-teams/{teamId}",
+  tags: ["ai-connections"],
+  summary: "Rename a team or replace its people",
+  body: updateMemberTeamSchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/member-teams/{teamId}",
+  tags: ["ai-connections"],
+  summary: "Delete a team of people",
+  responses: { 204: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/ai-access",
+  tags: ["ai-connections"],
+  summary: "Show which AI account each member's agent runs use",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
 // --- Tool access -------------------------------------------------------------
+
+registerCurrentRoute({ method: "post", path: "/api/agents/me/tool-connections", tags: ["tool-access"],
+  summary: "Save a credential-free personal remote MCP draft for the responsible user",
+  body: delegatedToolConnectionCreateSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound } });
+registerCurrentRoute({ method: "get", path: "/api/agents/me/tool-connections/{connectionId}", tags: ["tool-access"],
+  summary: "Read personal tool connection metadata without credentials" });
+registerCurrentRoute({ method: "patch", path: "/api/agents/me/tool-connections/{connectionId}", tags: ["tool-access"],
+  summary: "Rename an authorized personal tool connection", body: delegatedToolConnectionConfigureSchema });
+registerCurrentRoute({ method: "post", path: "/api/agents/me/tool-connections/{connectionId}/reconnect", tags: ["tool-access"],
+  summary: "Request responsible-user reconnection of a personal tool connection" });
+registerCurrentRoute({ method: "post", path: "/api/agents/me/tool-connections/{connectionId}/installs/{targetAgentId}", tags: ["tool-access"],
+  summary: "Install an authorized personal tool connection on one named agent" });
 
 registerCurrentRoute({
   method: "get",
@@ -15683,6 +16331,14 @@ const teamChatResponses = { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized,
 
 registerCurrentRoute({
   method: "get",
+  path: "/api/companies/{companyId}/chats",
+  tags: ["team-chats"],
+  summary: "List the caller's agent chats with the newest message preview and unread counts",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "get",
   path: "/api/companies/{companyId}/team-chats",
   tags: ["team-chats"],
   summary: "List the caller's direct messages and group chats with members and unread counts",
@@ -16167,6 +16823,22 @@ registerCurrentRoute({
 });
 
 registerCurrentRoute({
+  method: "post",
+  path: "/api/website-ping/{siteId}",
+  tags: ["website"],
+  summary: "A connected website says something is new; GSAM pulls that site over its signed bridge (no body, no key, rate limited, always 202)",
+  responses: { 202: { description: "Accepted" } },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/website/properties/{propertyId}",
+  tags: ["website"],
+  summary: "Remove a website property (owners and admins); refused while a non-archived site record uses it",
+  responses: { ...websiteResponses, 204: r.noContent },
+});
+
+registerCurrentRoute({
   method: "get",
   path: "/api/companies/{companyId}/website/properties/{propertyId}/report",
   tags: ["website"],
@@ -16364,6 +17036,98 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   method: "post",
+  path: `${siteParams}/pages/{pageId}/live`,
+  tags: ["website"],
+  summary: "Open live design on a page (plan revision 8 on GRE-1831): the live designer, else the website lead, works it; every kept change is a new revision (website:edit)",
+  responses: { ...websiteModuleResponses, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/pages/{pageId}/live-frame`,
+  tags: ["website"],
+  summary: "The page at ?revision= as HTML with Impeccable's live tools, served sandboxed for the live editor",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/pages/{pageId}/live-draft`,
+  tags: ["website"],
+  summary: "The page at ?revision= as { page, chrome, stylesheet }, for the site's /live-design route that the live editor frames (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/deploy-changes`,
+  tags: ["website"],
+  summary: "Commits on website staging that the public site does not have yet, for the live editor's deploy button (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/production`,
+  tags: ["website"],
+  summary: "greatstoneint.com only: what staging serves, what is live, what Deploy would change, the pre-Deploy checks and recent Deploys and Roll backs (website:view); 503 when GitHub or Netlify cannot say",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/production/deploy`,
+  tags: ["website"],
+  summary: "John's Deploy: signs a 15 minute single-use ticket for the commit and content release staging serves and starts the website repo's production workflow (a signed-in person with an explicit website:deploy grant; never an agent or API key)",
+  body: z.object({ stagingCommit: z.string(), stagingRelease: z.number().int() }),
+  responses: { ...websiteModuleResponses, 202: r.ok(), 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/production/deploy-direct`,
+  tags: ["website"],
+  summary: "John's Deploy straight to live (skip staging): makes a content release of the approved content and deploys main's head with it through the production workflow, with a direct-mode ticket (a signed-in person with an explicit website:deploy grant; never an agent or API key)",
+  body: z.object({ mainCommit: z.string(), confirm: z.literal("live") }),
+  responses: { ...websiteModuleResponses, 202: r.ok(), 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/production/rollback`,
+  tags: ["website"],
+  summary: "John's Roll back: puts the previous live deploy of greatstoneint.com back through the production workflow (a signed-in person with an explicit website:deploy grant; never an agent or API key)",
+  body: z.object({ deployId: z.string() }),
+  responses: { ...websiteModuleResponses, 202: r.ok(), 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/stylesheet`,
+  tags: ["website"],
+  summary: "The site stylesheet for HTML pages (release schema 2), as CSS, so agents can use its classes and tokens (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/import-html`,
+  tags: ["website"],
+  summary: "Import the site's pages, shared header, nav, footer and stylesheet from a release schema 2 export as draft revisions; nothing is published (people, website:edit)",
+  responses: { ...websiteModuleResponses, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/pages/{pageId}/live-restore`,
+  tags: ["website"],
+  summary: "Restore an earlier revision in the open live session; it becomes the newest revision (website:edit)",
+  body: z.object({ revisionId: z.string().uuid() }),
+  responses: { ...websiteModuleResponses, 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "post",
   path: `${siteParams}/pages/{pageId}/archive`,
   tags: ["website"],
   summary: "Archive a page (never deleted); its sub-pages move up to its parent (website:edit). 409 when the site is disconnected",
@@ -16413,6 +17177,14 @@ registerCurrentRoute({
 });
 
 registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/pages/{pageId}/change-requests/{issueId}/images`,
+  tags: ["website"],
+  summary: "Ask an agent: attach an image (multipart `file`) to that page's change request task. PNG, JPEG, WebP or GIF by its bytes, no SVG, at most 8 MB; 404 when the task is not a change request on this page (website:edit)",
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
   method: "get",
   path: `${siteParams}/pages/{pageId}/change-requests`,
   tags: ["website"],
@@ -16425,6 +17197,71 @@ registerCurrentRoute({
   path: `${siteParams}/media`,
   tags: ["website"],
   summary: "List a site's media entries whose asset is in the same company (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/media/{file}`,
+  tags: ["website"],
+  summary: "Stream the stored file for <sha256>.<ext> when one of this site's own media entries (draft or released) names a same-company asset with that hash and ext; used by the live design frame. With sig (<expiry>.<hmac> over company, site and file) only the signature is checked, so the sandboxed frame needs no session; without sig it needs website:view. Any unknown, other-site, wrong-ext, bad or expired request answers 404",
+  query: z.object({ sig: z.string().optional() }),
+  responses: {
+    200: { description: "The media file, with its stored content type", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } },
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+  },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: `${siteParams}/media/{entryId}`,
+  tags: ["website"],
+  summary: "Rename a media entry (its name only; the file stays) (website:edit). 409 when the name is taken",
+  body: renameWebsiteMediaSchema,
+  responses: { ...websiteModuleResponses, 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: `${siteParams}/media/{entryId}`,
+  tags: ["website"],
+  summary: "Delete a media entry: it leaves the site at the next Publish and the file stays (website:edit). 409 website_media_in_use while a page's draft or live version uses it",
+  responses: { ...websiteModuleResponses, 409: r.conflict },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/redirects`,
+  tags: ["website"],
+  summary: "List a site's redirects with their review status (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/redirects`,
+  tags: ["website"],
+  summary: "Add a redirect as a draft; a person approves it and it goes live with the next Publish (website:edit). The same add twice answers 200 with the existing one. 409 when the old path has a redirect; 422 for a page's own path, a redirect to itself or a loop",
+  body: websiteRedirectInputSchema,
+  responses: { 200: r.ok(), 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: `${siteParams}/redirects/{entryId}`,
+  tags: ["website"],
+  summary: "Change a redirect's old path, new path or HTTP status (301, 302, 307 or 308) at the version read (baseRevisionId) (website:edit); same checks as add",
+  body: saveWebsiteRedirectSchema,
+  responses: { ...websiteModuleResponses, 409: r.conflict, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: `${siteParams}/redirects/{entryId}`,
+  tags: ["website"],
+  summary: "Delete a redirect; it leaves the site at the next Publish (website:edit)",
   responses: websiteModuleResponses,
 });
 
@@ -16609,6 +17446,24 @@ for (const kind of ["pages", "entries"] as const) {
   });
 }
 
+// Bulk approve (GRE-4078): one click for every page and entry in review.
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/review`,
+  tags: ["website"],
+  summary: "Every page and entry in review on the site (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/review/approve`,
+  tags: ["website"],
+  summary: "Approve every page and entry in review, or only the given ids, with the same record a single approve makes (website:publish, people only; an agent gets 403). Items not in review are not changed. Nothing is published",
+  body: approveWebsiteReviewSchema,
+  responses: websiteReviewResponses,
+});
+
 registerCurrentRoute({
   method: "post",
   path: `${siteParams}/publish-proposals`,
@@ -16693,10 +17548,50 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   method: "get",
+  path: "/api/companies/{companyId}/website/activity/{organisationId}",
+  tags: ["website"],
+  summary: "List stored website activity for one client organisation in source sequence order, limited to sites the caller can view (website:view). Optional cursor pages the local stream without calling the website",
+  responses: { ...websiteModuleResponses, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "get",
   path: `${siteParams}/data-bridge/status`,
   tags: ["website"],
   summary: "Whether GSAM can read the site's own records through the signed admin bridge: not_set_up, connected or failing, with the read key's id (website:view). Checked at most once a minute",
   responses: websiteModuleResponses,
+});
+
+const websiteBridgeReadResponses = {
+  ...websiteModuleResponses,
+  409: r.conflict,
+  422: r.unprocessable,
+  502: { description: "The site's signed read failed or the upstream response was invalid" },
+};
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/data-bridge/health`,
+  tags: ["website"],
+  summary: "Read fresh signed bridge health, including siteContract: 1 (website:view). No query parameters",
+  responses: websiteBridgeReadResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/data-bridge/activity-events`,
+  tags: ["website"],
+  summary: "Read a signed activity page (website:view). Cursor is a non-negative signed 64-bit decimal integer; limit is 1 to 100",
+  query: z.object({ cursor: z.string(), limit: z.string() }),
+  responses: websiteBridgeReadResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/data-bridge/schema`,
+  tags: ["website"],
+  summary: "Read signed table-existence booleans for billing_lines and client_activity_outbox, without customer rows (website:view). No query parameters",
+  responses: websiteBridgeReadResponses,
 });
 
 registerCurrentRoute({
@@ -16721,6 +17616,14 @@ registerCurrentRoute({
   path: `${siteParams}/data/{resource}/{itemId}`,
   tags: ["website"],
   summary: "Read one of the site's own records by id through the signed admin bridge (website:view)",
+  responses: { ...websiteModuleResponses, 409: r.conflict, 422: r.unprocessable, 502: { description: "The website's data bridge refused the read or did not answer; the message says which" } },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/data/{resource}/{itemId}/{file}`,
+  tags: ["website"],
+  summary: "Download one record's file through the signed admin bridge (website:view): quotes/{id}/po-document or orders/{id}/po-document (the buyer's PO), enquiries/fd-{uuid}/agent-package (the lead's agent package .zip). Sent to the caller only, never cached",
   responses: { ...websiteModuleResponses, 409: r.conflict, 422: r.unprocessable, 502: { description: "The website's data bridge refused the read or did not answer; the message says which" } },
 });
 
@@ -16769,7 +17672,11 @@ const commerceWriteResponses = {
 const commerceWriteSummary = (method: string) => `${method} one typed commerce change on the site through the signed admin bridge's write key `
   + "(website:commerce). {path} is one of the site's write operations, e.g. offerings, offerings/{id}, offerings/{id}/variants/{variantId}, "
   + "pricing-rules/{id}/targets, quotes/{id}, quotes/{id}/convert, invoices/{id}, imports. People only (403 for an agent or a board API key): "
-  + "…/{id}/publish, …/{id}/archive, PATCH fx, imports/{id}/apply, invoices/{id}/issue. The body is the site's to check. Optional "
+  + "…/{id}/publish, …/{id}/archive, PATCH fx, imports/{id}/apply, invoices/{id}/issue. Commerce settings (GRE-4783): orders/{id}, "
+  + "enquiries/{si-|fd-id}, customers, customers/{id}, customers/{id}/engagements, engagements/{id}, licences/{id}, customer-tiers, "
+  + "customer-tiers/{id}; people only: orders/{id}/notify-licence, DELETE enquiries/{fd-id}, customers/{id}/licences, licences/{id}/revoke "
+  + "and /reissue, engagements/{id}/share and /unshare, portal-acceptances/{id}/resend, and a body with tierId, licenceKey or downloadUrl "
+  + "(an agent asks with commerce/change-requests). The body is the site's to check. Optional "
   + "Idempotency-Key header (22 base64url characters) makes a repeat write once. 409 capability_not_configured when the site has no write "
   + "key, with no call to the site; 409 website_bridge_conflict with details.current on a stale expectedRowVersion";
 
@@ -16784,6 +17691,20 @@ for (const method of ["post", "patch", "delete"] as const) {
 }
 
 registerCurrentRoute({
+  method: "put",
+  path: `${siteParams}/commerce/vendors/{vendorId}/activation-steps`,
+  tags: ["website"],
+  summary: "Set or clear one vendor's licence activation steps on the site, through the signed admin bridge's write key "
+    + "(website:commerce; GRE-3982). Body: activationSteps (1 to 20000 characters, or null to clear) and expectedRowVersion. The "
+    + "answer is the vendor's steps, rowVersion and licencesInRange; never a licence key. Optional Idempotency-Key header. "
+    + "400 website_bridge_licence_key_in_text when the text holds a full licence key; 403 website_bridge_denied for an agent on "
+    + "a published vendor; 409 website_bridge_conflict with details.current on a stale expectedRowVersion; 409 "
+    + "capability_not_configured when the site has no write key",
+  body: websiteVendorActivationStepsSchema,
+  responses: { ...commerceWriteResponses, 400: r.badRequest },
+});
+
+registerCurrentRoute({
   method: "post",
   path: `${siteParams}/commerce/refund-requests`,
   tags: ["website"],
@@ -16794,6 +17715,101 @@ registerCurrentRoute({
   body: websiteCommerceRefundRequestSchema,
   responses: { ...commerceWriteResponses, 202: { description: "The card is open; the site's answer was lost" } },
 });
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/commerce/publish-requests`,
+  tags: ["website"],
+  summary: "Ask a person to publish or archive one catalogue record (website:commerce; agents may; GRE-4089). Reads the record and opens a "
+    + "commerce_publish_request approval with it; publishes nothing. A person with website:commerce approves with POST /api/approvals/{id}/approve, "
+    + "which publishes it on the write key in their name, once; a record changed since the ask voids the card (409 commerce_publish_request_void). "
+    + "201 a new card; 200 the same open card for the same record, action and row version; 409 capability_not_configured; 422 already in that state",
+  body: websiteCommercePublishRequestSchema,
+  responses: { ...commerceWriteResponses, 200: { description: "The open card for this ask" } },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/commerce/change-requests`,
+  tags: ["website"],
+  summary: "Ask a person for one commerce settings change (website:commerce; agents may; GRE-4783): a client email, a licence, a client's "
+    + "tier, a shared timeline item or deleting a lead. Opens a commerce_change_request approval and changes nothing; a licenceKey or "
+    + "downloadUrl in the body goes to the vault, and the card shows a key's last four only. A person with website:commerce approves with "
+    + "POST /api/approvals/{id}/approve, which makes the change on the write key in their name, once; the site's refusal closes the card. "
+    + "201 a new card; 200 the same open card for the same change; 409 capability_not_configured; 422 not a commerce settings change",
+  body: websiteCommerceChangeRequestSchema,
+  responses: { ...commerceWriteResponses, 200: { description: "The open card for this ask" } },
+});
+
+// ─── Website people and access (GRE-4085) ──────────────────────────────────────
+
+const accessChangeSummary = (what: string) => `${what}, on the site's write key in the caller's name (website:publish; a signed-in person `
+  + "only: 403 website_access_people_only for an agent or a board API key, with no call to the site). An agent asks with "
+  + "access/change-requests instead. Optional Idempotency-Key header (22 base64url characters). 409 capability_not_configured when the "
+  + "site has no write key; the site's 404, 409 (the last active owner, an email already in use) come back as website_bridge_*";
+
+for (const [path, what] of [
+  ["access/staff", "The site's staff, by email: role, active, can sign in, portal approver"],
+  ["access/portal-approvers", "The site's portal approvers, oldest first"],
+  ["access/clients/{customerId}/members", "One client company's members, oldest first; 404 when the client is not this site's"],
+] as const) {
+  registerCurrentRoute({ method: "get", path: `${siteParams}/${path}`, tags: ["website"],
+    summary: `${what}, read only through the signed admin bridge (website:view; any actor). One page; nextCursor is null`,
+    responses: commerceReadResponses });
+}
+registerCurrentRoute({ method: "patch", path: `${siteParams}/access/staff/{staffId}`, tags: ["website"],
+  summary: accessChangeSummary("Change one staff member's role"), body: websiteStaffRoleSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "put", path: `${siteParams}/access/portal-approvers/{staffId}`, tags: ["website"],
+  summary: accessChangeSummary("Make a staff member a portal approver, or change their label"), body: websitePortalApproverSchema,
+  responses: commerceWriteResponses });
+registerCurrentRoute({ method: "delete", path: `${siteParams}/access/portal-approvers/{staffId}`, tags: ["website"],
+  summary: accessChangeSummary("Remove a portal approver"), responses: commerceWriteResponses });
+registerCurrentRoute({ method: "post", path: `${siteParams}/access/clients/{customerId}/members`, tags: ["website"],
+  summary: accessChangeSummary("Add a person to a client company: makes their sign-in (no password) and the membership"),
+  body: websiteClientMemberAddSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "patch", path: `${siteParams}/access/clients/{customerId}/members/{membershipId}`, tags: ["website"],
+  summary: accessChangeSummary("Change a client member's role"), body: websiteClientMemberRoleSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "delete", path: `${siteParams}/access/clients/{customerId}/members/{membershipId}`, tags: ["website"],
+  summary: accessChangeSummary("End a client membership (the person keeps their sign-in)"), responses: commerceWriteResponses });
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/access/change-requests`,
+  tags: ["website"],
+  summary: "Ask a person for one access change (website:view; agents may; GRE-4085). Reads the row the change touches and opens a "
+    + "website_access_change approval with it; changes nothing. A person with website:publish approves with POST /api/approvals/{id}/approve, "
+    + "which makes the change on the write key in their name, once; a row changed since the ask voids the card (409 website_access_request_void). "
+    + "201 a new card; 200 the same open card for the same change; 409 capability_not_configured; 422 nothing to change or no such person",
+  body: websiteAccessChangeRequestSchema,
+  responses: { ...commerceWriteResponses, 200: { description: "The open card for this ask" } },
+});
+
+// ─── Website portal documents (GRE-4083) ───────────────────────────────────────
+
+const portalDocumentSummary = (what: string, who: string) => `${what}, on the site's write key (${who}; GRE-4083). Answer: { item }, the `
+  + "document without its PDF path. Optional Idempotency-Key header (22 base64url characters). 409 website_bridge_conflict with "
+  + "details.current on a wrong status or stale expectedRowVersion; 409 capability_not_configured when the site has no write key";
+const portalPeopleOnly = "website:publish; a signed-in person only: 403 website_publish_agent_refused for an agent and "
+  + "website_portal_people_only for a board API key, with no call to the site";
+
+registerCurrentRoute({ method: "post", path: `${siteParams}/portal-documents`, tags: ["website"],
+  summary: `${portalDocumentSummary("Create a draft portal document for one client of the site", "website:edit; agents may")}. 201 created`,
+  body: websitePortalDocumentCreateSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "patch", path: `${siteParams}/portal-documents/{documentId}`, tags: ["website"],
+  summary: portalDocumentSummary("Change a draft portal document at its row version; null clears a field", "website:edit; agents may"),
+  body: websitePortalDocumentEditSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "post", path: `${siteParams}/portal-documents/{documentId}/submit`, tags: ["website"],
+  summary: portalDocumentSummary("Send a draft for approval: pending_approval, with its content frozen and fingerprinted", "website:edit; agents may"),
+  body: websitePortalDocumentStepSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "post", path: `${siteParams}/portal-documents/{documentId}/return-to-draft`, tags: ["website"],
+  summary: portalDocumentSummary("Take a document that waits for approval back to draft", "website:edit; agents may"),
+  body: websitePortalDocumentStepSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "post", path: `${siteParams}/portal-documents/{documentId}/approve-and-publish`, tags: ["website"],
+  summary: `${portalDocumentSummary("Approve and publish a pending document at its content fingerprint; the answer adds approvalId", portalPeopleOnly)}. `
+    + "The site also refuses (403 website_bridge_denied) anyone who is not a registered portal approver",
+  body: websitePortalDocumentApproveSchema, responses: commerceWriteResponses });
+registerCurrentRoute({ method: "post", path: `${siteParams}/portal-documents/{documentId}/withdraw`, tags: ["website"],
+  summary: portalDocumentSummary("Withdraw a published document from the client portal", portalPeopleOnly),
+  body: websitePortalDocumentStepSchema, responses: commerceWriteResponses });
 
 // ─── Deep Dive sync to the website (GRE-2439) ──────────────────────────────────
 
@@ -16810,6 +17826,23 @@ registerCurrentRoute({
   path: `${siteParams}/deep-dive-sync/{clientCaseId}`,
   tags: ["website"],
   summary: "Send one client's Deep Dive snapshot to the site with the write key, replacing what the site held for that client (website:publish, people only). Internal items never leave GSAM",
+  responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
+});
+
+// v2 (GRE-2896): keyed by the website organisation id, with the client's GSAM engagement stage.
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}/preview`,
+  tags: ["website"],
+  summary: "Exactly what a v2 Deep Dive sync would send the site for one website organisation, without sending it: the v1 snapshot of its one GSAM case plus engagementStage, or no stage and engagementStageMissing (no_case, ambiguous_case) (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}`,
+  tags: ["website"],
+  summary: "Send one website organisation's v2 Deep Dive snapshot to the site with the write key (website:publish, people only). Refused (409) when the organisation has more than one GSAM case",
   responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
 });
 
@@ -17115,6 +18148,58 @@ registerCurrentRoute({
   tags: ["ai-connections"], summary: "Check the local operator's subscription sign-in without saving a connection",
   body: localAiConnectionSchema,
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+// Deep Dive tiles and agent drafts (GRE-4430). Every draft route names the Deep
+// Dive with ?recordId=. Agents log interviews and propose rows as drafts; only a
+// person approves or rejects.
+const draftResponses = { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound };
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/deep-dives",
+  tags: ["deep-dive"],
+  summary: "List every client's Deep Dive, one tile each, with drafts and findings waiting for a person",
+  responses: draftResponses,
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/deep-dive/drafts",
+  tags: ["deep-dive"],
+  summary: "List one Deep Dive's agent drafts (?recordId=, optional ?status=draft|approved|rejected)",
+  responses: draftResponses,
+});
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/deep-dive/drafts/{draftId}",
+  tags: ["deep-dive"],
+  summary: "Read one draft of this Deep Dive (?recordId=); another Deep Dive's draft is 404",
+  responses: draftResponses,
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/deep-dive/drafts/interview-log",
+  tags: ["deep-dive"],
+  summary:
+    "Log an interview from a Notion transcript as a draft (?recordId=): every question answered (answer and verbatim quote), " +
+    "unclear or not answered, plus outside notes. Agents need a run id. draftId with expectedVersion revises an open draft",
+  body: logDeepDiveInterviewSchema,
+  responses: { 201: r.ok(), ...draftResponses, 409: r.conflict, 422: r.unprocessable },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/deep-dive/drafts/record-proposal",
+  tags: ["deep-dive"],
+  summary: "Propose a register row (risk, decision, evidence and so on) as a draft (?recordId=)",
+  body: proposeDeepDiveRecordSchema,
+  responses: { 201: r.ok(), ...draftResponses, 409: r.conflict, 422: r.unprocessable },
+});
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/deep-dive/drafts/{draftId}/decision",
+  tags: ["deep-dive"],
+  summary: "Approve or reject a draft against the version read (people only, ?recordId=)",
+  body: decideDeepDiveDraftSchema,
+  responses: { ...draftResponses, 409: r.conflict },
 });
 
 // Deep Dive findings (GRE-2367). Proposed by a person or an agent; only a
@@ -17458,7 +18543,7 @@ registerCurrentRoute({
   method: "post",
   path: "/api/deep-dive/interview-proposals/{proposalId}/decision",
   tags: ["deep-dive"],
-  summary: "Accept or reject a synthesis proposal (only a person)",
+  summary: "Accept or reject a synthesis proposal (only a person). Accepting makes its Internal Deep Dive record: a pain or finding becomes a proposed finding in the given stream and GIF cell, a process a process candidate, a person a board person named live from the website, a quote evidence for its theme",
   body: decideDeepDiveInterviewProposalSchema,
   responses: interviewWriteResponses,
 });

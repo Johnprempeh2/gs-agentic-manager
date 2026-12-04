@@ -3,6 +3,14 @@
 Status: Canonical deployment and auth mode model  
 Date: 2026-02-23
 
+### Credential sign-in during an upgrade
+
+The account create hook keeps `local:credential` on new email/password accounts
+so a surviving Better Auth 1.7.2 process can still sign those users in during an
+upgrade. This internal field is not client input. Better Auth 1.7.16 still owns
+account lookup and the unique `(provider_id, account_id)` key. Existing NULL
+issuer rows remain readable by the new version.
+
 ## 1. Purpose
 
 GS Agentic Manager supports two runtime modes:
@@ -54,6 +62,7 @@ GS Agentic Manager now treats **bind** as a separate concern from auth:
   its comments and status writes attributed to the agent rather than the
   `local-board` principal. Set `GSAM_AGENT_JWT_SECRET` to override it; delete
   the file to rotate it (outstanding run tokens stop verifying).
+- implicit board access belongs to the operator's own local processes. On Linux and macOS, a request that comes from inside an agent run's process tree receives no implicit board access and must authenticate with the run's own credentials. On Linux, a request whose process the server cannot inspect receives implicit board access only when every same-user process that the server cannot inspect has a readable operator parent chain outside any agent run. Requests over IPv4 and IPv6 loopback are covered. If the platform has no process inspection, or `/proc/net/tcp` and `/proc/net/tcp6` cannot be read, the server keeps the previous behavior and logs a warning. Other platforms keep the previous behavior.
 
 ## `authenticated + private`
 

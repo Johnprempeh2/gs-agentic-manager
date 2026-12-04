@@ -1,4 +1,5 @@
 import { and, eq, inArray, like, ne, or, sql } from "drizzle-orm";
+import { isActiveCompanyOwner } from "../board-identity.js";
 import type { Db } from "@greatstone/db";
 import {
   agents,
@@ -22,6 +23,7 @@ import {
   MEMORY_HARD_BOUNDARY_KINDS,
   MEMORY_MY_WORK_SCOPE_REF,
   MEMORY_REVIEW_EXPIRED_DAYS,
+  MEMORY_CONTRIBUTION_DEFERRED_MESSAGE,
   MEMORY_UNAVAILABLE_MESSAGE,
   type ContributeMemory,
   type CreateMemoryScope,
@@ -51,6 +53,7 @@ import {
   directRetainSlots,
   MemoryEngineUnavailableError,
   unconfiguredMemoryEngine,
+  MEMORY_ENGINE_RECALL_TIMEOUT_MS,
   MEMORY_ENGINE_TIMEOUT_MS,
   withEngineTimeout,
   type EngineCallSlots,
@@ -77,6 +80,30 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * A query naming a tool ("what did ChatGPT do") means the synced session from
+ * that tool, even though every synced entry is `unreviewed` and the semantic
+ * match on the tool's own name is weak (GRE-4292). Checked in this order
+ * because "ChatGPT" and "Codex" both mean the gateway's Codex sync.
+ */
+function querySourceKindHint(query: string): string | null {
+  const lower = query.toLowerCase();
+  if (/\bchatgpt\b/.test(lower) || /\bcodex\b/.test(lower)) return "sync:codex";
+  if (/\bclaude code\b/.test(lower)) return "sync:claude_code";
+  if (/\bgsam\b/.test(lower)) return "sync:gsam";
+  return null;
+}
+
+/** "last session", "latest", "most recent": order matches by date, newest first, instead of by score. */
+function queryWantsNewestFirst(query: string): boolean {
+  return /\b(last|latest|most recent|recently)\b/i.test(query);
+}
+
+function recordTimestampMs(record: MemoryRecord): number {
+  const value = record.effectiveFrom ?? record.createdAt;
+  return new Date(value).getTime();
+}
+
+/**
  * Who is calling the gateway. Built from the authenticated actor only; nothing
  * in a request body can change it.
  */
@@ -89,6 +116,8 @@ export type MemoryCaller = {
   runId: string | null;
   /** Local board, instance admin, or owner/admin of this company. */
   isBoardAdmin: boolean;
+  /** The person an agent run acts for (null when it acts for nobody). */
+  responsibleUserId?: string | null;
   /** The app the call came through and its session (GRE-1079). Stored on every audit and review row. */
   app?: MemoryCallerApp | null;
   sessionId?: string | null;
@@ -284,13 +313,22 @@ export async function companyMemoryEnabled(db: Db, companyId: string) {
 
 export function memoryGatewayService(
   db: Db,
-  options: { engine?: MemoryEngine; engineTimeoutMs?: number; directRetainSlots?: EngineCallSlots } = {},
+  options: {
+    engine?: MemoryEngine;
+    engineTimeoutMs?: number;
+    /** Recall shares the engine with retain's extraction, so it gets its own, longer limit (GRE-4292). */
+    recallTimeoutMs?: number;
+    directRetainSlots?: EngineCallSlots;
+  } = {},
 ) {
   const engine = options.engine ?? unconfiguredMemoryEngine();
   const retainSlots = options.directRetainSlots ?? directRetainSlots;
   const engineTimeoutMs = options.engineTimeoutMs ?? MEMORY_ENGINE_TIMEOUT_MS;
+  const recallTimeoutMs = options.recallTimeoutMs ?? MEMORY_ENGINE_RECALL_TIMEOUT_MS;
   const callEngine = <T>(work: () => Promise<T>) =>
     withEngineTimeout(Promise.resolve().then(work), engineTimeoutMs);
+  const callEngineForRecall = <T>(work: () => Promise<T>) =>
+    withEngineTimeout(Promise.resolve().then(work), recallTimeoutMs);
 
   async function logOperation(
     caller: MemoryReviewActor,
@@ -472,6 +510,15 @@ export function memoryGatewayService(
       };
     }
     const isAdmin = (caller.actorType === "user" && caller.isBoardAdmin) || grants.has("memory:admin");
+    // An agent acting for a person reads person scopes only for that person,
+    // or for anyone when that person is the owner (GRE-2668 kept for runs
+    // that act for nobody).
+    const responsibleUserId = caller.actorType === "agent" ? caller.responsibleUserId?.trim() || null : null;
+    const responsibleIsOwner = responsibleUserId
+      ? await isActiveCompanyOwner(db, caller.companyId, responsibleUserId)
+      : false;
+    const agentMayReadPersonScope = (scope: ScopeRow) =>
+      !responsibleUserId || responsibleIsOwner || personScopeOwner(scope) === responsibleUserId;
     return {
       /** John: a person who owns or administers the company. Never an agent, whatever its grants. */
       isOwner: caller.actorType === "user" && caller.isBoardAdmin,
@@ -487,7 +534,7 @@ export function memoryGatewayService(
         // GRE-2668: every GSAM agent may read a person's shared work when it
         // names the scope (`greatstone-john`); it is not in an agent's default
         // recall, and an agent never writes to it.
-        if (caller.actorType === "agent" && scope.kind === "person") return true;
+        if (caller.actorType === "agent" && scope.kind === "person") return agentMayReadPersonScope(scope);
         return grantCovers(grants, "memory:read", scope);
       },
       canContribute(scope: ScopeRow) {
@@ -824,7 +871,7 @@ export function memoryGatewayService(
     return {
       record: toRecord(synced, scope),
       engineAvailable,
-      message: engineAvailable ? null : MEMORY_UNAVAILABLE_MESSAGE,
+      message: engineAvailable ? null : MEMORY_CONTRIBUTION_DEFERRED_MESSAGE,
       possibleConflicts,
       conflictNote: possibleConflicts.length > 0 ? MEMORY_CONFLICT_NOTE : null,
       flags,
@@ -968,7 +1015,9 @@ export function memoryGatewayService(
     const hits: MemoryEngineHit[] = [];
     try {
       for (const [bankId, tags] of tagsByBank) {
-        hits.push(...(await callEngine(() => engine.recall({ bankId, query: input.query, tags, limit: input.limit }))));
+        hits.push(
+          ...(await callEngineForRecall(() => engine.recall({ bankId, query: input.query, tags, limit: input.limit }))),
+        );
       }
     } catch (error) {
       if (!(error instanceof MemoryEngineUnavailableError)) throw error;
@@ -1063,9 +1112,21 @@ export function memoryGatewayService(
     const statusRank = (record: MemoryRecord) =>
       record.status === "unreviewed" && new Date(record.createdAt).getTime() <= expiredBefore ? 4 : (rank[record.status] ?? 9);
     const order = (hit: MemoryRecallHit) => (hit.inForceAsOf === false ? 10 : 0) + statusRank(hit.record);
+    // A query naming a tool means that tool's synced session, ahead of
+    // everything else; one asking for "last" or "latest" then wants the
+    // newest of those first, not the highest-scoring (GRE-4292).
+    const sourceKindHint = querySourceKindHint(input.query);
+    const newestFirst = queryWantsNewestFirst(input.query);
+    const toolRank = (hit: MemoryRecallHit) =>
+      sourceKindHint ? (hit.record.sourceKind === sourceKindHint ? 0 : 1) : 0;
     const results = candidates.sort((a, b) => {
+      const byTool = toolRank(a) - toolRank(b);
+      if (byTool !== 0) return byTool;
       const byStatus = order(a) - order(b);
-      return byStatus !== 0 ? byStatus : (b.score ?? -1) - (a.score ?? -1);
+      if (byStatus !== 0) return byStatus;
+      return newestFirst
+        ? recordTimestampMs(b.record) - recordTimestampMs(a.record)
+        : (b.score ?? -1) - (a.score ?? -1);
     });
 
     const now = new Date();

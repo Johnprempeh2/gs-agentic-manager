@@ -120,6 +120,12 @@ export function useStableEvent<T extends (...args: never[]) => unknown>(
 export interface CommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
+  /**
+   * A reviewer's change request (GRE-6542): the status the task moves to as
+   * it goes back to the agent. `in_progress` lets a review stage record the
+   * decision; `todo` returns a plain handoff.
+   */
+  status?: "todo" | "in_progress";
 }
 
 export function shouldRenderComposerHandoffPreview(

@@ -1,11 +1,15 @@
+import type { DeepDiveScope } from "@greatstone/shared";
 import type {
   CreateDeepDiveInterviewRound,
-  DeepDiveInterviewProgress,
+  DecideDeepDiveInterviewProposal,
   DeepDiveInterviewProposal,
+  DeepDiveInterviewReleaseView,
+  DeepDiveInterviewProgress,
   DeepDiveInterviewRoundView,
   DraftDeepDiveInterviewSet,
   InviteDeepDiveInterviewPeople,
   OpenDeepDiveInterviewRound,
+  ReleaseDeepDiveInterviewSynthesis,
   SendDeepDiveInterviewInvites,
   UpdateDeepDiveInterviewRound,
   UpdateDeepDiveInterviewSet,
@@ -16,9 +20,10 @@ import { api } from "./client";
 // Every write returns the whole round view, so the page replaces it in one go.
 
 export const deepDiveInterviewsQueryKeys = {
-  round: (companyId: string) => ["deep-dive-interview-round", companyId] as const,
-  progress: (companyId: string) => ["deep-dive-interview-round", companyId, "progress"] as const,
+  round: (scope: DeepDiveScope) => ["deep-dive-interview-round", scope.companyId, scope.recordCaseId] as const,
+  progress: (scope: DeepDiveScope) => ["deep-dive-interview-round", scope.companyId, scope.recordCaseId, "progress"] as const,
   proposals: (roundId: string) => ["deep-dive-interview-proposals", roundId] as const,
+  release: (roundId: string) => ["deep-dive-interview-round", "release", roundId] as const,
 };
 
 /** What an invite or a send answers: counts, and the progress read from the website after it. */
@@ -30,9 +35,9 @@ export interface DeepDiveInterviewInviteResult {
 }
 
 export const deepDiveInterviewsApi = {
-  get: (companyId: string) => api.get<DeepDiveInterviewRoundView>(`/companies/${companyId}/deep-dive/interview-round`),
-  create: (companyId: string, input: CreateDeepDiveInterviewRound) =>
-    api.post<DeepDiveInterviewRoundView>(`/companies/${companyId}/deep-dive/interview-round`, input),
+  get: (scope: DeepDiveScope) => api.get<DeepDiveInterviewRoundView>(`/companies/${scope.companyId}/deep-dive/interview-round?recordId=${scope.recordCaseId}`),
+  create: (scope: DeepDiveScope, input: CreateDeepDiveInterviewRound) =>
+    api.post<DeepDiveInterviewRoundView>(`/companies/${scope.companyId}/deep-dive/interview-round?recordId=${scope.recordCaseId}`, input),
   update: (roundId: string, input: UpdateDeepDiveInterviewRound) =>
     api.patch<DeepDiveInterviewRoundView>(`/deep-dive/interview-rounds/${roundId}`, input),
   draftSet: (roundId: string, input: DraftDeepDiveInterviewSet) =>
@@ -43,15 +48,22 @@ export const deepDiveInterviewsApi = {
   approveSet: (setId: string) => api.post<DeepDiveInterviewRoundView>(`/deep-dive/interview-sets/${setId}/approve`, {}),
   removeSet: (setId: string) => api.delete<DeepDiveInterviewRoundView>(`/deep-dive/interview-sets/${setId}`),
   // Invites and live progress (GRE-2665). Names, emails and status come live from the website.
-  progress: (companyId: string) =>
-    api.get<DeepDiveInterviewProgress>(`/companies/${companyId}/deep-dive/interview-round/progress`),
+  progress: (scope: DeepDiveScope) =>
+    api.get<DeepDiveInterviewProgress>(`/companies/${scope.companyId}/deep-dive/interview-round/progress?recordId=${scope.recordCaseId}`),
   open: (roundId: string, input: OpenDeepDiveInterviewRound) =>
     api.post<DeepDiveInterviewProgress>(`/deep-dive/interview-rounds/${roundId}/open`, input),
   invite: (roundId: string, input: InviteDeepDiveInterviewPeople) =>
     api.post<DeepDiveInterviewInviteResult>(`/deep-dive/interview-rounds/${roundId}/invites`, input),
   send: (roundId: string, input: SendDeepDiveInterviewInvites) =>
     api.post<{ emailed: number; skipped: number; progress: DeepDiveInterviewProgress }>(`/deep-dive/interview-rounds/${roundId}/invites/send`, input),
-  // The synthesis agent's proposed, internal items (GRE-2666).
+  // Synthesis review (GRE-2756) and release (GRE-2667). Only a person decides, releases or withdraws.
   proposals: (roundId: string) =>
     api.get<{ roundId: string; proposals: DeepDiveInterviewProposal[] }>(`/deep-dive/interview-rounds/${roundId}/synthesis/proposals`),
+  decide: (proposalId: string, input: DecideDeepDiveInterviewProposal) =>
+    api.post<DeepDiveInterviewProposal>(`/deep-dive/interview-proposals/${proposalId}/decision`, input),
+  release: (roundId: string) => api.get<DeepDiveInterviewReleaseView>(`/deep-dive/interview-rounds/${roundId}/synthesis/release`),
+  releaseSynthesis: (roundId: string, input: ReleaseDeepDiveInterviewSynthesis) =>
+    api.post<DeepDiveInterviewReleaseView>(`/deep-dive/interview-rounds/${roundId}/synthesis/release`, input),
+  withdrawSynthesis: (roundId: string) =>
+    api.post<DeepDiveInterviewReleaseView>(`/deep-dive/interview-rounds/${roundId}/synthesis/withdraw`, {}),
 };

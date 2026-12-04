@@ -32,11 +32,17 @@ import { isReviewerWaitingOnCheck } from "../../../services/recovery/review-wait
 import { classifyContinuationFailure } from "../../../services/recovery/service.js";
 import { issueService } from "../../../services/issues.js";
 import { issueRecoveryActionService } from "../../../services/issue-recovery-actions.js";
+import {
+  closedIssueIdsForParentWake,
+  findParentWakeCoverage,
+  logParentWakeSkipped,
+} from "../../../services/parent-wake-coverage.js";
 import { readContinuationAttempt } from "../../../services/recovery/run-liveness-continuations.js";
 import { withRecoveryContext } from "../../../services/recovery/status-only-context.js";
 import { parseIssueExecutionState } from "../../../services/issue-execution-policy.js";
 import {
   queuedCommentIdsFromWakePayload,
+  queuedCommentIdsFromRunContext,
   withQueuedCommentIdsInWakePayload,
 } from "../../../services/issue-queued-comment-queue.js";
 import { extractWakeCommentIds } from "../../run-dispatch/index.js";
@@ -396,10 +402,18 @@ function buildTransaction(tx: Db, deps: WakeQueuePostgresAdapterDeps, db: Db, ru
 
     async getCommentSelfAuthorship({ companyId, issueId, finishingRunId, commentIds }) {
       const rows = await tx
-        .select({ createdByRunId: issueComments.createdByRunId })
+        .select({
+          createdByRunId: issueComments.createdByRunId, authorType: issueComments.authorType,
+          authorUserId: issueComments.authorUserId, authorAgentId: issueComments.authorAgentId,
+          derivedAuthorAgentId: issueComments.derivedAuthorAgentId, deletedAt: issueComments.deletedAt,
+        })
         .from(issueComments)
         .where(and(eq(issueComments.companyId, companyId), eq(issueComments.issueId, issueId), inArray(issueComments.id, commentIds)));
-      return { allSelfAuthored: rows.length > 0 && rows.every((row) => row.createdByRunId === finishingRunId) };
+      return {
+        allSelfAuthored: rows.length > 0 && rows.every((row) => row.createdByRunId === finishingRunId),
+        includesPersonComment: rows.some((row) => !row.deletedAt && row.authorUserId !== null && row.createdByRunId === null &&
+          row.authorAgentId === null && row.derivedAuthorAgentId === null && (row.authorType === "user" || row.authorType === null)),
+      };
     },
 
     async isCompletedDelegationMention({ companyId, issueId, finishingRunId, wakeAgentId, commentIds }) {
@@ -563,6 +577,43 @@ function buildTransaction(tx: Db, deps: WakeQueuePostgresAdapterDeps, db: Db, ru
         .limit(1)
         .then((rows) => rows[0] ?? null);
       return row !== null;
+    },
+
+    async skipCoveredParentWake({ companyId, issueId, candidate, wakeReason, now }) {
+      const coverage = await findParentWakeCoverage(tx, {
+        companyId,
+        issueId,
+        agentId: candidate.agentId,
+        closedIssueIds: closedIssueIdsForParentWake(candidate.payload, candidate.deferredContextSeed),
+        wakeCommentIds: [...candidate.queuedCommentIds, ...candidate.deferredCommentIds],
+      });
+      if (!coverage) return false;
+      const rows = await tx
+        .update(agentWakeupRequests)
+        .set({
+          status: "skipped",
+          finishedAt: now,
+          error: "Agent already saw the closed issue in a later run or comment",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(agentWakeupRequests.id, candidate.id),
+            eq(agentWakeupRequests.companyId, companyId),
+            eq(agentWakeupRequests.status, DEFERRED_WAKE_STATUS),
+          ),
+        )
+        .returning({ id: agentWakeupRequests.id });
+      if (rows.length === 0) return false;
+      await logParentWakeSkipped(tx, {
+        companyId,
+        issueId,
+        agentId: candidate.agentId,
+        wakeReason,
+        wakeupRequestId: candidate.id,
+        coverage,
+      });
+      return true;
     },
 
     async isReviewerWaitingOnCheck(input) {
@@ -963,6 +1014,31 @@ export function createWakeAdmissionWriter(): WakeAdmissionWriter {
     async coalesceIntoActiveExecutionRun(scope, input) {
       const tx = requireAdmissionTx(scope, input.companyId);
       const now = new Date();
+      const [candidate] = await tx.select().from(heartbeatRuns).where(and(
+        eq(heartbeatRuns.id, input.activeExecutionRunId), eq(heartbeatRuns.companyId, input.companyId),
+      )).limit(1);
+      if (!candidate) throw new Error("wake-queue: the coalesce target run was not found for this company");
+      if (candidate.agentId !== input.agentId) return null;
+      const [primary] = candidate.wakeupRequestId ? await tx.select().from(agentWakeupRequests).where(and(
+        eq(agentWakeupRequests.id, candidate.wakeupRequestId), eq(agentWakeupRequests.companyId, input.companyId),
+        eq(agentWakeupRequests.agentId, input.agentId),
+      )).for("update").limit(1) : [];
+      const [current] = await tx.select().from(heartbeatRuns).where(and(
+        eq(heartbeatRuns.id, candidate.id), eq(heartbeatRuns.companyId, input.companyId),
+        eq(heartbeatRuns.agentId, input.agentId),
+      )).for("update").limit(1);
+      if (!current || current.status !== input.activeExecutionRunStatus || current.wakeupRequestId !== candidate.wakeupRequestId) return null;
+      const commentIds = queuedCommentIdsFromRunContext(input.mergedContextSnapshot);
+      const synchronizeBatch = current.status === "queued" && commentIds.length > 0
+        && primary?.status === "queued" && queuedCommentIdsFromWakePayload(primary.payload).length > 0;
+      if (current.status === "queued" && commentIds.length && current.wakeupRequestId &&
+          (!primary || !["queued", "claimed"].includes(primary.status) || primary.runId !== current.id
+            || (input.durableReceipt && (primary.requestedByActorType !== input.requestedByActorType || primary.requestedByActorId !== input.requestedByActorId))
+            || primary.payload?.issueId !== input.mergedContextSnapshot.issueId)) return null;
+      if (synchronizeBatch && primary) await tx.update(agentWakeupRequests).set({
+        payload: withQueuedCommentIdsInWakePayload(primary.payload, commentIds, { preserveSource: true }), updatedAt: now,
+      }).where(and(eq(agentWakeupRequests.id, primary.id), eq(agentWakeupRequests.companyId, input.companyId),
+        eq(agentWakeupRequests.agentId, input.agentId), eq(agentWakeupRequests.runId, current.id), eq(agentWakeupRequests.status, primary.status)));
       const mergedRun = await tx
         .update(heartbeatRuns)
         .set({ contextSnapshot: input.mergedContextSnapshot, updatedAt: now })

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createHttpLogger } from "../middleware/logger.js";
 import {
   isMcpSseStreamRefusal,
+  isMemoryContentHttpRequest,
   isPrivateWebhookHttpRequest,
   isSecretSensitiveHttpRequest,
   shouldSilenceHttpSuccessLog,
@@ -79,6 +80,8 @@ describe("isPrivateWebhookHttpRequest", () => {
       "/api/chat-webhooks",
       "/api/chat-webhooks/id",
       "/api/chat-webhooks/id/slack/history",
+      "/api/private-chat/whatsapp-web/id",
+      "https://host.invalid/api/private-chat/whatsapp-web/../private-id",
       "/api/chat-webhooks//slack",
       "/api/chat-webhooks/%2Fprivate/%XX",
       "http://host.invalid/api/chat-webhooks/id/slack?private=true",
@@ -93,6 +96,7 @@ describe("isPrivateWebhookHttpRequest", () => {
       "/api/routine-triggers/id/rotate-secret",
       "/api/routine-triggers/public-extra/id/fire",
       "/api/chat-webhooks-extra/id/slack",
+      "/api/private-chat/whatsapp-web-extra/id",
       "https://host.invalid/api/chat-webhooks-extra/id/slack",
       "/api/other/chat-webhooks/id/slack",
       "/api/chat-endpoints/id/test",
@@ -232,5 +236,15 @@ describe("shouldSilenceHttpSuccessLog", () => {
         404,
       ),
     ).toBe(false);
+  });
+});
+
+describe("isMemoryContentHttpRequest: website access (GRE-4085)", () => {
+  it("leaves a client member's email and name out of failure logs", () => {
+    const site = "/api/companies/c1/website/sites/s1/access";
+    expect(isMemoryContentHttpRequest("POST", `${site}/clients/k1/members`)).toBe(true);
+    expect(isMemoryContentHttpRequest("POST", `${site}/change-requests`)).toBe(true);
+    expect(isMemoryContentHttpRequest("GET", `${site}/clients/k1/members`)).toBe(false);
+    expect(isMemoryContentHttpRequest("PATCH", `${site}/staff/x`)).toBe(false);
   });
 });

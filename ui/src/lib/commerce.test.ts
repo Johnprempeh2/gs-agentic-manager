@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { WebsiteFeature } from "@greatstone/shared";
 import {
+  ACTIVATION_STEPS_MAX,
   GREATSTONE_COMPANY_ID,
+  activationStepsInput,
+  licencesInRangeLabel,
+  vendorForLicence,
   commerceFeatureOf,
   formatMinor,
   maskedLicenceKey,
   newestFirst,
   organisationFor,
+  recordCode,
   recordTitle,
   recordTotal,
   websiteCustomerFor,
@@ -41,6 +46,16 @@ describe("record display", () => {
     expect(recordTitle("invoices", { id: "o1", invoice_number: "INV-0042", reference: "ORD-7" })).toBe("INV-0042");
     expect(recordTitle("quotes", { id: "q1", reference: "Q-2026-001" })).toBe("Q-2026-001");
     expect(recordTitle("licences", { id: "l1", offering_name: "JetBrains All Products", variant_name: "Annual" })).toBe("JetBrains All Products, Annual");
+    const order = { id: "o2", reference: "ORD-9", items: [
+      { offering_name: "Aspose.Total for .NET", variant_name: "Developer", qty: 2 },
+      { offering_name: "IronPDF", qty: 1 },
+    ] };
+    expect(recordTitle("orders", order)).toBe("Aspose.Total for .NET, Developer × 2 and 1 more");
+    expect(recordCode("orders", order)).toBe("ORD-9");
+    expect(recordTitle("orders", { id: "o3", reference: "ORD-10", items: [{ offering_id: "x" }] })).toBe("ORD-10");
+    expect(recordCode("orders", { id: "o3", reference: "ORD-10", items: [] })).toBeNull();
+    expect(recordTitle("invoices", { id: "o4", invoice_number: "INV-7", items: [{ offering_name: "IronPDF", qty: 3 }] })).toBe("IronPDF × 3");
+    expect(recordCode("invoices", { id: "o4", invoice_number: "INV-7", items: [{ offering_name: "IronPDF" }] })).toBe("INV-7");
   });
 
   it("uses the quoted total, else the indicative one", () => {
@@ -82,5 +97,40 @@ describe("the link between an organisation and a website customer", () => {
     const organisations = [{ id: "o9", name: "Unrelated" }, { id: "o1", name: "Acme", domain: "acme.co.uk" }];
     expect(organisationFor(customers[0], organisations)?.id).toBe("o1");
     expect(organisationFor(null, organisations)).toBeNull();
+  });
+});
+
+describe("activation steps (GRE-3982)", () => {
+  it("trims the text, clears it when empty, and refuses it over the limit", () => {
+    expect(activationStepsInput("  1. Download\n2. Open  ", 3)).toEqual({ activationSteps: "1. Download\n2. Open", expectedRowVersion: 3 });
+    expect(activationStepsInput("   ", 4)).toEqual({ activationSteps: null, expectedRowVersion: 4 });
+    expect(activationStepsInput("x".repeat(ACTIVATION_STEPS_MAX), 1)?.activationSteps).toHaveLength(ACTIVATION_STEPS_MAX);
+    expect(activationStepsInput("x".repeat(ACTIVATION_STEPS_MAX + 1), 1)).toBeNull();
+  });
+
+  it("says how many licences the steps show on", () => {
+    expect(licencesInRangeLabel(0)).toBe("Shows on no licences yet");
+    expect(licencesInRangeLabel(1)).toBe("Shows on 1 licence");
+    expect(licencesInRangeLabel(12)).toBe("Shows on 12 licences");
+  });
+});
+
+describe("the vendor a licence takes its activation steps from (GRE-3983)", () => {
+  const vendors = [
+    { id: "v-iron", name: "Iron Software", activation_instructions: null },
+    { id: "v-iris", name: "I.R.I.S.", activation_instructions: "Open IRIS" },
+    { id: "v-aspose", name: "Aspose", activation_instructions: null },
+    { id: "v-aspose-2", name: "Aspose", activation_instructions: "Paste the licence file" },
+  ];
+
+  it("matches as the website does: dot-stripped name, or a token that extends the first word", () => {
+    expect(vendorForLicence("ReadIRIS Pro 17", vendors)?.id).toBe("v-iris");
+    expect(vendorForLicence("IronPDF Lite", vendors)?.id).toBe("v-iron");
+    expect(vendorForLicence("Iron gates", vendors)).toBeNull();
+    expect(vendorForLicence("", vendors)).toBeNull();
+  });
+
+  it("prefers a matching vendor that already has steps, as the site shows that one", () => {
+    expect(vendorForLicence("Aspose.Total for .NET", vendors)?.id).toBe("v-aspose-2");
   });
 });

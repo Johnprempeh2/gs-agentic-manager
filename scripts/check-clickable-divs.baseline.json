@@ -1,0 +1,11 @@
+{
+  "ui/src/components/GoalTree.tsx": 1,
+  "ui/src/components/IssueAttachmentsSection.tsx": 1,
+  "ui/src/components/IssuesList.tsx": 1,
+  "ui/src/components/WorkspaceFileMarkdownBody.tsx": 1,
+  "ui/src/components/folders/SkillFolderTree.tsx": 2,
+  "ui/src/pages/Costs.tsx": 1,
+  "ui/src/pages/Inbox.tsx": 3,
+  "ui/src/pages/Secrets.tsx": 1,
+  "ui/src/pages/apps/gateways/GatewaysList.tsx": 1
+}

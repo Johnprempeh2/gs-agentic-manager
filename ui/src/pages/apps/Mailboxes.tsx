@@ -29,6 +29,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { ApiError } from "@/api/client";
+
+/** Say which field was refused instead of a bare "Validation error". */
+export function connectErrorText(error: Error): string {
+  const details = error instanceof ApiError ? (error.body as { details?: { message?: string }[] } | null)?.details : null;
+  return Array.isArray(details) && details[0]?.message ? details[0].message : error.message;
+}
 
 // Common IMAP settings. Users still confirm every field.
 const PRESETS: Record<string, { host: string; port: number; note: string }> = {
@@ -557,9 +564,11 @@ export function Mailboxes() {
   ].filter((item): item is string => item !== null);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
-      <header className="flex items-start justify-between gap-3">
-        <div>
+    <div className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
+      {/* Wraps by the space there is, not the screen: beside the Connectors menu
+          at tablet width the sign-in buttons ran off the page (15 Nov). */}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-72">
           <h1 className="flex items-center gap-2 text-xl font-bold">
             <Mail className="size-5" aria-hidden="true" /> Mailboxes
           </h1>
@@ -570,7 +579,7 @@ export function Mailboxes() {
           </p>
         </div>
         {!adding && !signingIn && (
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setSigningIn("microsoft")}>
               <LogIn className="size-4" aria-hidden="true" /> Sign in with Microsoft
             </Button>
@@ -703,7 +712,7 @@ export function Mailboxes() {
           </div>
           {connect.error && (
             <p className="text-sm text-destructive" role="alert">
-              {connect.error.message}
+              {connectErrorText(connect.error)}
             </p>
           )}
           {missingForConnect.length > 0 ? (
@@ -749,7 +758,7 @@ export function Mailboxes() {
             ))}
           </div>
         ) : (
-          <p className="p-4 text-sm text-muted-foreground">No mailboxes yet. Sign in with Microsoft or Google above, or add one by hand, so agents can read and reply to email for you.</p>
+          <p className="p-4 text-sm text-muted-foreground">No mailboxes yet. Sign in with Microsoft or Google above, or add one by hand, so agents can search and read email for you.</p>
         )}
       </section>
 

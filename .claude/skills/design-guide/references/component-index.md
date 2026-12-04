@@ -153,10 +153,53 @@ the void, emerald on paper) or, on the void-only surfaces, from `--gs-lime`.
 | BrandTideHero | `BrandTideHero.tsx` | The tide of time with the lime stone, on the void. Carries NO copy. Needs a sized parent. Used on sign-in and 404. |
 | DashboardHero | `DashboardHero.tsx` | Dashboard welcome band on the void; the tide is masked out of the copy zone and not drawn below 640px. |
 | SidebarBrandSignature | `SidebarBrandSignature.tsx` | Quiet lockup at the foot of the primary sidebar; stone only in the rail. |
+| GreatstoneLogo | `GreatstoneLogo.tsx` | Master assets (3D stone + wordmark), never redrawn, at true aspect. `variant` full (sidebar open) or stone (rail). Partner instances get their own lockup. Wordmark prints as ink in daylight. |
+| EverestOrb / EverestOrbButton | `EverestOrb.tsx` | Bottom-right launcher for Messages: 3D stone, unread count across conversations, lime ring turning while the lead runs, still under reduced motion. Mark composers with `data-orb-avoid` and the orb rises above them. `EverestOrbButton preview` renders it in flow. On phones the orb is not mounted; `EverestTab` is its tab in MobileBottomNav. |
 
 The tide itself is `lib/greatstone-tide.ts` (`mountGreatstoneTide`): pauses when the
 tab is hidden or the host is off screen, parks under reduced motion, no-op without a
 canvas. Rule: at most one tide per viewport, and lime never behind copy.
+
+### Messages (ConversationList, ConversationAvatar, TypingDots, MessagesPane, NewMessageDialog, SidebarChats)
+
+| Component | File | Use |
+|-----------|------|-----|
+| ConversationList | `ConversationList.tsx` | Messenger list: search, rows (avatar, name, time, one-line preview, unread, pin, mute, working or typing dot), a floating New message slot. Presentational; order with `orderConversations` (lib/conversations). |
+| ConversationAvatar / TypingDots | `ConversationList.tsx` | Agent avatar, person initials or group mark in a glass disc (24, 32, 40); three dots that stop under reduced motion. |
+| MessagesPane / ConversationHeaderActions | `MessagesPane.tsx` | The list with data (`useConversations`) and New message; the thread header's status, pin, mute and profile (a breadcrumb trailing node). On desktop the hub (`gs-hub`, a size container in Layout) floats the list beside the thread only when the thread keeps 480px; narrower, /messages shows the list in the page (`gs-hub-inline-list`). |
+| NewMessageDialog | `NewMessageDialog.tsx` | One search over agents and people, with New group on top. |
+| SidebarChats | `SidebarChats.tsx` | Sidebar Chats: Everest, pinned conversations, All messages with every unread. |
+
+Bubbles inside Messages are not new components: `[data-messages-hub]` restyles TaskChatBubble and TeamChatThread through tokens (`--gs-bubble-*` in greatstone-glass.css, audited by lib/messages-hub-contrast.test.ts).
+
+### CopyActionLabel
+
+**File:** `CopyActionLabel.tsx`
+**Props:** `copy` (the value of `useCopyAction()`), `children` (the resting words)
+**Usage:** The words on a copy button that answers in place: "Copy as an update", then "Copied" or "Could not copy". It keeps the resting width, so the button and its neighbours never move on click. Use it for every such button instead of an inline ternary.
+
+```tsx
+const copy = useCopyAction();
+<Button variant="outline" onClick={() => void copy.copy(text)}>
+  <CopyActionLabel copy={copy}>Copy as an update</CopyActionLabel>
+</Button>
+```
+
+### Kbd
+
+**File:** `ui/kbd.tsx`
+**Usage:** The one keycap. Use it for every shortcut hint (command palette rows and footer, the search button, a field's `/` hint). Never hand-style a `<kbd>`. A two-key sequence is two keycaps: `<Kbd>g</Kbd><Kbd>f</Kbd>`.
+
+### SkeletonRows
+
+**File:** `PageSkeleton.tsx`
+**Props:** `count`
+**Usage:** Loading rows shaped like task rows (ring, title, key, time) at the real row height. `PageSkeleton variant="issues-list"` and `"inbox"` use it. Pass `toolbar` to `PageSkeleton` only where no real toolbar is on screen yet (the app shell, a page that returns the skeleton alone).
+
+### useSettleMotion
+
+**File:** `hooks/useSettleMotion.ts`
+**Usage:** `useSettleMotion(ref, key)` lets a list settle in (160ms, 4px) when `key` changes: a filter, a sort, a grouping, or data replacing the skeleton. No remount, nothing waits on it, off under reduced motion. The task list uses it; use it for any list whose contents swap in place.
 
 ### FilterBar
 
@@ -248,6 +291,11 @@ For a goal's status use `KpiStatusPill` on a KPI and on a goal with KPIs under i
 **Files:** `ui/src/components/deliverables/DeliverableBadges.tsx`, `ExpectedList` in `ui/src/components/ClientJourneyStages.tsx`
 **Usage:** `ConfidentialityBadge` shows internal, client or public on a deliverable. `LinkStatusBadges` marks a link deliverable whose daily check failed ("Link broken") or that is password protected or unlisted. `SiteThumbnail` shows a live site's stored screenshot, or a placeholder with its initials and domain; it never frames the live site (GRE-405). `ExpectedList` shows what a stage expects against what is filed, with "Missing" in muted text rather than red.
 
+### Project deliverables and releases (DeliverableStageBadge, ProjectDeliverableCard, ProjectDeliverableFilters, DeliverableVersionTimeline, OldVersionBanner, DeliverableProjectAssignment)
+
+**Files:** `ui/src/components/deliverables/ProjectDeliverables.tsx`, `DeliverableVersionTimeline.tsx`, `DeliverableStageBadge` in `DeliverableBadges.tsx`
+**Usage:** The Deliverables tab on a project (Ben, 10 Nov). `DeliverableStageBadge` shows Draft, In review, Approved or Delivered in the status tokens. `ProjectDeliverableFilters` is the All / Delivered / Client-facing segmented control (44px on phones). `ProjectDeliverableCard` is a whole-card button on `gs-glass-card`: title, type, stage, Client-facing or Internal, "Release N", date and who. `DeliverableVersionTimeline` lists releases newest first (Current on the latest, Viewing on the one on screen) with who, the review note or summary, and View and Download. `OldVersionBanner` sits above an older release ("You're viewing Release 1. The latest is Release 3."). `DeliverableProjectAssignment` shows project and client and opens a confirm dialog to move the deliverable; the server refuses agents.
+
 ### Studio (StudioComposer, StudioModeTile, StudioMediaCard, StudioMediaAction, StudioEmptyGallery)
 
 **Files:** `ui/src/components/StudioComposer.tsx`, `StudioModeTile.tsx`, `StudioMediaCard.tsx`
@@ -270,7 +318,7 @@ For a goal's status use `KpiStatusPill` on a KPI and on a goal with KPIs under i
 ### Sidebar
 
 **File:** `Sidebar.tsx`
-**Usage:** Left navigation sidebar (`w-60`). Contains CompanySwitcher, search button, new issue button, and SidebarSections.
+**Usage:** Left navigation sidebar, a floating liquid-glass panel (`gs-sidebar-glass`, set by `SidebarShell` and the phone drawer). Header: GreatstoneLogo + collapse toggle (`[`). Then New Task, Search and the SidebarSections. The account menu (`SidebarAccountMenu`, bottom left) holds the company switcher, profile, notifications, theme, Customise menu, company settings, releases, tutorials, what's new and sign out; do not repeat them in the nav. Start customising from anywhere with `openSidebarCustomise()`. Rail geometry: every icon, the logo stone and the avatar centre on one axis 36px inside the glass (`SIDEBAR_RAIL_AXIS`, rail `SIDEBAR_RAIL_WIDTH` 86); rows are 32px and the header one 56px row in both states, so opening only reveals labels to the right. The rail stays a rail under the pointer (tooltips, group flyouts); keyboard focus peeks. Opening and closing ease the width over about 220ms (`gs-sidebar-motion`) and labels, counts and the wordmark fade in after it starts (`gs-side-reveal` on anything only the open sidebar shows); reduced motion is instant. Proved in a real browser by `tests/e2e/shell-fit.spec.ts`.
 
 ### SidebarSection
 
@@ -415,3 +463,13 @@ import { cn } from "@/lib/utils";
 - `TaskTreeOutline`: the phone layout, an indented outline with a red rail on the blocked path.
 
 Lay out with `layoutTidyTree`, fold with `visibleTaskTree`, trace blockers with `traceBlockedPaths`; never position cards by hand.
+
+### DeepDiveTile
+
+**File:** `ui/src/components/DeepDiveTile.tsx`
+**Usage:** One client's Deep Dive as a tile (GRE-4430). The whole tile is a link to the portal; the last line says what waits for a person (drafts to review, findings to validate). Used on Clients > Deep Dive and on the client profile's Deep Dive tab.
+
+### InterviewLogView
+
+**File:** `ui/src/components/InterviewLogView.tsx`
+**Usage:** An interview logged from a transcript: each question with an Answered, Unclear or Not answered `StatusBadge`, the answer, the speaker's quote and pillar tags, grouped by the Deep Dive's workstreams, then notes outside the questions. `interviewLogCountsText(log)` gives the one-line counts.

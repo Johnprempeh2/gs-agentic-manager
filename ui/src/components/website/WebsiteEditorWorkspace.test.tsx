@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({
   pageComments: vi.fn(),
   createEntry: vi.fn(),
   submitPage: vi.fn(),
+  approvePage: vi.fn(),
+  access: vi.fn(),
   images: vi.fn(),
 }));
 const issues = vi.hoisted(() => ({ listComments: vi.fn(), addComment: vi.fn(), update: vi.fn(), uploadAttachment: vi.fn() }));
@@ -46,7 +48,7 @@ vi.mock("@/lib/router", async () => {
 });
 
 import { Route, Routes, useLocation } from "react-router-dom";
-import { WebsiteFullScreenEditor, WebsitePagesTab } from "./WebsiteEditorWorkspace";
+import { reviewButton, WebsiteFullScreenEditor, WebsitePagesTab } from "./WebsiteEditorWorkspace";
 
 const EDITOR = "https://editor.example.com";
 const property = { id: "prop-1", companyId: "co-1", name: "Example", siteUrl: "https://example.com/" } as WebsiteProperty;
@@ -105,9 +107,11 @@ beforeEach(() => {
   api.sites.mockResolvedValue([site]);
   api.pages.mockResolvedValue([page]);
   api.pageEditor.mockResolvedValue(load);
+  api.page.mockResolvedValue({ ...page, content: data });
   api.revisions.mockResolvedValue(revisions);
   api.media.mockResolvedValue(load.media);
   api.pageComments.mockResolvedValue([]);
+  api.access.mockResolvedValue({ view: true, edit: true, publish: false });
   issues.listComments.mockResolvedValue([]);
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => new Blob(["png"], { type: "image/png" }) })));
   vi.stubGlobal("confirm", vi.fn(() => true));
@@ -299,6 +303,31 @@ describe("WebsiteFullScreenEditor", () => {
     expect(frame()).toBeNull();
   });
 
+  it("keeps the editing shell full width and resizes only the engine canvas without reloading it", async () => {
+    await render();
+    const { sent } = await connect({ editorContract: 2, editorCommands: ["layout", "viewport"] });
+    const original = frame()!;
+    const src = original.src;
+    for (const [label, width] of [["Tablet", 768], ["Phone", 390], ["Laptop", null]] as const) {
+      await act(async () => button(label).click());
+      await flush();
+      expect(frame()).toBe(original);
+      expect(frame()!.src).toBe(src);
+      expect(frame()!.style.width).toBe("");
+      expect(frame()!.dataset.viewport).toBe("editor");
+      expect(sent("editor-command").at(-1)!.payload).toEqual({ command: "viewport", width });
+    }
+    expect(api.savePageContent).not.toHaveBeenCalled();
+  });
+
+  it("does not squeeze an older engine's editor when canvas resizing is unavailable", async () => {
+    await render();
+    await connect({ editorContract: 2, editorCommands: ["layout"] });
+    expect(button("Tablet").disabled).toBe(true);
+    expect(button("Phone").disabled).toBe(true);
+    expect(frame()!.style.width).toBe("");
+  });
+
   it("previews the draft at laptop, tablet and phone widths", async () => {
     await render();
     await act(async () => button("Preview").click());
@@ -335,6 +364,20 @@ describe("WebsiteFullScreenEditor", () => {
     const image = document.body.querySelector<HTMLImageElement>('[data-testid="website-media"] img')!;
     expect(image.getAttribute("src")).toBe("/api/assets/asset-1/content");
     expect(image.alt).toBe("Team");
+  });
+
+  it("Ask an agent offers the effects library the site's editor sent (GRE-2527)", async () => {
+    await render();
+    await openPreview();
+    const { pickBlock } = await connect({ motionEffects: [{ id: "bg.ascent", label: "Ascent", still: "/motion/ascent.webp" }] });
+    await pickBlock();
+    await act(async () => button("Effect").click());
+    await flush();
+    const choice = document.body.querySelector<HTMLButtonElement>('[data-testid="website-change-effects"] button')!;
+    expect(choice.textContent).toBe("Ascent");
+    await act(async () => choice.click());
+    await flush();
+    expect(panel()!.querySelector('[data-testid="website-change-attachment"]')!.textContent).toBe("Effect · Ascent");
   });
 
   it("click to change: pick, describe, Send creates exactly one task with the durable reference", async () => {
@@ -1121,7 +1164,7 @@ describe("full-screen editor (GRE-2296)", () => {
     expect(editor.sentMessages("insert-media")[0]!.payload).toMatchObject({ blockId: "h1", field: "backgroundImage", mediaEntryId: "asset-7" });
   });
 
-  it("Request publish asks a person with Publish rights; it never publishes, and needs the page saved first", async () => {
+  it("Send for review asks a person with Publish rights; it never publishes, and needs the page saved first", async () => {
     api.submitPage.mockResolvedValue({ ...page, status: "review" });
     await render();
     const editor = await connect(fullAck);
@@ -1135,35 +1178,72 @@ describe("full-screen editor (GRE-2296)", () => {
     await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="website-request-publish"]')!.click());
     await flush();
     expect(api.submitPage).toHaveBeenCalledWith("co-1", "site-1", "page-1");
-    expect(text()).toContain("Home is waiting for approval");
+    expect(text()).toContain("Sent for review. A person with Publish rights can approve it.");
+    expect(text()).not.toContain("Request publish");
+  });
+
+  it("a person with Publish rights gets Save and approve: the save lands first, then the new version is approved", async () => {
+    api.access.mockResolvedValue({ view: true, edit: true, publish: true });
+    api.savePageContent.mockResolvedValueOnce({ state: "saved", revisionId: "rev-3", revisionNumber: 3 });
+    api.approvePage.mockResolvedValue({ ...page, status: "approved" });
+    await render();
+    const editor = await connect(fullAck);
+    const reviewAction = () => document.body.querySelector<HTMLButtonElement>('[data-testid="website-request-publish"]')!;
+    expect(reviewAction().textContent).toBe("Approve");
+    await editor.reply("dirty", { dirty: true });
+    expect(reviewAction().textContent).toBe("Save and approve");
+    await act(async () => reviewAction().click());
+    await flush();
+    expect(editor.sent("editor-command").map((m) => m.payload.command)).toContain("save");
+    expect(api.approvePage).not.toHaveBeenCalled();
+    await editor.save("req-1");
+    expect(api.submitPage).not.toHaveBeenCalled();
+    expect(api.approvePage).toHaveBeenCalledWith("co-1", "site-1", "page-1");
+    expect(text()).toContain("Approved. Queue for live lines it up for the next Deploy, and Deploy to live puts it on greatstoneint.com.");
+  });
+
+  it("Save and approve approves nothing when the save conflicts", async () => {
+    api.access.mockResolvedValue({ view: true, edit: true, publish: true });
+    api.savePageContent.mockResolvedValueOnce({ state: "conflict", currentRevisionId: "rev-9", currentData: { theirs: true } });
+    await render();
+    const editor = await connect(fullAck);
+    await editor.reply("dirty", { dirty: true });
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="website-request-publish"]')!.click());
+    await flush();
+    await editor.save("req-1");
+    expect(api.approvePage).not.toHaveBeenCalled();
+    expect(text()).toContain("The save did not go through, so nothing was approved.");
   });
 
   describe("editor host version check (GRE-2357)", () => {
     const canvas = () => document.body.querySelector<HTMLElement>('[data-testid="website-editor-canvas"]');
     const outOfDate = () => document.body.querySelector<HTMLElement>('[data-testid="website-editor-out-of-date"]');
 
-    it("an old engine (no editor contract) gets 'Editor host is out of date', not the frame", async () => {
+    it("an old engine (no editor contract) gets 'the editor does not match', not the frame", async () => {
       await render();
       const editor = await connect({ editorContract: undefined });
-      expect(outOfDate()!.textContent).toContain("Editor host is out of date");
-      expect(outOfDate()!.textContent).toContain(`Redeploy the editor host (${EDITOR})`);
+      expect(outOfDate()!.textContent).toContain("This site's editor does not match this version of GSAM.");
+      // Versions and addresses sit under a closed Details line (GRE-2107 copy 4).
+      const details = outOfDate()!.querySelector<HTMLDetailsElement>('[data-testid="website-frame-problem-details"]')!;
+      expect(details.open).toBe(false);
+      expect(details.textContent).toContain(`site editor none at ${EDITOR}, GSAM expects 1`);
       expect(frame()).toBeNull();
       expect(editor.sent("load-draft")).toHaveLength(0);
       expect(document.body.querySelector('[data-testid="website-save-state"]')!.textContent).toBe("Not open");
     });
 
-    it("a site with no GSAM and website contract gets 'Out of date: update the website', not the frame (GRE-2633)", async () => {
+    it("a site with no GSAM and website contract gets 'ask your website team to update the site', not the frame (GRE-2633)", async () => {
       await render();
       const editor = await connect({ siteContract: undefined });
       const message = document.body.querySelector<HTMLElement>('[data-testid="website-site-out-of-date"]');
-      expect(message!.textContent).toContain("Out of date: update the website.");
-      expect(message!.textContent).toContain("The website speaks contract none; GSAM needs 1 or later.");
+      expect(message!.textContent).toContain("Ask your website team to update the site, then try again.");
+      expect(message!.textContent).toContain("Details: site none, GSAM expects 1 or later.");
       expect(frame()).toBeNull();
       expect(editor.sent("load-draft")).toHaveLength(0);
       expect(document.body.querySelector('[data-testid="website-save-state"]')!.textContent).toBe("Not open");
     });
 
-    it("a silent engine gets 'Editor host is out of date' after the hello timeout, and Retry loads the frame again", async () => {
+    it("a silent engine gets 'the editor does not match' after the hello timeout, and Try again loads the frame again", async () => {
       await render();
       const iframe = frame()!;
       vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {});
@@ -1173,9 +1253,9 @@ describe("full-screen editor (GRE-2296)", () => {
       await act(async () => { vi.advanceTimersByTime(10_000); });
       vi.useRealTimers();
       await flush();
-      expect(outOfDate()!.textContent).toContain("Editor host is out of date");
+      expect(outOfDate()!.textContent).toContain("This site's editor does not match this version of GSAM.");
       expect(frame()).toBeNull();
-      await act(async () => button("Retry").click());
+      await act(async () => button("Try again").click());
       await flush();
       expect(outOfDate()).toBeNull();
       expect(frame()).not.toBeNull();
@@ -1304,7 +1384,59 @@ describe("Edit copy, Layout and empty pages (GRE-2394)", () => {
     expect(api.savePageContent).toHaveBeenCalledTimes(1);
     expect(api.savePageContent.mock.calls[0]![3]).toMatchObject({ content: data });
     expect(importWarning()).toBeNull();
-    expect(text()).toContain("The live page is now in the draft. Nothing is published.");
+    expect(text()).toContain("The live page is now in the draft. Nothing is live yet.");
+  });
+});
+
+describe("an HTML page in the block editor (GRE-4822)", () => {
+  const html = { format: "gs-html", html: "<section><h1>About Greatstone</h1></section>", css: "" };
+  async function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Where() {
+      const location = useLocation();
+      return <p data-testid="where">{location.pathname}</p>;
+    }
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/website/edit" element={<WebsiteFullScreenEditor companyId="co-1" property={property} onLeave={vi.fn()} />} />
+              <Route path="/website/sites/:siteId/pages/:pageId/design" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+  }
+
+  it("opens in live design, never as Not built yet", async () => {
+    api.pages.mockResolvedValue([page, about]);
+    api.page.mockResolvedValue({ ...about, content: html });
+    api.pageEditor.mockResolvedValue({ ...load, page: about, revisionId: "rev-5", data: html });
+    await renderAt("/website/edit?property=prop-1&page=page-2");
+    expect(api.page).toHaveBeenCalledWith("co-1", "site-1", "page-2");
+    expect(container.querySelector('[data-testid="where"]')?.textContent).toBe("/website/sites/site-1/pages/page-2/design");
+    expect(document.body.querySelector('[data-testid="website-not-built"]')).toBeNull();
+  });
+
+  it("on a site that builds HTML pages, a page the sitemap planned (an empty block document) opens in live design, never with Add block", async () => {
+    api.sites.mockResolvedValue([{ ...site, releaseSchemaVersion: 2 }]);
+    api.pages.mockResolvedValue([page, { ...about, status: "planned" }]);
+    api.page.mockResolvedValue({ ...about, status: "planned", content: { root: { props: {} }, content: [], zones: {} } });
+    await renderAt("/website/edit?property=prop-1&page=page-2");
+    expect(container.querySelector('[data-testid="where"]')?.textContent).toBe("/website/sites/site-1/pages/page-2/design");
+    expect(document.body.textContent).not.toContain("Add block");
+    expect(document.body.querySelector('[data-testid="website-not-built"]')).toBeNull();
+  });
+
+  it("an empty draft shows no empty state until GSAM knows the page is in blocks", async () => {
+    api.pageEditor.mockResolvedValue({ ...load, data: { root: { props: {} }, content: [] } });
+    api.page.mockReturnValue(new Promise(() => {}));
+    await render();
+    await connect({ editorContract: 2, editorCommands: ["undo", "redo", "save", "add-block", "deselect", "outline", "layout", "import-live"], liveContent: null });
+    expect(document.body.querySelector('[data-testid="website-not-built"]')).toBeNull();
   });
 });
 
@@ -1313,6 +1445,7 @@ describe("WebsitePagesTab (GRE-2296)", () => {
     const location = useLocation();
     return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
   }
+  const openTab = vi.fn();
   async function renderTab(entry = "/website?tab=editor") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
@@ -1320,8 +1453,9 @@ describe("WebsitePagesTab (GRE-2296)", () => {
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
-              <Route path="/website" element={<WebsitePagesTab companyId="co-1" property={property} onOpenTab={vi.fn()} />} />
+              <Route path="/website" element={<WebsitePagesTab companyId="co-1" property={property} onOpenTab={openTab} />} />
               <Route path="/website/edit" element={<Where />} />
+              <Route path="/website/sites/:siteId/pages/:pageId/design" element={<Where />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
@@ -1331,18 +1465,72 @@ describe("WebsitePagesTab (GRE-2296)", () => {
   }
   const where = () => container.querySelector('[data-testid="where"]')?.textContent;
 
-  it("lists the pages, and Edit opens the full-screen editor on that page", async () => {
+  it("lists the pages, and Edit opens that page in live design, which edits HTML pages (GRE-4822)", async () => {
     api.pages.mockResolvedValue([page, about]);
     await renderTab();
     expect(frame()).toBeNull();
     expect(container.textContent).toContain("About");
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit About"]')!.click());
     await flush();
-    expect(where()).toBe("/website/edit?property=prop-1&page=page-2");
+    expect(where()).toBe("/website/sites/site-1/pages/page-2/design");
+  });
+
+  it("needs no editor address: live design frames the page itself", async () => {
+    api.sites.mockResolvedValue([{ ...site, editorFrameOrigin: null }]);
+    api.pages.mockResolvedValue([page, about]);
+    await renderTab();
+    expect(container.textContent).not.toContain("Set the editor address");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit About"]')!.click());
+    await flush();
+    expect(where()).toBe("/website/sites/site-1/pages/page-2/design");
+  });
+
+  it("Edit pages opens the first page in live design", async () => {
+    api.pages.mockResolvedValue([page, about]);
+    await renderTab();
+    await act(async () => button("Edit pages").click());
+    await flush();
+    expect(where()).toBe("/website/sites/site-1/pages/page-1/design");
+  });
+
+  it("lists built pages only: sitemap entries nobody has built are counted apart and point to the Sitemap tab", async () => {
+    const idea = { ...page, id: "page-3", title: "Pricing", slug: "/pricing", status: "planned" } as WebsitePage;
+    api.pages.mockResolvedValue([idea, page, about, { ...idea, id: "page-4", title: "Old", slug: "/old", archivedAt: "2026-11-01T00:00:00.000Z" } as unknown as WebsitePage]);
+    await renderTab();
+    const list = container.querySelector('[data-testid="website-pages"] ul')!;
+    expect([...list.querySelectorAll("li")].map((row) => row.querySelector("span")!.textContent)).toEqual(["Home", "About"]);
+    expect(container.querySelector('button[aria-label="Edit Pricing"]')).toBeNull();
+    expect(container.textContent).toContain("1 suggested page from the sitemap is not built");
+    await act(async () => button("see it on the Sitemap tab").click());
+    expect(openTab).toHaveBeenLastCalledWith("sitemap");
+    // Edit pages opens a real page, not the unbuilt entry that comes first in the list.
+    await act(async () => button("Edit pages").click());
+    await flush();
+    expect(where()).toBe("/website/sites/site-1/pages/page-1/design");
+  });
+
+  it("nothing built: says so, counts the ideas and offers the Sitemap tab", async () => {
+    api.pages.mockResolvedValue([{ ...page, status: "planned" }, { ...about, status: "planned" }]);
+    await renderTab();
+    expect(container.querySelector('[data-testid="website-pages"]')).toBeNull();
+    expect(container.textContent).toContain("No pages built yet");
+    expect(container.textContent).toContain("The sitemap has 2 suggested pages, and none is built.");
+    await act(async () => button("Open Sitemap").click());
+    expect(openTab).toHaveBeenLastCalledWith("sitemap");
   });
 
   it("the old in-page editor links open the full-screen editor", async () => {
     await renderTab("/website?tab=editor&motion=016");
     expect(where()).toBe("/website/edit?property=prop-1&motion=016");
+  });
+});
+
+describe("reviewButton", () => {
+  it("gives an approver Save and approve (Approve with nothing unsaved), and everyone else Send for review", () => {
+    expect(reviewButton(true, true, "draft")).toMatchObject({ label: "Save and approve", disabled: false, approve: true });
+    expect(reviewButton(true, false, "review")).toMatchObject({ label: "Approve", disabled: false });
+    expect(reviewButton(true, false, "approved")).toMatchObject({ label: "Approve", disabled: true });
+    expect(reviewButton(false, true, "draft")).toMatchObject({ label: "Send for review", approve: false });
+    expect(reviewButton(false, false, "review")).toMatchObject({ label: "In review", disabled: true });
   });
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, percentile } from "./compute.mjs";
+import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, percentile, weightedMedian } from "./compute.mjs";
 
 const now = "2026-09-27T12:00:00.000Z";
 const hoursAgo = (hours) => new Date(Date.parse(now) - hours * 3_600_000).toISOString();
@@ -47,6 +47,43 @@ test("R1: an agent chat waiting on its user is covered; one on the agent's turn 
   const chat = (conversationState) => base({ issues: [issue("chat", { status: "in_review", conversationUserId: "u1", conversationState })] });
   assert.equal(computeStrandedTrees(chat("waiting")).total, 0);
   assert.equal(computeStrandedTrees(chat("active")).total, 1);
+});
+
+test("R1: a human-owned unblock descriptor is live; an agent-owned note is not", () => {
+  const blocked = (owner) => base({ issues: [issue("root", {
+    status: "blocked",
+    unblockDescriptor: { owner, action: "Provide the decision." },
+  })] });
+
+  assert.equal(computeStrandedTrees(blocked("board")).total, 0);
+  assert.equal(computeStrandedTrees(blocked({ userId: "u1" })).total, 0);
+  assert.equal(computeStrandedTrees(blocked({ agentId: "a1" })).total, 1);
+
+  const scheduled = base({ issues: [issue("root", {
+    status: "blocked",
+    unblockDescriptor: {
+      owner: { agentId: "a1" },
+      action: "Start after the agreed date.",
+      expectedBy: "2026-09-28",
+    },
+  })] });
+  assert.equal(computeStrandedTrees(scheduled).total, 0, "the waiting-date sweep owns the future wake");
+  scheduled.issues[0].unblockDescriptor.expectedByWokenFor = "2026-09-28";
+  assert.equal(computeStrandedTrees(scheduled).total, 1, "the same date is no longer a path after its one wake");
+});
+
+test("R1: an active routine is a live continuation for its parent issue", () => {
+  const snapshot = base({ issues: [issue("root", { status: "in_progress" })] });
+
+  assert.equal(computeStrandedTrees(snapshot).total, 1);
+  assert.equal(computeStrandedTrees({
+    ...snapshot,
+    routines: [{ parentIssueId: "root", status: "active" }],
+  }).total, 0);
+  assert.equal(computeStrandedTrees({
+    ...snapshot,
+    routines: [{ parentIssueId: "root", status: "paused" }],
+  }).total, 1);
 });
 
 test("R1: a paused agent's timer heartbeat is not a live path", () => {
@@ -407,6 +444,64 @@ test("S1-work: a comment first stops S1; the first non-comment action stops S1-w
   assert.equal(s1.work.runsWithCommentsOnly, 1);
   assert.equal(s1.work.medianMs, 40_000, "S1-work stops at r1's issue.updated");
   assert.equal(s1.work.p95Ms, 40_000);
+});
+
+test("S1 by wake: same per-run times with a different mix move the pooled median but not the same-mix median", () => {
+  // Per-run times never change: an assignment wake takes 10 s, a review wake 60 s.
+  const agents = [{ id: "a1", adapterType: "claude_local" }, { id: "a2", adapterType: "codex_local" }];
+  let next = 0;
+  const week = (offsetHours, assigned, reviews) => {
+    const runs = [];
+    const activity = [];
+    const add = (wakeReason, agentId, seconds) => {
+      const id = `r${next++}`;
+      const wake = hoursAgo(offsetHours + next);
+      runs.push({ id, agentId, status: "succeeded", wakeReason, wakeRequestedAt: wake, createdAt: wake });
+      activity.push({ runId: id, actorType: "agent", action: "issue.updated", createdAt: new Date(Date.parse(wake) + seconds * 1000).toISOString() });
+    };
+    for (let i = 0; i < assigned; i += 1) add("issue_assigned", "a1", 10);
+    for (let i = 0; i < reviews; i += 1) add("execution_review_requested", "a2", 60);
+    return { runs, activity };
+  };
+  const prior = week(7 * 24, 3, 2);
+  const sameMix = week(0, 3, 2);
+  const shifted = week(0, 1, 4);
+  const s1For = (current) => computeWakeLatency({ now, agents, runs: current.runs, activity: current.activity, priorRuns: prior.runs, priorActivity: prior.activity });
+  const a = s1For(sameMix);
+  const b = s1For(shifted);
+
+  assert.equal(a.medianMs, 10_000);
+  assert.equal(b.medianMs, 60_000, "pooled S1 moved only because the mix moved");
+  assert.equal(a.byWake.sameMix.medianMs, 10_000);
+  assert.equal(b.byWake.sameMix.medianMs, 10_000, "reweighted to last week's shares, the shifted week matches");
+  assert.equal(b.byWake.sameMix.priorMedianMs, 10_000);
+  assert.equal(b.byWake.sameMix.priorSampleSize, 5);
+  assert.equal(b.byWake.sameMix.coveredPriorShare, 1);
+  assert.deepEqual(b.byWake.byWakeReason, [
+    { wakeReason: "execution_review_requested", sampleSize: 4, medianMs: 60_000, p95Ms: 60_000 },
+    { wakeReason: "issue_assigned", sampleSize: 1, medianMs: 10_000, p95Ms: 10_000 },
+  ]);
+  assert.deepEqual(b.byWake.byAdapter.map((row) => [row.adapterType, row.sampleSize]), [["codex_local", 4], ["claude_local", 1]]);
+
+  // Without priorRuns the prior window is read from the same runs array.
+  const combined = computeWakeLatency({ now, agents, runs: [...prior.runs, ...shifted.runs], activity: [...prior.activity, ...shifted.activity] });
+  assert.equal(combined.medianMs, 60_000);
+  assert.equal(combined.byWake.sameMix.medianMs, 10_000);
+
+  // A reason new this window gets no weight; with no prior window there is no same-mix median.
+  const fresh = week(0, 0, 0);
+  const withNew = computeWakeLatency({ now, agents, runs: [...shifted.runs, { id: "new", agentId: "a1", status: "succeeded", wakeReason: "routine", wakeRequestedAt: hoursAgo(1), createdAt: hoursAgo(1) }], activity: [...shifted.activity, { runId: "new", actorType: "agent", action: "issue.updated", createdAt: hoursAgo(0.5) }], priorRuns: prior.runs, priorActivity: prior.activity });
+  assert.equal(withNew.byWake.sameMix.runsWithReasonNotInPrior, 1);
+  assert.equal(withNew.byWake.sameMix.medianMs, 10_000);
+  assert.equal(computeWakeLatency({ now, agents, runs: shifted.runs, activity: shifted.activity, priorRuns: fresh.runs, priorActivity: [] }).byWake.sameMix.medianMs, null);
+});
+
+test("S1 by wake: weighted median matches the plain median on equal weights; no budget reads byWake", () => {
+  assert.equal(weightedMedian([10, 60].map((value) => ({ value, weight: 1 }))), 35);
+  assert.equal(weightedMedian([10, 20, 60].map((value) => ({ value, weight: 1 }))), 20);
+  assert.equal(weightedMedian([]), null);
+  const budgets = readFileSync(new URL("../../metrics-budgets/budgets.json", import.meta.url), "utf8");
+  assert.doesNotMatch(budgets, /byWake/);
 });
 
 test("percentile uses nearest rank", () => {

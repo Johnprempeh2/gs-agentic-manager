@@ -118,6 +118,87 @@ test("a passing min floor at 0.7x baseline or less is marked PASS (watch)", () =
   assert.equal(evaluateBudget(budget, { r2: { share: 1.5 } }).watch, undefined, "a high value on a floor is not drift");
 });
 
+test("a ceiling row under 0.5x baseline is PASS (LOOSE); normal and watch rows are not (GRE-7051)", () => {
+  // S2 board cold p95: 561 ms baseline, 1120 ms limit.
+  const budget = { id: "s2", number: "S2", path: "v", baseline: 561, max: 1120 };
+  const loose = evaluateBudget(budget, { v: 250 });
+  assert.equal(loose.status, "pass");
+  assert.equal(loose.loose, true);
+  assert.equal(loose.watch, undefined);
+  assert.match(formatRow(loose), /\| 250 \| 561 \| 0\.45x \| 1120 \| - \| PASS \(LOOSE\): within budget, 0\.45x baseline; re-baseline to tighten \|/);
+  assert.equal(evaluateBudget(budget, { v: 280.5 }).loose, undefined, "exactly 0.5x is not loose");
+  const normal = evaluateBudget(budget, { v: 561 });
+  assert.equal(normal.loose, undefined);
+  assert.equal(normal.watch, undefined);
+  const drift = evaluateBudget({ ...budget, max: 2000 }, { v: 1200 });
+  assert.equal(drift.watch, true);
+  assert.equal(drift.loose, undefined);
+  assert.equal(evaluateBudget({ ...budget, max: 200 }, { v: 250 }).status, "fail", "over the limit fails, not loose");
+});
+
+test("a floor row over 1.5x baseline is PASS (LOOSE); normal and watch rows are not (GRE-7051)", () => {
+  const budget = { id: "share", number: "R2", path: "r2.share", baseline: 0.4, min: 0.28 };
+  const loose = evaluateBudget(budget, { r2: { share: 0.7 } });
+  assert.equal(loose.status, "pass");
+  assert.equal(loose.loose, true);
+  assert.match(formatRow(loose), /\| 1\.75x \| 0\.28 \| - \| PASS \(LOOSE\): /);
+  assert.equal(evaluateBudget(budget, { r2: { share: 0.6 } }).loose, undefined, "exactly 1.5x is not loose");
+  const normal = evaluateBudget(budget, { r2: { share: 0.4 } });
+  assert.equal(normal.loose, undefined);
+  assert.equal(normal.watch, undefined);
+  const watched = evaluateBudget(budget, { r2: { share: 0.26 } });
+  assert.equal(watched.status, "fail", "under the floor fails");
+  const drift = evaluateBudget({ ...budget, min: 0.2 }, { r2: { share: 0.26 } });
+  assert.equal(drift.watch, true);
+  assert.equal(drift.loose, undefined);
+});
+
+test("a zero baseline is never loose, and an old report is FAIL, not LOOSE (GRE-7051)", () => {
+  assert.equal(evaluateBudget({ id: "z", number: "R1", path: "v", baseline: 0, max: 0 }, { v: 0 }).loose, undefined);
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const old = checkBudgets(
+    { reportMaxAgeHours: { weekly: 48 }, inputs: { r: "r.json" }, budgets: [{ id: "b", number: "S1", group: "weekly", input: "r", path: "v", baseline: 100, max: 150 }] },
+    { group: "weekly", readReport: () => ({ measuredAt: "2026-11-20T12:00:00Z", v: 10 }), now },
+  ).results[0];
+  assert.equal(old.status, "fail");
+  assert.equal(old.loose, undefined);
+});
+
+test("a LOOSE row does not change the exit code and is listed after the table (GRE-7051)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "metric-budgets-"));
+  try {
+    const run = (values) => {
+      writeFileSync(join(dir, "report.json"), JSON.stringify({ measuredAt: new Date().toISOString(), ...values }));
+      writeFileSync(join(dir, "budgets.json"), JSON.stringify({
+        reportMaxAgeHours: { weekly: 48 },
+        inputs: { r: join(dir, "report.json") },
+        budgets: [
+          { id: "ceiling", number: "S1", group: "weekly", input: "r", path: "c", baseline: 100, max: 150 },
+          { id: "floor", number: "R2", group: "weekly", input: "r", path: "f", baseline: 0.4, min: 0.28 },
+        ],
+      }));
+      try {
+        return { code: 0, out: execFileSync(process.execPath, [resolve(import.meta.dirname, "check.mjs"), "--group", "weekly", "--budgets", join(dir, "budgets.json")], { encoding: "utf8", stdio: "pipe" }) };
+      } catch (error) {
+        return { code: error.status, out: error.stdout };
+      }
+    };
+    const loose = run({ c: 40, f: 0.9 });
+    assert.equal(loose.code, 0);
+    assert.match(loose.out, /\| ceiling \| .* PASS \(LOOSE\): /);
+    assert.match(loose.out, /\| floor \| .* PASS \(LOOSE\): /);
+    assert.match(loose.out, /^LOOSE: ceiling, floor measured well inside the baseline; /m);
+    const normal = run({ c: 100, f: 0.4 });
+    assert.equal(normal.code, 0);
+    assert.doesNotMatch(normal.out, /LOOSE/);
+    const broken = run({ c: 40, f: 0.2 });
+    assert.equal(broken.code, 1, "a LOOSE row does not hide a breach");
+    assert.match(broken.out, /^LOOSE: ceiling /m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a budget with no baseline (or a zero baseline) shows - and is never watched", () => {
   const none = evaluateBudget({ id: "n", number: "S1", path: "v", max: 10 }, { v: 9 });
   assert.equal(none.watch, undefined);

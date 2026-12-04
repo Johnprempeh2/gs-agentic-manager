@@ -72,6 +72,9 @@ export {
 export * from "./team-chat.js";
 export * from "./unblock-waiting.js";
 export * from "./prompt-injection-prevention.js";
+export * from "./prototype-review.js";
+export * from "./live-design.js";
+export * from "./onboarding-quest.js";
 export { ADAPTER_AUTH_MISSING_CHECK_CODE } from "./adapter-auth-check-code.js";
 export {
   REQUIRED_CAPABILITIES_CONFIG_KEY,
@@ -221,8 +224,11 @@ export {
 } from "./pipeline-access.js";
 export {
   AGENT_WEBSITE_ACCESS_LEVELS,
+  WEBSITE_COMMERCE_PERMISSION_KEY,
   WEBSITE_EDIT_PERMISSION_KEY,
   WEBSITE_VIEW_PERMISSION_KEY,
+  agentHasCommerce,
+  agentWebsiteAccess,
   agentWebsiteAccessLevel,
   type AgentWebsiteAccessLevel,
 } from "./agent-website-access.js";
@@ -302,6 +308,7 @@ export type {
   DecisionCardActionInput,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardRequest,
   DecisionClarityRequest,
@@ -319,6 +326,7 @@ export type {
   DecisionCardEscalation,
   NeedsMe,
   NeedsMeTask,
+  NeedsMeBlockingTask,
   NeedsMeOverdueWait,
   NeedsMeExpiredCard,
 } from "./types/decisions-feed.js";
@@ -495,8 +503,12 @@ export {
 export * from "./validators/status-card.js";
 export * from "./types/deliverable.js";
 export * from "./validators/deliverable.js";
+export * from "./prototypes.js";
+export * from "./builds.js";
 export * from "./types/client-files.js";
 export * from "./validators/client-files.js";
+export * from "./types/links.js";
+export * from "./validators/links.js";
 export * from "./types/client-journey.js";
 export * from "./validators/client-journey.js";
 export * from "./types/deep-dive-files.js";
@@ -521,6 +533,9 @@ export * from "./website-features.js";
 export * from "./website-frame.js";
 export * from "./site-contract.js";
 export * from "./types/website-data-bridge.js";
+export * from "./types/website-access.js";
+export * from "./types/website-portal-documents.js";
+export * from "./website-activity.js";
 export * from "./types/intelligence.js";
 export * from "./validators/intelligence.js";
 export { appDefinitionSchema, appDefinitionsSchema, connectionMethodDefSchema } from "./validators/app-definition.js";
@@ -714,6 +729,7 @@ export {
   COMPANY_MEMBERSHIP_ROLES,
   HUMAN_COMPANY_MEMBERSHIP_ROLES,
   HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS,
+  HUMAN_COMPANY_MEMBERSHIP_ROLE_DESCRIPTIONS,
   INSTANCE_USER_ROLES,
   INVITE_TYPES,
   INVITE_JOIN_TYPES,
@@ -858,6 +874,8 @@ export {
   type IssueWorkFilter,
   type GoalStatus,
   type KpiDirection,
+  KPI_PATHS,
+  type KpiPath,
   type KpiReadingSource,
   type KpiRagStatus,
   type GoalWhyRequestStatus,
@@ -1176,6 +1194,7 @@ export type {
   ProjectBudgetSummary,
   ProjectRepository,
   ProjectRepositoryOptions,
+  ProjectGitAuthorization,
   ProjectCodebase,
   ProjectCodebaseOrigin,
   ProjectWorkspaceCheckoutHead,
@@ -1469,6 +1488,7 @@ export type {
   ConnectionIntentInteraction,
   AskAgentInteraction,
   IssueThreadInteraction,
+  CreatedIssueThreadInteraction,
   IssueThreadInteractionPayload,
   IssueThreadInteractionResult,
   IssueDocument,
@@ -1524,6 +1544,7 @@ export type {
   StrategyBoardViewerRights,
   StrategyBoardEmail,
   StrategyBoardEmailKind,
+  StrategyBoardPeriod,
   StrategyBoardSettings,
   Approval,
   ApprovalComment,
@@ -1544,6 +1565,10 @@ export type {
   CostByAgentModel,
   CostWindowSpendRow,
   CostByProject,
+  UsageWorkKind,
+  UsageBreakdownRow,
+  UsageTurnaround,
+  UsageBreakdown,
   CostByBillingCode,
   CompanySubscription,
   DetectedSubscriptionProvider,
@@ -2306,6 +2331,7 @@ export {
   type CompanySearchQuery,
   createIssueSchema,
   BLOCKED_WITHOUT_REASON_MESSAGE,
+  SELF_OWNED_BLOCK_WITHOUT_WAKE_MESSAGE,
   describeUnknownIssueFields,
   createIssueInputSchema,
   createChildIssueSchema,
@@ -2323,6 +2349,7 @@ export {
   blockedDependentsHandoffSchema,
   stalledReviewDecisionSchema,
   issueExecutionPolicySchema,
+  issueExecutionMonitorPolicySchema,
   issueExecutionStateSchema,
   resolveIssueRecoveryActionSchema,
   issueReviewRequestSchema,
@@ -2519,6 +2546,8 @@ export {
   requestApprovalRevisionSchema,
   resubmitApprovalSchema,
   addApprovalCommentSchema,
+  escalateToOwnerSchema,
+  type EscalateToOwner,
   type CreateApproval,
   type UpsertBudgetPolicy,
   type ResolveBudgetIncident,
@@ -2609,6 +2638,10 @@ export {
   createToolTrustRuleFromActionRequestSchema,
   revokeToolTrustRuleSchema,
   connectToolAppSchema,
+  delegatedToolConnectionCreateSchema,
+  delegatedToolConnectionConfigureSchema,
+  type DelegatedToolConnectionCreate,
+  type DelegatedToolConnectionConfigure,
   GENERIC_MCP_AUTH_MODES,
   genericMcpAuthModeSchema,
   genericMcpOAuthClientSchema,
@@ -3214,6 +3247,7 @@ export { EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation } from
 
 export * from "./agent-appearance.js";
 export * from "./ai-connections.js";
+export * from "./member-teams.js";
 export * from "./spending-authority.js";
 export * from "./member-handover.js";
 export * from "./types/email.js";
@@ -3238,6 +3272,8 @@ export * from "./connection-routing.js";
 export { WORKSPACE_RESTORE_FAILURE_CODES, hasWorkspaceRestoreFailure, safeWorkspaceRestorePath } from "./workspace-restore.js";
 
 export * from "./deep-dive.js";
+export * from "./deep-dive-records.js";
+export * from "./deep-dive-drafts.js";
 export * from "./deep-dive-findings.js";
 export * from "./deep-dive-sessions.js";
 export * from "./deep-dive-boards.js";
@@ -3312,3 +3348,4 @@ export {
   isScreenshotLikeFilename,
   looksBlankScreenshot,
 } from "./screenshot-blank-check.js";
+export * from "./run-failure-cause.js";

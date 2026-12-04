@@ -55,6 +55,7 @@ import { createServer } from "node:net";
 import { freemem, homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { connect as tlsConnect } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { FEEDBACK_DATA_SHARING_PREFERENCES } from "../../packages/shared/src/types/feedback.js";
 import { DAILY_RETENTION_PRESETS, DEFAULT_BACKUP_RETENTION } from "../../packages/shared/src/types/instance.js";
@@ -1296,13 +1297,33 @@ function loadWatchConfig(file: string | undefined, publicUrl: string | undefined
   return config;
 }
 
+/**
+ * The `validTo` of the certificate the public URL serves (GRE-7010), or null
+ * on http (the loopback sandbox) or when it cannot be read. Read only: the
+ * fetch above already reports a bad or expired certificate.
+ */
+function certValidTo(url: string): Promise<string | null> {
+  const { protocol, hostname, port } = new URL(url);
+  if (protocol !== "https:") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const socket = tlsConnect({ host: hostname, port: Number(port || 443), servername: hostname, timeout: 10_000 }, () => {
+      const validTo = socket.getPeerCertificate()?.valid_to || null;
+      socket.end();
+      resolve(validTo);
+    });
+    socket.on("timeout", () => socket.destroy());
+    socket.on("error", () => resolve(null));
+    socket.on("close", () => resolve(null));
+  });
+}
+
 /** GET <public URL>/api/health, as a person outside would: DNS, Caddy, the certificate, the app. */
 async function publicUrlWatchSignal(publicUrl: string): Promise<WatchSignal> {
   const url = publicHealthUrl(publicUrl) as string;
   try {
     const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
     const body = await res.json().catch(() => null);
-    return publicUrlSignal(url, { status: res.status, body });
+    return publicUrlSignal(url, { status: res.status, body }, await certValidTo(url));
   } catch (err) {
     // A TLS or DNS failure is in err.cause (undici); the message alone says only "fetch failed".
     const cause = err instanceof Error && err.cause instanceof Error ? `: ${(err.cause as Error & { code?: string }).code ?? err.cause.message}` : "";

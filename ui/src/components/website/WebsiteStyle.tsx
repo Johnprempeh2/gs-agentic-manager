@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, MessageSquarePlus, Palette, RefreshCw } from "lucide-react";
+import { WebsiteConnectFirst } from "./WebsiteConnectFirst";
 import type {
   WebsiteProperty,
   WebsiteSite,
@@ -390,7 +391,7 @@ export function WebsiteStyleView({
 
   return (
     <div className="space-y-8" data-testid="website-style">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3" data-tour="website-style-source">
         <div className="min-w-0 space-y-1">
           <p className="text-sm text-muted-foreground">
             Read from{" "}
@@ -425,7 +426,7 @@ export function WebsiteStyleView({
           <Palette className="size-6 text-muted-foreground" aria-hidden />
           <p className="text-sm font-medium">No colours, fonts or building blocks found yet</p>
           <p className="max-w-md text-sm text-muted-foreground">
-            The site's stylesheet sets no CSS variables on :root and the release theme has no tokens. Publish once, or read again when the site is live.
+            The site's stylesheet sets no CSS variables on :root and the release theme has no tokens. Publish and Deploy once, or read again when the site is live.
           </p>
         </div>
       ) : null}
@@ -649,9 +650,8 @@ export function WebsiteStyleTab({ companyId, property }: { companyId: string; pr
   if (isLoading) return <StyleLoading />;
   if (!site) {
     return (
-      <div className="rounded-xl border border-dashed p-8 text-center" data-testid="website-style-no-site">
-        <p className="text-sm font-medium">Connect the site first</p>
-        <p className="text-sm text-muted-foreground">The Style tab reads the connected site's stylesheet and release theme.</p>
+      <div data-testid="website-style-no-site">
+        <WebsiteConnectFirst icon={Palette} message="The Style tab reads the connected site's stylesheet and release theme. Connect a site under Releases." />
       </div>
     );
   }

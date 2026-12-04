@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { MemberActivityDialog } from "../components/access/MemberActivityDialog";
 import { membershipStatusLabel } from "@/lib/membership-labels";
 import { ErrorState } from "@/components/ErrorState";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  HUMAN_COMPANY_MEMBERSHIP_ROLE_DESCRIPTIONS,
   HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS,
   hidesCompanyPage,
 } from "@greatstone/shared";
@@ -35,7 +37,9 @@ import { PageTabBar } from "@/components/PageTabBar";
 import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { InvitesSection } from "@/components/access/InvitesSection";
+import { AiAccessSection } from "@/components/access/AiAccessSection";
 import { MemberHandoverDialog } from "@/components/access/MemberHandoverDialog";
+import { MemberOnboardingProgress } from "@/components/access/MemberOnboardingProgress";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
 const LEGACY_BOARD_USER_ID = "local-board";
@@ -66,14 +70,14 @@ export function CompanyAccess() {
   // tab while `company.members` (the route gate) hides the whole page.
   const { hidden: hiddenSettings } = useHiddenSettings();
   const hideInvitesTab = hidesCompanyPage(hiddenSettings, "company.invites");
-  const requestedTab = searchParams.get("tab") === "invites" ? "invites" : "members";
-  const activeTab = hideInvitesTab ? "members" : requestedTab;
+  const tabParam = searchParams.get("tab");
+  const requestedTab = tabParam === "invites" || tabParam === "ai-access" ? tabParam : "members";
   const handleTabChange = (value: string) => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (value === "invites") {
-          next.set("tab", "invites");
+        if (value === "invites" || value === "ai-access") {
+          next.set("tab", value);
         } else {
           next.delete("tab");
         }
@@ -87,9 +91,12 @@ export function CompanyAccess() {
   // dialog still shows the result.
   const [handingOverMember, setHandingOverMember] = useState<CompanyMember | null>(null);
   const [resettingTwoStepMember, setResettingTwoStepMember] = useState<CompanyMember | null>(null);
+  const [activityMember, setActivityMember] = useState<CompanyMember | null>(null);
   const [draftRole, setDraftRole] = useState<CompanyMember["membershipRole"]>(null);
   const [draftStatus, setDraftStatus] = useState<EditableMemberStatus>("active");
   const [draftReviewOverride, setDraftReviewOverride] = useState(false);
+  // null = every agent (no limit); a list = only these agents.
+  const [draftAgentAllowList, setDraftAgentAllowList] = useState<string[] | null>(null);
 
   useEffect(() => {
     setBreadcrumbs([
@@ -247,6 +254,7 @@ export function CompanyAccess() {
     setDraftRole(editingMember.membershipRole);
     setDraftStatus(isEditableMemberStatus(editingMember.status) ? editingMember.status : "suspended");
     setDraftReviewOverride(memberHasReviewOverrideGrant(editingMember));
+    setDraftAgentAllowList(memberAgentAllowList(editingMember));
   }, [editingMember]);
 
   if (!selectedCompanyId) {
@@ -290,6 +298,15 @@ export function CompanyAccess() {
     ? primaryOwner?.principalId ?? null
     : currentUserPrincipalId;
 
+  // Teams and AI access are for owners and admins; the server enforces it too.
+  const canManageAiAccess = access?.currentUserRole === "owner" || access?.currentUserRole === "admin";
+  const tabItems = [
+    { value: "members", label: "Members" },
+    ...(!hideInvitesTab ? [{ value: "invites", label: "Invites" }] : []),
+    ...(canManageAiAccess ? [{ value: "ai-access", label: "Teams and AI access" }] : []),
+  ];
+  const activeTab = tabItems.some((item) => item.value === requestedTab) ? requestedTab : "members";
+
   return (
     <div className="max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -305,12 +322,9 @@ export function CompanyAccess() {
       </div>
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="flex flex-col gap-4">
-        {!hideInvitesTab && (
+        {tabItems.length > 1 && (
           <PageTabBar
-            items={[
-              { value: "members", label: "Members" },
-              { value: "invites", label: "Invites" },
-            ]}
+            items={tabItems}
             align="start"
             value={activeTab}
             onValueChange={handleTabChange}
@@ -437,6 +451,11 @@ export function CompanyAccess() {
                         <Button size="sm" variant="outline" onClick={() => setEditingMemberId(member.id)}>
                           Edit
                         </Button>
+                        {access?.currentUserRole === "owner" && member.principalType === "user" ? (
+                          <Button size="sm" variant="outline" onClick={() => setActivityMember(member)}>
+                            Activity
+                          </Button>
+                        ) : null}
                         {member.twoStep?.canReset ? (
                           <Button size="sm" variant="outline" onClick={() => setResettingTwoStepMember(member)}>
                             <KeyRound className="mr-1 h-3.5 w-3.5" />
@@ -524,6 +543,11 @@ export function CompanyAccess() {
                       </option>
                     ))}
                   </select>
+                  {draftRole ? (
+                    <span className="block text-muted-foreground" data-role-description>
+                      {HUMAN_COMPANY_MEMBERSHIP_ROLE_DESCRIPTIONS[draftRole]}
+                    </span>
+                  ) : null}
                 </label>
                 <label className="space-y-2 text-sm">
                   <span className="font-medium">Membership status</span>
@@ -558,6 +582,22 @@ export function CompanyAccess() {
                   </span>
                 </label>
               ) : null}
+              {access?.canManageMembers && editingMember.principalType === "user" ? (
+                <AgentAllowListField
+                  role={draftRole}
+                  agents={agentsQuery.data ?? []}
+                  value={draftAgentAllowList}
+                  onChange={setDraftAgentAllowList}
+                />
+              ) : null}
+              {editingMember.principalType === "user" && editingMember.status === "active" && selectedCompanyId ? (
+                <MemberOnboardingProgress
+                  companyId={selectedCompanyId}
+                  memberId={editingMember.id}
+                  name={memberDisplayName(editingMember)}
+                  self={editingMember.principalId === access?.currentUserId}
+                />
+              ) : null}
             </div>
           )}
           <DialogFooter>
@@ -568,13 +608,17 @@ export function CompanyAccess() {
               onClick={() => {
                 if (!editingMember) return;
                 const reviewOverrideChanged = draftReviewOverride !== memberHasReviewOverrideGrant(editingMember);
+                const allowListChanged =
+                  JSON.stringify(draftAgentAllowList) !== JSON.stringify(memberAgentAllowList(editingMember));
+                let grants = reviewOverrideChanged
+                  ? withReviewOverrideGrant(editingMember.grants, draftReviewOverride)
+                  : editingMember.grants;
+                if (allowListChanged) grants = withAgentAllowList(grants, draftAgentAllowList);
                 updateMemberMutation.mutate({
                   memberId: editingMember.id,
                   membershipRole: draftRole,
                   status: draftStatus,
-                  grants: reviewOverrideChanged
-                    ? withReviewOverrideGrant(editingMember.grants, draftReviewOverride)
-                    : undefined,
+                  grants: reviewOverrideChanged || allowListChanged ? grants : undefined,
                 });
               }}
               disabled={updateMemberMutation.isPending}
@@ -611,6 +655,14 @@ export function CompanyAccess() {
         </DialogContent>
       </Dialog>
 
+      {selectedCompanyId ? (
+        <MemberActivityDialog
+          companyId={selectedCompanyId}
+          member={activityMember ? { userId: activityMember.principalId, name: memberDisplayName(activityMember) } : null}
+          open={!!activityMember}
+          onOpenChange={(open) => !open && setActivityMember(null)}
+        />
+      ) : null}
       <MemberHandoverDialog
         companyId={selectedCompanyId}
         member={handingOverMember}
@@ -625,6 +677,11 @@ export function CompanyAccess() {
         {!hideInvitesTab && (
           <TabsContent value="invites">
             <InvitesSection />
+          </TabsContent>
+        )}
+        {canManageAiAccess && selectedCompanyId && (
+          <TabsContent value="ai-access">
+            <AiAccessSection companyId={selectedCompanyId} />
           </TabsContent>
         )}
       </Tabs>
@@ -688,6 +745,83 @@ export function CompanyAccessLegacyRoute() {
           </Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+const AGENT_ALLOW_LIST_KEY = "agents:allowlist";
+
+/** The agents this member may work with, or null when there is no limit. */
+export function memberAgentAllowList(member: CompanyMember): string[] | null {
+  const grant = member.grants.find((item) => item.permissionKey === AGENT_ALLOW_LIST_KEY);
+  if (!grant) return null;
+  const ids = (grant.scope as { agentIds?: unknown } | null)?.agentIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").sort() : [];
+}
+
+/** The member's grants with the agent allow-list set (a list) or removed (null); the route replaces the whole set. */
+export function withAgentAllowList(grants: CompanyMember["grants"], agentIds: string[] | null): CompanyMember["grants"] {
+  const others = grants.filter((grant) => grant.permissionKey !== AGENT_ALLOW_LIST_KEY);
+  if (agentIds === null) return others;
+  return [
+    ...others,
+    { permissionKey: AGENT_ALLOW_LIST_KEY, scope: { agentIds: [...agentIds].sort() } } as unknown as CompanyMember["grants"][number],
+  ];
+}
+
+function AgentAllowListField({
+  role,
+  agents,
+  value,
+  onChange,
+}: {
+  role: CompanyMember["membershipRole"];
+  agents: Array<{ id: string; name: string; status?: string | null }>;
+  value: string[] | null;
+  onChange: (next: string[] | null) => void;
+}) {
+  if (role === "owner" || role === "admin") {
+    return (
+      <div className="space-y-0.5 text-sm">
+        <span className="block font-medium">Agents they work with</span>
+        <span className="block text-muted-foreground">Owners and admins can work with every agent.</span>
+      </div>
+    );
+  }
+  const limited = value !== null;
+  const choosable = agents.filter((agent) => agent.status !== "terminated");
+  return (
+    <div className="space-y-2 text-sm">
+      <label className="flex items-start gap-2">
+        <Checkbox
+          checked={limited}
+          onCheckedChange={(checked) => onChange(checked === true ? value ?? [] : null)}
+          aria-label="Limit which agents they work with"
+        />
+        <span className="space-y-0.5">
+          <span className="block font-medium">Limit which agents they work with</span>
+          <span className="block text-muted-foreground">
+            {limited
+              ? "They can wake, chat with and give work to only the agents ticked below."
+              : "Off: they can work with every agent."}
+          </span>
+        </span>
+      </label>
+      {limited ? (
+        <div className="grid max-h-56 gap-1 overflow-y-auto rounded-md border border-border p-2 sm:grid-cols-2" role="group" aria-label="Agents they work with">
+          {choosable.map((agent) => (
+            <label key={agent.id} className="flex items-center gap-2 rounded px-1 py-1 hover:bg-accent/50">
+              <Checkbox
+                checked={value!.includes(agent.id)}
+                onCheckedChange={(checked) =>
+                  onChange(checked === true ? [...value!, agent.id] : value!.filter((id) => id !== agent.id))
+                }
+              />
+              <span className="truncate">{agent.name}</span>
+            </label>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

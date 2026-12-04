@@ -1,3 +1,4 @@
+import { isWebsiteHtmlPage, WEBSITE_CHROME_COLLECTION, WEBSITE_CHROME_KEYS } from "@greatstone/shared";
 import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
@@ -12,15 +13,19 @@ import type {
   WebsiteReleaseKind,
   WebsiteReleaseStatus,
 } from "@greatstone/shared";
-import { websiteCollectionDefinition } from "@greatstone/shared";
+import { PUBLIC_NETLIFY_SITE_ID, websiteCollectionDefinition, websitePageSeoSchema } from "@greatstone/shared";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { getStorageService } from "../../storage/index.js";
 import { secretService } from "../secrets.js";
 import { WEBSITE_MESSAGES } from "./messages.js";
+import { websiteMediaExt } from "./media-file.js";
+import { siteAssetOrigin } from "./live-page.js";
 import type { SiteRow } from "./module.js";
 import type { WebsitePublishStarter } from "./publish-approval.js";
+import { checkWebsiteConnection, type WebsiteConnectionChecker } from "./connect-check.js";
 import { createNetlifyPublishClient, type NetlifyDeploy, type WebsiteNetlifyClient } from "./netlify-publish-client.js";
+import { STAGING_DOMAIN, STAGING_NETLIFY_SITE_ID } from "./deploy-changes.js";
 
 // Website Publish and rollback (GRE-2108; plan GRE-1831 rev 7 section 3.2;
 // ADR GRE-1914 sections 4 and 5).
@@ -67,6 +72,7 @@ export interface WebsitePublishOptions {
   /** Runs the job after the route has answered. Tests pass a collector and await it. */
   runInBackground?: (job: () => Promise<void>) => void;
   timing?: Partial<PublishTiming>;
+  checkConnection?: WebsiteConnectionChecker;
 }
 
 interface PublishTiming {
@@ -74,6 +80,8 @@ interface PublishTiming {
   leaseRenewMs: number;
   deployPollMs: number;
   deployTimeoutMs: number;
+  /** An agent picks up the staging watch's task and builds: far longer than a Netlify build. */
+  stagingDeployTimeoutMs: number;
   verifyRounds: number;
   verifyDelayMs: number;
 }
@@ -84,26 +92,45 @@ const DEFAULT_TIMING: PublishTiming = {
   deployPollMs: 5_000,
   // Measured rebuild: 36 s (GRE-1915). Five minutes leaves room for a slow queue.
   deployTimeoutMs: 5 * 60_000,
+  stagingDeployTimeoutMs: 90 * 60_000,
   verifyRounds: 6,
   verifyDelayMs: 5_000,
 };
 
 /** The release file schema GSAM writes (task 0.3 contract). */
 export const WEBSITE_RELEASE_SCHEMA = 1;
+/** Release schema 2 (greatstone-website GRE-3776): pages carry `{ html, css }`, with shared chrome and one site stylesheet. */
+export const WEBSITE_HTML_RELEASE_SCHEMA = 2;
 const CURRENT_KEY = "current";
+/** greatstone-home (greatstoneint.com): only the editor's Deploy reaches it. */
+export { PUBLIC_NETLIFY_SITE_ID };
+/**
+ * Staging holds the edits (John, 7 Nov): the public site's record publishes its content releases to STAGING's
+ * store and checks them on the staging site. Git builds are off there, so no build is started: the staging watch
+ * hands the rebuild to the website team, and the job waits for that deploy. Only Deploy promotes code and
+ * content to the public site (scripts/deploy-site.mjs deploy:prod).
+ */
+export function publishTarget<T extends Pick<SiteRow, "netlifySiteId" | "domain">>(site: T): T & { staged: boolean } {
+  if (site.netlifySiteId !== PUBLIC_NETLIFY_SITE_ID) return { ...site, staged: false };
+  return { ...site, netlifySiteId: STAGING_NETLIFY_SITE_ID, domain: STAGING_DOMAIN, staged: true };
+}
+/** A site with no linked repository: only an upload (greatstone-home's deploy:prod) deploys it (GRE-4485). */
+export const UPLOAD_ONLY_SITE_MESSAGE = "This site is updated by upload, so a Publish cannot rebuild it. Ask your website team to send it with the weekly release.";
+/** The website team's part of the upload-only refusal, under "Details". */
+export const UPLOAD_ONLY_SITE_DETAILS = "Details: the site has no linked repository, so Netlify cannot build it. Deploy it with deploy:prod (scripts/deploy-site.mjs).";
+/**
+ * The backstop (John, 8 Nov: "I don't want to see this problem again"): a deploy GSAM asked for that has no deploy
+ * id 5 minutes later is not coming. The release ends failed with this reason instead of waiting.
+ */
+export const STUCK_DEPLOY_REQUEST_MS = 5 * 60_000;
+export const STUCK_DEPLOY_MESSAGE =
+  "No deploy started within 5 minutes, so GSAM stopped waiting. Nothing changed on the live site. Publish again; if it stops here again, ask the website team to check the Netlify connection.";
+export function isStuckDeployRequest(deploy: WebsiteReleaseDeploy | null, now = Date.now()) {
+  return !!deploy && deploy.state === "requested" && !deploy.deployId && now - Date.parse(deploy.requestedAt) > STUCK_DEPLOY_REQUEST_MS;
+}
 const RELEASE_HEADER = "x-gsam-release";
 const RELEASE_META_RE = /<meta[^>]+name=["']gsam-release["'][^>]*content=["']([^"']+)["']/i;
 const RELEASE_META_REVERSED_RE = /<meta[^>]+content=["']([^"']+)["'][^>]*name=["']gsam-release["']/i;
-
-const MEDIA_EXT: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
-  "image/avif": "avif",
-  "application/pdf": "pdf",
-};
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -153,6 +180,30 @@ export function reportedRelease(page: FetchedPage): string | null {
     // not JSON
   }
   return null;
+}
+
+/**
+ * Publish refresh (John, 8 Nov): the site serves its current shared stylesheet and footer at
+ * /_chrome.json (greatstone-website, written by its HTML export). When it answers, the release
+ * takes them instead of GSAM's copy, so they cannot drift from the code. When it does not, the
+ * release keeps GSAM's approved copy and the check says so; it never fails a Publish.
+ */
+export function applyChromeRefresh(chromeParts: Map<string, Record<string, unknown>>, fetched: FetchedPage | null): WebsiteReleaseCheck {
+  const kept = (why: string): WebsiteReleaseCheck => ({ kind: "check", name: "chrome_refresh", ok: true, message: `Kept GSAM's shared stylesheet and footer: ${why}.` });
+  if (!fetched) return kept("the site could not be reached");
+  if (fetched.status !== 200) return kept(`the site has no /_chrome.json yet (HTTP ${fetched.status})`);
+  let file: { version?: unknown; stylesheet?: unknown; footer?: { html?: unknown; css?: unknown } };
+  try {
+    file = JSON.parse(fetched.body);
+  } catch {
+    return kept("the site's /_chrome.json is not JSON");
+  }
+  if (file?.version !== 1 || typeof file.stylesheet !== "string" || !file.stylesheet || typeof file.footer?.html !== "string" || !file.footer.html) {
+    return kept("the site's /_chrome.json is not version 1 with a stylesheet and footer");
+  }
+  chromeParts.set("stylesheet", { css: file.stylesheet });
+  chromeParts.set("footer", { html: file.footer.html, css: typeof file.footer.css === "string" ? file.footer.css : "" });
+  return { kind: "check", name: "chrome_refresh", ok: true, message: "Shared stylesheet and footer refreshed from the site's code." };
 }
 
 function stableJson(value: unknown): string {
@@ -208,9 +259,34 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
         actorType: "system",
       },
     });
-    return createNetlifyPublishClient({ netlifySiteId: site.netlifySiteId, storeName: site.blobsStoreName, token });
+    return createNetlifyPublishClient({ netlifySiteId: publishTarget(site).netlifySiteId, storeName: site.blobsStoreName, token });
   }
   const netlifyFor = options.netlifyFor ?? defaultNetlifyFor;
+  const checkConnection = options.checkConnection ?? checkWebsiteConnection;
+
+  /**
+   * The site's engine may have moved on since its token was saved (GRE-4214): ask it again with the token it
+   * already has, so a newer engine never needs a person to re-link the token. Keeps the stored value on any failure.
+   */
+  async function refreshReleaseSchema(site: SiteRow, needed: number): Promise<number> {
+    if (site.releaseSchemaVersion >= needed || !site.netlifyTokenSecretId) return site.releaseSchemaVersion;
+    try {
+      const token = await secrets.resolveSecretValue(site.companyId, site.netlifyTokenSecretId, "latest", {
+        accessContext: { consumerType: "system", consumerId: `website-publish:${site.id}`, configPath: "netlify.token", actorType: "system" },
+      });
+      const target = publishTarget(site);
+      const result = await checkConnection({ netlifySiteId: target.netlifySiteId, domain: target.domain, token });
+      if (!result.ok || result.releaseSchemaVersion <= site.releaseSchemaVersion) return site.releaseSchemaVersion;
+      await db
+        .update(websiteSite)
+        .set({ engineVersion: result.engineVersion, releaseSchemaVersion: result.releaseSchemaVersion, updatedAt: new Date() })
+        .where(eq(websiteSite.id, site.id));
+      return result.releaseSchemaVersion;
+    } catch (err) {
+      logger.warn({ err, siteId: site.id }, "website publish: engine re-check failed");
+      return site.releaseSchemaVersion;
+    }
+  }
 
   async function defaultReadAsset(companyId: string, objectKey: string) {
     const object = await getStorageService().getObject(companyId, objectKey);
@@ -410,8 +486,14 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     const collections: Record<string, unknown[]> = {};
     const redirects: unknown[] = [];
     const mediaAssetIds: string[] = [];
+    // Schema 2's shared parts are entries of the reserved _chrome collection, not a collection the site lists.
+    const chromeParts = new Map<string, Record<string, unknown>>();
     for (const { entry, revisionId } of releasedEntries) {
       const fields = parse(revisionId, `${entry.collection}/${entry.entryKey}`);
+      if (entry.collection === WEBSITE_CHROME_COLLECTION) {
+        if (fields && typeof fields === "object") chromeParts.set(entry.entryKey, fields as Record<string, unknown>);
+        continue;
+      }
       const item = { id: entry.id, key: entry.entryKey, orgId: entry.orgId, sortOrder: entry.sortOrder, fields };
       const releaseKey = websiteCollectionDefinition(entry.collection)?.releaseKey ?? entry.collection;
       (collections[releaseKey] ??= []).push(item);
@@ -437,50 +519,104 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
         missingMedia.push(assetId);
         continue;
       }
-      const fromName = row.originalFilename?.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase();
-      const ext = MEDIA_EXT[row.contentType] ?? fromName ?? "bin";
-      const key = `media/${row.sha256}.${ext}`;
+      const key = `media/${row.sha256}.${websiteMediaExt(row)}`;
       media[assetId] = key;
       mediaUploads.push({ key, objectKey: row.objectKey, contentType: row.contentType });
     }
 
     // Hard checks before anything is uploaded. Broken links, SEO, accessibility
     // and voice checks join this list in Phase 3.6.
+    // Every page HTML: schema 2. Any block page left: schema 1, which cannot carry HTML pages.
+    const htmlPageCount = pageFiles.filter((file) => isWebsiteHtmlPage(file.content)).length;
+    const schema = pageFiles.length > 0 && htmlPageCount === pageFiles.length ? WEBSITE_HTML_RELEASE_SCHEMA : WEBSITE_RELEASE_SCHEMA;
+    const siteSchema = await refreshReleaseSchema(site, schema);
     checks.push(
-      site.releaseSchemaVersion === WEBSITE_RELEASE_SCHEMA
+      siteSchema >= schema
         ? { kind: "check", name: "release_schema", ok: true }
-        : { kind: "check", name: "release_schema", ok: false, message: `GSAM writes release schema ${WEBSITE_RELEASE_SCHEMA}; this site's engine expects ${site.releaseSchemaVersion}.` },
+        : {
+          kind: "check",
+          name: "release_schema",
+          ok: false,
+          message: "This release does not match the site. Ask your website team to update the site.",
+          details: `Details: release made for site version ${schema}, site runs ${siteSchema}.`,
+        },
     );
     checks.push(
       pageFiles.length > 0
         ? { kind: "check", name: "has_pages", ok: true }
-        : { kind: "check", name: "has_pages", ok: false, message: "No page is approved yet, so there is nothing to publish." },
+        : { kind: "check", name: "has_pages", ok: false, message: "No page is approved yet, so there is nothing to Publish." },
     );
     checks.push(
       badJson.length === 0
         ? { kind: "check", name: "content_json", ok: true }
         : { kind: "check", name: "content_json", ok: false, message: `These items have content that is not valid JSON: ${badJson.join(", ")}.` },
     );
+    // Live-designed pages are HTML documents (plan revision 8); a site engine on release schema 1
+    // only renders blocks, so they wait for the engine update (S2) instead of breaking the site.
+    const blockPages = pageFiles.filter((file) => !isWebsiteHtmlPage(file.content)).map((file) => file.slug);
+    checks.push(
+      htmlPageCount === 0 || blockPages.length === 0
+        ? { kind: "check", name: "html_pages", ok: true }
+        : { kind: "check", name: "html_pages", ok: false, message: `Some pages are HTML and ${blockPages.join(", ")} ${blockPages.length === 1 ? "is" : "are"} still in the block format. A release is all one or the other: import or rebuild ${blockPages.length === 1 ? "it" : "them"} as HTML first.` },
+    );
+    if (schema === WEBSITE_HTML_RELEASE_SCHEMA) {
+      // John, 8 Nov: the shared stylesheet and footer follow the site's code, not the copy taken at import.
+      // A staged release follows staging's code, not the public site's older copy (GRE-5992).
+      const target = publishTarget(site);
+      const origin = target.staged ? `https://${target.domain}` : siteAssetOrigin(site.livePreviewUrl);
+      const fetched = origin ? await fetchPage(`${origin}/_chrome.json`).catch(() => null) : null;
+      checks.push({ ...applyChromeRefresh(chromeParts, fetched), ...(origin ? { details: `Details: read ${origin}/_chrome.json.` } : {}) });
+      checks.push(
+        typeof chromeParts.get("stylesheet")?.css === "string"
+          ? { kind: "check", name: "site_chrome", ok: true }
+          : { kind: "check", name: "site_chrome", ok: false, message: "The site's shared header, footer and stylesheet are not approved yet. Approve them in Collections first.", details: "Details: collection entry _chrome." },
+      );
+    }
     checks.push(
       missingMedia.length === 0
         ? { kind: "check", name: "media_assets", ok: true }
-        : { kind: "check", name: "media_assets", ok: false, message: `${missingMedia.length} image(s) are not in this company's files.` },
+        : { kind: "check", name: "media_assets", ok: false, message: missingMedia.length === 1 ? "1 image is not in this company's files." : `${missingMedia.length} images are not in this company's files.` },
+    );
+    // Page SEO the engine would refuse (for example a malformed `faq`) fails here, before upload.
+    const badSeo = releasedPages.flatMap(({ page }) => {
+      const result = websitePageSeoSchema.safeParse(page.seo ?? {});
+      if (result.success) return [];
+      const issue = result.error.issues[0]!;
+      return [`${page.slug} (seo.${issue.path.join(".")}: ${issue.message})`];
+    });
+    checks.push(
+      badSeo.length === 0
+        ? { kind: "check", name: "page_seo", ok: true }
+        : { kind: "check", name: "page_seo", ok: false, message: `These pages have SEO the site cannot use: ${badSeo.join(", ")}.` },
     );
     const badPaths = site.checkPaths.filter((p) => typeof p !== "string" || !p.startsWith("/"));
     checks.push(
       site.checkPaths.length > 0 && badPaths.length === 0
         ? { kind: "check", name: "check_paths", ok: true }
-        : { kind: "check", name: "check_paths", ok: false, message: "The site needs check pages (paths that start with /) before it can publish." },
+        : { kind: "check", name: "check_paths", ok: false, message: "The site needs check pages (paths that start with /) before you can Publish." },
     );
 
     const theme = site.theme ?? {};
+    const text = (value: unknown) => (typeof value === "string" ? value : "");
     const file = stableJson({
-      schema: WEBSITE_RELEASE_SCHEMA,
+      schema,
       siteId: site.id,
       orgId: null,
       release: number,
       theme,
-      pages: pageFiles,
+      ...(schema === WEBSITE_HTML_RELEASE_SCHEMA
+        ? {
+            stylesheet: text(chromeParts.get("stylesheet")?.css),
+            chrome: Object.fromEntries(WEBSITE_CHROME_KEYS.map((key) => [key, { html: text(chromeParts.get(key)?.html), css: text(chromeParts.get(key)?.css) }])),
+          }
+        : {}),
+      pages:
+        schema === WEBSITE_HTML_RELEASE_SCHEMA
+          ? pageFiles.map(({ content, ...rest }) => {
+              const page = content as { html: string; css?: string };
+              return { ...rest, html: page.html, css: page.css ?? "" };
+            })
+          : pageFiles,
       collections,
       redirects,
       media,
@@ -496,23 +632,73 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
 
   // ---- serve (build or restore) and verify ----
 
-  async function waitForDeploy(release: ReleaseRow, netlify: WebsiteNetlifyClient, deploy: WebsiteReleaseDeploy): Promise<ReleaseRow> {
+  /**
+   * Refuses a Netlify build where none can run, before any release row or lease exists: a site with no linked
+   * repository is deployed only by upload (GRE-4485). Staging is never asked to build (the staging watch hands
+   * the rebuild over), so the public site's record is not refused. A failed read is not a "no": the build step
+   * still ends Pending with Retry if Netlify refuses it.
+   */
+  async function assertCanBuild(site: SiteRow) {
+    if (publishTarget(site).staged) return;
+    let canBuild = true;
+    try {
+      canBuild = await (await netlifyFor(site)).hasBuildSettings();
+    } catch (err) {
+      logger.warn({ err, siteId: site.id }, "website publish could not read the site's Netlify build settings");
+    }
+    if (!canBuild) throw unprocessable(UPLOAD_ONLY_SITE_MESSAGE, { code: "website_netlify_build_unavailable", details: UPLOAD_ONLY_SITE_DETAILS });
+  }
+
+  function readDeploy(site: SiteRow, netlify: WebsiteNetlifyClient, deploy: WebsiteReleaseDeploy) {
+    return deploy.deployId
+      ? netlify.getDeploy(deploy.deployId)
+      : netlify.findProductionDeploySince(new Date(deploy.requestedAt), { skipFailed: publishTarget(site).staged });
+  }
+
+  /**
+   * What a deploy Netlify reports means for this release (GRE-4485). A deploy on another Netlify site is never
+   * this release's: the wait ends failed, with the reason. On staging GSAM never starts the deploy it waits for,
+   * so a failed or canceled one (a source deploy Netlify canceled, another deploy:staging) is not this release's
+   * end: forget it and keep waiting for the next.
+   */
+  function nextDeploy(site: SiteRow, current: WebsiteReleaseDeploy, found: NetlifyDeploy): WebsiteReleaseDeploy {
+    const target = publishTarget(site);
+    if (found.siteId && found.siteId !== target.netlifySiteId) {
+      return {
+        ...current,
+        deployId: found.id,
+        commitRef: found.commitRef,
+        state: "error",
+        errorMessage: `Deploy ${found.id} is on Netlify site ${found.siteId}, not this release's site ${target.netlifySiteId}. GSAM does not wait on another site's deploy.`,
+      };
+    }
+    if (target.staged && found.state === "error") return { ...current, deployId: null, commitRef: null, state: "requested", errorMessage: null };
+    return { ...current, deployId: found.id, commitRef: found.commitRef, state: found.state, errorMessage: found.errorMessage };
+  }
+
+  async function waitForDeploy(site: SiteRow, release: ReleaseRow, netlify: WebsiteNetlifyClient, deploy: WebsiteReleaseDeploy): Promise<ReleaseRow> {
+    const timeoutMs = publishTarget(site).staged ? timing.stagingDeployTimeoutMs : timing.deployTimeoutMs;
     const started = Date.now();
     let current = deploy;
     let row = release;
     for (;;) {
       let found: NetlifyDeploy | null = null;
       try {
-        found = current.deployId ? await netlify.getDeploy(current.deployId) : await netlify.findProductionDeploySince(new Date(current.requestedAt));
+        found = await readDeploy(site, netlify, current);
       } catch (err) {
         logger.warn({ err, releaseId: release.id }, "website publish could not read the Netlify deploy; trying again");
       }
       if (found) {
-        current = { ...current, deployId: found.id, commitRef: found.commitRef, state: found.state, errorMessage: found.errorMessage };
-        row = await updateRelease(row, { deploy: current as unknown as Record<string, unknown> });
-        if (found.state !== "building") return row;
+        const next = nextDeploy(site, current, found);
+        if (stableJson(next) !== stableJson(current)) row = await updateRelease(row, { deploy: next as unknown as Record<string, unknown> });
+        current = next;
+        if (current.state === "ready" || current.state === "error") return row;
       }
-      if (Date.now() - started >= timing.deployTimeoutMs) return row;
+      if (isStuckDeployRequest(current)) {
+        current = { ...current, state: "error", errorMessage: STUCK_DEPLOY_MESSAGE };
+        return updateRelease(row, { deploy: current as unknown as Record<string, unknown> });
+      }
+      if (Date.now() - started >= timeoutMs) return row;
       await sleep(timing.deployPollMs);
     }
   }
@@ -531,7 +717,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
       results = await Promise.all(
         paths.map(async (path): Promise<WebsiteReleaseCheck> => {
           try {
-            const page = await fetchPage(`https://${site.domain}${path}`);
+            const page = await fetchPage(`https://${publishTarget(site).domain}${path}`);
             const seen = reportedRelease(page);
             if (page.status >= 400) return { kind: "verify", name: path, ok: false, message: `${path} answered ${page.status}.` };
             if (seen !== String(expected)) return { kind: "verify", name: path, ok: false, message: `${path} shows release ${seen ?? "unknown"}, not ${expected}.` };
@@ -559,7 +745,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
             eq(websiteRelease.companyId, site.companyId),
             eq(websiteRelease.siteId, site.id),
             ne(websiteRelease.id, release.id),
-            inArray(websiteRelease.status, ["live", "pending", "switched"]),
+            inArray(websiteRelease.status, ["live", "pending", "switched", "staged"]),
           ),
         );
       await tx
@@ -624,13 +810,21 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     const netlify = await netlifyFor(site);
     const priorChecks = ((release.checks ?? []) as WebsiteReleaseCheck[]).filter((c) => c.kind === "check");
 
+    // Staging holds the edits (John, 8 Nov): the content release is in staging's store and the staging watch hands
+    // the rebuild over. Publish ends here as "Saved to staging"; it never waits on a deploy. Deploy takes it live.
+    if (input.action === "build" && publishTarget(site).staged) {
+      return updateRelease(release, { status: "staged", pendingReason: null, deploy: null });
+    }
     if (input.action === "build") {
       // Record the request before the call: after a crash, Retry finds this build instead of starting a second one.
       let deploy: WebsiteReleaseDeploy = { method: "build", requestedAt: new Date().toISOString(), deployId: null, commitRef: null, state: "requested" };
       release = await updateRelease(release, { deploy: deploy as unknown as Record<string, unknown> });
-      const started = await fenced(site, leaseId, fence, () => netlify.startBuild());
-      deploy = { ...deploy, deployId: started.deployId, state: "building" };
-      release = await updateRelease(release, { deploy: deploy as unknown as Record<string, unknown> });
+      // Staging: no build call (Git builds are off). The staging watch sees this request and hands the rebuild over.
+      if (!publishTarget(site).staged) {
+        const started = await fenced(site, leaseId, fence, () => netlify.startBuild());
+        deploy = { ...deploy, deployId: started.deployId, state: "building" };
+        release = await updateRelease(release, { deploy: deploy as unknown as Record<string, unknown> });
+      }
     } else if (input.action === "restore") {
       const deployId = input.restoreDeployId;
       if (!deployId) throw new Error("restore needs a deploy id");
@@ -643,8 +837,9 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     const deploy = asDeploy(release.deploy);
     if (!deploy) return pending(release, "build_not_started");
     if (deploy.state !== "ready") {
-      release = await waitForDeploy(release, netlify, deploy);
+      release = await waitForDeploy(site, release, netlify, deploy);
       const after = asDeploy(release.deploy);
+      if (after?.state === "error" && after.errorMessage === STUCK_DEPLOY_MESSAGE) return updateRelease(release, { status: "failed", failedAt: new Date(), pendingReason: null });
       if (after?.state === "error") return pending(release, "build_failed");
       if (after?.state !== "ready") return pending(release, "build_timeout");
     }
@@ -681,7 +876,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
           eq(websiteRelease.companyId, site.companyId),
           eq(websiteRelease.siteId, site.id),
           ne(websiteRelease.id, releaseId),
-          inArray(websiteRelease.status, ["pending", "switched"]),
+          inArray(websiteRelease.status, ["pending", "switched", "staged", "sent_live"]),
         ),
       );
   }
@@ -749,6 +944,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
   async function startPublish(site: SiteRow, person: WebsitePerson, fromApproval?: WebsitePublishApprovalOrigin) {
     if (!site.netlifyTokenSecretId) throw unprocessable("This site has no Netlify token. Add it in the site settings first.", { code: "website_netlify_token_missing" });
     if (site.archivedAt) throw unprocessable("This site is archived.", { code: "website_site_archived" });
+    await assertCanBuild(site);
     const releaseId = randomUUID();
     const started = await db.transaction(async (tx) => {
       const fence = await takeLease(tx, site, releaseId, "publish");
@@ -777,14 +973,62 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     return started.row;
   }
 
+  /**
+   * Deploy straight to live (John, 13 Nov): the approved content as a new content release, uploaded beside staging's
+   * releases (media by hash, then `releases/<n>.json`) WITHOUT moving staging's `current`, so staging neither serves
+   * nor rebuilds it. The direct ticket names it; the website's deploy-site.mjs promotes it to the public site. Runs
+   * under the publish lease, start to finish, and answers with the number and sha256 the ticket signs.
+   */
+  async function stageForLive(site: SiteRow, person: WebsitePerson) {
+    if (!publishTarget(site).staged) throw conflict("Deploy straight to live is only for greatstoneint.com.", { code: "website_deploy_wrong_site" });
+    if (!site.netlifyTokenSecretId) throw unprocessable("This site has no Netlify token. Add it in the site settings first.", { code: "website_netlify_token_missing" });
+    const releaseId = randomUUID();
+    const started = await db.transaction(async (tx) => {
+      const fence = await takeLease(tx, site, releaseId, "publish");
+      if (fence === null) return null;
+      const number = await nextNumber(tx, site);
+      const [row] = await tx.insert(websiteRelease).values({
+        id: releaseId, companyId: site.companyId, siteId: site.id, number, kind: "publish", manifest: {}, status: "building",
+        requestedByUserId: person.userId, publishedByUserId: person.userId,
+      }).returning();
+      return row!;
+    });
+    if (!started) return busy(site);
+    let release = started;
+    try {
+      const built = await buildRelease(site, release.number);
+      release = await updateRelease(release, { manifest: built.manifest, checks: built.checks, releaseSha256: built.sha256 });
+      const failedChecks = built.checks.filter((c) => !c.ok);
+      if (failedChecks.length) {
+        release = await updateRelease(release, { status: "checks_failed", failedAt: new Date() });
+        throw unprocessable(`Nothing was deployed: ${failedChecks.map((c) => c.message).join(" ")}`, { code: "website_release_checks_failed" });
+      }
+      release = await updateRelease(release, { status: "uploading" });
+      const netlify = await netlifyFor(site);
+      for (const item of built.media) {
+        if (await netlify.blobExists(item.key)) continue;
+        await netlify.putBlob(item.key, await readAsset(site.companyId, item.objectKey), item.contentType);
+      }
+      const blobsKey = `releases/${release.number}.json`;
+      if (!(await netlify.blobExists(blobsKey))) await netlify.putBlob(blobsKey, built.file, "application/json");
+      release = await updateRelease(release, { status: "sent_live", blobsKey });
+      return { id: release.id, number: release.number, sha256: built.sha256 };
+    } catch (err) {
+      if (release.status !== "checks_failed") await updateRelease(release, { status: "failed", failedAt: new Date(), pendingReason: null }).catch(() => undefined);
+      throw err;
+    } finally {
+      await releaseLease(site, releaseId);
+    }
+  }
+
   /** Reads the deploy's latest state from Netlify (a build may have finished since). */
   async function refreshDeploy(site: SiteRow, release: ReleaseRow) {
     const deploy = asDeploy(release.deploy);
     if (!deploy || deploy.state === "ready" || deploy.state === "error") return release;
-    const netlify = await netlifyFor(site);
-    const found = deploy.deployId ? await netlify.getDeploy(deploy.deployId) : await netlify.findProductionDeploySince(new Date(deploy.requestedAt));
+    const found = await readDeploy(site, await netlifyFor(site), deploy);
     if (!found) return release;
-    const next: WebsiteReleaseDeploy = { ...deploy, deployId: found.id, commitRef: found.commitRef, state: found.state, errorMessage: found.errorMessage };
+    const next = nextDeploy(site, deploy, found);
+    if (stableJson(next) === stableJson(deploy)) return release;
     return updateRelease(release, { deploy: next as unknown as Record<string, unknown> });
   }
 
@@ -793,7 +1037,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     if (release.status !== "pending") throw conflict("Only a Pending release can be retried.", { code: "website_release_not_pending", status: release.status });
     const fresh = await refreshDeploy(site, release);
     const deploy = asDeploy(fresh.deploy);
-    if (deploy && deploy.state !== "error" && (deploy.deployId || deploy.state === "ready")) {
+    if (deploy && deploy.state !== "error" && (deploy.deployId || deploy.state === "ready" || (publishTarget(site).staged && deploy.state === "requested"))) {
       return { release: fresh, plan: { action: "verify", costsCredits: false, reason: deploy.state === "ready" ? "The rebuild worked. Retry checks the live pages again." : "The rebuild is still running. Retry waits for it, then checks the live pages." } };
     }
     return {
@@ -804,6 +1048,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
 
   async function retry(site: SiteRow, release: ReleaseRow, person: WebsitePerson, confirmRebuild: boolean) {
     const { plan, release: fresh } = await retryPlan(site, release);
+    if (plan.action === "build") await assertCanBuild(site);
     if (plan.costsCredits && !confirmRebuild) {
       throw conflict("Retry would start a new rebuild (about 15 credits). Confirm the rebuild to go on.", { code: "website_rebuild_needs_confirm", plan });
     }
@@ -856,6 +1101,7 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
 
   async function rollback(site: SiteRow, target: ReleaseRow, person: WebsitePerson, confirmRebuild: boolean) {
     const { plan, restoreDeployId } = await rollbackPlan(site, target);
+    if (plan.action === "build") await assertCanBuild(site);
     if (plan.costsCredits && !confirmRebuild) {
       throw conflict("This rollback needs a rebuild (about 15 credits). Confirm the rebuild to go on.", { code: "website_rebuild_needs_confirm", plan });
     }
@@ -945,11 +1191,42 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     return { failed, pending: pendingCount };
   }
 
+  /**
+   * The backstop sweep: a release still waiting on a deploy request with no deploy id after 5 minutes. On the
+   * public site's record (staged) the content is in staging's store, so it ends "Saved to staging"; anywhere
+   * else it ends failed with the reason. Never calls Netlify.
+   */
+  async function expireStuckReleases(now = Date.now()) {
+    const rows = await db
+      .select({ release: websiteRelease, netlifySiteId: websiteSite.netlifySiteId, domain: websiteSite.domain })
+      .from(websiteRelease)
+      .innerJoin(websiteSite, and(eq(websiteSite.companyId, websiteRelease.companyId), eq(websiteSite.id, websiteRelease.siteId)))
+      .where(inArray(websiteRelease.status, ["switched", "pending"]));
+    let staged = 0;
+    let failed = 0;
+    for (const { release, netlifySiteId, domain } of rows) {
+      const deploy = asDeploy(release.deploy);
+      if (!isStuckDeployRequest(deploy, now)) continue;
+      if (publishTarget({ netlifySiteId, domain }).staged && release.kind === "publish") {
+        await updateRelease(release, { status: "staged", pendingReason: null, deploy: null });
+        staged += 1;
+      } else {
+        const ended = { ...deploy!, state: "error", errorMessage: STUCK_DEPLOY_MESSAGE };
+        await updateRelease(release, { status: "failed", failedAt: new Date(now), pendingReason: null, deploy: ended as unknown as Record<string, unknown> });
+        failed += 1;
+      }
+      await releaseLease({ companyId: release.companyId, id: release.siteId }, release.id);
+    }
+    return { staged, failed };
+  }
+
   return {
+    expireStuckReleases,
     getSite,
     getRelease,
     listReleases,
     startPublish,
+    stageForLive,
     retryPlan,
     retry,
     rollbackPlan,
@@ -972,7 +1249,7 @@ export function websitePublishStarter(db: Db, options: WebsitePublishOptions = {
       throw forbidden(WEBSITE_MESSAGES["proposal.publish.person_only"], { code: "website_publish_person_only" });
     }
     const site = await service.getSite(input.companyId, input.siteId);
-    if (!site) throw notFound("Website site not found");
+    if (!site) throw notFound(WEBSITE_MESSAGES["perm.not_found"]);
     const release = await service.startPublish(site, { userId: input.publishedByUserId }, {
       approvalId: input.approvalId,
       requestedByAgentId: input.requestedByAgentId,

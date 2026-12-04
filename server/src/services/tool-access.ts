@@ -32,6 +32,7 @@ import {
   agents,
   chatEndpoints,
   connectionGrantMembers,
+  connectionGrantTeams,
   connectionGrantDelegations,
   connectionGrants,
   connectionTokenIssuances,
@@ -192,6 +193,7 @@ import {
   unprocessable,
 } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
+import { assertCompanyTeams, syncGrantTeamAudience } from "./member-teams.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { isSlackMcpAccessDisabledResponse } from "./slack-mcp-error.js";
@@ -275,6 +277,10 @@ type ActorInfo = {
   actorType?: "agent" | "user" | "system" | "plugin";
   actorId?: string | null;
   sessionId?: string | null;
+  /** Current same-company human for an authorized delegated setup. */
+  responsibleUserId?: string | null;
+  /** Refresh the agent's authority after setup discovery, before persistence. */
+  reauthorize?: (retainedConnectionId?: string) => Promise<void>;
   actorSource?:
     | "local_implicit"
     | "session"
@@ -283,6 +289,12 @@ type ActorInfo = {
     | "agent_jwt"
     | "cloud_tenant";
 };
+
+function connectionActorUserId(actor?: ActorInfo): string | null {
+  if (actor?.actorType === "user") return actor.actorId ?? null;
+  if (actor?.actorType === "agent") return actor.responsibleUserId ?? null;
+  return null;
+}
 
 const ACTIVE_BROKER_RUN_STATUSES = new Set(["running"]);
 const REMOTE_HTTP_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -1046,6 +1058,64 @@ function connectionMethodForConnection(
       ? connection.config.connectionMethodKey
       : null;
   return connectionMethodFor(app, methodKey);
+}
+
+function httpsUrl(value: string | null | undefined): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A deployment OAuth client may go only to the token endpoint that its app
+ * definition fixes: the pinned `tokenEndpoint`, or, when the method pins none,
+ * a URL on the exact host of one of its fixed URLs. Custom connections and
+ * connections that name another app's provider never qualify.
+ */
+export function instanceClientTokenUrlAllowed(
+  connection: typeof toolConnections.$inferSelect,
+  provider: string,
+  tokenUrl: string | null | undefined,
+): boolean {
+  const target = httpsUrl(tokenUrl);
+  if (!target) return false;
+  const sourceTemplateKey = connection.config.sourceTemplateKey;
+  if (
+    typeof sourceTemplateKey !== "string" ||
+    !sourceTemplateKey ||
+    provider !== sourceTemplateKey
+  )
+    return false;
+  const app = getConnectableAppDefinition(sourceTemplateKey);
+  if (!app) return false;
+  let method: ReturnType<typeof connectionMethodForConnection>;
+  try {
+    method = connectionMethodForConnection(app, connection);
+  } catch {
+    return false;
+  }
+  if (method.auth !== "oauth" || !method.ownershipModes.includes("customer"))
+    return false;
+  const defaults = method.defaults ?? {};
+  if (defaults.tokenEndpoint) {
+    return httpsUrl(defaults.tokenEndpoint)?.href === target.href;
+  }
+  const fixedHosts = [
+    defaults.serverUrl,
+    defaults.discoveryUrl,
+    defaults.metadataUrl,
+    defaults.authorizationEndpoint,
+  ]
+    .map((value) => httpsUrl(value))
+    .filter((url): url is URL => url !== null)
+    .map((url) => url.host.toLowerCase());
+  return fixedHosts.includes(target.host.toLowerCase());
 }
 
 function credentialFieldsFor(app: AppDefinition, methodKey?: string | null) {
@@ -8791,6 +8861,24 @@ export function toolAccessService(
     };
   }
 
+  const REFUSED_DEPLOYMENT_CLIENT_MESSAGE =
+    "The sign-in app set up for this GS Agentic Manager server can only be used with the app it was set up for. Add a client ID and secret for this server to the connection, then sign in again.";
+
+  function refusedDeploymentClientError(provider: string) {
+    if (!oauthClientConfig(provider).clientId) return null;
+    return unprocessable(REFUSED_DEPLOYMENT_CLIENT_MESSAGE, {
+      code: "oauth_instance_client_endpoint_mismatch",
+    });
+  }
+
+  function manualOAuthClientRequiredError(provider: string, message: string) {
+    const refused = Boolean(oauthClientConfig(provider).clientId);
+    return unprocessable(refused ? REFUSED_DEPLOYMENT_CLIENT_MESSAGE : message, {
+      code: "oauth_manual_client_required",
+      ...(refused ? { reason: REFUSED_DEPLOYMENT_CLIENT_MESSAGE } : {}),
+    });
+  }
+
   function isSmokeLabOAuthFixture(
     connection: typeof toolConnections.$inferSelect,
   ) {
@@ -8829,6 +8917,7 @@ export function toolAccessService(
   function configuredOAuthClientForConnection(
     connection: typeof toolConnections.$inferSelect,
     provider: string,
+    tokenUrl: string | null | undefined,
   ) {
     if (isSmokeLabOAuthFixture(connection) && provider === "smoke_lab") {
       return {
@@ -8838,22 +8927,36 @@ export function toolAccessService(
         clientSecret: null,
       };
     }
-    return oauthClientConfig(provider);
+    // A deployment-wide client (GSAM_TOOL_OAUTH_*) goes only to the token
+    // endpoint its app definition fixes. A pasted server never gets one.
+    const configured = oauthClientConfig(provider);
+    return instanceClientTokenUrlAllowed(connection, provider, tokenUrl)
+      ? configured
+      : { ...configured, clientId: null, clientSecret: null };
   }
 
   async function oauthClientForConnection(
     connection: typeof toolConnections.$inferSelect,
     provider: string,
+    tokenUrl: string | null | undefined,
     actor?: ActorInfo,
   ) {
-    const configured = configuredOAuthClientForConnection(connection, provider);
+    const configured = configuredOAuthClientForConnection(
+      connection,
+      provider,
+      tokenUrl,
+    );
     if (configured.clientId) return configured;
     const oauth = oauthConfig(connection);
     const clientId =
       typeof oauth.clientId === "string" && oauth.clientId.trim()
         ? oauth.clientId.trim()
         : null;
-    if (!clientId) return configured;
+    if (!clientId) {
+      const refused = refusedDeploymentClientError(provider);
+      if (refused) throw refused;
+      return configured;
+    }
     // CIMD clients and public DCR clients have no token-endpoint secret. A DCR
     // authorization server may instead issue a confidential client (for
     // example, `client_secret_basic`); in that case the registration secret is
@@ -10334,6 +10437,7 @@ export function toolAccessService(
     const configured = configuredOAuthClientForConnection(
       input.connection,
       input.endpoints.provider,
+      input.endpoints.tokenUrl,
     );
     if (configured.clientId) {
       return {
@@ -10368,6 +10472,7 @@ export function toolAccessService(
         client: await oauthClientForConnection(
           bound,
           input.endpoints.provider,
+          input.endpoints.tokenUrl,
           input.actor,
         ),
         source: storedOAuthClientRegistrationSource(bound),
@@ -10394,6 +10499,9 @@ export function toolAccessService(
         input.galleryEntry,
       )
     ) {
+      if (refusedDeploymentClientError(input.endpoints.provider)) {
+        throw manualOAuthClientRequiredError(input.endpoints.provider, "");
+      }
       throw unprocessable(
         `OAuth client id is not configured for ${input.endpoints.provider}`,
         {
@@ -10411,6 +10519,7 @@ export function toolAccessService(
       const latestConfigured = configuredOAuthClientForConnection(
         latest,
         input.endpoints.provider,
+        input.endpoints.tokenUrl,
       );
       if (latestConfigured.clientId) {
         return {
@@ -10437,6 +10546,7 @@ export function toolAccessService(
           client: await oauthClientForConnection(
             bound,
             input.endpoints.provider,
+            input.endpoints.tokenUrl,
             input.actor,
           ),
           source: storedOAuthClientRegistrationSource(bound),
@@ -10456,6 +10566,7 @@ export function toolAccessService(
           client: await oauthClientForConnection(
             adopted,
             input.endpoints.provider,
+            input.endpoints.tokenUrl,
             input.actor,
           ),
           source: "cimd" as const,
@@ -10463,9 +10574,9 @@ export function toolAccessService(
       }
       // 4. Dynamic client registration.
       if (!input.endpoints.registrationUrl) {
-        throw unprocessable(
+        throw manualOAuthClientRequiredError(
+          input.endpoints.provider,
           "This server needs sign-in details you create yourself. Add a client ID and secret under Advanced authentication.",
-          { code: "oauth_manual_client_required" },
         );
       }
       const registered = await registerOAuthClient({
@@ -10479,6 +10590,7 @@ export function toolAccessService(
         client: await oauthClientForConnection(
           registered,
           input.endpoints.provider,
+          input.endpoints.tokenUrl,
           input.actor,
         ),
         source: "dcr" as const,
@@ -10853,6 +10965,7 @@ export function toolAccessService(
     const client = await oauthClientForConnection(
       connection,
       oauth.provider,
+      oauth.tokenUrl,
       actor,
     );
     if (!client.clientId)
@@ -11574,6 +11687,7 @@ export function toolAccessService(
         const client = await oauthClientForConnection(
           connection,
           oauthProvider,
+          oauthTokenUrl,
           credentialActor,
         );
         if (!client.clientId)
@@ -12819,12 +12933,7 @@ export function toolAccessService(
     // "Just me" needs a named board user to own the consent. An agent actor
     // cannot hold a personal identity, and silently falling back to a shared
     // credential is exactly the mis-scoping the design forbids, so refuse.
-    const personalIdentityUserId =
-      requestedGrantKind === "user"
-        ? actor?.actorType === "user" && actor.actorId
-          ? actor.actorId
-          : null
-        : null;
+    const personalIdentityUserId = requestedGrantKind === "user" ? connectionActorUserId(actor) : null;
     if (requestedGrantKind === "user" && !personalIdentityUserId) {
       throw badRequest(
         "Connecting an app as yourself requires a signed-in user",
@@ -13029,6 +13138,7 @@ export function toolAccessService(
       const safeApplicationDescription =
         galleryEntry?.description ??
         `Connected app at ${remoteUrlCredential?.publicUrl ?? input.link}`;
+      await actor?.reauthorize?.(retainedConnection?.id);
       if (existingApplication) {
         if (existingApplication.status !== "active") {
           [applicationRow] = await db
@@ -13158,8 +13268,7 @@ export function toolAccessService(
             credentialPolicy,
             createdByAgentId:
               actor?.actorType === "agent" ? (actor.actorId ?? null) : null,
-            createdByUserId:
-              actor?.actorType === "user" ? (actor.actorId ?? null) : null,
+            createdByUserId: connectionActorUserId(actor),
           })
           .returning();
       }
@@ -16135,6 +16244,7 @@ export function toolAccessService(
     const client = await oauthClientForConnection(
       connection,
       endpoints.provider,
+      endpoints.tokenUrl,
       input.actor,
     );
     if (!client.clientId)
@@ -17849,6 +17959,14 @@ export function toolAccessService(
       let applicationNamespace = input.applicationName ?? input.name;
       const transport = input.transport;
       if (!transport) throw badRequest("Tool connection transport is required");
+      // This path writes only tool connections. Channel setup has its own
+      // services. Reject other purposes here, before any row is written, so the
+      // database purpose/transport check never turns them into a 500.
+      if (input.connectionPurpose !== undefined && input.connectionPurpose !== "tool")
+        throw unprocessable("Only tool connections can be created here");
+      // Our transports have no "voice" today; the string check keeps upstream's guard.
+      if ((transport as string) === "chat_sdk" || (transport as string) === "voice")
+        throw unprocessable("Chat and voice connections cannot be created here");
       const config = normalizeGoogleSheetsConnectionConfig(
         input.config ?? input.transportConfig ?? {},
       );
@@ -17960,6 +18078,13 @@ export function toolAccessService(
           desc(connectionGrants.updatedAt),
         );
       const grantIds = grants.map((grant) => grant.id);
+      const grantTeams = grantIds.length === 0 ? [] : await db
+        .select()
+        .from(connectionGrantTeams)
+        .where(and(
+          eq(connectionGrantTeams.companyId, connection.companyId),
+          inArray(connectionGrantTeams.grantId, grantIds),
+        ));
       const [members, delegations] =
         grantIds.length === 0
           ? [[], []]
@@ -17991,6 +18116,7 @@ export function toolAccessService(
         grants: grants.map((grant) => ({
           ...toConnectionGrant(grant),
           members: members.filter((member) => member.grantId === grant.id),
+          teamIds: grantTeams.filter((row) => row.grantId === grant.id).map((row) => row.teamId),
           delegations: delegations.filter(
             (delegation) => delegation.grantId === grant.id,
           ),
@@ -18051,6 +18177,7 @@ export function toolAccessService(
       grantId: string,
       memberUserIds: string[],
       actor?: ActorInfo,
+      teamIds?: string[],
     ) => {
       const connection = await getConnectionRow(idOrUid);
       const [grant] = await db
@@ -18074,7 +18201,19 @@ export function toolAccessService(
         ...new Set(memberUserIds.map((id) => id.trim()).filter(Boolean)),
       ];
       const binding = actorBinding(actor);
+      const requestedTeams = teamIds === undefined ? undefined : [...new Set(teamIds)];
+      let willHaveTeams = false;
       const members = await db.transaction(async (tx) => {
+        const currentTeams = await tx
+          .select({ teamId: connectionGrantTeams.teamId })
+          .from(connectionGrantTeams)
+          .where(and(
+            eq(connectionGrantTeams.companyId, connection.companyId),
+            eq(connectionGrantTeams.grantId, grant.id),
+          ));
+        const finalTeams = requestedTeams ?? currentTeams.map((row) => row.teamId);
+        willHaveTeams = finalTeams.length > 0;
+        await assertCompanyTeams(tx, connection.companyId, finalTeams);
         // Serialize replacements before taking the current audience snapshot.
         // Otherwise a second replacement could read the old rows, wait behind
         // an in-flight replacement, and then miss locking a newly-added member.
@@ -18143,7 +18282,7 @@ export function toolAccessService(
           const inactiveExisting = existingUserIds.filter(
             (id) => !active.has(id),
           );
-          if (requested.length === 0 && inactiveExisting.length > 0) {
+          if (requested.length === 0 && !willHaveTeams && inactiveExisting.length > 0) {
             throw conflict(
               "Replace inactive audience members before widening access to the whole company",
               {
@@ -18172,14 +18311,34 @@ export function toolAccessService(
                     grantId: grant.id,
                     subjectType: "user" as const,
                     subjectId,
+                    source: "direct" as const,
                   })),
                 )
                 .returning();
+        if (requestedTeams !== undefined) {
+          await tx.delete(connectionGrantTeams).where(and(
+            eq(connectionGrantTeams.companyId, connection.companyId),
+            eq(connectionGrantTeams.grantId, grant.id),
+          ));
+          if (requestedTeams.length)
+            await tx.insert(connectionGrantTeams).values(requestedTeams.map((teamId) => ({
+              companyId: connection.companyId, grantId: grant.id, teamId,
+            })));
+        }
+        // Team people join as "team" rows. An audience shared only with teams
+        // that have no active people is refused: zero rows means everyone.
+        await syncGrantTeamAudience(tx, connection.companyId, grant.id, { accountLabel: connection.name });
         await tx
           .update(connectionGrants)
           .set({ updatedAt: new Date() })
           .where(eq(connectionGrants.id, grant.id));
-        return inserted;
+        return tx
+          .select()
+          .from(connectionGrantMembers)
+          .where(and(
+            eq(connectionGrantMembers.companyId, connection.companyId),
+            eq(connectionGrantMembers.grantId, grant.id),
+          ));
       });
       await db.insert(toolAccessAuditEvents).values({
         companyId: connection.companyId,
@@ -18193,6 +18352,7 @@ export function toolAccessService(
           grantId: grant.id,
           memberCount: members.length,
           memberUserIds: requested,
+          ...(requestedTeams !== undefined ? { teamIds: requestedTeams } : {}),
         },
       });
       return { ...toConnectionGrant(grant), members };
@@ -18589,6 +18749,7 @@ export function toolAccessService(
       connectionId: string,
       input: PutToolConnectionInstalls,
       actor?: ActorInfo,
+      options?: { additionsOnly?: boolean },
     ): Promise<ToolConnectionInstallSnapshot> => {
       const connection = await getConnectionRow(connectionId);
       const requested = new Map(
@@ -18626,6 +18787,9 @@ export function toolAccessService(
               eq(toolConnectionInstalls.connectionId, connection.id),
             ),
           );
+        if (options?.additionsOnly) {
+          for (const install of existing) requested.set(`${install.targetType}:${install.targetId}`, install);
+        }
         const existingKeys = new Set(
           existing.map(
             (install) => `${install.targetType}:${install.targetId}`,
@@ -18697,7 +18861,7 @@ export function toolAccessService(
         }
         if (requested.size > 0 && connection.connectionPurpose !== "ai") {
           const profile = await appProfileForConnection(tx, connection);
-          for (const install of requested.values()) {
+          for (const install of additions) {
             const [binding] = await tx
               .insert(toolProfileBindings)
               .values({
@@ -18773,6 +18937,7 @@ export function toolAccessService(
     updateConnection: async (
       connectionId: string,
       input: UpdateToolConnection,
+      options?: { reauthorize?: () => Promise<void> },
     ): Promise<ToolConnection> => {
       const existing = await getConnectionRow(connectionId);
       if (input.enabled === true && !existing.enabled) {
@@ -18809,6 +18974,7 @@ export function toolAccessService(
         ...(input.credentialRefs ?? existing.credentialRefs),
         ...(input.credentialSecretRefs ?? existing.credentialSecretRefs),
       ]);
+      await options?.reauthorize?.();
       const [row] = await db
         .update(toolConnections)
         .set({

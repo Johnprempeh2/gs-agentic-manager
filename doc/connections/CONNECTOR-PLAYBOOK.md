@@ -326,6 +326,10 @@ IDs to an auditable profile, and leaves **Ask first** available for any action.
 The open default changes the initial policy; it does not create a route around a
 policy the operator has applied.
 
+Saving an installation list grants the app profile only to newly added targets.
+An existing target keeps its saved profile assignments, including a removed
+app profile. Removing and reinstalling a target applies the current defaults.
+
 If a destructive provider cannot be safe with those defaults, add a narrowly
 reviewed provider policy with tests. Do not hide a dangerous tool by
 misclassifying it as read, and do not silently change global defaults in a
@@ -1595,7 +1599,17 @@ registers a client on the fly and stores it on the connection:
   client.
 - Env-registered clients always win: when
   `GSAM_TOOL_OAUTH_<PROVIDER>_CLIENT_ID/_SECRET` are configured, the
-  broker uses them (`customer` ownership) and skips registration. List both
+  broker uses them (`customer` ownership) and skips registration. The broker
+  sends an env client only to the method's `defaults.tokenEndpoint`, or, when
+  the method has none, to a token endpoint on the exact host of its fixed
+  `serverUrl`, `discoveryUrl`, `metadataUrl` or `authorizationEndpoint`. Set
+  `defaults.tokenEndpoint` when the vendor's token endpoint is on another host.
+  The method must list `customer` ownership. Box, Notion, PostHog, Sentry,
+  Vercel and Xero rely on the same-host rule today: if their discovery returns
+  a token endpoint on another host, a deployment-wide client is refused until
+  the endpoint is pinned, and a client added to the connection always works.
+  `tool-access-instance-oauth-client.test.ts` fails when a new customer method
+  neither pins its token endpoint nor joins that named list. List both
   `customer` and `dcr` in the method's `ownershipModes` when the vendor
   supports both.
 

@@ -31,6 +31,7 @@ import {
   type AdapterExecutionTarget,
   type AdapterExecutionTargetPaperclipBridgeHandle,
   type AdapterExecutionTargetProcessSessionBridgeHandle,
+  type AdapterExecutionTargetProcessSessionTerminalEvidence,
   type AdapterExecutionTargetTimeoutResolution,
   type AdapterManagedRuntimeAsset,
   type PreparedAdapterExecutionTargetRuntime,
@@ -77,6 +78,8 @@ import {
 } from "@greatstone/adapter-utils/server-utils";
 import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { wrapWithAgentSecretShield } from "../local-process-sandbox.js";
+import { redactDiagnosticText } from "../command-redaction.js";
+import { collectRunSecretValues, redactRunSecretValues } from "../run-secret-values.js";
 import { createEphemeralSessionEnvironmentStore } from "./ephemeral-session-environment.js";
 import {
   createAcpRuntime,
@@ -1924,12 +1927,26 @@ async function buildRuntime(input: {
     url,
     connectionId,
   }));
-  const mcpServers: NonNullable<AcpRuntimeOptions["mcpServers"]> = runtimeMcpServers.map((server) => ({
-    type: "http",
-    name: server.name,
-    url: server.url,
-    headers: [{ name: "Authorization", value: `Bearer ${server.token}` }],
-  }));
+  // The Claude Agent SDK writes HTTP MCP servers, headers included, into the
+  // CLI's inline `--mcp-config` argument, so a literal bearer token shows in
+  // `ps` output. For Claude, send a `${VAR}` reference that Claude Code expands
+  // at connect time and put the token in the launch env (upstream #22206).
+  // Other agents keep the literal header: their CLIs have no known expansion.
+  const mcpBearerEnv: Record<string, string> = {};
+  const mcpServers: NonNullable<AcpRuntimeOptions["mcpServers"]> = runtimeMcpServers.map((server, index) => {
+    let credential = server.token;
+    if (acpxAgent === "claude") {
+      const name = `GSAM_ACPX_MCP_BEARER_TOKEN_${index}`;
+      mcpBearerEnv[name] = server.token;
+      credential = `\${${name}}`;
+    }
+    return {
+      type: "http",
+      name: server.name,
+      url: server.url,
+      headers: [{ name: "Authorization", value: `Bearer ${credential}` }],
+    };
+  });
   // Resolve the wall-clock timeout through the shared execution-target
   // resolver so sandbox-backed runs pick up the 4h backstop default while
   // local/SSH runs keep the historical "0 = no adapter timeout" behavior.
@@ -2013,6 +2030,7 @@ async function buildRuntime(input: {
     if (!scratchKeys.has(key) || value !== scratch.dir) resolvedAdapterEnv[key] = value;
   }
   if (authToken) env.GSAM_API_KEY = authToken;
+  Object.assign(env, mcpBearerEnv);
   // For the claude agent, set model via ANTHROPIC_MODEL at startup rather than
   // via session/set_config_option — the ACP server's set_config_option handler
   // validates the value against its internal available-models list and rejects
@@ -3448,6 +3466,33 @@ async function readChildStderrTail(input: {
   }
 }
 
+
+const ACP_REQUEST_FAILURE_TITLE_MAX_CHARS = 4_096;
+
+/**
+ * Provider text from a JSON-RPC error (upstream #18087). Redact every value the
+ * run was given (configured env, secret-named launch env, the run API key) and
+ * common credential shapes, drop control characters except line breaks and
+ * tabs, then bound the length.
+ */
+function sanitizeAcpRequestFailureText(
+  text: string,
+  launchEnv: Readonly<Record<string, unknown>>,
+  authToken: string | null | undefined,
+  configEnv: Readonly<Record<string, unknown>>,
+): string {
+  const secretValues = collectRunSecretValues(launchEnv, {
+    secretKeys: Object.keys(configEnv),
+    extraValues: [authToken, ...Object.values(configEnv).filter((value): value is string => typeof value === "string")],
+  });
+  const redacted = redactDiagnosticText(redactRunSecretValues(text, secretValues))
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  if (redacted.length <= ACP_REQUEST_FAILURE_TITLE_MAX_CHARS) return redacted;
+  const omitted = redacted.length - ACP_REQUEST_FAILURE_TITLE_MAX_CHARS;
+  return `${redacted.slice(0, ACP_REQUEST_FAILURE_TITLE_MAX_CHARS)}… [${omitted} characters omitted]`;
+}
+
 async function emitAcpxFailure(input: {
   ctx: AdapterExecutionContext;
   prepared: AcpxPreparedRuntime;
@@ -3470,9 +3515,24 @@ async function emitAcpxFailure(input: {
   childStderrTail: string | null;
 }> {
   const { ctx, prepared, err, phase, messageOverride, suppressChildStderrTail } = input;
+  const requestError = parseObject(err);
+  const data = parseObject(requestError.data);
+  const detail = typeof requestError.data === "string"
+    ? requestError.data
+    : asString(data.details, asString(data.message, ""));
   const rawMessage = err instanceof Error ? err.message : String(err);
-  const message = messageOverride ?? rawMessage;
+  const message = messageOverride ?? (detail
+    ? sanitizeAcpRequestFailureText(
+      rawMessage.includes(detail) ? rawMessage : `${rawMessage}\n${detail}`,
+      prepared.env,
+      ctx.authToken,
+      parseObject(ctx.config.env),
+    ) || "ACP request failed."
+    : rawMessage);
   const classified = classifyError(err, phase);
+  if (typeof requestError.code === "number" && Number.isSafeInteger(requestError.code)) {
+    classified.errorMeta = { ...classified.errorMeta, rpcCode: requestError.code };
+  }
   const childStderrTail = suppressChildStderrTail
     ? null
     : await readChildStderrTail({ logPath: prepared.childStderrLogPath });
@@ -3874,6 +3934,28 @@ function openTurnSpan(
   };
 }
 
+/**
+ * How the sandbox agent process session ended, when the bridge saw it end.
+ * Separates a process that exited or was killed from a host proxy that closed
+ * by itself. Unknown exit codes and signals are left out.
+ */
+export function summarizeAcpProcessTerminal(
+  evidence: AdapterExecutionTargetProcessSessionTerminalEvidence | null | undefined,
+): {
+  acpProcessTerminalSource?: AdapterExecutionTargetProcessSessionTerminalEvidence["source"];
+  acpProcessTerminalOutcome?: AdapterExecutionTargetProcessSessionTerminalEvidence["outcome"];
+  acpProcessTerminalExitCode?: number;
+  acpProcessTerminalSignal?: string;
+} {
+  if (!evidence) return {};
+  return {
+    acpProcessTerminalSource: evidence.source,
+    acpProcessTerminalOutcome: evidence.outcome,
+    ...(typeof evidence.exitCode === "number" ? { acpProcessTerminalExitCode: evidence.exitCode } : {}),
+    ...(evidence.signal !== "unknown" ? { acpProcessTerminalSignal: evidence.signal } : {}),
+  };
+}
+
 export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
   const createRuntime = deps.createRuntime ?? createAcpRuntime;
   const now = deps.now ?? (() => Date.now());
@@ -4251,12 +4333,17 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // target mutable so a later agent respawn records identity on the current
         // heartbeat instead of the run that originally created the runtime.
         processIdentitySink.current = ctx.onSpawn;
+        processIdentitySink.currentRunId = ctx.runId;
         flushChildStderr(childStderrState);
         childStderrState.logPath = prepared.childStderrLogPath;
         const persistedRuntimeStore = createRuntimeStore({ stateDir: prepared.stateDir });
         // Resume with this run's launch environment; keep it out of the saved
         // conversation record without mutating the live runtime's options.
-        const runtimeStore = createEphemeralSessionEnvironmentStore(persistedRuntimeStore, prepared.env);
+        const runtimeStore = createEphemeralSessionEnvironmentStore(
+          persistedRuntimeStore,
+          prepared.env,
+          () => processIdentitySink.currentRunId,
+        );
         const runtimeOptions: PaperclipAcpRuntimeOptions = {
           cwd: prepared.cwd,
           // Host-only spawn cwd for the relay proxy on the remote process-session
@@ -4541,7 +4628,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             ...referencedProjectStagingFailuresField,
             model: prepared.requestedModel || null,
             clearSession,
-            resultJson: { phase: "ensure_session" },
+            resultJson: {
+              phase: "ensure_session",
+              ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
+            },
             summary: message,
           };
           return settleFor("handshake", err);
@@ -4571,7 +4661,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             ...billingFields,
             ...referencedProjectStagingFailuresField,
             model: prepared.requestedModel || null,
-            resultJson: { phase: "ensure_session" },
+            resultJson: {
+              phase: "ensure_session",
+              ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
+            },
             summary: "ACPX did not return a runtime session handle.",
           };
           return settleFor(
@@ -4611,7 +4704,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           ...referencedProjectStagingFailuresField,
           model: prepared.requestedModel || null,
           clearSession,
-          resultJson: { phase: "create_runtime" },
+          resultJson: {
+            phase: "create_runtime",
+            ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
+          },
           summary: message,
         };
         return settleFor("runtime_create", err);
@@ -4668,6 +4764,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             requestedModel: prepared.requestedModel || null,
             requestedThinkingEffort: prepared.requestedThinkingEffort || null,
             fastMode: prepared.fastMode,
+            ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
           },
           summary: message,
         };
@@ -5072,6 +5169,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             requestedModel: prepared.requestedModel || null,
             requestedThinkingEffort: prepared.requestedThinkingEffort || null,
             fastMode: prepared.fastMode,
+            ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
             ...(turnUsage.usageDetail ? { usage: turnUsage.usageDetail } : {}),
             ...(turnUsage.cumulativeCostUsd != null
               ? { cumulativeCostUsd: turnUsage.cumulativeCostUsd }

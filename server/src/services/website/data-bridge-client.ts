@@ -7,7 +7,21 @@
 // same string with the idempotency key as a last line.
 import { createHash, createPrivateKey, randomBytes, sign, type KeyObject } from "node:crypto";
 import { z } from "zod";
-import { deepDiveSyncSitePath, type DeepDiveSyncPayload, type WebsiteCommerceResource, type WebsiteDataResource } from "@greatstone/shared";
+import {
+  WEBSITE_CLIENT_MEMBER_ROLES,
+  WEBSITE_STAFF_ROLES,
+  deepDiveSyncSitePath,
+  deepDiveSyncV2SitePath,
+  portalPrototypesSitePath,
+  websiteAccessChangeCall,
+  websiteActivityBatchSchema,
+  type DeepDiveSyncPayload,
+  type DeepDiveSyncPayloadV2,
+  type PortalPrototypesPayload,
+  type WebsiteAccessChange,
+  type WebsiteCommerceResource,
+  type WebsiteDataResource,
+} from "@greatstone/shared";
 import { HttpError } from "../../errors.js";
 
 export const BRIDGE_SCHEME = "gs-bridge-v1";
@@ -20,7 +34,9 @@ export type WebsiteBridgeErrorCode =
   | "not_configured" | "unreachable" | "timeout" | "unauthorized" | "clock_skew" | "replay"
   | "forbidden" | "not_found" | "bad_request" | "bad_response" | "server_error"
   // writes and refund requests (GRE-2354 2c(b))
-  | "conflict" | "denied" | "idempotency_mismatch" | "over_refundable";
+  | "conflict" | "denied" | "idempotency_mismatch" | "over_refundable"
+  // activation steps (GRE-3982)
+  | "licence_key_in_text";
 
 const MESSAGES: Record<WebsiteBridgeErrorCode, string> = {
   not_configured: "The website data bridge is not set up for this site. A person with Publish rights makes a read key under Website > Releases > Site connection.",
@@ -38,12 +54,13 @@ const MESSAGES: Record<WebsiteBridgeErrorCode, string> = {
   denied: "The website refused this change: only a person can do it.",
   idempotency_mismatch: "The website already has a different change under this request's key. Nothing was written.",
   over_refundable: "The refund is more than is left to refund on this order.",
+  licence_key_in_text: "The website refused the text: it holds a full licence key. Take the key out; customers see their own key beside the steps.",
 };
 
 const RETRY_STATUSES = new Set([502, 503, 504]);
 /** What GSAM answers its own caller. Anything not listed is the site's problem: 502. */
 const GSAM_STATUS: Partial<Record<WebsiteBridgeErrorCode, number>> = {
-  not_configured: 409, not_found: 404, bad_request: 400,
+  not_configured: 409, not_found: 404, bad_request: 400, licence_key_in_text: 400,
   conflict: 409, denied: 403, idempotency_mismatch: 409, over_refundable: 409,
 };
 
@@ -152,6 +169,15 @@ type WriteMethod = "POST" | "PATCH" | "DELETE";
 type BridgeMethod = "GET" | "PUT" | WriteMethod;
 
 const ATTEMPT_TIMEOUT_MS = 10_000;
+/** The site takes a PO of at most 10 MB (request-quote); a little room above it. */
+const MAX_FILE_BYTES = 12 * 1024 * 1024;
+
+export type WebsiteBridgeFile = { bytes: Buffer; contentType: "application/zip" | "application/octet-stream"; fileName: string };
+/** Letters, digits, dot, dash and underscore only, never a leading dot: safe in a content-disposition header. */
+export function safeFileName(name: string | undefined) {
+  const safe = String(name ?? "").replace(/[^\w.-]+/g, "_").replace(/^\.+/, "").slice(-120);
+  return safe || "download";
+}
 const CALL_DEADLINE_MS = 25_000;
 const BACKOFF_MS = [300, 1_000];
 const MAX_RETRY_AFTER_MS = 5_000;
@@ -162,16 +188,30 @@ export const bridgeHealthSchema = z.object({
   /** The GSAM and website contract the site speaks (GRE-2633); a site from before it leaves it out. */
   siteContract: z.number().int().positive().optional().catch(undefined),
 });
+export const bridgeReleaseHealthSchema = bridgeHealthSchema.extend({
+  capability: z.literal("read"), siteContract: z.number().int().positive(),
+});
+export const bridgeActivityEventsSchema = z.object({
+  items: z.array(z.object({
+    sequence: z.string().max(19).regex(/^(0|[1-9]\d*)$/), id: z.string(), organisationId: z.string(),
+    kind: z.string(), subjectId: z.string().nullable(), label: z.string(), occurredAt: z.string(),
+  })).max(100),
+  nextCursor: z.string().max(19).regex(/^(0|[1-9]\d*)$/),
+});
+export const bridgeSchemaProbeSchema = z.object({
+  tables: z.object({ billing_lines: z.boolean(), client_activity_outbox: z.boolean() }).strict(),
+}).strict();
 export const bridgeListSchema = z.object({ items: z.array(z.record(z.string(), z.unknown())), nextCursor: z.string().nullable() });
 export const bridgeItemSchema = z.object({ item: z.record(z.string(), z.unknown()) });
 /** `imports/:id`: the job, and a page of its rows. */
 export const bridgeImportItemSchema = bridgeItemSchema.extend({ rows: z.array(z.record(z.string(), z.unknown())), nextCursor: z.string().nullable() });
 /**
- * A Stripe object id (`pi_…`, `ch_…`: a prefix, then 14+ letters and digits with at least one digit) or a Stripe key
- * (`sk_test_…`, `rk_live_…`, `whsec_…`). The payment report must never carry one (GRE-2354 section 7). Snake-case
- * values such as `in_progress` do not match: they have an underscore and no digit.
+ * A Stripe object id (`pi_…`, `ch_…`: a prefix, then 14+ letters and digits with at least one digit; or a prefix, a
+ * mode and 8+ with a digit, as a Checkout Session's `cs_test_…`) or a Stripe key (`sk_test_…`, `rk_live_…`, `whsec_…`).
+ * The payment report must never carry one (GRE-2354 section 7, GRE-2580). Snake-case values such as `in_progress` or
+ * `cs_test_pending` do not match: they have no digit.
  */
-const STRIPE_ID_RE = /\b(?:(?:pi|ch|re|py|in|ii|cus|sub|txn|po|pm|acct|evt|cs|seti|src|tok|card|ba)_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{14,}|(?:sk|rk|pk)_(?:test|live)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{16,})\b/;
+const STRIPE_ID_RE = /\b(?:(?:pi|ch|re|py|in|ii|cus|sub|txn|po|pm|acct|evt|cs|seti|src|tok|card|ba)_(?:(?:test|live)_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{8,}|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{14,})|(?:sk|rk|pk)_(?:test|live)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{16,})\b/;
 /** The site's own answer (greatstone-website `bridgePayments`): no envelope, no `from`/`to`. GSAM wraps it. */
 export const bridgePaymentReportSchema = z.object({
   stripeMode: z.enum(["test", "live", "unset"]),
@@ -179,12 +219,70 @@ export const bridgePaymentReportSchema = z.object({
   nextCursor: z.string().nullable(),
 }).passthrough().refine((value) => !STRIPE_ID_RE.test(JSON.stringify(value)), "the payment report carried a Stripe id or key");
 export const bridgeSyncAckSchema = z.object({ ok: z.literal(true), tenantId: z.string() });
+export const bridgeSyncV2AckSchema = z.object({ ok: z.literal(true), organisationId: z.string() });
+export const bridgePrototypesAckSchema = z.object({ ok: z.literal(true), customerId: z.string() });
 /** A write's answer: the row as it is after the change (`imports/:id/apply` adds the apply result). */
 export const bridgeWriteSchema = z.object({ item: z.record(z.string(), z.unknown()), result: z.unknown().optional() });
+/**
+ * A commerce settings change's answer (GRE-4782 contract): the row after it, the licence-issued email's outcome
+ * (`sent`, `not_sent`, `not_configured`, or `sending` on a replay), or a deleted lead's id (no row is left).
+ */
+export const bridgeSettingsWriteSchema = z.union([
+  z.object({ item: z.record(z.string(), z.unknown()), email: z.string().optional() }),
+  z.object({ id: z.string().min(1), deleted: z.literal(true) }),
+]);
+/**
+ * A vendor's activation steps (GRE-3981 contract). Only these fields come through: anything else the site might add
+ * (a key, a last 4) is dropped, so GSAM never passes it on.
+ */
+export const bridgeActivationStepsSchema = z.object({
+  item: z.object({
+    vendorId: z.string().min(1), vendorName: z.string(), status: z.string(), activationSteps: z.string().nullable(),
+    rowVersion: z.number().int(), updatedAt: z.string(), licencesInRange: z.number().int().nonnegative(),
+  }),
+});
+/**
+ * A portal document (GRE-4081 contract, "Portal documents"). Only these fields come through: anything else the site
+ * might add (a PDF path, a website user id) is dropped, so GSAM never passes it on.
+ */
+export const bridgePortalDocumentSchema = z.object({
+  id: z.string().min(1), customer_id: z.string(), kind: z.string(), series: z.string().nullable(), version: z.number().int(),
+  title: z.string(), summary: z.string().nullable(), body: z.unknown(), demos: z.unknown(), pdf_sha256: z.string().nullable(),
+  has_pdf: z.boolean(), action: z.string().nullable(), confirmation_text: z.string().nullable(), signatory_email: z.string().nullable(),
+  status: z.string(), content_sha256: z.string().nullable(), approval_id: z.string().nullable(), created_by_kind: z.string(),
+  created_run_id: z.string().nullable(), published_at: z.string().nullable(), withdrawn_at: z.string().nullable(),
+  created_at: z.string(), updated_at: z.string(), row_version: z.number().int(),
+});
+export const bridgePortalDocumentAnswerSchema = z.object({ item: bridgePortalDocumentSchema, approvalId: z.string().min(1).optional() });
 /** A refund request row, as `bridge_request_refund` and `bridge_refund_decision` return it. */
 export const bridgeRefundRequestSchema = z.object({
   item: z.object({ id: z.string().min(1), status: z.string() }).passthrough(),
 });
+
+/**
+ * People and access (GRE-4085, contract "People and access"). Only these fields come through: anything else the site
+ * might add is dropped. Each list is one page.
+ */
+export const bridgeStaffSchema = z.object({
+  id: z.string().min(1), email: z.string(), name: z.string().nullable(), role: z.enum(WEBSITE_STAFF_ROLES), isActive: z.boolean(),
+  canSignIn: z.boolean(), portalApprover: z.boolean(), lastLoginAt: z.string().nullable(), updatedAt: z.string(),
+});
+export const bridgeApproverSchema = z.object({
+  staffId: z.string().min(1), email: z.string(), name: z.string().nullable(), label: z.string(), staffActive: z.boolean(), addedAt: z.string(),
+});
+export const bridgeMemberSchema = z.object({
+  membershipId: z.string().min(1), organisationId: z.string().min(1), userId: z.string().nullable(), email: z.string(),
+  name: z.string().nullable(), role: z.enum(WEBSITE_CLIENT_MEMBER_ROLES), isPrimary: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
+});
+const accessListOf = <T extends z.ZodTypeAny>(item: T) => z.object({ items: z.array(item), nextCursor: z.null() });
+export const bridgeAccessAnswerSchemas = {
+  staff_role: z.object({ item: bridgeStaffSchema }),
+  approver_set: z.object({ item: bridgeApproverSchema }),
+  approver_remove: z.object({ staffId: z.string().min(1), removed: z.literal(true) }),
+  member_add: z.object({ item: bridgeMemberSchema }),
+  member_role: z.object({ item: bridgeMemberSchema }),
+  member_remove: z.object({ membershipId: z.string().min(1), organisationId: z.string().min(1), removed: z.literal(true) }),
+} as const;
 
 export interface WebsiteBridgeClientOptions {
   baseUrl: string;
@@ -202,7 +300,7 @@ function codeFor(status: number, siteCode: string | undefined): WebsiteBridgeErr
     return siteCode === "idempotency_mismatch" || siteCode === "over_refundable" ? siteCode : "conflict";
   }
   if (status === 404) return "not_found";
-  if (status === 400) return "bad_request";
+  if (status === 400) return siteCode === "licence_key_in_text" ? siteCode : "bad_request";
   return status >= 500 ? "server_error" : "bad_response";
 }
 
@@ -245,6 +343,34 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
   }
 
   /**
+   * A file the site streams (admin parity round 2): a buyer's PO or a lead's agent package. A signed read, one try (a
+   * person clicks again); the bytes are capped, and the name comes from the site's content-disposition, made safe.
+   */
+  async function file(path: string, actor: WebsiteBridgeActor): Promise<WebsiteBridgeFile> {
+    const url = new URL(`/api/admin/v1/${path.replace(/^\/+/, "")}`, base);
+    const headers = signBridgeRequest({ method: "GET", url, kid: options.credential.kid, privateKey: options.credential.privateKey,
+      actor, nowSeconds: Math.floor(now() / 1000) });
+    let res: Response;
+    try {
+      res = await fetchImpl(url, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(CALL_DEADLINE_MS) });
+    } catch (error) {
+      const name = (error as { name?: string })?.name;
+      throw new WebsiteBridgeError(name === "TimeoutError" || name === "AbortError" ? "timeout" : "unreachable");
+    }
+    if (!res.ok) {
+      const errBody = errorBody.safeParse(await res.json().catch(() => null));
+      throw new WebsiteBridgeError(codeFor(res.status, errBody.success ? errBody.data.error.code : undefined), res.status,
+        errBody.success ? errBody.data.error.code : `HTTP ${res.status}`);
+    }
+    if (Number(res.headers.get("content-length")) > MAX_FILE_BYTES) throw new WebsiteBridgeError("bad_response", res.status, "file too large");
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > MAX_FILE_BYTES) throw new WebsiteBridgeError("bad_response", res.status, "file too large");
+    const named = /filename="([^"]*)"/.exec(res.headers.get("content-disposition") ?? "")?.[1];
+    return { bytes, contentType: res.headers.get("content-type") === "application/zip" ? "application/zip" : "application/octet-stream",
+      fileName: safeFileName(named) };
+  }
+
+  /**
    * One call: at most two retries, only after a network error, a timeout or a 502/503/504. 4xx is never retried.
    * A PUT is retried too: it replaces the whole resource, so sending it twice is the same as once. A write keeps
    * one idempotency key for all its tries (each with a new nonce), so the site writes it at most once.
@@ -271,7 +397,7 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
   const get = <T>(path: string, query: Record<string, string | undefined>, actor: WebsiteBridgeActor, schema: z.ZodType<T>) =>
     call("GET", path, query, undefined, actor, schema);
   /** A v2 write: one idempotency key per logical call (or the caller's, so a later call can replay it). No query. */
-  const send = <T>(method: WriteMethod, path: string, body: Record<string, unknown> | undefined, actor: WebsiteBridgeActor,
+  const send = <T>(method: WriteMethod | "PUT", path: string, body: Record<string, unknown> | undefined, actor: WebsiteBridgeActor,
     schema: z.ZodType<T>, idempotencyKey = newBridgeIdempotencyKey()) =>
     call(method, `/api/admin/v1/${path.replace(/^\/+/, "")}`, {}, body === undefined ? "" : JSON.stringify(body), actor, schema,
       idempotencyKey);
@@ -279,6 +405,12 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
 
   return {
     health: (actor: WebsiteBridgeActor) => get("/api/admin/v1/health", {}, actor, bridgeHealthSchema),
+    activity: (cursor: string, actor: WebsiteBridgeActor) =>
+      get("/api/admin/v1/activity-events", { cursor, limit: "100" }, actor, websiteActivityBatchSchema),
+    releaseHealth: (actor: WebsiteBridgeActor) => get("/api/admin/v1/health", {}, actor, bridgeReleaseHealthSchema),
+    activityEvents: (cursor: string, limit: number, actor: WebsiteBridgeActor) =>
+      get("/api/admin/v1/activity-events", { cursor, limit: String(limit) }, actor, bridgeActivityEventsSchema),
+    schemaProbe: (actor: WebsiteBridgeActor) => get("/api/admin/v1/schema", {}, actor, bridgeSchemaProbeSchema),
     list: (resource: WebsiteDataResource | WebsiteCommerceResource,
       filters: { customer?: string; updatedSince?: string; cursor?: string; limit?: number }, actor: WebsiteBridgeActor) =>
       get(`/api/admin/v1/${resource}`, { customer: filters.customer, updatedSince: filters.updatedSince, cursor: filters.cursor,
@@ -289,6 +421,8 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
     importJob: (id: string, page: { cursor?: string; limit?: number }, actor: WebsiteBridgeActor) =>
       get(`/api/admin/v1/imports/${encodeURIComponent(id)}`, { cursor: page.cursor, limit: limitOf(page.limit) }, actor, bridgeImportItemSchema),
     fx: (actor: WebsiteBridgeActor) => get("/api/admin/v1/fx", {}, actor, bridgeItemSchema),
+    /** A file the site streams: `quotes/<id>/po-document`, `orders/<id>/po-document` or `enquiries/fd-<id>/agent-package`. */
+    file,
     payments: async (range: { from?: string; to?: string }, actor: WebsiteBridgeActor) => {
       const site = await get("/api/admin/v1/payments", { from: range.from, to: range.to }, actor, bridgePaymentReportSchema);
       return { report: { from: range.from ?? null, to: range.to ?? null, ...site } };
@@ -296,12 +430,24 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
     /** Deep Dive sync (GRE-2439): replace one tenant's snapshot on the site. Needs a `write` key. */
     putDeepDiveTenant: (tenantId: string, payload: DeepDiveSyncPayload, actor: WebsiteBridgeActor) =>
       call("PUT", deepDiveSyncSitePath(tenantId), {}, JSON.stringify(payload), actor, bridgeSyncAckSchema),
+    /** Deep Dive sync v2 (GRE-2896): replace one website organisation's snapshot. Needs a `write` key. */
+    putDeepDiveOrganisation: (organisationId: string, payload: DeepDiveSyncPayloadV2, actor: WebsiteBridgeActor) =>
+      call("PUT", deepDiveSyncV2SitePath(organisationId), {}, JSON.stringify(payload), actor, bridgeSyncV2AckSchema),
+    /** Prototypes (14 Nov): replace one client's shared prototypes in its portal. Needs a `write` key. */
+    putPortalPrototypes: (customerId: string, payload: PortalPrototypesPayload, actor: WebsiteBridgeActor) =>
+      call("PUT", portalPrototypesSitePath(customerId), {}, JSON.stringify(payload), actor, bridgePrototypesAckSchema),
     /**
      * A commerce write (GRE-2354 2c(b)) on the `write` key: `path` is after `/api/admin/v1/`, e.g. `offerings/<id>`.
      * Needs a write key; the site refuses it on any other.
      */
     write: (method: WriteMethod, path: string, body: Record<string, unknown> | undefined, actor: WebsiteBridgeActor,
       idempotencyKey?: string) => send(method, path, body, actor, bridgeWriteSchema, idempotencyKey),
+    /**
+     * A commerce settings change (GRE-4782) on the `write` key: orders, enquiries, clients, the timeline, licences,
+     * tiers and receipts. The site refuses an agent or system actor a people-only one (403 denied).
+     */
+    settingsWrite: (method: WriteMethod, path: string, body: Record<string, unknown> | undefined, actor: WebsiteBridgeActor,
+      idempotencyKey?: string) => send(method, path, body, actor, bridgeSettingsWriteSchema, idempotencyKey),
     /**
      * Parallel Interview (gs-interview-v1, GRE-2665): `path` is after `/api/admin/v1/interview/`, keyed by the
      * website organisation id. The answer is parsed by the caller. Reads use the read key, writes the write key.
@@ -310,6 +456,38 @@ export function createWebsiteBridgeClient(options: WebsiteBridgeClientOptions) {
       get(`/api/admin/v1/interview/${path.replace(/^\/+/, "")}`, query, actor, z.record(z.string(), z.unknown())),
     interviewWrite: (path: string, body: Record<string, unknown>, actor: WebsiteBridgeActor, idempotencyKey?: string) =>
       send("POST", `interview/${path.replace(/^\/+/, "")}`, body, actor, z.record(z.string(), z.unknown()), idempotencyKey),
+    /**
+     * Sets or clears one vendor's licence activation steps (GRE-3982) on the `write` key, signed v2. A PUT replaces
+     * the steps, and one idempotency key covers every try, so the site writes it at most once.
+     */
+    putActivationSteps: (vendorId: string, input: { activationSteps: string | null; expectedRowVersion: number }, actor: WebsiteBridgeActor,
+      idempotencyKey?: string) =>
+      send("PUT", `vendors/${encodeURIComponent(vendorId)}/activation-steps`,
+        { activationSteps: input.activationSteps, expectedRowVersion: input.expectedRowVersion }, actor, bridgeActivationStepsSchema,
+        idempotencyKey),
+    /** People and access reads (GRE-4085), on the read key. Open to any actor. */
+    accessStaff: (actor: WebsiteBridgeActor) => get("/api/admin/v1/access/staff", {}, actor, accessListOf(bridgeStaffSchema)),
+    accessPortalApprovers: (actor: WebsiteBridgeActor) =>
+      get("/api/admin/v1/access/portal-approvers", {}, actor, accessListOf(bridgeApproverSchema)),
+    accessClientMembers: (customerId: string, actor: WebsiteBridgeActor) =>
+      get(`/api/admin/v1/access/clients/${encodeURIComponent(customerId)}/members`, {}, actor, accessListOf(bridgeMemberSchema)),
+    /**
+     * One access change on the `write` key, signed v2. People only: the site answers an agent or system actor with
+     * 403 denied and changes nothing.
+     */
+    accessChange: <K extends WebsiteAccessChange["kind"]>(change: WebsiteAccessChange & { kind: K }, actor: WebsiteBridgeActor,
+      idempotencyKey?: string) => {
+      const { method, path, body } = websiteAccessChangeCall(change);
+      const schema = bridgeAccessAnswerSchemas[change.kind] as unknown as z.ZodType<z.infer<(typeof bridgeAccessAnswerSchemas)[K]>>;
+      return send(method, path, body, actor, schema, idempotencyKey);
+    },
+    /**
+     * A portal document write (GRE-4083) on the `write` key, signed v2: `path` is after `/api/admin/v1/portal-documents`,
+     * e.g. `/<id>/submit`. The site refuses approve-and-publish to anyone but a registered portal approver, and
+     * withdraw to an agent.
+     */
+    portalDocumentWrite: (method: "POST" | "PATCH", path: string, body: Record<string, unknown>, actor: WebsiteBridgeActor,
+      idempotencyKey?: string) => send(method, `portal-documents${path}`, body, actor, bridgePortalDocumentAnswerSchema, idempotencyKey),
     /** Records a refund request on the `refund_request` key. Moves no money. */
     requestRefund: (input: { orderId: string; amountMinor: number; reason: string }, actor: WebsiteBridgeActor, idempotencyKey?: string) =>
       send("POST", "refund-requests", { orderId: input.orderId, amountMinor: input.amountMinor, reason: input.reason }, actor,

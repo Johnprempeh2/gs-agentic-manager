@@ -98,6 +98,7 @@ export function IssueChatThread({
   reassignOptions = [],
   currentAssigneeValue = "",
   suggestedAssigneeValue,
+  reviewRecipientValue = null,
   mentions = [],
   composerPause = null,
   composerDisabledReason = null,
@@ -1042,6 +1043,7 @@ export function IssueChatThread({
             <div
               ref={composerViewportAnchorRef}
               data-testid="issue-chat-composer-dock"
+              data-orb-avoid
               className="sticky bottom-(--sz-calc-8) z-sticky space-y-2 bg-gradient-to-t from-background via-background/95 to-background/0 pt-6"
             >
               <IssueChatComposer
@@ -1059,6 +1061,7 @@ export function IssueChatThread({
                 reassignOptions={reassignOptions}
                 currentAssigneeValue={currentAssigneeValue}
                 suggestedAssigneeValue={suggestedAssigneeValue}
+                reviewRecipientValue={reviewRecipientValue}
                 mentions={mentions}
                 agentMap={agentMap}
                 hasActiveRun={!!hasActiveRun}

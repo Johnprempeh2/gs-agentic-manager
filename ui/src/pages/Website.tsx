@@ -7,7 +7,8 @@ import {
   Globe,
   Lock,
   MousePointerClick,
-  Search,
+  Plus,
+  Settings2,
   Target,
   TrendingUp,
   Users,
@@ -32,9 +33,10 @@ import { MetricCard } from "../components/MetricCard";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { FeatureTour } from "../components/FeatureTour";
 import { WEBSITE_TOUR } from "../lib/feature-tours";
+import { WEBSITE_TAB_TOURS } from "../lib/website-tours";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
-import { Link, useSearchParams } from "@/lib/router";
+import { Link, useNavigate, useSearchParams } from "@/lib/router";
 import { cn, formatCalendarDay, formatDateTime, projectRouteRef, relativeTime } from "@/lib/utils";
 import { projectsApi } from "../api/projects";
 import { PageTabBar } from "../components/PageTabBar";
@@ -50,11 +52,13 @@ import {
   websiteTabFrom,
   type WebsiteTab,
 } from "../components/website/WebsiteHub";
-import { WebsitePagesTab, useOpenWebsiteEditor } from "../components/website/WebsiteEditorWorkspace";
-import { WebsiteGa4Link, WebsiteSetupForm, useCanManageWebsite } from "../components/website/WebsiteSetup";
+import { WebsitePagesTab } from "../components/website/WebsiteEditorWorkspace";
+import { WebsiteDetailsForm, WebsiteGa4Link, WebsiteSetupForm, useCanManageWebsite } from "../components/website/WebsiteSetup";
 import { WebsiteCollectionsTab } from "../components/website/WebsiteCollections";
 import { WebsiteHomeTab } from "../components/website/WebsiteHome";
 import { WebsiteStyleTab } from "../components/website/WebsiteStyle";
+import { WebsitePeopleTab } from "../components/website/WebsitePeople";
+import { WebsitePortalDocumentsTab } from "../components/website/WebsitePortalDocuments";
 
 /* ---- Formatting ---- */
 
@@ -82,10 +86,10 @@ const ERROR_SOURCE_LABELS: Record<WebsitePullError["source"], string> = {
 };
 
 const PULL_STATUS: Record<WebsitePullStatus, { label: string; className: string }> = {
-  running: { label: "Pulling now", className: "bg-status-running-soft text-status-running-foreground" },
-  succeeded: { label: "Pulled", className: "bg-status-success-soft text-status-success-foreground" },
-  partial: { label: "Partly pulled", className: "bg-status-warning/15 text-status-warning-foreground" },
-  failed: { label: "Pull failed", className: "bg-status-danger-soft text-status-danger-foreground" },
+  running: { label: "Updating now", className: "bg-status-running-soft text-status-running-foreground" },
+  succeeded: { label: "Updated", className: "bg-status-success-soft text-status-success-foreground" },
+  partial: { label: "Partly updated", className: "bg-status-warning/15 text-status-warning-foreground" },
+  failed: { label: "Update failed", className: "bg-status-danger-soft text-status-danger-foreground" },
 };
 
 /* ---- Building blocks ---- */
@@ -174,7 +178,7 @@ function DataTable<T>({ rows, columns, rowKey, empty, label }: {
 }
 
 function TrendBars({ points, label }: { points: { date: string; value: number }[]; label: string }) {
-  if (points.length === 0) return <p className="text-xs text-muted-foreground">No daily data in this pull.</p>;
+  if (points.length === 0) return <p className="text-xs text-muted-foreground">No daily data in the last update.</p>;
   const max = Math.max(...points.map((point) => point.value), 1);
   const first = points[0]!;
   const last = points[points.length - 1]!;
@@ -205,7 +209,7 @@ function TrendBars({ points, label }: { points: { date: string; value: number }[
 
 function PulledAt({ at }: { at: string | null }) {
   if (!at) return null;
-  return <span title={formatDateTime(at)}>Pulled {relativeTime(at)}</span>;
+  return <span title={formatDateTime(at)}>Updated {relativeTime(at)}</span>;
 }
 
 /* ---- Sections ---- */
@@ -218,7 +222,7 @@ function Ga4Section({ report }: { report: WebsiteGa4Report | null }) {
       subtitle={report ? `Google Analytics 4 · ${formatRange(report.range)}` : "Google Analytics 4"}
     >
       {!report ? (
-        <p className="text-sm text-muted-foreground">No Google Analytics data yet. It shows after the next pull that reaches Google Analytics.</p>
+        <p className="text-sm text-muted-foreground">No Google Analytics data yet. It shows after the next daily update that reaches Google Analytics.</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -239,7 +243,7 @@ function Ga4Section({ report }: { report: WebsiteGa4Report | null }) {
                 label="Traffic sources"
                 rows={report.sources}
                 rowKey={(row) => `${row.source}/${row.medium}`}
-                empty="No traffic sources in this pull."
+                empty="No traffic sources in the last update."
                 columns={[
                   {
                     label: "Source / medium",
@@ -259,7 +263,7 @@ function Ga4Section({ report }: { report: WebsiteGa4Report | null }) {
                 label="Top pages"
                 rows={report.topPages}
                 rowKey={(row) => row.path}
-                empty="No page views in this pull."
+                empty="No page views in the last update."
                 columns={[
                   {
                     label: "Page",
@@ -302,7 +306,7 @@ function Ga4NotLinked({ companyId, property, canManage }: { companyId: string; p
         <p className="text-sm">
           Google Analytics is not linked to this website yet, so there are no visitor numbers.
           {canManage
-            ? " Add the GA4 property id below; the next daily pull then includes visitors, sources, top pages and conversions."
+            ? " Add the GA4 property id below; the next daily update then includes visitors, sources, top pages and conversions."
             : " A company owner or admin can add the GA4 property id here."}
         </p>
         {canManage ? <WebsiteGa4Link companyId={companyId} property={property} /> : null}
@@ -319,7 +323,7 @@ function SearchConsoleSection({ report }: { report: WebsiteSearchConsoleReport |
       subtitle={report ? `Google Search Console · ${formatRange(report.range)}` : "Google Search Console"}
     >
       {!report ? (
-        <p className="text-sm text-muted-foreground">No Search Console data yet. It shows after the next pull that reaches Search Console.</p>
+        <p className="text-sm text-muted-foreground">No Search Console data yet. It shows after the next daily update that reaches Search Console.</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -334,7 +338,7 @@ function SearchConsoleSection({ report }: { report: WebsiteSearchConsoleReport |
                 label="Search queries"
                 rows={report.queries}
                 rowKey={(row) => row.query}
-                empty="No search queries in this pull."
+                empty="No search queries in the last update."
                 columns={[
                   { label: "Query", render: (row) => <span className="block truncate" title={row.query}>{row.query}</span> },
                   { label: "Clicks", numeric: true, render: (row) => formatCount(row.clicks) },
@@ -387,7 +391,7 @@ function PullStatusBar({ report }: { report: WebsiteReport }) {
         </span>
       ) : null}
       <span>
-        Last pull:{" "}
+        Last update:{" "}
         {pulledAt ? (
           <time dateTime={pulledAt} title={formatDateTime(pulledAt)} className="text-foreground">
             {relativeTime(pulledAt)}
@@ -396,7 +400,7 @@ function PullStatusBar({ report }: { report: WebsiteReport }) {
           <span className="text-foreground">never</span>
         )}
       </span>
-      {property.nextPullDueAt ? <span>Next pull: {formatDateTime(property.nextPullDueAt)}</span> : null}
+      {property.nextPullDueAt ? <span>Next update: {formatDateTime(property.nextPullDueAt)}</span> : null}
     </div>
   );
 }
@@ -408,7 +412,7 @@ function PullErrors({ errors }: { errors: WebsitePullError[] }) {
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-danger" aria-hidden="true" />
         <div className="min-w-0 space-y-1 text-sm">
-          <p className="font-medium text-status-danger-foreground">The last pull had a problem</p>
+          <p className="font-medium text-status-danger-foreground">The last update had a problem</p>
           <ul className="space-y-0.5 text-status-danger-foreground">
             {errors.map((error, index) => (
               <li key={`${error.source}-${index}`} className="break-words">
@@ -416,7 +420,7 @@ function PullErrors({ errors }: { errors: WebsitePullError[] }) {
               </li>
             ))}
           </ul>
-          <p className="text-xs text-status-danger-foreground/80">Data below is from the last pull that worked.</p>
+          <p className="text-xs text-status-danger-foreground/80">Data below is from the last update that worked.</p>
         </div>
       </div>
     </div>
@@ -444,7 +448,7 @@ function GoogleReturnNotice({ notice }: { notice: { result: string; reason: stri
   if (notice.result === "connected") {
     return (
       <div role="status" className="rounded-lg border border-status-success/30 bg-status-success-soft px-4 py-3 text-sm text-status-success-foreground">
-        Google is connected. The first pull starts shortly.
+        Google is connected. The first update starts shortly.
       </div>
     );
   }
@@ -495,8 +499,7 @@ function NotEntitled() {
   return (
     <EmptyState
       icon={Lock}
-      title="The Website view is switched off"
-      message="This instance does not include the Website view. An instance admin can switch it on under Settings → Experimental."
+      message="The Website section is switched off for this company."
     />
   );
 }
@@ -568,7 +571,7 @@ function PropertyReport({ companyId, property, signInAvailable, notice, canManag
       <GoogleReturnNotice notice={notice} />
       {property.connectionStatus === "needs_reconnect" ? (
         <div role="alert" className="rounded-lg border border-status-warning/30 bg-status-warning/10 px-4 py-3 text-sm">
-          Google access has expired. Reconnect Google so the daily pull can run again.
+          Google access has expired. Reconnect Google so the daily update can run again.
         </div>
       ) : null}
       <PullErrors errors={errors} />
@@ -577,7 +580,7 @@ function PropertyReport({ companyId, property, signInAvailable, notice, canManag
           {visitors}
           <SearchConsoleSection report={report.searchConsole} />
           <p className="text-xs text-subtle-foreground">
-            Read-only. <PulledAt at={report.ga4PulledAt ?? report.searchConsolePulledAt} />. The page shows the stored daily pull, not live Google data.
+            Read-only. <PulledAt at={report.ga4PulledAt ?? report.searchConsolePulledAt} />. The figures come from the daily update, not live from Google.
           </p>
         </div>
       ) : (
@@ -585,11 +588,11 @@ function PropertyReport({ companyId, property, signInAvailable, notice, canManag
           {property.connectionStatus === "connected" ? (
             <EmptyState
               icon={Globe}
-              title="Waiting for the first pull"
+              title="Waiting for the first update"
               message={
                 property.nextPullDueAt
-                  ? `Google is connected. The first pull is due ${formatDateTime(property.nextPullDueAt)}; visitor and search data show here after it.`
-                  : "Google is connected. Visitor and search data show here after the first daily pull."
+                  ? `Google is connected. The first update is due ${formatDateTime(property.nextPullDueAt)}; visitor and search data show here after it.`
+                  : "Google is connected. Visitor and search data show here after the first daily update."
               }
             />
           ) : (
@@ -598,8 +601,8 @@ function PropertyReport({ companyId, property, signInAvailable, notice, canManag
               title="Connect Google to see your website data"
               message={
                 property.ga4PropertyId
-                  ? "Sign in with Google once. GSAM then pulls Google Analytics and Search Console every day, with read-only access."
-                  : "Sign in with Google once. GSAM then pulls Search Console every day, with read-only access."
+                  ? "Sign in with Google once. GSAM then reads Google Analytics and Search Console every day, with read-only access."
+                  : "Sign in with Google once. GSAM then reads Search Console every day, with read-only access."
               }
             />
           )}
@@ -620,6 +623,8 @@ function PropertyHub({ companyId, property, signInAvailable, notice, canManage }
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = notice ? "traffic" : websiteTabFrom(searchParams.get("tab"));
+  // Most tabs have a tour each; Traffic keeps its own beside the report.
+  const hubTour = WEBSITE_TAB_TOURS[tab] ?? null;
   const [editingProject, setEditingProject] = useState(false);
   const projectsQuery = useQuery({
     queryKey: queryKeys.projects.list(companyId),
@@ -628,7 +633,7 @@ function PropertyHub({ companyId, property, signInAvailable, notice, canManage }
   });
   const project = projectsQuery.data?.find((entry) => entry.id === property.projectId) ?? null;
   const siteUrl = liveSiteUrl(property.siteUrl);
-  const openEditor = useOpenWebsiteEditor();
+  const navigate = useNavigate();
   const openTab = (next: WebsiteTab) => {
     const params = new URLSearchParams(searchParams);
     if (next === WEBSITE_DEFAULT_TAB) params.delete("tab");
@@ -639,7 +644,10 @@ function PropertyHub({ companyId, property, signInAvailable, notice, canManage }
   return (
     <div className="w-full max-w-7xl space-y-6">
       <header className="space-y-2">
-        <h1 className="text-xl font-bold">Website</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-bold">Website</h1>
+          {hubTour ? <FeatureTour key={hubTour.id} tour={hubTour} /> : null}
+        </div>
         <p className="text-sm text-muted-foreground">
           <span className="font-medium text-foreground">{property.name}</span>{" "}
           {siteUrl ? (
@@ -671,12 +679,14 @@ function PropertyHub({ companyId, property, signInAvailable, notice, canManage }
       <Tabs value={tab} onValueChange={(value) => openTab(value as WebsiteTab)} className="mb-4">
         <PageTabBar items={WEBSITE_TABS} value={tab} onValueChange={(value) => openTab(value as WebsiteTab)} align="start" ariaLabel="Website section" />
       </Tabs>
-      {tab === "home" ? <WebsiteHomeTab companyId={companyId} property={property} onOpenTab={openTab} onEditPages={() => openEditor({ propertyId: property.id })} /> : null}
+      {tab === "home" ? <WebsiteHomeTab companyId={companyId} property={property} onOpenTab={openTab} onEditPages={(siteId, pageId) => (pageId ? navigate(`/website/sites/${siteId}/pages/${pageId}/design`) : openTab("sitemap"))} /> : null}
       {tab === "progress" ? <WebsiteProgressTab companyId={companyId} property={property} /> : null}
-      {tab === "sitemap" ? <WebsiteSitemapTab companyId={companyId} property={property} onEditPage={(pageId) => openEditor({ propertyId: property.id, pageId })} /> : null}
+      {tab === "sitemap" ? <WebsiteSitemapTab companyId={companyId} property={property} onEditPage={(siteId, pageId) => navigate(`/website/sites/${siteId}/pages/${pageId}/design`)} /> : null}
       {tab === "editor" ? <WebsitePagesTab companyId={companyId} property={property} onOpenTab={openTab} /> : null}
       {tab === "collections" ? <WebsiteCollectionsTab companyId={companyId} property={property} /> : null}
       {tab === "style" ? <WebsiteStyleTab companyId={companyId} property={property} /> : null}
+      {tab === "documents" ? <WebsitePortalDocumentsTab companyId={companyId} property={property} /> : null}
+      {tab === "people" ? <WebsitePeopleTab companyId={companyId} property={property} /> : null}
       {tab === "releases" ? <WebsiteReleasesTab companyId={companyId} property={property} /> : null}
       {tab === "preview" ? <WebsitePreviewTab companyId={companyId} property={property} /> : null}
       {tab === "traffic" ? (
@@ -692,6 +702,8 @@ export function Website() {
   const { setBreadcrumbs } = useBreadcrumbs();
   const notice = useGoogleReturnNotice();
   const [propertyId, setPropertyId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const { canManage, isLoading: accessLoading } = useCanManageWebsite(selectedCompanyId ?? "");
 
@@ -742,9 +754,9 @@ export function Website() {
           />
         ) : accessLoading ? null : (
           <EmptyState
-            icon={Search}
-            title="No website is set up yet"
-            message="A company owner or admin can set up the website here. Ask one of them to add it."
+            icon={Globe}
+            title="Connect your website"
+            message="Connect a site to edit its pages here and Publish them. A company owner or admin can connect it."
           />
         )}
       </div>
@@ -752,11 +764,32 @@ export function Website() {
   }
 
   const selected = properties.find((property) => property.id === propertyId) ?? properties[0]!;
+  if (adding && canManage) {
+    return (
+      <div className="w-full max-w-7xl space-y-6">
+        <header className="space-y-1">
+          <h1 className="text-xl font-bold">Website</h1>
+        </header>
+        <WebsiteSetupForm
+          companyId={selectedCompanyId}
+          onCancel={() => setAdding(false)}
+          onCreated={(created) => {
+            // The new website opens on Releases, where its site is connected.
+            setAdding(false);
+            setPropertyId(created.id);
+            const next = new URLSearchParams(searchParams);
+            next.set("tab", "releases");
+            setSearchParams(next, { replace: true });
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
-      {properties.length > 1 ? (
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Website">
-          {properties.map((property) => {
+      {properties.length > 1 || canManage ? (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Website">
+          {properties.length > 1 ? properties.map((property) => {
             const active = property.id === selected.id;
             return (
               <button
@@ -774,11 +807,32 @@ export function Website() {
                 <span className="truncate">{property.name}</span>
               </button>
             );
-          })}
+          }) : null}
+          {canManage ? (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add a website
+            </Button>
+          ) : null}
+          {canManage ? (
+            <Button type="button" variant="ghost" size="sm" aria-expanded={editingDetails} onClick={() => setEditingDetails((open) => !open)}>
+              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Website settings
+            </Button>
+          ) : null}
         </div>
       ) : null}
+      {canManage && editingDetails ? (
+        <WebsiteDetailsForm
+          key={`details-${selected.id}`}
+          companyId={selectedCompanyId}
+          property={selected}
+          onDone={() => setEditingDetails(false)}
+          onRemoved={() => { setEditingDetails(false); setPropertyId(properties.find((p) => p.id !== selected.id)?.id ?? null); }}
+        />
+      ) : null}
       <PropertyHub
-        key={selected.id}
+        key={`hub-${selected.id}`}
         companyId={selectedCompanyId}
         property={selected}
         signInAvailable={googleSignInAvailable}

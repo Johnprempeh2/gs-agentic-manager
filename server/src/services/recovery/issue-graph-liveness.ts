@@ -1,6 +1,7 @@
 import { getAgentWorkEligibility, isAgentInvokable, type IssueUnblockDescriptor } from "@greatstone/shared";
 import { buildIssueGraphLivenessIncidentKey } from "./origins.js";
 import { isHumanUnblockOwner } from "./human-wait-deadline.js";
+import { hasDeferredUnblockWake } from "./self-owned-block.js";
 
 export type IssueLivenessSeverity = "warning" | "critical";
 
@@ -77,7 +78,8 @@ export type IssueReviewPathFactKind =
   | "human_reviewer"
   | "active_run"
   | "queued_wake"
-  | "recovery";
+  | "recovery"
+  | "blocker";
 
 export interface IssueReviewPathFact {
   kind: IssueReviewPathFactKind;
@@ -214,6 +216,19 @@ export function hasScheduledIssueMonitorPath(issue: IssueLivenessIssueInput, now
   return true;
 }
 
+/**
+ * GRE-7052 (register row 198): a queued wake is a live review path only for a
+ * while. A wake still queued, deferred or claimed after 24 hours has not run
+ * and is not going to on its own, so it no longer keeps a review "covered".
+ * A wake with no recorded time keeps counting, as before.
+ */
+export const QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function isStaleQueuedWake(entry: IssueLivenessExecutionPathInput, nowMs: number) {
+  const queuedAtMs = readDateMs(entry.createdAt);
+  return queuedAtMs !== null && nowMs - queuedAtMs > QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS;
+}
+
 export function classifyIssueReviewPaths(
   input: IssueGraphLivenessInput,
   issue: IssueLivenessIssueInput,
@@ -236,13 +251,29 @@ export function classifyIssueReviewPaths(
     });
   }
 
+  // GRE-7050: an agent reviewer is not woken while the task has an open
+  // blocker, so it is not a live path then. The blocker is.
+  const openBlocker = input.relations
+    .filter((relation) => relation.blockedIssueId === issue.id && relation.companyId === issue.companyId)
+    .map((relation) => input.issues.find((entry) => entry.id === relation.blockerIssueId))
+    .filter((blocker): blocker is IssueLivenessIssueInput =>
+      Boolean(blocker && blocker.companyId === issue.companyId && blocker.status !== "done"))
+    .sort((left, right) => issueLabel(left).localeCompare(issueLabel(right)))[0];
+  if (openBlocker) {
+    paths.push({ kind: "blocker", ref: openBlocker.id, agentId: null, userId: null, since: null });
+  }
+
   const participant = issue.executionState?.status === "pending"
     ? issue.executionState.currentParticipant
     : null;
   const participantAgentId = readPrincipalAgentId(participant);
   if (participantAgentId) {
     const participantAgent = agentsById.get(participantAgentId);
-    if (participantAgent?.companyId === issue.companyId && isInvokableAgent(participantAgent, agentsById)) {
+    if (
+      !openBlocker &&
+      participantAgent?.companyId === issue.companyId &&
+      isInvokableAgent(participantAgent, agentsById)
+    ) {
       paths.push({
         kind: "execution_participant",
         ref: participantAgentId,
@@ -272,6 +303,7 @@ export function classifyIssueReviewPaths(
   ) => {
     for (const entry of entries) {
       if (entry.companyId !== issue.companyId || entry.issueId !== issue.id) continue;
+      if (kind === "queued_wake" && isStaleQueuedWake(entry, nowMs)) continue;
       paths.push({
         kind,
         ref: entry.id ?? null,
@@ -523,6 +555,9 @@ export function classifyIssueGraphLiveness(input: IssueGraphLivenessInput): Issu
   function hasExplicitWaitingPath(issue: IssueLivenessIssueInput) {
     return Boolean(issue.assigneeUserId) ||
       hasScheduledIssueMonitorPath(issue, nowMs) ||
+      // GRE-6360: the card it waits on, or a waiting date whose wake has not
+      // fired, will move it later.
+      hasDeferredUnblockWake(issue.unblockDescriptor, null, new Date(nowMs)) ||
       hasActiveExecutionPath(issue.companyId, issue.id, activeRuns, queuedWakeRequests) ||
       hasWaitingPath(issue.companyId, issue.id, pendingInteractions) ||
       hasWaitingPath(issue.companyId, issue.id, pendingApprovals) ||

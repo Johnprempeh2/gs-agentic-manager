@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import type { Db } from "@greatstone/db";
+import { MEMORY_AGENT_INSTRUCTIONS } from "@greatstone/shared";
 import { forbidden, HttpError, notFound } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import {
@@ -38,6 +39,7 @@ export function memoryToolRoutes(
   options: {
     engine?: MemoryEngine;
     engineTimeoutMs?: number;
+    recallTimeoutMs?: number;
     /** Answers a call with no key at all, pointing the app at the memory sign-in. */
     signInChallenge?: (req: Request, res: Response) => void;
   } = {},
@@ -59,13 +61,14 @@ export function memoryToolRoutes(
       if (!(await isLiveMemoryLink(db, actor.companyId, actor.agentId))) {
         throw forbidden(MEMORY_KEY_NOT_LINKED_MESSAGE, { code: MEMORY_KEY_NOT_LINKED_CODE });
       }
-      return { companyId: actor.companyId, agentId: actor.agentId, runId: null, ...memoryCallerApp(actor, null) };
+      return { companyId: actor.companyId, agentId: actor.agentId, runId: null, responsibleUserId: null, ...memoryCallerApp(actor, null) };
     }
     const context = await projectToolContext(db, actor, false, "Memory");
     return {
       companyId: context.run.companyId,
       agentId: context.run.agentId,
       runId: context.run.id,
+      responsibleUserId: context.run.responsibleUserId ?? null,
       ...memoryCallerApp(actor, context.run.id),
     };
   }
@@ -76,7 +79,7 @@ export function memoryToolRoutes(
 
   router.post("/mcp/memory-tools", async (req, res) => {
     if (req.actor.type === "none" && options.signInChallenge) return options.signInChallenge(req, res);
-    const { companyId, agentId, runId, app, sessionId } = await memoryToolIdentity(req);
+    const { companyId, agentId, runId, responsibleUserId, app, sessionId } = await memoryToolIdentity(req);
     assertCompanyAccess(req, companyId);
     if (!(await gateway.getSettings(companyId)).enabled) throw notFound(MEMORY_DISABLED_MESSAGE);
 
@@ -91,6 +94,8 @@ export function memoryToolRoutes(
         protocolVersion: "2025-03-26",
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "paperclip-memory-tools", version: "1" },
+        // Agents only: the connected apps choose for themselves when to use memory.
+        ...(isExternalApp({ app }) ? {} : { instructions: MEMORY_AGENT_INSTRUCTIONS }),
       });
     }
     if (method === "ping") return send({});
@@ -116,6 +121,7 @@ export function memoryToolRoutes(
           userId: null,
           runId,
           isBoardAdmin: false,
+          responsibleUserId,
           app,
           sessionId,
         },

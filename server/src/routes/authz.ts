@@ -4,6 +4,7 @@ import { forbidden, HttpError, unauthorized } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { responsibleUserAuthzShadowMode } from "../services/authorization.js";
 import { isCompanyOwnerOrAdminRole } from "../services/company-member-roles.js";
+import { getHiddenSettings } from "../services/settings-visibility.js";
 
 export const OWNER_OR_ADMIN_REQUIRED_MESSAGE = "Owner or admin role required";
 export const OWNER_OR_ADMIN_REQUIRED_CODE = "owner_or_admin_required";
@@ -33,9 +34,84 @@ export function assertAuthenticated(req: Request) {
   }
 }
 
+export const BOARD_ACCESS_REQUIRED_CODE = "board_access_required";
+
+// Agent API subresources whose controls live on their own profile tab.
+const AGENT_PROFILE_TABS: Record<string, [string, string]> = {
+  keys: ["API keys", "api-keys"],
+  permissions: ["permissions", "permissions"],
+  identity: ["instructions", "instructions"],
+  "instructions-bundle": ["instructions", "instructions"],
+  "instructions-path": ["instructions", "instructions"],
+  configuration: ["harness settings", "runtime"],
+  "runtime-state": ["harness settings", "runtime"],
+};
+
+const ENVIRONMENT_ROUTE = /^\/(?:companies\/[^/]+\/)?environments(?:\/|$)|^\/environment-(?:leases|custom-image-setup-sessions)(?:\/|$)/;
+
+// The board page that holds the control behind a board-only API route, when one
+// is known. Paths keep <prefix> for the agent to fill from its own task identifier.
+const BOARD_CONTROL_PAGES: Array<[RegExp, (match: RegExpExecArray) => [string, string] | null]> = [
+  [/^\/(?:companies\/[^/]+\/)?secrets?(?:[-/]|$)/, () => ["company secrets", "/<prefix>/company/settings/secrets"]],
+  [/^\/companies\/[^/]+\/(?:budgets|budget-incidents)(?:\/|$)/, () => ["budgets", "/<prefix>/activity/budgets"]],
+  // Cost recording controls (such as retrying a run's saved-usage cost) are on the Costs page, not Budgets.
+  [/^\/companies\/[^/]+\/costs(?:\/|$)/, () => ["costs", "/<prefix>/activity/costs"]],
+  [/^\/companies\/[^/]+\/(?:members|invites|join-requests)(?:\/|$)/, () => ["company members", "/<prefix>/company/settings/members"]],
+  [/^\/companies\/[^/]+\/(?:tools\/)?gateways(?:\/|$)|^\/tool-gateway\//, () => ["tool gateways", "/<prefix>/apps/gateways"]],
+  [/^\/approvals\/([^/]+)/, match => ["the approval", `/<prefix>/approvals/${match[1]}`]],
+  [/^\/agents\/([0-9a-f-]{36})(?:\/([^/]+))?(?:\/|$)/i, match => {
+    const tab = match[2] && Object.hasOwn(AGENT_PROFILE_TABS, match[2]) ? AGENT_PROFILE_TABS[match[2]] : undefined;
+    return tab ? [`the agent's ${tab[0]}`, `/<prefix>/agents/${match[1]}/${tab[1]}`] : ["the agent's profile", `/<prefix>/agents/${match[1]}`];
+  }],
+  [/^\/companies\/[^/]+(?:\/(?:archive|branding|settings))?\/?$/, () => ["company settings", "/<prefix>/company/settings"]],
+  // An operator can hide a settings page, so link it only while it is visible.
+  [ENVIRONMENT_ROUTE, () => getHiddenSettings().has("instance.environments")
+    ? null : ["environment settings", "/<prefix>/company/settings/instance/environments"]],
+  [/^\/instance\/settings\/experimental\/?$/, () => getHiddenSettings().has("instance.experimental")
+    ? null : ["Experimental settings", "/<prefix>/company/settings/instance/experimental"]],
+];
+
+// Some board-only areas have no agent route at all. A denial on one of their
+// routes (often the list an agent reads first) also answers the area's other steps.
+const PLUGIN_ROUTE = /^\/plugins(?:\/|$)/;
+const PLUGIN_ADMINISTRATION_SCOPE = "Plugin management is board-only throughout: listing, installing, configuring (including choosing a secret for a plugin setting), enabling, disabling, upgrading and removing plugins have no agent route either.";
+const ENVIRONMENT_ADMINISTRATION_SCOPE = "Execution environments are board-only throughout: listing computers, reading which coding harnesses they support, testing (probing) them and changing them have no agent route either.";
+
+function deniedApiPath(req: Request) {
+  return (req.originalUrl ?? "").split("?")[0]!.replace(/^\/api(?=\/)/, "");
+}
+
+function boardControlPage(req: Request) {
+  const path = deniedApiPath(req);
+  for (const [pattern, page] of BOARD_CONTROL_PAGES) {
+    const match = pattern.exec(path);
+    if (match) return page(match);
+  }
+  return null;
+}
+
+/**
+ * A board-only denial. Agents get a final, actionable remediation so they hand the
+ * action to the person instead of searching other routes for one that does not exist.
+ */
+export function boardAccessRequired(req: Request) {
+  if (req.actor.type !== "agent") return forbidden("Board access required");
+  const page = boardControlPage(req);
+  const deniedPath = deniedApiPath(req);
+  const scope = PLUGIN_ROUTE.test(deniedPath) ? `${PLUGIN_ADMINISTRATION_SCOPE} `
+    : ENVIRONMENT_ROUTE.test(deniedPath) ? `${ENVIRONMENT_ADMINISTRATION_SCOPE} ` : "";
+  const where = page
+    ? `They do it in the GS Agentic Manager web app. Link [Open ${page[0]}](${page[1]}) and put this conversation's company prefix in place of <prefix>.`
+    : "They do it in the GS Agentic Manager web app or with their own board credentials. Link a page only if you already know its route. Do not search for one.";
+  return forbidden("Board access required", {
+    code: BOARD_ACCESS_REQUIRED_CODE,
+    remediation: `Only a board user can do this action. This denial is final: no agent credential, tool or other API route can do it. Do not search for one. Tell the person that a board user must do it. ${scope}${where}`,
+  });
+}
+
 export function assertBoard(req: Request) {
   if (req.actor.type !== "board") {
-    throw forbidden("Board access required");
+    throw boardAccessRequired(req);
   }
 }
 
@@ -180,6 +256,57 @@ export function assertCompanyOwnerOrAdmin(req: Request, companyId: string) {
 }
 
 /**
+ * The person a request speaks for: the signed-in board user, or the user an
+ * agent run acts for. Null for the local board, an instance admin and agents
+ * acting for nobody (those keep their own rules).
+ */
+function personForRequest(req: Request, companyId: string): { userId: string; role: string | null } | null {
+  if (req.actor.type === "board") {
+    if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return null;
+    const membership = req.actor.memberships?.find((item) => item.companyId === companyId && item.status === "active");
+    return { userId: req.actor.userId ?? "", role: membership?.membershipRole ?? null };
+  }
+  const onBehalfOf = req.actor.type === "agent" ? req.actor.onBehalfOfUserId?.trim() : null;
+  if (!onBehalfOf) return null;
+  const membership = req.actor.onBehalfOfMemberships?.find(
+    (item) => item.companyId === companyId && item.status === "active",
+  );
+  return { userId: onBehalfOf, role: membership?.membershipRole ?? null };
+}
+
+/**
+ * Owner-or-admin work (company export, secrets, budgets, hard deletes): a
+ * person needs the owner or admin role, and so does an agent acting for one.
+ * Agents acting for nobody keep the rules of the route that calls this.
+ */
+export function assertOwnerOrAdminForPerson(req: Request, companyId: string) {
+  assertCompanyAccess(req, companyId);
+  const person = personForRequest(req, companyId);
+  if (!person || isCompanyOwnerOrAdminRole(person.role)) return;
+  throw forbidden(OWNER_OR_ADMIN_REQUIRED_MESSAGE, { code: OWNER_OR_ADMIN_REQUIRED_CODE });
+}
+
+/**
+ * Agent chats are private to the person who started them, plus the owner and
+ * admins. Returns the user id whose chats this request may see, or null when
+ * it may see every chat.
+ */
+export function privateChatViewerUserId(req: Request, companyId: string): string | null {
+  const person = personForRequest(req, companyId);
+  if (!person || isCompanyOwnerOrAdminRole(person.role)) return null;
+  return person.userId;
+}
+
+export function canSeeAgentChat(
+  req: Request,
+  issue: { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null },
+) {
+  if (!issue.conversationAgentId || !issue.conversationUserId) return true;
+  const viewer = privateChatViewerUserId(req, issue.companyId);
+  return viewer === null || viewer === issue.conversationUserId;
+}
+
+/**
  * Non-throwing access check for routes that look up a resource by id
  * before responding. Prefer this over `assertCompanyAccess` whenever the
  * route can reach the access check only after a successful `getById`
@@ -251,6 +378,11 @@ export async function getAccessibleResource<T extends { companyId: string }>(
     return null;
   }
   assertCompanyAccess(req, resolved.companyId, opts);
+  // Someone else's agent chat answers like a missing one (read and write).
+  if (!canSeeAgentChat(req, resolved as { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null })) {
+    res.status(404).json({ error: notFoundMessage });
+    return null;
+  }
   return resolved;
 }
 

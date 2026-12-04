@@ -29,6 +29,7 @@ import type {
   DecisionCardAction,
   DecisionCardAgentRef,
   DecisionCardClarity,
+  DecisionCardClarityMessage,
   DecisionCardKind,
   DecisionCardQuestion,
   DecisionCardRecommendation,
@@ -37,7 +38,7 @@ import type {
   DecisionCardTaskRef,
   DecisionsFeed,
 } from "@greatstone/shared";
-import { attentionService, type AttentionServiceOptions } from "./attention.js";
+import { attentionService, deskRouting, type AttentionServiceOptions } from "./attention.js";
 import {
   STALL_ESCALATION_MS,
   commentExcerpt,
@@ -54,10 +55,24 @@ import { isExplicitResumeCapableStatus } from "./issue-comment-wakeup.js";
 import { parseIssueExecutionState } from "./issue-execution-policy.js";
 import { isReleaseTask } from "./release-task.js";
 
+/** How far back a card's mini chat reaches, and how much of it shows (GRE-6542). */
+const CLARITY_THREAD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const CLARITY_THREAD_MAX_QUESTIONS = 10;
+const CLARITY_THREAD_MAX_MESSAGES = 16;
+
 /** activity_log.details.source on the comment a clarity question writes. */
 export const DECISIONS_CLARITY_SOURCE = "decisions_clarity";
 /** activity_log.action written when an agent stall is handed to the lead agent. */
 export const STALL_ROUTED_ACTION = "issue.stall_routed_to_lead";
+
+/**
+ * What a stall looked like when it was routed. statusVersion moves on every
+ * status change, re-block and reassignment, but not on comments, so a lead's
+ * note on the task does not count as a change.
+ */
+export function stallRoutingState(row: { statusVersion: number; assigneeAgentId: string | null }) {
+  return `${row.statusVersion}:${row.assigneeAgentId ?? ""}`;
+}
 
 const CLOSED_ISSUE_STATUSES = new Set(["done", "cancelled"]);
 const SEVERITY_RANK: Record<AttentionSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -77,6 +92,7 @@ type TaskRow = {
   executionState: unknown;
   /** Set on a chat thread: no reassign or cancel there (conversation identity is fixed). */
   conversationAgentId: string | null;
+  statusVersion: number;
   updatedAt: Date;
 };
 
@@ -99,8 +115,8 @@ type CardContext = {
   latestPersonComment: Map<string, Date>;
   /** Working tool connections: a squashed name/uid and when they last changed. */
   workingTools: Array<{ key: string; at: number }>;
-  /** When each stalled task was last handed to the lead agent. */
-  routedAt: Map<string, Date>;
+  /** When each stalled task was last handed to the lead agent, and its state then. */
+  routedAt: Map<string, { at: Date; state: string | null }>;
 };
 
 /** "Google Drive", "google-drive" and "googledrive" all read "googledrive". */
@@ -282,7 +298,7 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
   }
 
   return {
-    build: async (companyId: string, options: { userId: string }): Promise<DecisionsFeed> => {
+    build: async (companyId: string, options: { userId: string; asMember?: boolean }): Promise<DecisionsFeed> => {
       const now = serviceOptions.now?.() ?? Date.now();
       // An owner also answers for the legacy `local-board` user (one rule, board-identity.ts).
       const viewerUserIds = await viewerPrincipalUserIds(db, companyId, options.userId);
@@ -291,6 +307,8 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
         userIdAliases: viewerUserIds.filter((id) => id !== options.userId),
         all: true,
         allowUnscopedAll: true,
+        // Approval and review cards go to the person they wait on (Ben's access).
+        routing: await deskRouting(db, companyId, options.userId, { asMember: options.asMember }),
       });
       const rawItems = feed.items;
 
@@ -312,6 +330,7 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
             assigneeUserId: issues.assigneeUserId,
             executionState: issues.executionState,
             conversationAgentId: issues.conversationAgentId,
+            statusVersion: issues.statusVersion,
             updatedAt: issues.updatedAt,
           })
           .from(issues)
@@ -714,8 +733,11 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
         const task = group.taskId ? taskById.get(group.taskId) ?? null : null;
         // The gate: a card shows only to someone who can move it. A stall on
         // the agent side (a stalled blocker owned by an agent, or by nobody,
-        // and no ask of a person) goes to the lead agent first. It reaches a
-        // person when the owning agent's latest comment names them and an
+        // and no ask of a person) goes to the lead agent first. A stall a live
+        // agent owns waits on that agent, CI or other tasks, so it stays with
+        // the lead and off the Desk (GRE-6961): a person sees it only through
+        // a card or an unblock step addressed to them. A stall nobody live
+        // owns reaches a person when the last agent comment names them and an
         // action, or when it outlives STALL_ESCALATION_MS with the lead.
         let escalation: DecisionCard["escalation"] = null;
         if (task && isAgentStall(group)) {
@@ -723,12 +745,20 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
             if (!principalIdsInclude(viewerUserIds, task.assigneeUserId)) continue;
           } else {
             const latest = context.latestAgentComment.get(task.id);
-            const routedAt = context.routedAt.get(task.id) ?? null;
+            // A routing from an earlier stall of this task does not count: it
+            // put GRE-2580 on the Desk the moment it was blocked again.
+            const routing = context.routedAt.get(task.id) ?? null;
+            const routedAt = routing && (routing.state === null || routing.state === stallRoutingState(task))
+              ? routing.at
+              : null;
             const leadSummary = context.latestLeadComment.get(task.id);
             const summary = leadSummary ? commentExcerpt(leadSummary.body) : null;
-            if (namedAskSentence(latest?.body, context.names)) {
+            const owner = task.assigneeAgentId ? agentById.get(task.assigneeAgentId) : undefined;
+            const liveOwner = Boolean(owner)
+              && evaluateAgentInvokability(owner as AgentOrgRow, agentRows as AgentOrgRow[]).invokable;
+            if (!liveOwner && namedAskSentence(latest?.body, context.names)) {
               escalation = { reason: "named_in_comment", lead: context.lead, summary };
-            } else if (routedAt && now - routedAt.getTime() >= STALL_ESCALATION_MS) {
+            } else if (!liveOwner && routedAt && now - routedAt.getTime() >= STALL_ESCALATION_MS) {
               escalation = { reason: "stall_threshold", lead: context.lead, summary };
             } else {
               routedToLead.push({
@@ -861,14 +891,18 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
           sql`${toolConnections.healthStatus} <> 'error'`,
         )),
       taskIds.length === 0 ? none : db
-        .select({ issueId: activityLog.entityId, at: sql<Date>`max(${activityLog.createdAt})` })
+        .selectDistinctOn([activityLog.entityId], {
+          issueId: activityLog.entityId,
+          at: activityLog.createdAt,
+          state: sql<string | null>`${activityLog.details} ->> 'state'`,
+        })
         .from(activityLog)
         .where(and(
           eq(activityLog.companyId, companyId),
           eq(activityLog.action, STALL_ROUTED_ACTION),
           inArray(activityLog.entityId, taskIds),
         ))
-        .groupBy(activityLog.entityId),
+        .orderBy(activityLog.entityId, desc(activityLog.createdAt)),
     ]);
     const prefix = company?.prefix ?? "";
     const leadRow = leadId
@@ -916,7 +950,8 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
       interactionPayload: new Map(intentRows.map((row) => [row.id, (row.payload ?? {}) as Record<string, unknown>])),
       latestPersonComment: new Map((personComments as Array<{ issueId: string; at: Date }>).map((row) => [row.issueId, new Date(row.at)])),
       workingTools: toolRows.map((row) => ({ key: squash(`${row.name} ${row.uid}`), at: timeOf(row.updatedAt) })),
-      routedAt: new Map((routedRows as Array<{ issueId: string; at: Date }>).map((row) => [row.issueId, new Date(row.at)])),
+      routedAt: new Map((routedRows as Array<{ issueId: string; at: Date; state: string | null }>)
+        .map((row) => [row.issueId, { at: new Date(row.at), state: row.state }])),
     };
   }
 
@@ -935,22 +970,31 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
         sql`${activityLog.details} ->> 'source' = ${DECISIONS_CLARITY_SOURCE}`,
       ))
       .orderBy(desc(activityLog.createdAt));
-    const newest = new Map<string, { commentId: string; question: string; agentId: string | null; askedAt: Date }>();
+    type Ask = { commentId: string; question: string; agentId: string | null; askedAt: Date };
+    const newest = new Map<string, Ask>();
+    // The card's mini chat: this week's questions, newest first (GRE-6542).
+    const asksByTask = new Map<string, Ask[]>();
+    const threadSince = Date.now() - CLARITY_THREAD_WINDOW_MS;
     for (const row of asked) {
-      if (newest.has(row.entityId)) continue;
       const details = (row.details ?? {}) as Record<string, unknown>;
       const commentId = readString(details, "commentId");
       if (!commentId) continue;
-      newest.set(row.entityId, {
+      const ask = {
         commentId,
         question: readString(details, "question") ?? "",
         agentId: readString(details, "agentId"),
         askedAt: row.createdAt,
-      });
+      };
+      if (!newest.has(row.entityId)) newest.set(row.entityId, ask);
+      const asks = asksByTask.get(row.entityId) ?? [];
+      if (asks.length < CLARITY_THREAD_MAX_QUESTIONS && (asks.length === 0 || row.createdAt.getTime() >= threadSince)) {
+        asks.push(ask);
+        asksByTask.set(row.entityId, asks);
+      }
     }
     if (newest.size === 0) return result;
     const agentIds = [...new Set([...newest.values()].map((entry) => entry.agentId).filter((id): id is string => Boolean(id)))];
-    const oldestAsk = new Date(Math.min(...[...newest.values()].map((entry) => entry.askedAt.getTime())));
+    const oldestAsk = new Date(Math.min(...[...asksByTask.values()].flat().map((entry) => entry.askedAt.getTime())));
     const [answerRows, agentRows] = await Promise.all([
       agentIds.length === 0 ? Promise.resolve([]) : db
         .select({
@@ -978,12 +1022,33 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
     for (const [issueId, entry] of newest) {
       const answer = answerRows.find((row) =>
         row.issueId === issueId && row.authorAgentId === entry.agentId && row.createdAt > entry.askedAt);
+      const asks = [...(asksByTask.get(issueId) ?? [entry])].reverse();
+      const firstAsk = asks[0]!;
+      const askedAgents = new Set(asks.map((ask) => ask.agentId).filter(Boolean));
+      const thread: DecisionCardClarityMessage[] = [
+        ...asks.map((ask) => ({
+          commentId: ask.commentId,
+          from: "you" as const,
+          body: ask.question,
+          at: ask.askedAt.toISOString(),
+        })),
+        ...answerRows
+          .filter((row) => row.issueId === issueId && row.authorAgentId && askedAgents.has(row.authorAgentId)
+            && row.createdAt > firstAsk.askedAt)
+          .map((row) => ({
+            commentId: row.id,
+            from: "agent" as const,
+            body: row.body,
+            at: row.createdAt.toISOString(),
+          })),
+      ].sort((left, right) => left.at.localeCompare(right.at)).slice(-CLARITY_THREAD_MAX_MESSAGES);
       result.set(issueId, {
         questionCommentId: entry.commentId,
         question: entry.question,
         askedAt: entry.askedAt.toISOString(),
         agent: entry.agentId ? { id: entry.agentId, name: agentNames.get(entry.agentId) ?? "Agent" } : null,
         answer: answer ? { commentId: answer.id, body: answer.body, answeredAt: answer.createdAt.toISOString() } : null,
+        thread,
       });
     }
     return result;
@@ -1335,7 +1400,21 @@ function buildCard(input: {
         { field: "body", type: "text", label: "Instruction", required: true },
       ));
     }
-    if (recoveryItem) {
+    if (recoveryItem && chatThread) {
+      // A chat is never done or handed on: resolving puts it back to waiting
+      // for the next message, with the same agent (GRE-6508).
+      actions.push(requestAction(
+        "resolve",
+        "Mark resolved",
+        `Clear the card. The chat stays open with ${owner ?? "its agent"} for your next message.`,
+        [request("POST", `${issuePath}/recovery-actions/resolve`, {
+          actionId: recoveryItem.subject.id,
+          outcome: "restored",
+          sourceIssueStatus: "in_review",
+          resolutionNote: "Marked resolved from Decisions.",
+        })],
+      ));
+    } else if (recoveryItem) {
       actions.push(requestAction(
         "resolve",
         "Mark resolved",
@@ -1369,11 +1448,13 @@ function buildCard(input: {
         ...requestAction(
           "ask_clarity",
           "Ask for clarity",
-          `Ask ${owner ?? "the owning agent"} a short question. It is woken and the answer shows on this card.`,
+          `Ask ${owner ?? "the owning agent"} a short question. It is woken and the answer shows on this card.${kind === "review" ? " The review stays with you." : ""}`,
           [request("POST", `/api/companies/${companyId}/decisions-feed/cards/${encodeURIComponent(group.key)}/clarity`)],
           { field: "question", type: "text", label: "Your question", required: true },
         ),
-        disabledReason: task.assigneeAgentId ? null : "No agent owns this task, so there is no one to ask. Reassign it first.",
+        disabledReason: task.assigneeAgentId || review?.returnAgentId
+          ? null
+          : "No agent owns this task, so there is no one to ask. Reassign it first.",
       });
     }
     if (!chatThread && kind !== "connection") {
@@ -1391,7 +1472,7 @@ function buildCard(input: {
     actions.push(requestAction(
       "not_now",
       "Not now",
-      "Set the task aside. It leaves your Decisions and no agent works on it until it comes back on the day you choose.",
+      "Pause the task, not only this card. No agent works on it until it comes back on the day you choose. It also leaves your Decisions.",
       [request("POST", `${issuePath}/table`, { returnAt: null })],
     ));
   } else if (setupCard) {
@@ -1405,12 +1486,18 @@ function buildCard(input: {
     }
   }
 
-  const newest = items.reduce<AttentionItem | null>((best, item) =>
+  // A ready-to-retry card has no live rows: its times come from the rows the
+  // fix cleared, so it is dated from the failure. A missing time is skipped,
+  // never read as 1 Jan 1970 (GRE-6508).
+  const timed = (items.length > 0 ? items : group.cleared).filter((item) => timeOf(item.activityAt) > 0);
+  const newest = timed.reduce<AttentionItem | null>((best, item) =>
     !best || timeOf(item.activityAt) > timeOf(best.activityAt) ? item : best, null);
   const severity = items.reduce<AttentionSeverity>((best, item) =>
     SEVERITY_RANK[item.severity] < SEVERITY_RANK[best] ? item.severity : best, readyToRetry ? "high" : "low");
-  const activityAt = newest?.activityAt ?? new Date(group.aiRepairedAt ?? 0).toISOString();
-  const createdAt = items.reduce((oldest, item) => (item.createdAt < oldest ? item.createdAt : oldest), activityAt);
+  const activityAt = newest?.activityAt
+    ?? new Date(group.aiRepairedAt ?? group.setupFixedAt ?? Date.now()).toISOString();
+  const createdAt = timed.reduce((oldest, item) =>
+    (timeOf(item.createdAt) > 0 && item.createdAt < oldest ? item.createdAt : oldest), activityAt);
 
   // ── What the person reads: the decision, why it matters, the facts, the
   // options with their consequences, and what the owning agent recommends.
@@ -1451,6 +1538,7 @@ function buildCard(input: {
     id: group.key,
     kind,
     kinds,
+    routedTo: items.find((item) => item.routedTo)?.routedTo ?? null,
     ...(setup ? { setup } : {}),
     task: input.taskSubject ?? (task && taskHref ? {
       kind: "issue",

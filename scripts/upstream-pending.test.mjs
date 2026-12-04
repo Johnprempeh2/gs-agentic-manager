@@ -290,6 +290,126 @@ test("--advisories matches a pending commit by its PR number and flags a bad ver
   }
 });
 
+test("--advisories-only prints the report and named shas / PRs without the commit walk", () => {
+  const { dir, base, up } = fixture();
+  try {
+    writeFileSync(join(dir, "doc/upstream-advisories.txt"), "GHSA-cccc-cccc-cccc high 2026-04-16T00:00:00Z check may be exposed\n");
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: advisories");
+    const env = stubGh(dir, [
+      advisory("GHSA-cccc-cccc-cccc", "2026-04-16T00:00:00Z", "Still open"),
+      advisory("GHSA-dddd-dddd-dddd", "2026-10-01T00:00:00Z", "Brand new", `Fixed in ${up.plain.slice(0, 10)}, see #7.`),
+    ]);
+    const full = runEnv(dir, env, "--base", base, "--main", "main", "--advisories");
+    // No upstream ref needed: the missing ref would stop the full report.
+    const out = runEnv(dir, env, "--upstream", "refs/upstream/nope", "--advisories-only", "--count");
+    assert.equal(
+      out,
+      [
+        "## Advisories (2 upstream: 1 new, 0 changed, 1 open)",
+        "OPEN GHSA-cccc-cccc-cccc high 2026-04-16T00:00:00Z Still open",
+        "NEW GHSA-dddd-dddd-dddd high 2026-10-01T00:00:00Z Brand new",
+        `NAMES GHSA-dddd-dddd-dddd ${up.plain.slice(0, 10)} #7`,
+        "",
+      ].join("\n"),
+    );
+    assert.ok(!/Pending|## Security-looking/.test(out), out);
+    // Same report lines as the full mode.
+    for (const line of out.split("\n").filter((l) => l && !l.startsWith("NAMES "))) {
+      assert.ok(full.includes(`${line}\n`), `${line} missing from --advisories:\n${full}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function readArgs(dir) {
   return execFileSync("cat", [join(dir, ".bin/args.txt")], { encoding: "utf8" });
 }
+
+test("marks decided-adapt commits and counts them; --adapt-only skips the walk", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    // up.taken is in the file too: a landed port drops out of the carried list.
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      `# comment\n${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n` +
+        `${up.security.slice(0, 9)} 2026-11-30 GRE-6000 checks only\n` +
+        `${up.taken.slice(0, 9)} 2026-11-01 GRE-1 already ported\n` +
+        `${up.skipped.slice(0, 9)} 16-11-2026 GRE-2 bad date\n`,
+    );
+    const out = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03");
+    assert.match(out, /^Carried adapt: 2, oldest 17 days\.$/m);
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  adapt \\(since 2026-11-16\\) GRE-5527$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.security)} .*  adapt \\(since 2026-11-30\\) GRE-6000$`, "m"));
+    assert.match(out, /Pending: 2\./, "adapt commits stay pending");
+    const only = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03", "--adapt-only");
+    assert.equal(
+      only.replace(/^(\S+) \S+ .*?  adapt/gm, "$1 adapt"),
+      `Carried adapt: 2, oldest 17 days.\n` +
+        `${short(up.plain)} adapt (since 2026-11-16) GRE-5527\n` +
+        `${short(up.security)} adapt (since 2026-11-30) GRE-6000\n`,
+    );
+    // Once a sync merge brings them into main, nothing is carried.
+    git(dir, "merge", "--quiet", "--no-edit", up.plain);
+    assert.equal(run(dir, "--base", base, "--main", "main", "--adapt-only"), "Carried adapt: 0.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Upstream edits c after the skipped commit that added it, so the edit does not apply on main.
+function fixtureWithSkipDependent() {
+  const f = fixture();
+  const { dir } = f;
+  git(dir, "checkout", "--quiet", "upstream");
+  writeFileSync(join(dir, "c"), "c\nfix\n");
+  git(dir, "add", "c");
+  git(dir, "commit", "--quiet", "-m", "fix: correct the release notes (#11)");
+  f.up.dependent = git(dir, "rev-parse", "HEAD");
+  git(dir, "update-ref", "refs/upstream/master", "upstream");
+  git(dir, "checkout", "--quiet", "main");
+  return f;
+}
+
+test("--clash names the skipped commit that touched a conflicting file", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    writeFileSync(join(dir, "g"), "ours\n");
+    git(dir, "add", "g");
+    git(dir, "commit", "--quiet", "-m", "feat: our own g");
+    const out = run(dir, "--base", base, "--main", "main", "--clash");
+    const short = (sha) => sha.slice(0, 7);
+    assert.match(out, new RegExp(`^${short(up.dependent)} .*\\(#11\\)  \\[conflict: c \\(skipped ${up.skipped.slice(0, 9)}\\)\\]$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  \\[conflict: g\\]$`, "m"), "no note when no skipped commit touched the file");
+    assert.match(out, new RegExp(`^${short(up.security)} .*  \\[clean\\]$`, "m"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--revisit lists the revisit skip lines and the pending commits that share their files", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    const skipShort = up.skipped.slice(0, 9);
+    writeFileSync(
+      join(dir, "doc/upstream-skipped.txt"),
+      `# comment\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `${up.security.slice(0, 9)} grants we do not have\n`,
+    );
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: skip list");
+    const out = run(dir, "--base", base, "--main", "main", "--revisit");
+    assert.equal(
+      out.replace(/^(  \S+) \S+ /gm, "$1 "),
+      `## Revisit (1)\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `  ${up.dependent.slice(0, 7)} fix: correct the release notes (#11)  [shares: c]\n`,
+    );
+    // A revisit line whose files no pending commit touches says so.
+    git(dir, "merge", "--quiet", "--no-edit", up.dependent);
+    assert.match(run(dir, "--base", base, "--main", "main", "--revisit"), /^  no pending commit touches its files$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

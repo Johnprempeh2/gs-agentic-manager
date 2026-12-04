@@ -30,38 +30,36 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 async function show() { await act(async () => { for (const observer of observers) observer([{ isIntersecting: true }]); }); }
 describe("agent persona presentation", () => {
-  it("renders 500 static images without initializing a live renderer", async () => {
+  it("draws 500 gems inline without a live renderer, each with its own SVG ids", async () => {
     await act(async () => root.render(<>{Array.from({ length: 500 }, (_, i) => <AgentAvatar key={i} appearance={appearance} size={24} />)}</>));
-    expect(host.querySelectorAll("img")).toHaveLength(500);
+    expect(host.querySelectorAll('[data-slot="agent-avatar"] svg')).toHaveLength(500);
     expect(host.querySelector("canvas")).toBeNull();
+    expect(host.querySelector("img")).toBeNull();
     expect(createCharacter).not.toHaveBeenCalled();
-    expect(host.querySelector("img")?.getAttribute("srcset")).toContain("size=24&scale=2");
-    expect(host.querySelector("img")?.getAttribute("width")).toBe("24");
+    const ids = Array.from(host.querySelectorAll("svg [id]"), (node) => node.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(host.querySelector('[data-slot="agent-avatar"]')?.className).toContain("size-6");
   });
-  it("keeps reserved image dimensions and falls back to initials after an image error", async () => {
+  it("shows a saved character as a gem in the same colour and names it for screen readers", async () => {
     await act(async () => root.render(<AgentAvatar appearance={appearance} name="Chief of Staff" size={48} label="Chief of Staff" />));
-    expect(host.querySelector("img")?.height).toBe(48);
-    await act(async () => { host.querySelector("img")!.dispatchEvent(new Event("error")); });
-    expect(host.textContent).toBe("CS");
-    expect(host.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Chief of Staff");
+    const avatar = host.querySelector('[data-slot="agent-avatar"]')!;
+    expect(avatar.getAttribute("data-gem-style")).toBe("refined");
+    expect(avatar.getAttribute("role")).toBe("img");
+    expect(avatar.getAttribute("aria-label")).toBe("Chief of Staff");
+    expect(avatar.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
-  it("allows only one live character, releases it offscreen and disposes on unmount", async () => {
+  it("draws the hero character as a gem without starting the old live engine", async () => {
     await act(async () => root.render(<><AgentCharacter appearance={appearance} /><AgentCharacter appearance={appearance} /></>));
-    expect(createCharacter).not.toHaveBeenCalled();
     await show();
-    expect(createCharacter).toHaveBeenCalledTimes(1);
-    await act(async () => { observers[0]([{ isIntersecting: false }]); });
-    expect(renderer.destroy).toHaveBeenCalledTimes(1);
-    expect(createCharacter).toHaveBeenCalledTimes(2);
-    await act(async () => root.render(null));
-    expect(renderer.destroy).toHaveBeenCalledTimes(2);
+    expect(createCharacter).not.toHaveBeenCalled();
+    expect(host.querySelector("canvas")).toBeNull();
+    expect(host.querySelectorAll('[data-slot="agent-avatar"] svg')).toHaveLength(2);
   });
-  it("uses only static images for reduced motion and an explicit still policy", async () => {
+  it("leaves gems still for reduced motion", async () => {
     reduced = true;
-    await act(async () => root.render(<><AgentCharacter appearance={appearance} /><AgentCharacter appearance={appearance} motion="still" /></>));
-    await show();
-    expect(createCharacter).not.toHaveBeenCalled();
-    expect(host.querySelectorAll("img")).toHaveLength(2);
+    const listen = vi.spyOn(window, "addEventListener");
+    await act(async () => root.render(<AgentCharacter appearance={appearance} />));
+    expect(listen.mock.calls.some(([type]) => type === "pointermove")).toBe(false);
   });
   it("selects the correct saved draft when the company changes without remounting", async () => {
     let draft!: ReturnType<typeof useAgentAppearanceDraft>;

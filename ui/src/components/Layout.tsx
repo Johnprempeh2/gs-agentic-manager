@@ -1,7 +1,8 @@
 import { useUserPreferences } from "../hooks/useUserPreferences";
 import { SetupWizardSidebarOutlet } from "./SetupWizard";
 import { ChatSetupSidebarProvider } from "@/context/ChatSetupSidebarContext";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate, useNavigationType, useParams } from "@/lib/router";
 import { Sidebar } from "./Sidebar";
@@ -17,6 +18,8 @@ import { PropertiesPanel } from "./PropertiesPanel";
 import { CommandPalette } from "./CommandPalette";
 import { FocusTitleTip } from "./FocusTitleTip";
 import { AskEverestPanel } from "./AskEverestPanel";
+import { EverestOrb } from "./EverestOrb";
+import { OnboardingQuestHost } from "./OnboardingQuestHost";
 import { OnDemandCreateDialogs } from "./OnDemandDialogs";
 import { KeyboardShortcutsCheatsheet, OPEN_SHORTCUTS_EVENT } from "./KeyboardShortcutsCheatsheet";
 import { hasBlockingShortcutDialog, isKeyboardShortcutTextInputTarget } from "../lib/keyboardShortcuts";
@@ -26,6 +29,7 @@ import { BlockedDependentsDialogHost } from "./BlockedDependentsDialog";
 import { AnnouncementWell } from "./AnnouncementWell";
 import { PluginAppShellOverlays } from "./PluginAppShellOverlays";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { isSettingsWindowFrame } from "./SettingsWindow";
 import { AddToHomeScreen } from "./AddToHomeScreen";
 import { PageSkeleton } from "./PageSkeleton";
 import { PullToRefresh } from "./PullToRefresh";
@@ -41,6 +45,7 @@ import { StandaloneBrowserControls } from "./StandaloneBrowserControls";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { SidebarShell } from "./SidebarShell";
 import { SecondarySidebar } from "./SecondarySidebar";
+import { MessagesPane } from "./MessagesPane";
 import { ContextualSidebarFrame } from "./ContextualSidebarFrame";
 import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { useDialogActions } from "../context/DialogContext";
@@ -74,6 +79,27 @@ import { NotFoundPage } from "../pages/NotFound";
 import { PluginSlotMount, resolveRouteSidebarSlot, usePluginSlots } from "../plugins/slots";
 import { getAppDetailConnectionId } from "../lib/app-detail-route";
 
+/** How long the pointer rests on the collapsed rail before it opens. */
+const PEEK_INTENT_MS = 180;
+
+/**
+ * A rail flyout is portalled outside the sidebar panel, but React still sends
+ * its mouse enter and leave through the panel's handlers. Only the panel's own
+ * DOM counts as the pointer being over the sidebar.
+ */
+function fromPanel(event: MouseEvent<HTMLDivElement>): boolean {
+  return event.currentTarget.contains(event.target as Node);
+}
+
+/** Focus that came from the keyboard (Tab), not from a click on a rail icon. */
+function isKeyboardFocus(target: EventTarget | null): boolean {
+  try {
+    return target instanceof Element && target.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 function getCompanyRouteSegment(pathname: string, companyPrefix: string | undefined): string | null {
   return getCompanyPathSegments(pathname, companyPrefix)[0]?.toLowerCase() ?? null;
 }
@@ -83,13 +109,15 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     sidebarOpen,
     setSidebarOpen,
     toggleSidebar,
+    toggleCollapsed,
     collapsed,
     peeking,
     setPeeking,
+    openFlyout,
     isMobile,
   } = useSidebar();
   const { openNewIssue, openOnboarding } = useDialogActions();
-  const { togglePanelVisible } = usePanel();
+  const { togglePanelVisible, panelVisible, panelContent } = usePanel();
   // Optional: Layout also renders in harnesses without a ToastProvider.
   const pushToast = useOptionalToastActions()?.pushToast ?? null;
   const {
@@ -123,6 +151,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   const companyPathSegments = shellRoute.companySegments;
   const isTaskDetailRoute = shellRoute.isTaskDetail;
   const isMobileChatRoute = shellRoute.isMobileChat;
+  const isMessagesRoute = shellRoute.isMessages;
   const useStreamlinedTaskDetailShell = isTaskDetailRoute;
   const isToolsRoute = companyPathSegments[0]?.toLowerCase() === "tools";
   const isAppsRoute = companyPathSegments[0]?.toLowerCase() === "apps";
@@ -330,6 +359,10 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
   ]);
 
   const togglePanel = togglePanelVisible;
+  const toggleCollapse = useCallback(() => {
+    if (isMobile) toggleSidebar();
+    else toggleCollapsed();
+  }, [isMobile, toggleCollapsed, toggleSidebar]);
   const openSearch = useCallback(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", {
       key: "k",
@@ -339,12 +372,15 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     }));
   }, []);
 
-  // Peek (hover flyout) triggers for the collapsed rail. Opening has a tiny
-  // delay so a pointer merely sweeping across the rail doesn't flash it open;
-  // closing is debounced to avoid flicker on the rail→overlay seam. Keyboard
-  // focus opens immediately so tabbing reaches the full nav. Context gates the
-  // effective `peeking` to desktop + collapsed + hover-capable pointers, so
-  // these handlers are inert otherwise.
+  // Peek for the collapsed rail. Hovering opens it after a short intent delay
+  // (PEEK_INTENT_MS), so a pointer only passing over the rail on its way to the
+  // page never flashes it open (John, 14 Nov: hover to open). The peek overlays
+  // the page; leaving it closes it at once, so the next click lands on what is
+  // under the pointer (the Messages list sits right beside the rail). Keyboard
+  // focus opens it immediately so tabbing reaches the full nav with its labels;
+  // a focus blur closes it debounced. Context gates the effective `peeking` to
+  // desktop + collapsed + hover-capable pointers, so these handlers are inert
+  // otherwise.
   const peekTimer = useRef<number | null>(null);
   // Whether the pointer is currently over the peek panel. Used to keep the peek
   // open across focus changes (e.g. navigation steals focus to <main>) as long as
@@ -362,10 +398,6 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
       peekTimer.current = null;
     }
   }, []);
-  const openPeek = useCallback(() => {
-    clearPeekTimer();
-    peekTimer.current = window.setTimeout(() => setPeeking(true), 50);
-  }, [clearPeekTimer, setPeeking]);
   const openPeekImmediate = useCallback(() => {
     clearPeekTimer();
     setPeeking(true);
@@ -374,26 +406,52 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     clearPeekTimer();
     peekTimer.current = window.setTimeout(() => setPeeking(false), 120);
   }, [clearPeekTimer, setPeeking]);
+  // A nav group's flyout menu is open (Sidebar.tsx). While it is, the peek holds
+  // still: it neither opens nor closes under the menu, which would move the
+  // group row and drag the menu away from a pointer on its way into it.
+  const flyoutOpenRef = useRef(false);
+  flyoutOpenRef.current = openFlyout != null;
   // Tracked even while expanded so that, at the moment of collapse, we know
   // whether the pointer is over the panel and should suppress the re-peek.
-  const handlePanelPointerEnter = useCallback(() => {
+  const handlePanelPointerEnter = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    if (!fromPanel(event)) return;
     pointerInsidePanel.current = true;
-    if (collapsed && !suppressPeekRef.current) openPeek();
-  }, [collapsed, openPeek]);
-  const handlePanelPointerLeave = useCallback(() => {
+    if (!collapsed || suppressPeekRef.current) return;
+    clearPeekTimer();
+    peekTimer.current = window.setTimeout(() => {
+      peekTimer.current = null;
+      if (!flyoutOpenRef.current) setPeeking(true);
+    }, PEEK_INTENT_MS);
+  }, [collapsed, clearPeekTimer, setPeeking]);
+  const handlePanelPointerLeave = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    if (!fromPanel(event)) return;
     pointerInsidePanel.current = false;
     suppressPeekRef.current = false; // pointer left — re-arm peek for the next hover
-    closePeek();
-  }, [closePeek]);
-  const handlePanelFocus = useCallback(() => {
-    if (suppressPeekRef.current) return;
+    clearPeekTimer();
+    // Committed before the next pointer event: a mouse leave is not a discrete
+    // event, so React would otherwise let a click that follows within a frame
+    // hit the still-open overlay instead of the list beside it.
+    if (!flyoutOpenRef.current) flushSync(() => setPeeking(false));
+  }, [clearPeekTimer, setPeeking]);
+  // When the flyout closes (an item chosen, a click outside, Escape) the peek
+  // closes too unless the pointer is back over the sidebar.
+  useEffect(() => {
+    if (openFlyout == null && !pointerInsidePanel.current) {
+      clearPeekTimer();
+      setPeeking(false);
+    }
+  }, [openFlyout, clearPeekTimer, setPeeking]);
+  const handlePanelFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    // React sends focus inside portals (a rail flyout menu) through here too;
+    // only focus that lands in the panel itself opens the peek.
+    if (suppressPeekRef.current || !event.currentTarget.contains(event.target as Node) || !isKeyboardFocus(event.target)) return;
     openPeekImmediate();
   }, [openPeekImmediate]);
   // Close on focus leaving the panel only when the pointer isn't hovering it.
   // Clicking a rail/peek nav item moves focus to <main> on navigation; if the
   // mouse is still over the flyout we keep it open until the pointer leaves.
   const handlePanelBlur = useCallback(() => {
-    if (pointerInsidePanel.current) return;
+    if (pointerInsidePanel.current || flyoutOpenRef.current) return;
     closePeek();
   }, [closePeek]);
 
@@ -441,7 +499,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     enabled: keyboardShortcutsEnabled,
     onNewIssue: () => openNewIssue(),
     onSearch: openSearch,
-    onToggleSidebar: toggleSidebar,
+    onToggleSidebar: toggleCollapse,
     onTogglePanel: togglePanel,
     onShowShortcuts: () => setShortcutsOpen(true),
     onGoToInbox: () => navigate("/inbox"),
@@ -631,6 +689,24 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     }
   }, [location.key, location.pathname, location.state, navigationType]);
 
+  // Inside a task's settings window: just the page, no sidebar, breadcrumbs or app-wide overlays.
+  if (isSettingsWindowFrame()) {
+    return (
+      <ChatSetupSidebarProvider>
+      <GeneralSettingsProvider value={{ keyboardShortcutsEnabled }}>
+        <main id="main-content" className="h-dvh overflow-auto bg-background p-4 text-foreground">
+          <RouteErrorBoundary>
+            <Suspense fallback={<PageSkeleton variant="detail" />}>
+              <Outlet />
+            </Suspense>
+          </RouteErrorBoundary>
+        </main>
+        <ToastViewport />
+      </GeneralSettingsProvider>
+      </ChatSetupSidebarProvider>
+    );
+  }
+
   return (
     <ChatSetupSidebarProvider>
     <GeneralSettingsProvider value={{ keyboardShortcutsEnabled }}>
@@ -673,12 +749,16 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         {isMobile ? (
           <div
             className={cn(
-              "gs-rail dark fixed inset-y-0 left-0 z-drawer flex flex-col overflow-hidden pt-(--sz-safe-top) transition-transform duration-100 ease-out print:hidden",
+              // The same floating glass as desktop, inset clear of the notch and
+              // the home indicator (gs-sidebar-drawer). It follows the theme.
+              "gs-rail gs-sidebar-drawer fixed inset-y-0 left-0 z-drawer flex flex-col transition-transform duration-100 ease-out print:hidden",
               sidebarOpen ? "translate-x-0" : "-translate-x-full"
             )}
           >
+            {/* w-72 on phones: 44px touch controls need the room (GRE phone audit). */}
+            <div className="gs-sidebar-glass w-72">
             <div className="flex flex-1 min-h-0 overflow-hidden">
-              <div className="w-60 shrink-0 overflow-hidden">
+              <div className="w-full min-w-0 overflow-hidden">
                 {hasSecondarySidebar ? (
                   <SecondarySidebar>{secondarySidebar}</SecondarySidebar>
                 ) : (
@@ -690,10 +770,11 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
               deploymentMode={health?.deploymentMode}
               forceExpanded={replacesPrimarySidebar}
             />
+            </div>
           </div>
         ) : (
           <SidebarShell
-            className="gs-rail dark print:hidden"
+            className="gs-rail print:hidden"
             open={sidebarOpen}
             collapsed={replacesPrimarySidebar ? false : collapsed}
             peeking={replacesPrimarySidebar ? false : peeking}
@@ -723,7 +804,26 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
           </SecondarySidebar>
         ) : null}
 
-        <div className={cn("flex min-w-0 flex-col print:block print:h-auto", isMobile ? "w-full" : "h-full flex-1")}>
+        {/* The content area beside the sidebar. In Messages it is the hub: the
+            conversation list floats beside the open thread, like a messenger,
+            and both fill the height (the list and the thread scroll on their
+            own). gs-hub is a size container, so the list folds into one pane
+            when the area is too narrow for list plus thread (and the artifacts
+            pane when it is open): see greatstone-glass.css. */}
+        <div
+          data-messages-hub={isMessagesRoute ? "" : undefined}
+          data-pane-open={isMessagesRoute && panelVisible && panelContent ? "" : undefined}
+          className={cn(isMobile ? "contents" : "gs-hub flex h-full min-w-0 flex-1 print:block print:h-auto")}
+        >
+        {!isMobile && isMessagesRoute ? (
+          <div className="gs-hub-list h-full w-80 shrink-0 flex-col py-2 pr-1 print:hidden" data-testid="messages-list-pane">
+            <MessagesPane className="gs-sidebar-glass" />
+          </div>
+        ) : null}
+
+        <div
+          className={cn("flex min-w-0 flex-col print:block print:h-auto", isMobile ? "w-full" : "h-full flex-1")}
+        >
           <div
             className={cn(
               "print:hidden",
@@ -775,7 +875,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                   : undefined
               }
               className={cn(
-                "flex-1 p-4 outline-none md:p-6 print:overflow-visible print:p-0",
+                "flex-1 p-4 pb-24 outline-none md:p-6 md:pb-24 print:overflow-visible print:p-0",
                 // The task thread owns its scrollable top spacing. Leaving the
                 // page shell's top padding in place creates a stationary dark
                 // strip below the breadcrumb while messages scroll behind it.
@@ -788,6 +888,10 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                     ? "overflow-visible pb-(--tc-composer-hidden-nav-offset)"
                     : "overflow-visible pb-(--mobile-nav-content-inset)"
                   : "overflow-auto [scrollbar-gutter:stable]",
+                // Messages: the thread's composer sits on the bottom edge with the
+                // page's own padding (it lifts the Everest orb above itself), so
+                // the hub keeps no extra orb clearance.
+                !isMobile && isMessagesRoute && "pb-4 md:pb-6",
               )}
             >
               {hasUnknownCompanyPrefix ? (
@@ -811,12 +915,15 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
             </div>
           </div>
         </div>
+        </div>
       </div>
       {isMobile && <MobileBottomNav visible={showMobileNav} />}
       <PullToRefresh enabled={isMobile && !sidebarOpen} />
       <CommandPalette />
       <FocusTitleTip />
       <AskEverestPanel />
+      <EverestOrb />
+      <OnboardingQuestHost />
       <OnDemandCreateDialogs />
       <KeyboardShortcutsCheatsheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} singleKeysEnabled={keyboardShortcutsEnabled} />
       <ToastViewport />

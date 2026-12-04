@@ -265,10 +265,15 @@ export type SitemapPageStatus = "new" | "planned" | "drafted" | "live";
 
 export const SITEMAP_STATUS_LABELS: Record<SitemapPageStatus, string> = {
   new: "New",
-  planned: "Planned",
-  drafted: "Drafted",
+  planned: "To build",
+  drafted: "Built",
   live: "Live",
 };
+
+/** The label for a node's status: a published page reads Ready to go live until Deploy has put its content live. */
+export function sitemapStatusLabel(status: SitemapPageStatus, onLive: boolean): string {
+  return status === "live" && !onLive ? "Ready to go live" : SITEMAP_STATUS_LABELS[status];
+}
 
 /** Site pages by id and by `slug:<path>`, so a draft option's page shows the status of the page it would become. */
 export function pagesLookup(pages: WebsitePage[]): Map<string, WebsitePage> {
@@ -282,6 +287,63 @@ export function nodeStatus(node: Node, pagesById: Map<string, WebsitePage>): Sit
   if (page.status === "planned") return "planned";
   if (page.status === "published") return "live";
   return "drafted";
+}
+
+/* ---- The site as it is ---- */
+
+/** A page that exists. A planned row is only a sitemap entry waiting to be built, so it is a suggestion, not a page. */
+export function isBuiltPage(page: WebsitePage): boolean {
+  return !page.archivedAt && page.status !== "planned";
+}
+
+/** Built pages in their real structure: parents before children, siblings in site order. A page whose parent is not built sits at the top level. */
+export function builtPageRows(pages: WebsitePage[]): Array<{ page: WebsitePage; depth: number }> {
+  const built = pages.filter(isBuiltPage);
+  const ids = new Set(built.map((page) => page.id));
+  const rows: Array<{ page: WebsitePage; depth: number }> = [];
+  const walk = (parentId: string | null, depth: number) => {
+    built
+      .filter((page) => (page.parentPageId && ids.has(page.parentPageId) ? page.parentPageId : null) === parentId)
+      .sort((a, b) => (a.navOrder ?? Number.MAX_SAFE_INTEGER) - (b.navOrder ?? Number.MAX_SAFE_INTEGER) || a.slug.localeCompare(b.slug))
+      .forEach((page) => {
+        rows.push({ page, depth });
+        if (depth < 12) walk(page.id, depth + 1);
+      });
+  };
+  walk(null, 0);
+  return rows;
+}
+
+export type SitemapMismatchKind = "built-not-in-sitemap" | "sitemap-no-page" | "menu-not-built";
+
+export interface SitemapMismatch {
+  kind: SitemapMismatchKind;
+  title: string;
+  path: string;
+  /** The page row, when there is one. */
+  pageId: string | null;
+  menu?: WebsitePageMenu;
+}
+
+/** Where the approved sitemap and the real pages disagree. No approved sitemap: only menu promises can be checked. */
+export function sitemapMismatches(pages: WebsitePage[], approved: Tree | null): SitemapMismatch[] {
+  const current = pages.filter((page) => !page.archivedAt);
+  const found: SitemapMismatch[] = [];
+  if (approved) {
+    const nodeIds = new Set(approved.nodes.flatMap((node) => (node.pageId ? [node.pageId] : [])));
+    const nodePaths = new Set(approved.nodes.map((node) => node.path));
+    for (const page of current.filter(isBuiltPage)) {
+      if (!nodeIds.has(page.id) && !nodePaths.has(page.slug)) found.push({ kind: "built-not-in-sitemap", title: page.title, path: page.slug, pageId: page.id });
+    }
+    const lookup = pagesLookup(current);
+    for (const node of approved.nodes) {
+      if (!(node.pageId && lookup.has(node.pageId)) && !lookup.has(`slug:${node.path}`)) found.push({ kind: "sitemap-no-page", title: node.title, path: node.path, pageId: null });
+    }
+  }
+  for (const page of current) {
+    if (page.status === "planned" && page.menu !== "none") found.push({ kind: "menu-not-built", title: page.title, path: page.slug, pageId: page.id, menu: page.menu });
+  }
+  return found.sort((a, b) => a.kind.localeCompare(b.kind) || a.path.localeCompare(b.path));
 }
 
 /* ---- Board layout (GRE-2542) ---- */
@@ -382,4 +444,9 @@ export function boardDefaultFolded(tree: Tree): Set<string> {
   const roots = childrenOf(tree, null);
   const top = roots.length === 1 ? roots[0]!.id : null;
   return new Set(tree.nodes.filter((node) => node.id !== top && childrenOf(tree, node.id).length > BOARD_FOLD_OVER).map((node) => node.id));
+}
+
+/** "1 page", "3 pages": every count string has a singular form (copy rule 0). */
+export function countOf(n: number, singular: string, plural = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : plural}`;
 }

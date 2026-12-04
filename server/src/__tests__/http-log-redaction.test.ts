@@ -23,6 +23,7 @@ describe("HTTP logger redaction", () => {
     { method: "GET", path: "/api/chat-webhooks/private-url-canary/slack/" },
     { method: "PUT", path: "/API/CHAT-WEBHOOKS/private-url-canary/SLACK" },
     { method: "PATCH", path: "/api/chat-webhooks//private-url-canary" },
+    { method: "POST", path: "/api/private-chat/whatsapp-web/private-url-canary" },
     { method: "DELETE", path: "/api/chat-webhooks/private-url-canary/%XX" },
     {
       method: "POST",
@@ -98,7 +99,11 @@ describe("HTTP logger redaction", () => {
       const log = JSON.parse(output.trim());
       expect(log.req).toMatchObject({
         method,
-        url: path.includes("routine-triggers") ? "/api/routine-triggers/public/:publicId/fire" : "/api/chat-webhooks/:publicId/:provider",
+        url: path.includes("routine-triggers")
+          ? "/api/routine-triggers/public/:publicId/fire"
+          : path.includes("whatsapp-web")
+            ? "/api/private-chat/whatsapp-web/:publicId"
+            : "/api/chat-webhooks/:publicId/:provider",
       });
       expect(log.reqBody).toBe("[REDACTED]");
       expect(log.err.message).toBe("Chat webhook request failed");
@@ -361,6 +366,39 @@ describe("HTTP logger redaction", () => {
     },
   );
 
+  it.each([
+    { method: "put" as const, path: "/api/companies/company-1/website/sites/site-1/commerce/vendors/vendor-1/activation-steps" },
+    { method: "patch" as const, path: "/api/companies/company-1/website/sites/site-1/commerce/vendors/vendor-1" },
+  ])(
+    "keeps refused activation steps out of $method $path failure logs",
+    async ({ method, path }) => {
+      // GRE-3982: a 400 licence_key_in_text refusal carries the licence key in free text.
+      const fakeKey = ["LIC", "-", "SYNTHETICactivationLOGcanary0000"].join("");
+      const chunks: string[] = [];
+      const stream = new Writable({
+        write(chunk, _encoding, callback) {
+          chunks.push(chunk.toString());
+          callback();
+        },
+      });
+      const app = express();
+      app.use(express.json());
+      app.use(createHttpLogger(pino({ redact: [...HTTP_LOG_REDACT_PATHS] }, stream)));
+      const router = express.Router();
+      router[method](path.replace(/^\/api/, ""), (_req, res) => {
+        res.status(400).json({ code: "website_bridge_licence_key_in_text" });
+      });
+      app.use("/api", router);
+      await request(app)[method](path)
+        .send({ activationSteps: `1. Enter ${fakeKey}`, activationInstructions: `Use ${fakeKey}`, expectedRowVersion: 1 })
+        .expect(400);
+      const line = chunks.join("");
+      expect(line).toContain("400");
+      expect(line).not.toContain(fakeKey);
+      expect(JSON.parse(line.trim()).reqBody).toBe("[REDACTED]");
+    },
+  );
+
   it("defines the HTTP auth and cookie header paths that must be redacted", () => {
     expect(HTTP_LOG_REDACT_PATHS).toContain("req.headers.authorization");
     expect(HTTP_LOG_REDACT_PATHS).toContain("req.headers.cookie");
@@ -377,6 +415,7 @@ describe("HTTP logger redaction", () => {
     );
     expect(HTTP_LOG_REDACT_PATHS).toContain('req.headers["x-gsam-invite-token"]');
     expect(HTTP_LOG_REDACT_PATHS).toContain("reqBody.credentials");
+    expect(HTTP_LOG_REDACT_PATHS).toContain("reqBody.credentialValues");
     expect(HTTP_LOG_REDACT_PATHS).toContain("errorContext.details.credentials");
   });
 
@@ -611,6 +650,55 @@ describe("HTTP logger redaction", () => {
     });
     expect(log.req.query).toBeUndefined();
     expect(log.reqQuery).toBeUndefined();
+  });
+
+  it.each([400, 403, 409, 429, 500])("keeps tool-call arguments out of %i logs", async status => {
+    const canaries = ["recipient-canary@example.com", "mail-body-canary", "doc-text-canary"];
+    const chunks: string[] = [];
+    const stream = new Writable({ write(chunk, _encoding, callback) { chunks.push(chunk.toString()); callback(); } });
+    const app = express();
+    app.use(express.json());
+    app.use(createHttpLogger(pino({ redact: [...HTTP_LOG_REDACT_PATHS] }, stream)));
+    app.use((_req, _res, next) => next(new HttpError(status, "Tool call failed")));
+    app.use(errorHandler);
+    const paths = [
+      "/api/tool-gateway/tools/call",
+      "/api/tool-gateway/gateways/gateway-1/mcp",
+      "/mcp/gateways/public-gateway-1",
+      "/mcp/native-runs/run-1",
+      "/mcp/runtime-tools",
+      "/mcp/runner",
+      "/api/mcp/project-tools",
+      "/api/issues/issue-1/mcp-app-views/view-1/tool-calls",
+      "/api/tool-connections/connection-1/test-calls",
+      "/API/Tool-Gateway/Tools/Call/",
+    ];
+    for (const path of paths) {
+      const response = await request(app).post(path).send({
+        toolName: "gmail.create_draft",
+        parameters: { to: [canaries[0]], body: canaries[1] },
+        params: { arguments: { text: canaries[2] } },
+      });
+      expect(response.status).toBe(status);
+    }
+    const output = chunks.join("");
+    for (const canary of canaries) expect(output).not.toContain(canary);
+    const logs = chunks.flatMap(chunk => chunk.trim().split("\n").filter(Boolean).map(line => JSON.parse(line)));
+    expect(logs).toHaveLength(paths.length);
+    for (const log of logs) expect(log.reqBody).toBe("[REDACTED]");
+  });
+
+  it("keeps request bodies on other failed routes", async () => {
+    const chunks: string[] = [];
+    const stream = new Writable({ write(chunk, _encoding, callback) { chunks.push(chunk.toString()); callback(); } });
+    const app = express();
+    app.use(express.json());
+    app.use(createHttpLogger(pino({ redact: [...HTTP_LOG_REDACT_PATHS] }, stream)));
+    app.use((_req, _res, next) => next(new HttpError(409, "Conflict")));
+    app.use(errorHandler);
+    await request(app).post("/api/tool-gateway/sessions").send({ agentId: "agent-1" });
+    const log = JSON.parse(chunks.join("").trim()) as { reqBody: unknown };
+    expect(log.reqBody).toEqual({ agentId: "agent-1" });
   });
 
   it("redacts failed secret payload values from structured request logs", async () => {
@@ -895,4 +983,37 @@ describe("HTTP logger redaction", () => {
       });
     },
   );
+
+  it("redacts a credentialValues envelope at the serialization boundary", async () => {
+    const chunks: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(chunk.toString());
+        callback();
+      },
+    });
+    const logger = pino({ redact: [...HTTP_LOG_REDACT_PATHS] }, stream);
+
+    // No recursive redactor runs here on purpose: this exercises the path list
+    // as the backstop it is documented to be. fast-redact's censor is
+    // "[Redacted]" (pino's default), not redactSensitive's "[REDACTED]", so
+    // assert the secret is gone rather than pinning the marker.
+    logger.error(
+      {
+        errorContext: { name: "Error", message: "OAuth authorization expired." },
+        reqBody: {
+          galleryKey: "github",
+          name: "GitHub",
+          credentialValues: { "credentials.authorization": "github_pat_canary" },
+        },
+        reqParams: {},
+      },
+      "POST /api/companies/company-1/tools/apps/connect 502 — OAuth authorization expired.",
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const output = chunks.join("");
+    expect(output).not.toContain("github_pat_canary");
+    expect(output).toContain('"galleryKey":"github"');
+  });
 });

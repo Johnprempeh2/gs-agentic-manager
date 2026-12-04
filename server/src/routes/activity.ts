@@ -4,7 +4,8 @@ import type { Db } from "@greatstone/db";
 import { normalizeIssueIdentifier } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { activityService, normalizeActivityLimit } from "../services/activity.js";
-import { assertAuthenticated, assertBoard, assertCompanyAccess, getAccessibleResource, hasCompanyAccess } from "./authz.js";
+import { assertAuthenticated, assertBoard, assertCompanyAccess, getAccessibleResource, hasCompanyAccess, hasCompanyBoardRole } from "./authz.js";
+import { MEMBER_ACTIVITY_TYPES, memberActivityService, type MemberActivityType } from "../services/member-activity.js";
 import { accessService, heartbeatService, issueService } from "../services/index.js";
 import { sanitizeRecord } from "../redaction.js";
 import { badRequest, forbidden } from "../errors.js";
@@ -90,13 +91,25 @@ function auditRowsToCsv(rows: AuditCsvRow[]): string {
 }
 
 const createActivitySchema = z.object({
-  actorType: z.enum(["agent", "user", "system", "plugin"]).optional().default("system"),
-  actorId: z.string().min(1),
+  // Accepted for older callers and ignored: the server records the caller.
+  actorType: z.enum(["agent", "user", "system", "plugin"]).optional(),
+  actorId: z.string().min(1).optional(),
   action: z.string().min(1),
   entityType: z.string().min(1),
   entityId: z.string().min(1),
   agentId: z.string().guid().optional().nullable(),
   details: z.record(z.string(), z.unknown()).optional().nullable(),
+});
+
+const memberActivityQuerySchema = z.object({
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  types: z.string().regex(new RegExp(`^((${MEMBER_ACTIVITY_TYPES.join("|")}),?)+$`)).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+const companyActivityQuerySchema = z.object({
+  agentId: z.preprocess((value) => (value === "" ? undefined : value), z.string().guid().optional()),
 });
 
 const agentActionAuditActorScopeSchema = z.enum(["agents", "all"]);
@@ -230,9 +243,13 @@ export function activityRoutes(db: Db) {
     if (actions.length > 20) throw badRequest("At most 20 actions per request");
     const since = typeof req.query.since === "string" ? new Date(req.query.since) : undefined;
     if (since && Number.isNaN(since.getTime())) throw badRequest("since must be an ISO date");
+    const parsedQuery = companyActivityQuerySchema.safeParse({ agentId: req.query.agentId });
+    if (!parsedQuery.success) {
+      throw badRequest("Invalid activity query", parsedQuery.error.issues);
+    }
     const filters = {
       companyId,
-      agentId: req.query.agentId as string | undefined,
+      agentId: parsedQuery.data.agentId,
       entityType: req.query.entityType as string | undefined,
       entityId: req.query.entityId as string | undefined,
       actions,
@@ -334,13 +351,38 @@ export function activityRoutes(db: Db) {
     res.send(auditRowsToCsv(rows));
   });
 
+  // One person's trail, for the owner only: actions, decisions, escalations,
+  // comments, agent runs and chats they started (titles), sign-ins.
+  router.get("/companies/:companyId/members/:userId/activity", async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (!hasCompanyBoardRole(req, companyId)) throw forbidden("Only the owner can see a member's activity");
+    const parsed = memberActivityQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid query");
+    const { from, to, types, limit } = parsed.data;
+    const entries = await memberActivityService(db).list(companyId, req.params.userId as string, {
+      from: from ?? null,
+      to: to ?? null,
+      types: types ? (types.split(",").filter(Boolean) as MemberActivityType[]) : undefined,
+      limit,
+    });
+    res.json({ entries });
+  });
+
   router.post("/companies/:companyId/activity", validate(createActivitySchema), async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // The actor is always the caller: a person cannot log an entry as an agent,
+    // another person or the system.
+    const { actorType: _actorType, actorId: _actorId, agentId: _agentId, ...entry } = req.body;
     const event = await svc.create({
       companyId,
-      ...req.body,
+      ...entry,
+      actorType: "user",
+      actorId: req.actor.userId ?? "board",
+      agentId: null,
       details: req.body.details ? sanitizeRecord(req.body.details) : null,
     });
     res.status(201).json(event);

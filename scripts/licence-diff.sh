@@ -4,7 +4,7 @@
 # (GPL, AGPL, LGPL, SSPL, BUSL, unknown, none, anything else). Paste the `check`
 # lines on the issue for Harbor.
 #
-#   scripts/licence-diff.sh <base> <head> [--fetch]
+#   scripts/licence-diff.sh <base> <head> [--fetch] [--fail-on-check]
 #
 # For each ref it copies only pnpm-lock.yaml, pnpm-workspace.yaml, .npmrc,
 # patches/ and the package.json files (`git archive`) into a temp dir and runs
@@ -15,22 +15,25 @@
 # `pnpm fetch --ignore-scripts` in the temp dir, which adds the missing tarballs
 # to the pnpm store (a download cache) and nothing else.
 #
-# Exit 0 whenever the report printed, whatever it says. Exit 1 if a ref could
-# not be listed, 2 on bad arguments.
+# Exit 0 whenever the report printed, whatever it says; with --fail-on-check
+# (Fork CI, GRE-7023) exit 3 after the report if any line is `check`. Exit 1
+# if a ref could not be listed, 2 on bad arguments.
 set -euo pipefail
 
 FETCH=0
+FAIL_ON_CHECK=()
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --fetch) FETCH=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --fail-on-check) FAIL_ON_CHECK=(--fail-on-check); shift ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown argument: $1" >&2; exit 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 if [ "${#args[@]}" -ne 2 ]; then
-  echo "usage: scripts/licence-diff.sh <base> <head> [--fetch]" >&2
+  echo "usage: scripts/licence-diff.sh <base> <head> [--fetch] [--fail-on-check]" >&2
   exit 2
 fi
 BASE="${args[0]}" HEAD="${args[1]}"
@@ -84,4 +87,4 @@ list() {
 list "$BASE" base
 list "$HEAD" head
 node "$HERE/licence-diff.mjs" "$TMP/base.json" "$TMP/head.json" \
-  "$BASE ($(git rev-parse --short "$BASE"))" "$HEAD ($(git rev-parse --short "$HEAD"))"
+  "$BASE ($(git rev-parse --short "$BASE"))" "$HEAD ($(git rev-parse --short "$HEAD"))" ${FAIL_ON_CHECK[@]+"${FAIL_ON_CHECK[@]}"}

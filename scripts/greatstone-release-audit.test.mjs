@@ -79,6 +79,37 @@ test("match: live is on the tag the open release task names", async () => {
   }
 });
 
+// GRE-7066: the audit names the tag before the current one and the rollback
+// command, so Flint does not find it by hand when live is broken.
+test("previous live tag: names the second-newest live-* tag and the rollback command", async () => {
+  const box = repo();
+  try {
+    const { stdout } = await audit(box, box.commits[1], [task("rc-2026-10-04.2")]);
+    assert.match(
+      stdout,
+      /previous live tag:\s+live-2026-10-04\.1 \(rollback: scripts\/greatstone-release\.sh live-2026-10-04\.1\)/,
+    );
+  } finally {
+    rmSync(box.root, { recursive: true, force: true });
+  }
+});
+
+test("previous live tag: none with only one live-* tag", async () => {
+  const root = mkdtempSync(join(tmpdir(), "gs-release-audit-"));
+  try {
+    git(root, "init", "--quiet");
+    for (const [k, v] of [["user.email", "t@t"], ["user.name", "t"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"]]) git(root, "config", k, v);
+    git(root, "commit", "--quiet", "--allow-empty", "-m", "c1");
+    git(root, "tag", "-a", "rc-2026-10-04.1", "-m", "Candidate 1");
+    git(root, "tag", "-a", "live-2026-10-04.1", "-m", "Candidate 1");
+    const commit = git(root, "rev-parse", "HEAD");
+    const { stdout } = await audit({ root }, commit, [task("rc-2026-10-04.1")]);
+    assert.match(stdout, /previous live tag:\s+none/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("live moved past task: live runs a newer tag than the open task names", async () => {
   const box = repo();
   try {

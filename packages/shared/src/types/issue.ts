@@ -480,7 +480,8 @@ export type IssueReviewAttentionPathKind =
   | "human_reviewer"
   | "active_run"
   | "queued_wake"
-  | "recovery";
+  | "recovery"
+  | "blocker";
 
 export interface IssueReviewAttentionPath {
   kind: IssueReviewAttentionPathKind;
@@ -1560,7 +1561,7 @@ export interface RequestItemVerdictsPayload {
  */
 export interface RequestDraftReviewPayload {
   version: 1;
-  /** What the draft is for, e.g. "Email to Indago". */
+  /** What the draft is for, e.g. "Email to Acme". */
   purpose: string;
   body: string;
   subject?: string | null;
@@ -1809,6 +1810,11 @@ export type IssueThreadInteraction =
   | ConnectionIntentInteraction
   | RequestDraftReviewInteraction
   | RequestStepsInteraction;
+
+/** Create response: the new card plus the creator's older pending cards it expired. */
+export type CreatedIssueThreadInteraction = IssueThreadInteraction & {
+  supersededInteractionIds: string[];
+};
 
 export type IssueThreadInteractionPayload =
   | AskAgentPayload

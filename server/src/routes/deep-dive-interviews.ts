@@ -32,6 +32,7 @@ import { interviewBridgeFromEnv, type InterviewBridge } from "../services/websit
 import { assertEntitled } from "../services/entitlements.js";
 import { logActivity } from "../services/index.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { resolveDeepDiveScope } from "../services/deep-dive-scope.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 
 // Parallel Interview rounds (GRE-2611): the Deep Dive's first step. Anyone with
@@ -42,7 +43,8 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 // rows carry counts only, never a name or an email.
 // Synthesis (GRE-2666): an agent (or a person) reads the rule-checked evidence
 // and submits statements; the tool writes only Proposed, Internal rows. Only a
-// person accepts or rejects a proposal.
+// person accepts or rejects a proposal; accepting makes its Deep Dive record
+// (GRE-2756).
 // Release (GRE-2667): only a person releases the reviewed synthesis to the
 // client's website or withdraws it; anyone with access reads what the client
 // sees now.
@@ -116,7 +118,7 @@ export function deepDiveInterviewsRoutes(db: Db, options: { interviewBridge?: In
 
   router.get("/companies/:companyId/deep-dive/interview-round", async (req, res) => {
     const companyId = await companyInScope(req);
-    res.json(await interviews.view(companyId));
+    res.json(await interviews.view(await resolveDeepDiveScope(db, companyId, req.query.recordId)));
   });
 
   router.post(
@@ -125,7 +127,7 @@ export function deepDiveInterviewsRoutes(db: Db, options: { interviewBridge?: In
     async (req, res) => {
       const companyId = await companyInScope(req);
       const input = req.body as CreateDeepDiveInterviewRound;
-      const view = await interviews.create(companyId, input, interviewActor(req));
+      const view = await interviews.create(await resolveDeepDiveScope(db, companyId, req.query.recordId), input, interviewActor(req));
       await log(req, companyId, "deep_dive_interview.round_created", view.round!.id, { mode: input.mode });
       res.status(201).json(view);
     },
@@ -281,8 +283,12 @@ export function deepDiveInterviewsRoutes(db: Db, options: { interviewBridge?: In
     async (req, res) => {
       const companyId = await proposalInScope(req);
       const input = req.body as DecideDeepDiveInterviewProposal;
-      const proposal = await synthesis.decide(req.params.proposalId as string, input, interviewActor(req));
-      await log(req, companyId, `deep_dive_interview.proposal_${input.decision}`, proposal.roundId, { proposalId: proposal.id, kind: proposal.kind });
+      const proposal = await synthesis.decide(req.params.proposalId as string, input, interviewActor(req), bridgeActor(req));
+      await log(req, companyId, `deep_dive_interview.proposal_${input.decision}`, proposal.roundId, {
+        proposalId: proposal.id,
+        kind: proposal.kind,
+        record: proposal.record,
+      });
       res.json(proposal);
     },
   );

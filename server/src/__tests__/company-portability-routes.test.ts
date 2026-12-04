@@ -472,12 +472,13 @@ describe.sequential("company portability routes", () => {
     );
   });
 
-  it.sequential("allows board users to export through legacy and CEO-safe bundle routes", async () => {
+  it.sequential("allows owners and admins to export through legacy and CEO-safe bundle routes", async () => {
     mockCompanyPortabilityService.exportBundle.mockResolvedValue(createExportResult());
     const app = await createApp({
       type: "board",
       userId: "user-1",
       companyIds: [companyId],
+      memberships: [{ companyId, membershipRole: "admin", status: "active" }],
       source: "session",
       isInstanceAdmin: false,
     });
@@ -489,6 +490,23 @@ describe.sequential("company portability routes", () => {
       expect(res.body.rootPath).toBe("paperclip");
     }
     expect(mockCompanyPortabilityService.exportBundle).toHaveBeenCalledTimes(2);
+  });
+
+  it.sequential("refuses an operator exporting the whole company", async () => {
+    mockCompanyPortabilityService.exportBundle.mockResolvedValue(createExportResult());
+    const app = await createApp({
+      type: "board",
+      userId: "user-ben",
+      companyIds: [companyId],
+      memberships: [{ companyId, membershipRole: "operator", status: "active" }],
+      source: "session",
+      isInstanceAdmin: false,
+    });
+    for (const path of [`/api/companies/${companyId}/export`, `/api/companies/${companyId}/exports`, `/api/companies/${companyId}/exports/preview`]) {
+      const res = await request(app).post(path).send(exportRequest);
+      expect(res.status).toBe(403);
+    }
+    expect(mockCompanyPortabilityService.exportBundle).not.toHaveBeenCalled();
   });
 
   it.sequential("requires instance-admin access when a company export includes external instructions", async () => {
@@ -1268,8 +1286,29 @@ describe.sequential("company portability routes", () => {
     expect(mockCompanyPortabilityService.importBundle).toHaveBeenCalledWith(
       { ...importRequest, pauseAutomations: true },
       null,
-      { mode: "agent_safe", sourceCompanyId: companyId, pauseAutomations: true },
+      { mode: "agent_safe", sourceCompanyId: companyId, pauseAutomations: true, assertCanCreateAgents: expect.any(Function) },
     );
+  });
+
+  it.sequential("refuses a CEO agent whose hiring is denied when its import would create agents", async () => {
+    (mockAccessService as Record<string, unknown>).decide = vi.fn(async () => ({
+      allowed: false, action: "agents:create", reason: "deny_missing_grant", explanation: "Missing permission: agents:create.",
+    }));
+    mockCompanyPortabilityService.importBundle.mockImplementationOnce(async (_body: unknown, _user: unknown, options: { assertCanCreateAgents?: () => Promise<void> }) => {
+      await options.assertCanCreateAgents?.();
+      return createImportResult("created");
+    });
+    const app = await createApp({ type: "agent", agentId: ceoAgentId, companyId, source: "agent_key", runId: "run-1" });
+
+    const res = await request(app).post(`/api/companies/${companyId}/imports/apply`).send(importRequest);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(403);
+    expect(res.body.error).toContain("Missing permission: agents:create.");
+    expect(res.body.error).toContain("Importing new agents is hiring");
+    expect((mockAccessService as unknown as { decide: ReturnType<typeof vi.fn> }).decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "agents:create", resource: { type: "company", companyId },
+    }));
+    expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   it.sequential("imports a company from a multipart zip upload, unzipping into the same inline bundle", async () => {

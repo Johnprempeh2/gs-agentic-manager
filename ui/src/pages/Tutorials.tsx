@@ -7,20 +7,37 @@ import { issuesApi } from "@/api/issues";
 import { pipelinesApi } from "@/api/pipelines";
 import { teamChatsApi } from "@/api/teamChats";
 import { toolsApi } from "@/api/tools";
+import { websiteModuleApi } from "@/api/website";
+import { websiteDataBridgeApi } from "@/api/website-data-bridge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
+import { useCommerceSite } from "@/hooks/useCommerceSite";
+import { useCanRelease } from "@/hooks/useReleases";
 import { useTourSeen } from "@/hooks/useTourSeen";
 import { CLIENT_CASE_TYPE } from "@/lib/client-case";
 import { ALL_TOURS, type TourDefinition } from "@/lib/feature-tours";
 import { GLOSSARY } from "@/lib/glossary";
+import { WEBSITE_TAB_TOURS } from "@/lib/website-tours";
+import type { WebsiteTab } from "@/components/website/WebsiteHub";
 import { queryKeys } from "@/lib/queryKeys";
 import { useLocation, useNavigate } from "@/lib/router";
 import { agentUrl } from "@/lib/utils";
 
-/** The four tours a new person should take first, in order. */
-export const START_HERE_TOUR_IDS = ["needed", "decisions", "tasks", "agents"] as const;
+/** The tours a new person should take first, in order. */
+export const START_HERE_TOUR_IDS = ["welcome", "decisions", "tasks", "agents"] as const;
+
+/** Tours by area, in the order a person meets them. A tour no area names lands in More. */
+export const AREAS: Array<{ label: string; note: string; ids: string[] }> = [
+  { label: "Getting started", note: "The welcome tour, and how to find things and catch up.", ids: ["welcome", "search-ask", "search", "since-last-visit"] },
+  { label: "Today", note: "What is waiting on you, and your day.", ids: ["decisions", "my-tasks", "inbox", "calendar", "blocked", "approvals", "morning"] },
+  { label: "Work", note: "Tasks, projects and goals.", ids: ["dashboard", "tasks", "task-detail", "projects", "goals", "memory", "strategy-board", "status", "workflows", "cases", "artifacts", "links"] },
+  { label: "Team", note: "The agents, what they finished, and chats.", ids: ["agents", "agent-detail", "scorecard", "weekly-report", "team-chat", "conference-room"] },
+  { label: "Clients", note: "The organisations we work with and what was made for them.", ids: ["organisations", "pipelines-list", "pipeline-board", "client-case", "deliverables", "images", "deep-dive"] },
+  { label: "Website and Commerce", note: "The website's pages and what it sells.", ids: ["website-home", "website-preview", "website-sitemap", "website-pages", "website-editor", "website-progress", "website-collections", "website-style", "website-documents", "website-people", "website-releases", "commerce-catalogue", "commerce-catalogue-setup", "commerce-sales", "commerce-record-detail", "commerce-clients", "commerce-client-detail", "website"] },
+  { label: "Set-up", note: "Work that repeats, and the tools GSAM is connected to.", ids: ["routines", "integrations", "connectors", "skills", "github-share-with-agents", "settings", "gsam-releases"] },
+];
 
 type StartTarget = { path: string } | { nothing: string };
 
@@ -34,7 +51,27 @@ async function resolveStart(tour: TourDefinition, companyId: string): Promise<St
     const [first] = await agentsApi.list(companyId);
     return first ? { path: agentUrl(first) } : { nothing: "There are no agents yet. Hire one first." };
   }
+  if (tour.id === "website-editor") {
+    // The editor needs a page: the first built one, and not the home page when there is another.
+    const [site] = await websiteModuleApi.sites(companyId);
+    const built = site ? (await websiteModuleApi.pages(companyId, site.id)).filter((page) => !page.archivedAt && page.status !== "planned") : [];
+    const page = built.find((candidate) => candidate.slug !== "/") ?? built[0];
+    return page
+      ? { path: `/website/sites/${site!.id}/pages/${page.id}/design` }
+      : { nothing: "There are no built pages yet. Build one from the sitemap first." };
+  }
+  if (tour.id === "commerce-client-detail" || tour.id === "commerce-record-detail") {
+    // One client, or one order: the first the website lists.
+    const resource = tour.id === "commerce-client-detail" ? "customers" : "orders";
+    const [site] = await websiteModuleApi.sites(companyId);
+    const first = site ? (await websiteDataBridgeApi.list(companyId, site.id, resource, { limit: 1 })).items[0] : undefined;
+    const id = typeof first?.id === "string" ? first.id : null;
+    return id ? { path: `/commerce/${resource}/${encodeURIComponent(id)}` }
+      : { nothing: resource === "customers" ? "There are no client companies on the website yet." : "There are no orders on the website yet." };
+  }
   if (tour.route) return { path: tour.route.path };
+  const websiteTab = (Object.keys(WEBSITE_TAB_TOURS) as WebsiteTab[]).find((tab) => WEBSITE_TAB_TOURS[tab] === tour);
+  if (websiteTab) return { path: `/website?tab=${websiteTab}` };
   const tourId = tour.id;
   switch (tourId) {
     case "pipelines-list":
@@ -94,7 +131,18 @@ export function Tutorials() {
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
-  const tours = ALL_TOURS.filter((tour) => !tour.flag || settings?.[tour.flag] === true);
+  const { commerce } = useCommerceSite(selectedCompanyId);
+  const { canRelease } = useCanRelease(selectedCompanyId);
+  // Commerce only exists where the organisation has a shop; GSAM releases are for owners and admins;
+  // the Deep Dive also needs Cases on.
+  const tours = ALL_TOURS.filter((tour) => (!tour.flag || settings?.[tour.flag] === true)
+    && (!tour.id.startsWith("commerce-") || commerce !== null)
+    && (tour.id !== "gsam-releases" || canRelease)
+    && (tour.id !== "deep-dive" || settings?.enableCases === true));
+  const groups = [
+    ...AREAS.map((area) => ({ ...area, list: area.ids.flatMap((id) => tours.filter((tour) => tour.id === id)) })),
+    { label: "More", note: "Other tours.", list: tours.filter((tour) => !AREAS.some((area) => area.ids.includes(tour.id))) },
+  ].filter((group) => group.list.length > 0);
 
   async function start(tour: TourDefinition) {
     if (!selectedCompanyId) return;
@@ -102,7 +150,7 @@ export function Tutorials() {
     setNotes((current) => ({ ...current, [tour.id]: "" }));
     try {
       const target = await resolveStart(tour, selectedCompanyId);
-      if ("path" in target) navigate(`${target.path}?tour=${tour.id}`);
+      if ("path" in target) navigate(`${target.path}${target.path.includes("?") ? "&" : "?"}tour=${tour.id}`);
       else setNotes((current) => ({ ...current, [tour.id]: target.nothing }));
     } catch {
       setNotes((current) => ({ ...current, [tour.id]: "Could not open this tour. Try again in a moment." }));
@@ -126,7 +174,7 @@ export function Tutorials() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1">
           {/* The page bar already says Tutorials; the line says what it is for. */}
-          <p className="text-sm text-muted-foreground">Short guided tours of each page. Start one at any time, or select Show me around at the top of a page.</p>
+          <p className="text-sm text-muted-foreground">Short guided tours, grouped by area. Start or replay one at any time, or select Show me around at the top of a page.</p>
         </div>
         {tours.length > 0 ? (
           <Button type="button" variant="outline" size="sm" onClick={reset} disabled={resetState === "pending"}>
@@ -152,8 +200,8 @@ export function Tutorials() {
                 <h2 id="start-here-title" className="text-sm font-semibold text-foreground">Start here</h2>
                 <p className="text-sm text-muted-foreground">
                   {next
-                    ? `Four short tours cover the everyday pages. ${done} of ${firstSteps.length} done.`
-                    : "You have taken the first four tours. The rest are below whenever you need them."}
+                    ? `A few short tours cover the basics. ${done} of ${firstSteps.length} done.`
+                    : "You have taken the first tours. The rest are below whenever you need them."}
                 </p>
               </div>
               {next ? (
@@ -183,10 +231,7 @@ export function Tutorials() {
       {isFetched && tours.length === 0 ? (
         <p className="text-sm text-muted-foreground">No tutorials yet. They appear here when their features are switched on.</p>
       ) : (
-        [
-          { label: "Everyday pages", note: "Short tours of the pages you will use most. Each one takes under a minute.", list: tours.filter((tour) => tour.route) },
-          { label: "Features", note: "Tours of the features your organisation has switched on.", list: tours.filter((tour) => !tour.route) },
-        ].filter((group) => group.list.length > 0).map((group) => (
+        groups.map((group) => (
           <section key={group.label} className="space-y-2" aria-label={group.label}>
             <div className="space-y-0.5">
               <h2 className="text-sm font-semibold text-foreground">{group.label}</h2>
@@ -210,9 +255,9 @@ export function Tutorials() {
                       size="sm"
                       onClick={() => start(tour)}
                       disabled={busy !== null || !selectedCompanyId}
-                      aria-label={`Start the ${tour.title} tutorial`}
+                      aria-label={`${seen ? "Replay" : "Start"} the ${tour.title} tutorial`}
                     >
-                      Start
+                      {seen ? "Replay" : "Start"}
                     </Button>
                   </li>
                 );

@@ -31,14 +31,15 @@ function fixture() {
   git(repo, "config", "commit.gpgsign", "false");
   git(repo, "config", "tag.gpgsign", "false");
   let n = 0;
-  const commit = (message) => {
-    writeFileSync(join(repo, `f${++n}`), "x\n");
+  const commit = (message, file = `f${++n}`) => {
+    execFileSync("mkdir", ["-p", join(repo, file, "..")]);
+    writeFileSync(join(repo, file), "x\n");
     git(repo, "add", ".");
     git(repo, "commit", "--quiet", "-m", message);
   };
-  const mergePr = (pr, branch, title) => {
+  const mergePr = (pr, branch, title, file) => {
     git(repo, "checkout", "--quiet", "-b", branch);
-    commit("work");
+    commit("work", file);
     git(repo, "checkout", "--quiet", "main");
     git(repo, "merge", "--quiet", "--no-ff", branch, "-m", `Merge pull request #${pr} from owner/${branch}`, "-m", title);
   };
@@ -61,7 +62,7 @@ desc="$(jq -r --arg id "$id" '.[$id] // empty' "${join(dir, "issues.json")}")"
 [ -n "$desc" ] || exit 22
 jq -n --arg d "$desc" '{description: $d}'`);
   fake("gh", `[ "$1 $2" = "pr view" ] && [ "$3" = 42 ] && echo GRE-49-release-card`);
-  return { dir, repo, bin, log };
+  return { dir, repo, bin, log, mergePr };
 }
 
 function run(fx, args, env = {}) {
@@ -100,6 +101,27 @@ test("one line per merge, GRE id and Done when, flags missing ids", () => {
       assert.match(c, /http:\/\/app\.test\/api\/issues\/GRE-\d+$/);
     }
     for (const c of calls.filter((c) => c.startsWith("gh "))) assert.match(c, /^gh pr view \d+ /);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test("a merge with a migration is listed first under Big changes", () => {
+  const fx = fixture();
+  try {
+    fx.mergePr(45, "GRE-56-marker", "feat(db): test client marker", "packages/db/src/migrations/0434_test_client_marker.sql");
+    const r = run(fx, ["live-2026-09-01.1", "main", "--no-app", "--no-gh"]);
+    assert.equal(r.status, 0, r.stderr);
+    const lines = r.stdout.trimEnd().split("\n");
+    assert.deepEqual(lines.slice(0, 4), [
+      "Big changes:",
+      "- #45 BIG: migrations GRE-56 feat(db): test client marker — Done when: (app not read)",
+      "",
+      "Other merges:",
+    ]);
+    assert.equal(lines.filter((l) => l.startsWith("- ")).length, 7);
+    assert.equal(lines.filter((l) => l.includes("BIG:")).length, 1);
+    assert.equal(lines.at(-1), "7 merged since live-2026-09-01.1 (to main); 3 flagged.");
   } finally {
     rmSync(fx.dir, { recursive: true, force: true });
   }

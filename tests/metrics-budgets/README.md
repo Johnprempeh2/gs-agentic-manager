@@ -25,6 +25,18 @@ The table shows each budget's `baseline` and the value as a multiple of it
 The exit code does not change. Summit opens a look-into task for each watch
 row in the weekly report, and the owning engineer does the fix.
 
+## Loose mark
+
+A passing value under 0.5x baseline (over 1.5x for a `min` floor) prints
+`PASS (LOOSE)`, and a `LOOSE:` line after the table lists those rows. The
+number has improved so much that the limit, set from the old baseline, would
+let a later change give back the whole gain and still pass. The exit code
+does not change. The weekly tracked-numbers routine lists LOOSE rows; Summit
+then re-baselines each one (S2: 4 runs x 20 samples; weekly rows: a fresh
+week from `metrics:collect`), writes the new baseline, samples and margin in
+the budget file, and tightens the limit. Budgets only get tighter (register
+row 197, GRE-7051).
+
 ## Measured column
 
 Each row shows how long ago its report was measured (the report's
@@ -64,8 +76,9 @@ pnpm test:metrics:s2 --metrics test-results/issue-detail-perf/metrics.json   # c
 ```
 
 `s2-paths.mjs` holds the path rule: `ui/**` (not tests, stories or docs), the
-issue routes under `server/src/routes/`, `server/src/services/issues.ts`, the
-S2 harness, and these budget files. `s2-check.mjs` measures with the instance
+issue routes under `server/src/routes/`, `server/src/services/issues.ts`,
+`server/src/middleware/**` (it runs on every API call; GRE-5505), the S2
+harness, and these budget files. `s2-check.mjs` measures with the instance
 data in `./tmp/s2-check-*` (deleted afterwards). It prints one PASS or FAIL
 line that names each broken budget, and exits 1 on FAIL.
 

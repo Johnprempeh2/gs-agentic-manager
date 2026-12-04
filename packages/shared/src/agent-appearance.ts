@@ -33,40 +33,95 @@ export const AGENT_AVATAR_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512
 export type AgentAvatarSize = typeof AGENT_AVATAR_SIZES[number];
 export const CHARACTER_STATES = ["rest", "idle", "listening", "thinking", "working", "success", "confused", "sleepy", "loading"] as const;
 export type CharacterState = typeof CHARACTER_STATES[number];
-export const agentAppearanceSchema = z.object({
+/** Gem avatar styles, playful to grown-up. Order is the picker order. */
+export const AGENT_GEM_STYLES = ["refined", "playful", "glass", "obsidian", "flat", "badge"] as const;
+export type AgentGemStyle = typeof AGENT_GEM_STYLES[number];
+/** Gem cuts: each agent can have its own silhouette as well as its colours. */
+export const AGENT_GEM_CUTS = ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon"] as const;
+export type AgentGemCut = typeof AGENT_GEM_CUTS[number];
+export const AGENT_GEM_STYLE_LABELS: Record<AgentGemStyle, string> = {
+  refined: "Refined", playful: "Playful", glass: "Glass", obsidian: "Obsidian", flat: "Flat cut", badge: "Badge",
+};
+export const AGENT_GEM_CUT_LABELS: Record<AgentGemCut, string> = {
+  brilliant: "Brilliant", round: "Round", cushion: "Cushion", emerald: "Emerald", oval: "Oval", heart: "Heart", hexagon: "Hexagon",
+};
+export const capAgentAppearanceSchema = z.object({
   schemaVersion: z.literal(1),
   characterVersion: z.literal("cap-v1"),
   paletteId: z.enum(AGENT_PALETTE_IDS),
 }).strict();
-export type AgentAppearance = z.infer<typeof agentAppearanceSchema>;
+export const gemAgentAppearanceSchema = z.object({
+  schemaVersion: z.literal(1),
+  characterVersion: z.literal("gem-v1"),
+  paletteId: z.enum(AGENT_PALETTE_IDS),
+  gemStyle: z.enum(AGENT_GEM_STYLES),
+  gemCut: z.enum(AGENT_GEM_CUTS),
+}).strict();
+export const agentAppearanceSchema = z.discriminatedUnion("characterVersion", [capAgentAppearanceSchema, gemAgentAppearanceSchema]);
+export type CapAgentAppearance = z.infer<typeof capAgentAppearanceSchema>;
+export type GemAgentAppearance = z.infer<typeof gemAgentAppearanceSchema>;
+export type AgentAppearance = CapAgentAppearance | GemAgentAppearance;
 
-export function appearanceForPalette(paletteId: AgentPaletteId): AgentAppearance {
+export function appearanceForPalette(paletteId: AgentPaletteId): CapAgentAppearance {
   return { schemaVersion: 1, characterVersion: "cap-v1", paletteId };
 }
-/** A persisted choice, never randomize while rendering. New hires get a Greatstone palette. */
-export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): AgentAppearance {
+export function gemAppearance(paletteId: AgentPaletteId, gemStyle: AgentGemStyle = "refined", gemCut: AgentGemCut = "brilliant"): GemAgentAppearance {
+  return { schemaVersion: 1, characterVersion: "gem-v1", paletteId, gemStyle, gemCut };
+}
+export function isGemAppearance(appearance: AgentAppearance): appearance is GemAgentAppearance {
+  return appearance.characterVersion === "gem-v1";
+}
+/** The same look in another colour. */
+export function withAgentPalette<T extends AgentAppearance>(appearance: T, paletteId: AgentPaletteId): T {
+  return { ...appearance, paletteId };
+}
+/** A cut that varies between agents, so a new gem does not start as a twin of its neighbour. */
+export function defaultGemCut(id: string): AgentGemCut {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return AGENT_GEM_CUTS[hash % AGENT_GEM_CUTS.length]!;
+}
+export function agentAppearanceEquals(a: AgentAppearance, b: AgentAppearance): boolean {
+  if (a.characterVersion !== b.characterVersion || a.paletteId !== b.paletteId) return false;
+  return !isGemAppearance(a) || (a.gemStyle === (b as GemAgentAppearance).gemStyle && a.gemCut === (b as GemAgentAppearance).gemCut);
+}
+/** A persisted choice, never randomize while rendering. New hires get a refined gem in a Greatstone palette and a random cut. */
+export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): GemAgentAppearance {
+  return gemAppearance(pool[randomIndex(pool.length)]!, "refined", AGENT_GEM_CUTS[randomIndex(AGENT_GEM_CUTS.length)]!);
+}
+function randomIndex(length: number) {
   const bytes = new Uint32Array(1);
   // Rejection sampling avoids modulo bias.
-  const limit = Math.floor(0x100000000 / pool.length) * pool.length;
+  const limit = Math.floor(0x100000000 / length) * length;
   do { globalThis.crypto.getRandomValues(bytes); } while (bytes[0] >= limit);
-  return appearanceForPalette(pool[bytes[0] % pool.length]!);
+  return bytes[0] % length;
 }
 /**
  * Must match migration 0280: rolling base-31 hash, modulo 17 at every step,
  * over LEGACY_AGENT_PALETTE_IDS only. Hashing over AGENT_PALETTE_IDS would
  * silently re-colour every agent that has no stored appearance.
  */
-export function legacyAgentAppearance(id: string): AgentAppearance {
+export function legacyAgentAppearance(id: string): GemAgentAppearance {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) % LEGACY_AGENT_PALETTE_IDS.length;
-  return appearanceForPalette(LEGACY_AGENT_PALETTE_IDS[hash]!);
+  return gemAppearance(LEGACY_AGENT_PALETTE_IDS[hash]!, "refined", defaultGemCut(id));
 }
-export function resolveAgentAppearance(appearance: unknown, id = "agent"): AgentAppearance {
+/**
+ * Every agent shows as a gem. A stored cap-v1 look (the retired character)
+ * keeps its colour and becomes a refined gem with a cut derived from the id,
+ * so it never changes between renders. Nothing is rewritten in storage.
+ */
+export function toGemAppearance(appearance: AgentAppearance, id = "agent"): GemAgentAppearance {
+  return isGemAppearance(appearance) ? appearance : gemAppearance(appearance.paletteId, "refined", defaultGemCut(id));
+}
+export function resolveAgentAppearance(appearance: unknown, id = "agent"): GemAgentAppearance {
   const parsed = agentAppearanceSchema.safeParse(appearance);
-  return parsed.success ? parsed.data : legacyAgentAppearance(id);
+  return parsed.success ? toGemAppearance(parsed.data, id) : legacyAgentAppearance(id);
 }
 export function agentAvatarUrl(appearance: AgentAppearance, size: AgentAvatarSize = 512, scale: 1 | 2 = 1, pose: CharacterState = "rest", muted = false): string {
-  return `/api/agent-avatars/${appearance.characterVersion}/${muted ? "muted-dream" : appearance.paletteId}/${pose}.png?size=${size}&scale=${scale}`;
+  const palette = muted ? "muted-dream" : appearance.paletteId;
+  const file = isGemAppearance(appearance) ? `${appearance.gemStyle}.${appearance.gemCut}.${pose}` : pose;
+  return `/api/agent-avatars/${appearance.characterVersion}/${palette}/${file}.png?size=${size}&scale=${scale}`;
 }
 export function characterStateForAgent(status: string): CharacterState {
   if (status === "running") return "working";

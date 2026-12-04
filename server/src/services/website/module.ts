@@ -3,6 +3,7 @@ import type { Db } from "@greatstone/db";
 import { assets, companySecrets, documentRevisions, documents, websiteEntry, websitePage, websiteSite } from "@greatstone/db";
 import {
   WEBSITE_CONTENT_MAX_BYTES,
+  websiteEntrySummary,
   type CreateWebsiteEntry,
   type CreateWebsitePage,
   type CreateWebsiteSite,
@@ -24,6 +25,7 @@ import {
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { secretService } from "../secrets.js";
 import { WEBSITE_MESSAGES } from "./messages.js";
+import { websiteMediaExt } from "./media-file.js";
 import { checkWebsiteConnection, websiteConnectRefusal, type WebsiteConnectionChecker, type WebsiteConnectInput } from "./connect-check.js";
 
 // Website module (GRE-2105, ADR GRE-1914). Every function takes the company
@@ -292,6 +294,15 @@ export function websiteDocumentStore(db: Db) {
   return { createDocument, saveRevision, listRevisions, readRevision, readRevisionRow, readDocument };
 }
 
+/**
+ * An entry as a list shows it: with what it is (name, one line, price), so nobody reads an id.
+ * ponytail: reads each entry's whole body to keep a few fields (about 1 MB for 159 products). Store the summary
+ * on the entry row if a collection grows past a few thousand entries.
+ */
+function listedEntry(row: { entry: EntryRow; latestRevisionId: string | null; latestRevisionNumber: number; latestBody: string }): WebsiteEntry {
+  return { ...toWebsiteEntry(row.entry, row), summary: websiteEntrySummary(parseBody(row.latestBody)) };
+}
+
 function parseBody(body: string): unknown {
   try {
     return JSON.parse(body);
@@ -423,18 +434,18 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     });
   }
 
-  /** The engine version when the site passes the connect check; otherwise the `connect.err.*` refusal. */
+  /** The engine version and release schema when the site passes the connect check; otherwise the `connect.err.*` refusal. */
   async function verifyConnection(input: WebsiteConnectInput) {
     const result = await checkConnection(input);
     if (!result.ok) throw websiteConnectRefusal(result);
-    return result.engineVersion;
+    return { engineVersion: result.engineVersion, releaseSchemaVersion: result.releaseSchemaVersion };
   }
 
   async function createSite(companyId: string, input: CreateWebsiteSite, actor: WebsiteActor) {
     if (input.netlifyTokenSecretId) await assertLinkableSecret(companyId, input.netlifyTokenSecretId);
     // Without a token there is nothing to check yet; the check runs when a token is added.
     const token = input.netlifyToken ?? (input.netlifyTokenSecretId ? await readToken(companyId, input.netlifyTokenSecretId, null) : null);
-    const engineVersion = token ? await verifyConnection({ netlifySiteId: input.netlifySiteId, domain: input.domain, token }) : null;
+    const engine = token ? await verifyConnection({ netlifySiteId: input.netlifySiteId, domain: input.domain, token }) : null;
     let row: SiteRow;
     try {
       [row] = await db
@@ -452,7 +463,8 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
           livePreviewUrl: input.livePreviewUrl ?? null,
           devPreviewUrl: input.devPreviewUrl ?? null,
           checkPaths: input.checkPaths ?? ["/"],
-          engineVersion,
+          engineVersion: engine?.engineVersion ?? null,
+          ...(engine ? { releaseSchemaVersion: engine.releaseSchemaVersion } : {}),
         })
         .returning();
     } catch (err) {
@@ -484,7 +496,7 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     if (netlifyToken || linksNewSecret || targetChanged) {
       const secretId = linksNewSecret ? netlifyTokenSecretId! : netlifyTokenSecretId === null ? null : site.netlifyTokenSecretId;
       const token = netlifyToken ?? (secretId ? await readToken(site.companyId, secretId, site.id) : null);
-      if (token) patch.engineVersion = await verifyConnection({ ...target, token });
+      if (token) Object.assign(patch, await verifyConnection({ ...target, token }));
     }
     if (netlifyToken) {
       patch.netlifyTokenSecretId = await storeNetlifyToken(site.companyId, site, netlifyToken, actor.userId);
@@ -690,6 +702,73 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     return setEntryReview(row, { status: "draft" });
   }
 
+  // ---- bulk approve (GRE-4078): the same approval as one click, only for what is still in review ----
+
+  /** Every page and entry in review on the site, as the review list shows them. */
+  async function listInReview(companyId: string, siteId: string) {
+    const pages = await db
+      .select(pageWithDoc)
+      .from(websitePage)
+      .innerJoin(documents, eq(documents.id, websitePage.documentId))
+      .where(and(eq(websitePage.companyId, companyId), eq(websitePage.siteId, siteId), eq(websitePage.status, "review"), isNull(websitePage.archivedAt)))
+      .orderBy(asc(websitePage.slug));
+    const entries = await db
+      .select({ entry: websiteEntry, latestRevisionId: documents.latestRevisionId, latestRevisionNumber: documents.latestRevisionNumber, latestBody: documents.latestBody })
+      .from(websiteEntry)
+      .innerJoin(documents, eq(documents.id, websiteEntry.documentId))
+      .where(and(eq(websiteEntry.companyId, companyId), eq(websiteEntry.siteId, siteId), eq(websiteEntry.status, "review"), isNull(websiteEntry.archivedAt)))
+      .orderBy(asc(websiteEntry.collection), asc(websiteEntry.entryKey));
+    return {
+      pages: pages.map((row) => toWebsitePage(row.page, row)),
+      entries: entries.map(listedEntry),
+    };
+  }
+
+  /**
+   * The rows a bulk approve looks at: the given ids on this site whatever their status
+   * (so the caller can say which were skipped), or every row in review when no ids are given.
+   */
+  async function reviewRows(companyId: string, siteId: string, ids: { pageIds?: string[]; entryIds?: string[] }) {
+    const chosen = ids.pageIds !== undefined || ids.entryIds !== undefined;
+    const pageFilter = chosen ? (ids.pageIds?.length ? inArray(websitePage.id, ids.pageIds) : null) : eq(websitePage.status, "review");
+    const entryFilter = chosen ? (ids.entryIds?.length ? inArray(websiteEntry.id, ids.entryIds) : null) : eq(websiteEntry.status, "review");
+    const pages = pageFilter
+      ? await db.select().from(websitePage)
+        .where(and(eq(websitePage.companyId, companyId), eq(websitePage.siteId, siteId), pageFilter))
+        .orderBy(asc(websitePage.slug))
+      : [];
+    const entries = entryFilter
+      ? await db.select().from(websiteEntry)
+        .where(and(eq(websiteEntry.companyId, companyId), eq(websiteEntry.siteId, siteId), entryFilter))
+        .orderBy(asc(websiteEntry.collection), asc(websiteEntry.entryKey))
+      : [];
+    return { pages, entries };
+  }
+
+  /** Approve a page only while it is in review; null when it moved on since it was read. */
+  async function approvePageInReview(row: PageRow) {
+    assertReviewable(row);
+    if (row.status !== "review") throw unprocessable(WEBSITE_MESSAGES["review.approve_not_in_review"], { code: "website_review_not_in_review" });
+    const [updated] = await db
+      .update(websitePage)
+      .set({ status: "approved", approvedRevisionId: await latestRevisionId(row), updatedAt: new Date() })
+      .where(and(eq(websitePage.companyId, row.companyId), eq(websitePage.id, row.id), eq(websitePage.status, "review")))
+      .returning();
+    return updated ?? null;
+  }
+
+  /** Approve an entry only while it is in review; null when it moved on since it was read. */
+  async function approveEntryInReview(row: EntryRow) {
+    assertReviewable(row);
+    if (row.status !== "review") throw unprocessable(WEBSITE_MESSAGES["review.approve_not_in_review"], { code: "website_review_not_in_review" });
+    const [updated] = await db
+      .update(websiteEntry)
+      .set({ status: "approved", approvedRevisionId: await latestRevisionId(row), updatedAt: new Date() })
+      .where(and(eq(websiteEntry.companyId, row.companyId), eq(websiteEntry.id, row.id), eq(websiteEntry.status, "review")))
+      .returning();
+    return updated ?? null;
+  }
+
   async function withDoc<T extends PageRow | EntryRow>(row: T) {
     const doc = await store.readDocument(row.companyId, row.documentId);
     return { row, doc: doc ?? { latestRevisionId: null, latestRevisionNumber: 0 } };
@@ -699,7 +778,7 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
 
   async function listEntries(companyId: string, siteId: string, collection?: string, includeArchived = false) {
     const rows = await db
-      .select({ entry: websiteEntry, latestRevisionId: documents.latestRevisionId, latestRevisionNumber: documents.latestRevisionNumber })
+      .select({ entry: websiteEntry, latestRevisionId: documents.latestRevisionId, latestRevisionNumber: documents.latestRevisionNumber, latestBody: documents.latestBody })
       .from(websiteEntry)
       .innerJoin(documents, eq(documents.id, websiteEntry.documentId))
       .where(
@@ -711,7 +790,7 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
         ),
       )
       .orderBy(asc(websiteEntry.collection), sql`${websiteEntry.sortOrder} asc nulls last`, asc(websiteEntry.entryKey));
-    return rows.map((row) => toWebsiteEntry(row.entry, row));
+    return rows.map(listedEntry);
   }
 
   async function getEntryRow(companyId: string, siteId: string, entryId: string) {
@@ -864,6 +943,33 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     return media;
   }
 
+  /**
+   * The asset behind `media/<sha256>.<ext>` for the live design frame (GRE-4265): only when one
+   * of this site's own media entries, released or not, names a same-company asset with that hash
+   * and extension. Anything else is null.
+   */
+  async function findMediaFile(companyId: string, siteId: string, sha256: string, ext: string) {
+    const entries = await db
+      .select({ body: documents.latestBody })
+      .from(websiteEntry)
+      .innerJoin(documents, and(eq(documents.id, websiteEntry.documentId), eq(documents.companyId, companyId)))
+      .where(
+        and(
+          eq(websiteEntry.companyId, companyId),
+          eq(websiteEntry.siteId, siteId),
+          eq(websiteEntry.collection, "media"),
+          isNull(websiteEntry.archivedAt),
+        ),
+      );
+    const assetIds = [...new Set(entries.map((row) => asRecord(parseBody(row.body)).assetId).filter(isUuid))];
+    if (assetIds.length === 0) return null;
+    const rows = await db
+      .select({ objectKey: assets.objectKey, contentType: assets.contentType, byteSize: assets.byteSize, originalFilename: assets.originalFilename })
+      .from(assets)
+      .where(and(eq(assets.companyId, companyId), eq(assets.sha256, sha256), inArray(assets.id, assetIds)));
+    return rows.find((row) => websiteMediaExt(row) === ext) ?? null;
+  }
+
   async function editorLoad(site: SiteRow, row: PageRow, editorFrameOrigin: string): Promise<WebsitePageEditorLoad | null> {
     const doc = await store.readDocument(row.companyId, row.documentId);
     if (!doc || !doc.latestRevisionId) return null;
@@ -905,6 +1011,7 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     pageRevision,
     restorePageRevision,
     listMedia,
+    findMediaFile,
     editorLoad,
     listSites,
     listTokenSecrets,
@@ -921,6 +1028,10 @@ export function websiteModuleService(db: Db, options: WebsiteModuleServiceOption
     submitPage,
     approvePage,
     sendBackPage,
+    listInReview,
+    reviewRows,
+    approvePageInReview,
+    approveEntryInReview,
     withDoc,
     listEntries,
     getEntryRow,

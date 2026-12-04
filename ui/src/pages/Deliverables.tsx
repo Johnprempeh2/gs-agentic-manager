@@ -1,7 +1,8 @@
+import { Kbd } from "@/components/ui/kbd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { groupDeliverableDocuments, type DeliverableAudience, type Project } from "@greatstone/shared";
-import { ArrowUpDown, Briefcase, Check, ChevronDown, ClipboardList, FileCheck2, Layers, ListFilter, Search, X } from "lucide-react";
+import { ArrowUpDown, Briefcase, Check, ClipboardList, FileCheck2, Layers, ListFilter, Search, X } from "lucide-react";
 import {
   deliverablesApi,
   type Deliverable,
@@ -25,6 +26,7 @@ import {
 import { CONFIDENTIALITY_LABELS } from "../components/deliverables/DeliverableBadges";
 import { DeliverableQuickLook } from "../components/deliverables/DeliverableQuickLook";
 import { LivePreviewCard, workspaceHasPreview } from "../components/LivePreviewCard";
+import { FilterMenu } from "../components/FilterMenu";
 import { projectsApi } from "../api/projects";
 import { useNavigate, useSearchParams } from "@/lib/router";
 import { goBackOr } from "@/lib/mobile-back";
@@ -39,6 +41,7 @@ import {
 import { cn } from "@/lib/utils";
 import { deliverablesListText } from "@/lib/deliverables-text";
 import { useCopyAction } from "@/lib/use-copy-action";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 const PAGE_SIZE = 60;
 const SEARCH_DEBOUNCE_MS = 150;
@@ -180,56 +183,6 @@ export function groupDeliverables(items: Deliverable[], groupBy: GroupBy): Deliv
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
-function FilterMenu<T extends string>({
-  label,
-  value,
-  allLabel,
-  options,
-  onChange,
-  testId,
-}: {
-  label: string;
-  value: T | null;
-  allLabel: string;
-  options: { value: T; label: string }[];
-  onChange: (value: T | null) => void;
-  testId: string;
-}) {
-  const selected = options.find((option) => option.value === value);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          data-testid={testId}
-          className={cn(
-            "inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            selected
-              ? "border-foreground/20 bg-accent text-foreground"
-              : "border-border text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-          )}
-        >
-          {selected ? `${label}: ${selected.label}` : label}
-          <ChevronDown className="h-3 w-3" aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
-        <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => onChange(null)} className="justify-between">
-          {allLabel}
-          {!selected ? <Check className="h-3.5 w-3.5" /> : null}
-        </DropdownMenuItem>
-        {options.map((option) => (
-          <DropdownMenuItem key={option.value} onSelect={() => onChange(option.value)} className="justify-between">
-            <span className="truncate">{option.label}</span>
-            {option.value === value ? <Check className="h-3.5 w-3.5" /> : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 export function Deliverables() {
@@ -459,9 +412,7 @@ export function Deliverables() {
                 <X className="h-4 w-4" />
               </button>
             ) : (
-              <kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 font-mono text-xs text-muted-foreground">
-                /
-              </kbd>
+              <Kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2">/</Kbd>
             )}
           </div>
           <button
@@ -705,7 +656,7 @@ export function Deliverables() {
             >
               {listCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
               <span className="hidden sm:inline">
-                {listCopy.copied ? "Copied" : listCopy.failed ? "Could not copy" : "Copy as a list"}
+                <CopyActionLabel copy={listCopy}>Copy as a list</CopyActionLabel>
               </span>
             </Button>
           </div>

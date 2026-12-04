@@ -30,3 +30,12 @@ describe("teamChatAlertReason", () => {
     expect(reason("ben", { author: { type: "system", id: null } })).toBeNull();
   });
 });
+
+describe("teamChatSnippet entities", () => {
+  it("shows characters the editor saved as HTML entities, not the codes", async () => {
+    const { teamChatSnippet } = await import("./team-chat.js");
+    expect(teamChatSnippet("Oh nice&#x20;")).toBe("Oh nice");
+    expect(teamChatSnippet("Fish &amp; chips &#8212; &#163;5")).toBe("Fish & chips — £5");
+    expect(teamChatSnippet("a &bogus; b")).toBe("a &bogus; b");
+  });
+});

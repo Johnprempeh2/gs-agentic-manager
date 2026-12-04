@@ -101,3 +101,63 @@ test("installer is idempotent and leaves a foreign pre-commit hook alone", () =>
   assert.match(foreign.stderr, /not the Greatstone guard/);
   assert.equal(fs.readFileSync(hook, "utf8"), "#!/bin/sh\nexit 0\n");
 });
+
+test("installer also installs the pre-push guard and leaves a foreign one alone", () => {
+  const { main } = makeRepo();
+  const hook = path.join(main, ".git", "hooks", "pre-push");
+  const source = new URL("../git-hooks/pre-push", import.meta.url).pathname;
+  assert.equal(fs.readFileSync(hook, "utf8"), fs.readFileSync(source, "utf8"));
+  assert.ok(fs.statSync(hook).mode & 0o100);
+
+  fs.writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+  const foreign = spawnSync("bash", [installer, main], { env: cleanEnv(), encoding: "utf8" });
+  assert.equal(foreign.status, 0);
+  assert.match(foreign.stderr, /pre-push exists and is not the Greatstone guard/);
+  assert.equal(fs.readFileSync(hook, "utf8"), "#!/bin/sh\nexit 0\n");
+});
+
+test("pre-push guard refuses main, tags and deletes but allows a branch push", () => {
+  const { main } = makeRepo();
+  const remote = path.join(path.dirname(main), "remote.git");
+  assert.equal(git(main, ["init", "-q", "--bare", remote]).status, 0);
+  assert.equal(git(main, ["remote", "add", "origin", remote]).status, 0);
+  const push = (args, env = {}) => git(main, ["push", "-q", "origin", ...args], cleanEnv(env));
+
+  const branch = push(["HEAD:refs/heads/feature"]);
+  assert.equal(branch.status, 0, branch.stderr);
+
+  const toMain = push(["HEAD:refs/heads/main"]);
+  assert.notEqual(toMain.status, 0);
+  assert.match(toMain.stderr, /main only changes through a merged pull request/);
+
+  assert.equal(git(main, ["tag", "v1"]).status, 0);
+  const tag = push(["refs/tags/v1"]);
+  assert.notEqual(tag.status, 0);
+  assert.match(tag.stderr, /tags are created by scripts\/greatstone-release\.sh only/);
+  assert.equal(push(["refs/tags/v1"], { GSAM_RELEASE: "1" }).status, 0);
+
+  const del = push([":refs/heads/feature"]);
+  assert.notEqual(del.status, 0);
+  assert.match(del.stderr, /deleting refs\/heads\/feature is not allowed/);
+});
+
+test("hygiene check runs only when greatstone.hygieneCheck is set", () => {
+  const { main } = makeRepo();
+  const scripts = new URL("../", import.meta.url).pathname;
+  fs.mkdirSync(path.join(main, "scripts", "repo-hygiene"), { recursive: true });
+  for (const file of ["check-repo-hygiene.mjs", "repo-hygiene/blocklist.sha256", "repo-hygiene/allow.json"]) {
+    fs.copyFileSync(path.join(scripts, file), path.join(main, "scripts", file));
+  }
+  // Built at run time so this file holds no token itself.
+  fs.writeFileSync(path.join(main, "config.ts"), `const t = "${"gh" + "p_" + "Zq8rT2vLm4Xk9Wn3Bc7Hy5Jd1Fs6Gp0Qa2Re"}";\n`);
+  assert.equal(git(main, ["add", "."]).status, 0);
+
+  assert.equal(git(main, ["config", "greatstone.hygieneCheck", "true"]).status, 0);
+  const refused = git(main, ["commit", "-q", "-m", "work"], cleanEnv());
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /config\.ts:1: a possible secret \(github-token\)/);
+
+  assert.equal(git(main, ["config", "--unset", "greatstone.hygieneCheck"]).status, 0);
+  const allowed = git(main, ["commit", "-q", "-m", "work"], cleanEnv());
+  assert.equal(allowed.status, 0, allowed.stderr);
+});

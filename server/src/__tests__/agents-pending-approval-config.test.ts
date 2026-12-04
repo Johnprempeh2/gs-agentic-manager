@@ -157,4 +157,56 @@ describeEmbeddedPostgres("pending approval agent config integrity", () => {
       metadata: { source: "hire-form" },
     });
   });
+
+  it("refuses an agent-originated budget change in the service (upstream paperclipai/paperclip#20213)", async () => {
+    const companyId = await seedCompany();
+    const service = agentService(db);
+    const agent = await db.insert(agents).values({
+      companyId, name: "Spender", role: "engineer", budgetMonthlyCents: 1000,
+      adapterType: "process", adapterConfig: {}, runtimeConfig: {},
+    }).returning().then(rows => rows[0]!);
+    const byAgent = { recordRevision: { createdByAgentId: agent.id, createdByUserId: null, source: "patch" } };
+
+    await expect(service.update(agent.id, { budgetMonthlyCents: 5000 }, byAgent as never))
+      .rejects.toMatchObject({ status: 403 });
+    // The unchanged amount with another edit still works for an agent.
+    await service.update(agent.id, { title: "Lead", budgetMonthlyCents: 1000 }, byAgent as never);
+    // A board user may change it.
+    await service.update(agent.id, { budgetMonthlyCents: 5000 }, {
+      recordRevision: { createdByAgentId: null, createdByUserId: "board-user", source: "patch" },
+    } as never);
+    const stored = await db.select().from(agents).where(eq(agents.id, agent.id)).then(rows => rows[0]!);
+    expect(stored).toMatchObject({ title: "Lead", budgetMonthlyCents: 5000 });
+  });
+
+  it("keeps a CEO's hiring authority as saved when another permission changes", async () => {
+    const companyId = await seedCompany();
+    const service = agentService(db);
+    const insertCeo = (permissions: Record<string, unknown>) => db.insert(agents).values({
+      companyId, name: `CEO ${randomUUID()}`, role: "ceo", permissions,
+      adapterType: "process", adapterConfig: {}, runtimeConfig: {},
+    }).returning().then(rows => rows[0]!);
+    const stored = (id: string) => db.select().from(agents).where(eq(agents.id, id)).then(rows => rows[0]!.permissions as Record<string, unknown>);
+
+    const legacy = await insertCeo({});
+    await service.updatePermissions(legacy.id, { canCreateSkills: false } as never);
+    expect(await stored(legacy.id)).toMatchObject({ canCreateAgents: true, canCreateSkills: false });
+
+    const unrecorded = await insertCeo({ canCreateAgents: false, canCreateSkills: true });
+    await service.updatePermissions(unrecorded.id, { canCreateSkills: false } as never);
+    expect(await stored(unrecorded.id)).toMatchObject({ canCreateAgents: true, canCreateSkills: false });
+
+    const denial = { actorType: "user", actorId: "board-user", at: "2026-11-08T00:00:00.000Z" };
+    const denied = await insertCeo({ canCreateAgents: false, canCreateSkills: true, ceoHiringDeniedBy: denial });
+    await service.updatePermissions(denied.id, { canCreateSkills: false } as never);
+    expect(await stored(denied.id)).toMatchObject({ canCreateAgents: false, canCreateSkills: false, ceoHiringDeniedBy: denial });
+
+    // An import update whose manifest omits the field keeps the board's denial,
+    // and a supplied denial record is never taken from input.
+    await service.update(denied.id, { permissions: {} } as never);
+    expect(await stored(denied.id)).toMatchObject({ canCreateAgents: false, ceoHiringDeniedBy: denial });
+    const open = await insertCeo({ canCreateAgents: true });
+    await service.update(open.id, { permissions: { canCreateAgents: false, ceoHiringDeniedBy: denial } } as never);
+    expect(await stored(open.id)).not.toHaveProperty("ceoHiringDeniedBy");
+  });
 });

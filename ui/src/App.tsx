@@ -19,6 +19,7 @@ import { useHiddenSettings } from "./hooks/useHiddenSettings";
 import { OnDemandOnboarding } from "./components/OnDemandDialogs";
 import { CloudAccessGate } from "./components/CloudAccessGate";
 import { BrandLoading } from "./components/BrandLoading";
+import { AppShellSkeleton } from "./components/AppShellSkeleton";
 import { AGENT_FILTER_TABS, Agents } from "./pages/Agents";
 import { StrategyBoardExperimentalGate } from "./components/StrategyBoardExperimentalGate";
 import { ChatConnectorsExperimentalGate } from "./components/ChatConnectorsExperimentalGate";
@@ -53,17 +54,8 @@ import { TaskDefaultView } from "./pages/TaskDefaultView";
 const TaskChatLab = lazyPage(() => import("./pages/TaskChatLab"), "TaskChatLab");
 const Cases = lazyPage(() => import("./pages/Cases"), "Cases");
 const CaseDetail = lazyPage(() => import("./pages/CaseDetail"), "CaseDetail");
-const DeepDive = lazyPage(() => import("./pages/DeepDive"), "DeepDive");
-const DeepDiveFiles = lazyPage(() => import("./pages/DeepDiveFiles"), "DeepDiveFiles");
-const DeepDiveFindings = lazyPage(() => import("./pages/DeepDiveFindings"), "DeepDiveFindings");
-const DeepDiveSessions = lazyPage(() => import("./pages/DeepDiveSessions"), "DeepDiveSessions");
-const DeepDiveSessionDetail = lazyPage(() => import("./pages/DeepDiveSessions"), "DeepDiveSessionDetail");
-const DeepDiveInterviews = lazyPage(() => import("./pages/DeepDiveInterviews"), "DeepDiveInterviews");
-const DeepDiveOrganisation = lazyPage(() => import("./pages/DeepDiveOrganisation"), "DeepDiveOrganisation");
-const DeepDiveProcessBoard = lazyPage(() => import("./pages/DeepDiveProcessBoard"), "DeepDiveProcessBoard");
-const DeepDiveOpportunities = lazyPage(() => import("./pages/DeepDiveOpportunities"), "DeepDiveOpportunities");
-const DeepDiveTraceability = lazyPage(() => import("./pages/DeepDiveTraceability"), "DeepDiveTraceability");
-const DeepDiveOverview = lazyPage(() => import("./pages/DeepDiveOverview"), "DeepDiveOverview");
+const DeepDiveTiles = lazyPage(() => import("./pages/DeepDiveTiles"), "DeepDiveTiles");
+const DeepDivePortal = lazyPage(() => import("./pages/DeepDivePortal"), "DeepDivePortal");
 const DashboardLive = lazyPage(() => import("./pages/DashboardLive"), "DashboardLive");
 const Companies = lazyPage(() => import("./pages/Companies"), "Companies");
 const AgentDetail = lazyPage(() => import("./pages/AgentDetail"), "AgentDetail");
@@ -75,6 +67,7 @@ const Issues = lazyPage(() => import("./pages/Issues"), "Issues");
 const Search = lazyPage(() => import("./pages/Search"), "Search");
 const AgentChat = lazyPage(() => import("./pages/AgentChat"), "AgentChat");
 const TeamChat = lazyPage(() => import("./pages/TeamChat"), "TeamChat");
+const Messages = lazyPage(() => import("./pages/Messages"), "Messages");
 const IssueChatLongThreadPerf = lazyPage(() => import("./pages/IssueChatLongThreadPerf"), "IssueChatLongThreadPerf");
 const Routines = lazyPage(() => import("./pages/Routines"), "Routines");
 const Learnings = lazyPage(() => import("./pages/Pipelines"), "Learnings");
@@ -96,6 +89,8 @@ const Releases = lazyPage(() => import("./pages/Releases"), "Releases");
 const Billing = lazyPage(() => import("./pages/Billing"), "Billing");
 const Artifacts = lazyPage(() => import("./pages/Artifacts"), "Artifacts");
 const Deliverables = lazyPage(() => import("./pages/Deliverables"), "Deliverables");
+const Prototypes = lazyPage(() => import("./pages/Prototypes"), "Prototypes");
+const Links = lazyPage(() => import("./pages/Links"), "Links");
 const Website = lazyPage(() => import("./pages/Website"), "Website");
 const WebsiteEditorPage = lazyPage(() => import("./pages/WebsiteEditorPage"), "WebsiteEditorPage");
 const WebsiteFeaturePage = lazyPage(() => import("./pages/WebsiteFeature"), "WebsiteFeaturePage");
@@ -111,6 +106,7 @@ const MemoryClients = lazyPage(() => import("./pages/MemoryClients"), "MemoryCli
 const GoalDetail = lazyPage(() => import("./pages/GoalDetail"), "GoalDetail");
 const StrategyBoard = lazyPage(() => import("./pages/StrategyBoard"), "StrategyBoard");
 const Tutorials = lazyPage(() => import("./pages/Tutorials"), "Tutorials");
+const GettingStarted = lazyPage(() => import("./pages/GettingStarted"), "GettingStarted");
 const WhatsNew = lazyPage(() => import("./pages/WhatsNew"), "WhatsNew");
 const BoardAgentChat = lazyPage(() => import("./pages/BoardAgentChat"), "BoardAgentChat");
 const Approvals = lazyPage(() => import("./pages/Approvals"), "Approvals");
@@ -175,10 +171,11 @@ const IssueDetail = lazyPage(loadIssueDetailPage, "IssueDetail", loadedIssueDeta
 // A cold task URL needs this page before anything shows; start it with the app.
 if (typeof window !== "undefined" && isIssueDetailPath(window.location.pathname)) preloadIssueDetailPage();
 const TaskTree = lazyPage(() => import("./pages/TaskTree"), "TaskTree");
+const LiveEditor = lazyPage(() => import("./pages/LiveEditor"), "LiveEditor");
+const WebsitePageLiveEditor = lazyPage(() => import("./pages/LiveEditor"), "WebsitePageLiveEditor");
 const ProjectTree = lazyPage(() => import("./pages/ProjectTree"), "ProjectTree");
 const Inbox = lazyPage(() => import("./pages/Inbox"), "Inbox");
 const WhatNeedsMe = lazyPage(() => import("./pages/WhatNeedsMe"), "WhatNeedsMe");
-const NeededFromYou = lazyPage(() => import("./pages/NeededFromYou"), "NeededFromYou");
 const CompanyExport = lazy(() =>
   import("./pages/CompanyExport").then((module) => ({ default: module.CompanyExport })),
 );
@@ -334,6 +331,8 @@ function boardRoutes() {
       <Route path="projects/:projectId/workspaces" element={<ProjectDetail />} />
       <Route path="projects/:projectId/configuration" element={<ProjectDetail />} />
       <Route path="projects/:projectId/budget" element={<ProjectDetail />} />
+      <Route path="projects/:projectId/deliverables" element={<ProjectDetail />} />
+      <Route path="projects/:projectId/builds" element={<ProjectDetail />} />
       <Route element={<IsolatedWorkspacesRouteGate />}>
         <Route path="workspaces" element={<Workspaces />} />
       </Route>
@@ -346,10 +345,12 @@ function boardRoutes() {
       <Route path="issues/done" element={<Navigate to="/issues" replace />} />
       <Route path="issues/recent" element={<Navigate to="/issues" replace />} />
       <Route path="chats/:agentRef" element={<AgentChat />} />
+      <Route path="messages" element={<Messages />} />
       <Route path="messages/:chatId" element={<TeamChat />} />
       <Route path="issues/new" element={<NewTaskRoute />} />
       <Route path="issues/:issueId" element={<TaskDefaultView task={<IssueDetail />} loadTask={loadIssueDetailPage} taskLoaded={isIssueDetailPageLoaded} />} />
       <Route path="issues/:issueId/tree" element={<TaskTree />} />
+      <Route path="issues/:issueId/design/:attachmentId" element={<LiveEditor />} />
       {import.meta.env.DEV ? (
         <Route path="tests/perf/long-thread" element={<IssueChatLongThreadPerf />} />
       ) : null}
@@ -364,47 +365,11 @@ function boardRoutes() {
       />
       <Route
         path="deep-dive"
-        element={<DeepDiveExperimentalGate><DeepDive /></DeepDiveExperimentalGate>}
+        element={<DeepDiveExperimentalGate><DeepDiveTiles /></DeepDiveExperimentalGate>}
       />
       <Route
-        path="deep-dive/files"
-        element={<DeepDiveExperimentalGate><DeepDiveFiles /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/findings"
-        element={<DeepDiveExperimentalGate><DeepDiveFindings /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/interviews"
-        element={<DeepDiveExperimentalGate><DeepDiveInterviews /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/sessions"
-        element={<DeepDiveExperimentalGate><DeepDiveSessions /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/sessions/:sessionId"
-        element={<DeepDiveExperimentalGate><DeepDiveSessionDetail /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/organisation"
-        element={<DeepDiveExperimentalGate><DeepDiveOrganisation /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/processes"
-        element={<DeepDiveExperimentalGate><DeepDiveProcessBoard /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/opportunities"
-        element={<DeepDiveExperimentalGate><DeepDiveOpportunities /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/traceability"
-        element={<DeepDiveExperimentalGate><DeepDiveTraceability /></DeepDiveExperimentalGate>}
-      />
-      <Route
-        path="deep-dive/overview"
-        element={<DeepDiveExperimentalGate><DeepDiveOverview /></DeepDiveExperimentalGate>}
+        path="deep-dive/:recordId/*"
+        element={<DeepDiveExperimentalGate><DeepDivePortal /></DeepDiveExperimentalGate>}
       />
       <Route
         path="status"
@@ -486,10 +451,13 @@ function boardRoutes() {
         element={<StrategyBoardExperimentalGate><BoardAgentChat /></StrategyBoardExperimentalGate>}
       />
       <Route path="deliverables" element={<Deliverables />} />
+      <Route path="prototypes" element={<Prototypes />} />
+      <Route path="links" element={<Links />} />
       <Route path="images" element={<Images />} />
       <Route path="website" element={<Website />} />
       {/* The full-screen website editor (GRE-2296): it covers the shell, so it has no sidebar or header. */}
       <Route path="website/edit" element={<WebsiteEditorPage />} />
+      <Route path="website/sites/:siteId/pages/:pageId/design" element={<WebsitePageLiveEditor />} />
       <Route path="website/sites/:siteId/features/:featureId" element={<WebsiteFeaturePage />} />
       {/* Commerce (GRE-2383): the website's quotes, orders, invoices and licences, read only. Greatstone only. */}
       <Route path="commerce" element={<CommercePage />} />
@@ -497,6 +465,7 @@ function boardRoutes() {
       <Route path="commerce/:resource/:recordId" element={<CommercePage />} />
       <Route path="intelligence" element={<Intelligence />} />
       <Route path="tutorials" element={<Tutorials />} />
+      <Route path="getting-started" element={<GettingStarted />} />
       <Route path="whats-new" element={<WhatsNew />} />
       <Route path="memory" element={<Memory />} />
       <Route path="memory/activity" element={<MemoryActivity />} />
@@ -539,7 +508,8 @@ function boardRoutes() {
       {import.meta.env.DEV ? (
         <Route path="dev/task-chat-lab" element={<TaskChatLab />} />
       ) : null}
-      <Route path="needed" element={<NeededFromYou />} />
+      {/* Needed from you folded into Decisions: one place for everything waiting on you. */}
+      <Route path="needed" element={<Navigate to="/desk#desk-needs-me" replace />} />
       {/* Decisions live in the Desk's Decisions section. Focus mode and the
           history curtains (Tabled, Dismissed, Decided, Expired) live only on
           the old page, so it stays at decisions/focus. */}
@@ -634,7 +604,7 @@ function LegacySettingsRedirect() {
   const { hidden: hiddenSettings } = useHiddenSettings();
 
   if (loading) {
-    return <BrandLoading />;
+    return <AppShellSkeleton />;
   }
 
   const targetCompany =
@@ -774,7 +744,7 @@ function CompanyRootRedirect() {
   const isPhone = useIsPhone();
 
   if (loading) {
-    return <BrandLoading />;
+    return <AppShellSkeleton />;
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
@@ -820,7 +790,7 @@ function UnprefixedBoardRedirect() {
   const { companies, selectedCompany, loading } = useCompany();
 
   if (loading) {
-    return <BrandLoading />;
+    return <AppShellSkeleton />;
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
@@ -930,16 +900,7 @@ export function App() {
           <Route path="cases" element={<UnprefixedBoardRedirect />} />
           <Route path="cases/:caseIdentifier" element={<UnprefixedBoardRedirect />} />
           <Route path="deep-dive" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/files" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/findings" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/interviews" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/sessions" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/sessions/:sessionId" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/organisation" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/processes" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/opportunities" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/traceability" element={<UnprefixedBoardRedirect />} />
-          <Route path="deep-dive/overview" element={<UnprefixedBoardRedirect />} />
+          <Route path="deep-dive/:recordId/*" element={<UnprefixedBoardRedirect />} />
           <Route path="status" element={<UnprefixedBoardRedirect />} />
           <Route path="status/:cardId" element={<UnprefixedBoardRedirect />} />
           <Route path="status-cards" element={<UnprefixedBoardRedirect />} />
@@ -954,6 +915,8 @@ export function App() {
           <Route path="pipelines/:pipelineId/cases/:caseId" element={<UnprefixedBoardRedirect />} />
           <Route path="artifacts" element={<UnprefixedBoardRedirect />} />
           <Route path="deliverables" element={<UnprefixedBoardRedirect />} />
+          <Route path="prototypes" element={<UnprefixedBoardRedirect />} />
+          <Route path="links" element={<UnprefixedBoardRedirect />} />
           <Route path="calendar" element={<UnprefixedBoardRedirect />} />
           <Route path="scorecard" element={<UnprefixedBoardRedirect />} />
           <Route path="weekly-report" element={<UnprefixedBoardRedirect />} />
@@ -963,6 +926,7 @@ export function App() {
           <Route path="commerce/:resource" element={<UnprefixedBoardRedirect />} />
           <Route path="commerce/:resource/:recordId" element={<UnprefixedBoardRedirect />} />
           <Route path="tutorials" element={<UnprefixedBoardRedirect />} />
+          <Route path="getting-started" element={<UnprefixedBoardRedirect />} />
           <Route path="whats-new" element={<UnprefixedBoardRedirect />} />
           <Route path="memory" element={<UnprefixedBoardRedirect />} />
           <Route path="memory/activity" element={<UnprefixedBoardRedirect />} />
@@ -1007,6 +971,8 @@ export function App() {
           <Route path="projects/:projectId/workspaces" element={<UnprefixedBoardRedirect />} />
           <Route path="projects/:projectId/workspaces/:workspaceId" element={<UnprefixedBoardRedirect />} />
           <Route path="projects/:projectId/configuration" element={<UnprefixedBoardRedirect />} />
+          <Route path="projects/:projectId/deliverables" element={<UnprefixedBoardRedirect />} />
+          <Route path="projects/:projectId/builds" element={<UnprefixedBoardRedirect />} />
           <Route path="workspaces" element={<UnprefixedBoardRedirect />} />
           <Route path="execution-workspaces/:workspaceId" element={<UnprefixedExecutionWorkspaceRedirect />} />
           <Route path="execution-workspaces/:workspaceId/services" element={<UnprefixedExecutionWorkspaceRedirect />} />

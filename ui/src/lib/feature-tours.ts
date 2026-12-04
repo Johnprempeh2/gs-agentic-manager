@@ -1,14 +1,36 @@
 import type { InstanceExperimentalSettings } from "@greatstone/shared";
 import { SEARCH_ASK_TOUR } from "./search-ask-tour";
 import { IMAGES_TOUR } from "./images-tour";
+import { WELCOME_TOUR } from "./welcome-tour";
+import { AREA_TOURS } from "./area-tours";
+import {
+  COMMERCE_CATALOGUE_SETUP_TOUR,
+  COMMERCE_CATALOGUE_TOUR,
+  COMMERCE_CLIENTS_TOUR,
+  COMMERCE_CLIENT_TOUR,
+  COMMERCE_RECORD_TOUR,
+  COMMERCE_SALES_TOUR,
+  WEBSITE_COLLECTIONS_TOUR,
+  WEBSITE_DOCUMENTS_TOUR,
+  WEBSITE_EDITOR_TOUR,
+  WEBSITE_HOME_TOUR,
+  WEBSITE_PAGES_TOUR,
+  WEBSITE_PEOPLE_TOUR,
+  WEBSITE_PREVIEW_TOUR,
+  WEBSITE_PROGRESS_TOUR,
+  WEBSITE_RELEASES_TOUR,
+  WEBSITE_SITEMAP_TOUR,
+  WEBSITE_STYLE_TOUR,
+} from "./website-tours";
 
 /**
  * One stop on a tour: the element with `data-tour="<target>"`, a title and a
  * sentence or two. A step with no target is a plain card near the top of the
- * screen, for explaining the page as a whole.
+ * screen, for explaining the page as a whole. A list of targets means the
+ * first one on screen (a row, or the folded section that holds it).
  */
 export interface TourStep {
-  target?: string;
+  target?: string | string[];
   title: string;
   body: string;
 }
@@ -219,7 +241,7 @@ export const STRATEGY_BOARD_TOUR: TourDefinition = {
 
 export const WEBSITE_TOUR: TourDefinition = {
   id: "website",
-  title: "Website",
+  title: "Website traffic",
   description: "Visitors and Google Search in one place, and connecting Google.",
   version: 1,
   flag: "enableWebsiteView",
@@ -233,12 +255,12 @@ export const WEBSITE_TOUR: TourDefinition = {
     {
       target: "website-connect",
       title: "Connect Google first",
-      body: "Nothing shows until Google is connected. Sign in once with read only access, and the reports are pulled every day.",
+      body: "Nothing shows until Google is connected. Sign in once with read only access, and the reports are updated every day.",
     },
     {
       target: "website-pull",
       title: "When the data is from",
-      body: "When the reports were last pulled from Google and when the next pull is due. The figures come from that daily pull, not live.",
+      body: "When the figures were last updated from Google and when the next update is due. They come from that daily update, not live.",
     },
   ],
 };
@@ -298,7 +320,7 @@ export const TEAM_CHAT_TOUR: TourDefinition = {
 /** The closing step on everyday tours: where help lives. */
 const HELP_EVERYWHERE: TourStep = {
   title: "Help on every page",
-  body: "Select Show me around at the top of any page to see its tour. Start each day on Needed from you, at the top of the sidebar.",
+  body: "Select Show me around at the top of any page to see its tour. Start each day on Decisions, at the top of the sidebar.",
 };
 
 export const DASHBOARD_TOUR: TourDefinition = {
@@ -330,41 +352,6 @@ export const DASHBOARD_TOUR: TourDefinition = {
       body: "Select New Task and describe what you want in plain words. An agent picks it up and reports back in the task.",
     },
     HELP_EVERYWHERE,
-  ],
-};
-
-export const NEEDED_TOUR: TourDefinition = {
-  id: "needed",
-  title: "Needed from you",
-  description: "Everything the team is waiting on you for, on one page, and on your phone.",
-  version: 3,
-  autoStart: false,
-  route: { match: /^\/needed\/?$/, path: "/needed" },
-  label: "Needed from you",
-  steps: [
-    {
-      target: "needed-summary",
-      title: "Start here each day",
-      body: "This page answers one question: what is the team waiting on me for? The first line says how many things and how long the oldest has waited.",
-    },
-    {
-      target: "needed-groups",
-      title: "Grouped by what to do",
-      body: "Questions to answer, sign-offs, stuck work, logins to fix and anything that has waited on you for over a day. The same items, and the same number, as Decisions on your Desk. Select a group to jump to it. Select Act here to answer or approve without leaving the page.",
-    },
-    {
-      target: "needed-meanwhile",
-      title: "What the team did meanwhile",
-      body: "Below the list, see what each agent finished and started since you were last here.",
-    },
-    {
-      title: "On your phone",
-      body: "This page works on a phone too. Swipe a row to the right to put it away until tomorrow, and select Undo if you change your mind. Your Inbox works the same way.",
-    },
-    {
-      title: "When it is empty",
-      body: "Nothing here means the agents have all they need from you. Check back when the sidebar shows a new decision.",
-    },
   ],
 };
 
@@ -597,7 +584,7 @@ export const TASK_DETAIL_TOUR: TourDefinition = {
     },
     {
       title: "When it is waiting on you",
-      body: "If the agent needs you, the task also appears on Needed from you and in Decisions, so you never have to hunt for it.",
+      body: "If the agent needs you, the task also appears in Decisions, so you never have to hunt for it.",
     },
   ],
 };
@@ -767,6 +754,38 @@ export const BLOCKED_TOUR: TourDefinition = {
       target: "blocked-inbox",
       title: "Every blocked task",
       body: "Each row says who or what it is waiting on and for how long. Open a task to answer, reassign it or unblock it.",
+    },
+  ],
+};
+
+export const INBOX_TOUR: TourDefinition = {
+  id: "inbox",
+  title: "Inbox",
+  description: "News on the tasks you are part of, how to find one, and how to clear what you have read.",
+  version: 1,
+  autoStart: false,
+  route: { match: /^\/inbox\/(mine|recent|unread|all)\/?$/, path: "/inbox/mine" },
+  label: "the inbox",
+  steps: [
+    {
+      target: "Inbox views",
+      title: "Four ways to look",
+      body: "Mine is tasks you are part of. Recent is the latest activity, Unread is what you have not opened, and All is everything. Blocked has its own tour.",
+    },
+    {
+      target: "inbox-search",
+      title: "Find one",
+      body: "Type a few words from a task's title to narrow the list.",
+    },
+    {
+      target: "inbox-list",
+      title: "The list",
+      body: "Unread tasks are marked. Open a task to read it, or archive it to clear it from here. Anything that needs your answer is in Decisions, not here.",
+    },
+    {
+      target: "inbox-mark-all-read",
+      title: "Mark all as read",
+      body: "Clears every unread mark on this view in one go. You are asked first.",
     },
   ],
 };
@@ -964,7 +983,6 @@ export const SINCE_LAST_VISIT_TOUR: TourDefinition = {
 };
 
 export const CORE_TOURS: TourDefinition[] = [
-  NEEDED_TOUR,
   DASHBOARD_TOUR,
   DECISIONS_TOUR,
   MY_TASKS_TOUR,
@@ -980,6 +998,7 @@ export const CORE_TOURS: TourDefinition[] = [
   WEEKLY_REPORT_TOUR,
   SCORECARD_TOUR,
   BLOCKED_TOUR,
+  INBOX_TOUR,
   ORGANISATIONS_TOUR,
   SEARCH_PAGE_TOUR,
   DELIVERABLES_TOUR,
@@ -988,6 +1007,13 @@ export const CORE_TOURS: TourDefinition[] = [
   TASK_DETAIL_TOUR,
   AGENT_DETAIL_TOUR,
   INTEGRATIONS_TOUR,
+  COMMERCE_CATALOGUE_TOUR,
+  COMMERCE_CATALOGUE_SETUP_TOUR,
+  COMMERCE_SALES_TOUR,
+  COMMERCE_CLIENTS_TOUR,
+  COMMERCE_CLIENT_TOUR,
+  COMMERCE_RECORD_TOUR,
+  ...AREA_TOURS,
 ];
 
 /** The everyday tour for a company relative path, if there is one. */
@@ -997,12 +1023,24 @@ export function coreTourForPath(pathname: string): TourDefinition | null {
 
 /** Every tour, in the order the Tutorials list shows them. */
 export const ALL_TOURS: TourDefinition[] = [
+  WELCOME_TOUR,
   ...CORE_TOURS,
   SEARCH_ASK_TOUR,
   PIPELINES_LIST_TOUR,
   PIPELINE_BOARD_TOUR,
   CLIENT_CASE_TOUR,
   STRATEGY_BOARD_TOUR,
+  WEBSITE_HOME_TOUR,
+  WEBSITE_SITEMAP_TOUR,
+  WEBSITE_EDITOR_TOUR,
+  WEBSITE_PAGES_TOUR,
+  WEBSITE_PROGRESS_TOUR,
+  WEBSITE_COLLECTIONS_TOUR,
+  WEBSITE_RELEASES_TOUR,
+  WEBSITE_PREVIEW_TOUR,
+  WEBSITE_STYLE_TOUR,
+  WEBSITE_DOCUMENTS_TOUR,
+  WEBSITE_PEOPLE_TOUR,
   WEBSITE_TOUR,
   GITHUB_SHARE_TOUR,
   TEAM_CHAT_TOUR,

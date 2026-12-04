@@ -26,6 +26,7 @@ import {
   principalPermissionGrants,
   websiteEntry,
   websitePage,
+  websiteProperties,
   websiteRelease,
   websiteSite,
 } from "@greatstone/db";
@@ -34,10 +35,11 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { errorHandler } from "../middleware/error-handler.js";
 import { approvalRoutes } from "../routes/approvals.js";
 import { websiteModuleRoutes } from "../routes/website-module.js";
+import { websiteRoutes } from "../routes/website.js";
 import { instanceSettingsService } from "../services/index.js";
 import type { NetlifyDeploy, WebsiteNetlifyClient } from "../services/website/netlify-publish-client.js";
 import { registerWebsitePublishStarter } from "../services/website/publish-approval.js";
-import { reportedRelease, websitePublishService, websitePublishStarter, type FetchedPage, type WebsitePublishOptions } from "../services/website/publish.js";
+import { reportedRelease, STUCK_DEPLOY_MESSAGE, STUCK_DEPLOY_REQUEST_MS, websitePublishService, websitePublishStarter, type FetchedPage, type WebsitePublishOptions } from "../services/website/publish.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -67,6 +69,10 @@ function fakeNetlify() {
     engineDeploys: 0,
     fetches: 0,
     deploySeq: 0,
+    /** False: no linked repository, so the site is deployed only by upload. */
+    buildSettings: true,
+    /** The Netlify site the next deploy lands on (null: Netlify did not say). */
+    deploySiteId: null as string | null,
   };
 
   function currentRelease(): number | null {
@@ -77,7 +83,7 @@ function fakeNetlify() {
   function addDeploy(kind: "build" | "engine", outcome: "ready" | "error" | "building") {
     state.deploySeq += 1;
     const id = `deploy-${state.deploySeq}`;
-    const deploy = { id, state: outcome, commitRef: state.engineCommit, createdAt: new Date().toISOString(), errorMessage: outcome === "error" ? "Build script returned non-zero exit code: 2" : null, release: currentRelease() };
+    const deploy = { id, state: outcome, commitRef: state.engineCommit, createdAt: new Date().toISOString(), errorMessage: outcome === "error" ? "Build script returned non-zero exit code: 2" : null, siteId: state.deploySiteId, release: currentRelease() };
     deploys.set(id, deploy);
     if (outcome === "ready") state.publishedDeployId = id;
     if (kind === "engine") state.engineDeploys += 1;
@@ -95,11 +101,14 @@ function fakeNetlify() {
       state.builds += 1;
       return { deployId: addDeploy("build", state.nextBuild).id };
     },
+    async hasBuildSettings() {
+      return state.buildSettings;
+    },
     async getDeploy(deployId) {
       return deploys.get(deployId) ?? null;
     },
-    async findProductionDeploySince(since) {
-      const found = [...deploys.values()].filter((d) => Date.parse(d.createdAt!) >= since.getTime() - 5_000);
+    async findProductionDeploySince(since, options = {}) {
+      const found = [...deploys.values()].filter((d) => Date.parse(d.createdAt!) >= since.getTime() - 5_000 && !(options.skipFailed && d.state === "error"));
       return found.at(-1) ?? null;
     },
     async publishedDeploy() {
@@ -138,6 +147,10 @@ function fakeNetlify() {
       state.engineCommit = commit;
       addDeploy("engine", "ready");
     },
+    /** A deploy GSAM did not start that Netlify canceled (on staging: a source deploy, GRE-4485). */
+    canceledDeploy() {
+      addDeploy("engine", "error");
+    },
   };
 }
 
@@ -174,6 +187,8 @@ describeEmbeddedPostgres("website publish and rollback", () => {
   let deferred: Array<() => Promise<void>> = [];
   let deferJobs = false;
   let running: Promise<void>[] = [];
+  // The release schema the site's engine reports when GSAM asks it again.
+  let engineSchema = 1;
 
   function publishOptions(): WebsitePublishOptions {
     return {
@@ -184,7 +199,8 @@ describeEmbeddedPostgres("website publish and rollback", () => {
         if (deferJobs) deferred.push(job);
         else running.push(job());
       },
-      timing: { deployPollMs: 1, deployTimeoutMs: 30, verifyRounds: 2, verifyDelayMs: 1 },
+      timing: { deployPollMs: 1, deployTimeoutMs: 30, stagingDeployTimeoutMs: 30, verifyRounds: 2, verifyDelayMs: 1 },
+      checkConnection: async () => ({ ok: true, engineVersion: "0.2.0", releaseSchemaVersion: engineSchema }),
     };
   }
 
@@ -222,6 +238,7 @@ describeEmbeddedPostgres("website publish and rollback", () => {
     await db.delete(websiteEntry);
     await db.delete(websitePage);
     await db.delete(websiteSite);
+    await db.delete(websiteProperties);
     await db.delete(documentRevisions);
     await db.delete(documents);
     await db.delete(principalPermissionGrants);
@@ -251,7 +268,7 @@ describeEmbeddedPostgres("website publish and rollback", () => {
       req.actor = actor;
       next();
     });
-    instance.use("/api", websiteModuleRoutes(db, { publish: publishOptions(), checkConnection: async () => ({ ok: true, engineVersion: "0.1.0" }) }));
+    instance.use("/api", websiteModuleRoutes(db, { publish: publishOptions(), checkConnection: async () => ({ ok: true, engineVersion: "0.1.0", releaseSchemaVersion: 1 }) }));
     instance.use("/api", approvalRoutes(db));
     instance.use(errorHandler);
     return instance;
@@ -399,6 +416,71 @@ describeEmbeddedPostgres("website publish and rollback", () => {
       expect(handler.indexOf("personClick(req)")).toBeGreaterThan(-1);
       expect(handler.indexOf("personClick(req)")).toBeLessThan(handler.search(/publish\.(startPublish|retry|rollback)\(/));
     }
+  });
+
+  // John, 8 Nov: release 2 sat on "Rebuilding the site" waiting for a staging deploy only an agent could start.
+  it("publishes the public site's record to staging and ends Saved to staging: no build, no wait", async () => {
+    const { site, page, base } = await seedSite();
+    await db.update(websiteSite).set({ netlifySiteId: "3b1e97e6-e184-4251-badd-deed532be3ab" }).where(eq(websiteSite.id, site.id));
+    await approveLatest(page.id);
+    const first = await publish(base);
+    expect(netlify.state.builds).toBe(0);
+    expect(netlify.state.fetches).toBe(0);
+    expect(first).toMatchObject({ status: "staged", pendingReason: null, deploy: null });
+    expect(JSON.parse(netlify.blobs.get("current")!.body)).toMatchObject({ release: 1 });
+    // A second Publish replaces the first staged release.
+    await saveAndApprove(base, page.id, "Second");
+    const second = await publish(base);
+    expect(second.status).toBe("staged");
+    expect((await releaseById(first.id)).status).toBe("superseded");
+  });
+
+  it("the backstop: a deploy request with no deploy after 5 minutes ends failed with the reason (staged: Saved to staging)", async () => {
+    const { company, site } = await seedSite();
+    const old = new Date(Date.now() - STUCK_DEPLOY_REQUEST_MS - 1000).toISOString();
+    const deploy = { method: "build", requestedAt: old, deployId: null, commitRef: null, state: "requested" };
+    const insert = (number: number, status: string, requestedAt = old) =>
+      db.insert(websiteRelease).values({ companyId: company.id, siteId: site.id, number, kind: "publish", manifest: {}, status, deploy: { ...deploy, requestedAt } }).returning().then((r) => r[0]!);
+    const stuck = await insert(1, "switched");
+    const fresh = await insert(2, "switched", new Date().toISOString());
+    const service = websitePublishService(db, publishOptions());
+    expect(await service.expireStuckReleases()).toEqual({ staged: 0, failed: 1 });
+    expect(await releaseById(stuck.id)).toMatchObject({ status: "failed", deploy: { state: "error", errorMessage: STUCK_DEPLOY_MESSAGE } });
+    expect((await releaseById(fresh.id)).status).toBe("switched");
+
+    await db.update(websiteSite).set({ netlifySiteId: "3b1e97e6-e184-4251-badd-deed532be3ab" }).where(eq(websiteSite.id, site.id));
+    const staged = await insert(3, "pending");
+    expect(await service.expireStuckReleases()).toEqual({ staged: 1, failed: 0 });
+    expect(await releaseById(staged.id)).toMatchObject({ status: "staged", deploy: null });
+    expect(netlify.state.builds + netlify.state.restores + netlify.state.fetches).toBe(0);
+  });
+
+  it("refuses Publish on a site with no Netlify build settings before any release exists", async () => {
+    const { site, page, base } = await seedSite();
+    await approveLatest(page.id);
+    netlify.state.buildSettings = false;
+    const res = await request(app()).post(`${base}/releases`).send({}).expect(422);
+    expect(res.body.details?.code).toBe("website_netlify_build_unavailable");
+    expect(res.body.error).toMatch(/updated by upload.*weekly release/);
+    expect(res.body.details?.details).toMatch(/deploy:prod/);
+    await settle();
+    expect(await releaseCount(site.id)).toBe(0);
+    expect(netlify.state.builds).toBe(0);
+    expect(netlify.blobs.size).toBe(0);
+    const [siteRow] = await db.select().from(websiteSite).where(eq(websiteSite.id, site.id));
+    expect(siteRow!.publishLeaseId).toBeNull();
+  });
+
+  it("a deploy on another Netlify site fails the release with the reason instead of a wait", async () => {
+    const { page, base } = await seedSite();
+    await approveLatest(page.id);
+    netlify.state.deploySiteId = "6689e558-855b-40b1-be45-c530531fed45";
+    const release = await publish(base);
+    expect(release.status).toBe("pending");
+    expect(release.pendingReason).toBe("build_failed");
+    expect(release.deploy).toMatchObject({ deployId: "deploy-1", state: "error" });
+    expect((release.deploy as { errorMessage: string }).errorMessage).toContain("is on Netlify site 6689e558-855b-40b1-be45-c530531fed45, not this release's site netlify-site");
+    expect(netlify.state.fetches).toBe(0);
   });
 
   it("one Publish makes exactly one production deploy, then shows Live", async () => {
@@ -600,6 +682,237 @@ describeEmbeddedPostgres("website publish and rollback", () => {
     expect(netlify.state.builds).toBe(0);
     const [siteRow] = await db.select().from(websiteSite).where(eq(websiteSite.id, site.id));
     expect(siteRow!.publishLeaseId).toBeNull();
+  });
+
+  // ---- the switch to HTML pages (plan revision 8, release schema 2) ----
+
+  const htmlExport = {
+    schema: 2,
+    stylesheet: ".gs-hero{color:var(--gs-lime)}",
+    chrome: { header: { html: "<header><a href=\"/\">Greatstone</a></header>", css: "" }, nav: { html: "", css: "" }, footer: { html: "<footer>Footer</footer>", css: "" } },
+    pages: [
+      { slug: "/", title: "Home", html: "<section class=\"gs-hero\"><h1>Home</h1></section>", css: ".p-home{margin:0}" },
+      { slug: "/about", title: "About", html: "<section><h1>About</h1></section>", menu: "header", menuOrder: 1 },
+    ],
+  };
+
+  async function approveChrome(base: string) {
+    const entries = (await request(app()).get(`${base}/entries?collection=_chrome`).expect(200)).body as WebsiteEntryDetail[];
+    for (const entry of entries) {
+      await request(app()).post(`${base}/entries/${entry.id}/submit`).send({}).expect(200);
+      await request(app()).post(`${base}/entries/${entry.id}/approve`).send({}).expect(200);
+    }
+    return entries.length;
+  }
+
+  it("imports HTML pages as drafts, then publishes release schema 2 only on an engine that reads it", async () => {
+    const { site, base } = await seedSite();
+    const imported = (await request(app()).post(`${base}/import-html`).send(htmlExport).expect(200)).body;
+    expect(imported).toMatchObject({ updated: ["/"], created: ["/about"], chrome: ["header", "nav", "footer", "stylesheet"] });
+    // The same file again changes nothing.
+    expect((await request(app()).post(`${base}/import-html`).send(htmlExport).expect(200)).body).toMatchObject({ updated: [], created: [], unchanged: ["/", "/about"], chrome: [] });
+
+    const pages = (await request(app()).get(`${base}/pages`).expect(200)).body as WebsitePageDetail[];
+    for (const page of pages) await approveLatest(page.id);
+    expect(await approveChrome(base)).toBe(4);
+
+    const refused = await publish(base);
+    expect(refused.status).toBe("checks_failed");
+    expect((refused.checks as Array<{ name: string; ok: boolean }>).find((c) => c.name === "release_schema")?.ok).toBe(false);
+    expect(netlify.blobs.size).toBe(0);
+
+    // The engine is updated on the site: GSAM asks it again on Publish, with no token re-link (GRE-4214).
+    engineSchema = 2;
+    const live = await publish(base);
+    expect((await db.select().from(websiteSite).where(eq(websiteSite.id, site.id)))[0]?.releaseSchemaVersion).toBe(2);
+    engineSchema = 1;
+    expect(live.status).toBe("live");
+    const file = JSON.parse(netlify.blobs.get(`releases/${live.number}.json`)!.body);
+    expect(file.schema).toBe(2);
+    expect(file.stylesheet).toBe(htmlExport.stylesheet);
+    expect(file.chrome.header.html).toBe(htmlExport.chrome.header.html);
+    expect(file.collections._chrome).toBeUndefined();
+    const home = file.pages.find((p: { slug: string }) => p.slug === "/");
+    expect(home).toMatchObject({ html: htmlExport.pages[0]!.html, css: ".p-home{margin:0}" });
+    expect(home.content).toBeUndefined();
+  });
+
+  // GRE-5992: release 11 went to staging with greatstoneint.com's older stylesheet, read from livePreviewUrl.
+  it("a staged Publish takes the shared stylesheet and footer from staging's /_chrome.json, not the public site's", async () => {
+    const { site, base } = await seedSite();
+    await db.update(websiteSite).set({ netlifySiteId: "3b1e97e6-e184-4251-badd-deed532be3ab", livePreviewUrl: "https://greatstoneint.com/" }).where(eq(websiteSite.id, site.id));
+    await request(app()).post(`${base}/import-html`).send(htmlExport).expect(200);
+    for (const page of (await request(app()).get(`${base}/pages`).expect(200)).body as WebsitePageDetail[]) await approveLatest(page.id);
+    await approveChrome(base);
+    const chromeFile = (css: string) => ({ status: 200, headers: new Headers(), body: JSON.stringify({ version: 1, stylesheet: css, footer: { html: `<footer>${css}</footer>`, css: "" } }) });
+    const fetchSite = netlify.fetchPage;
+    netlify.fetchPage = async (url) => {
+      const u = new URL(url);
+      if (u.pathname !== "/_chrome.json") return fetchSite(url);
+      return chromeFile(u.host === "gre3833-next-db-staging.netlify.app" ? ".td-section{padding:var(--td-section-space) 0 0}" : ".td-section{padding:var(--td-size-55) 0}");
+    };
+
+    engineSchema = 2;
+    const staged = await publish(base);
+    engineSchema = 1;
+    expect(staged.status).toBe("staged");
+    const file = JSON.parse(netlify.blobs.get(`releases/${staged.number}.json`)!.body);
+    expect(file.stylesheet).toBe(".td-section{padding:var(--td-section-space) 0 0}");
+    expect(file.chrome.footer.html).toBe("<footer>.td-section{padding:var(--td-section-space) 0 0}</footer>");
+    expect((staged.checks as Array<{ name: string; details?: string }>).find((c) => c.name === "chrome_refresh")?.details).toBe("Details: read https://gre3833-next-db-staging.netlify.app/_chrome.json.");
+  });
+
+  it("maps live paths onto sitemap paths with a draft 301 from the old address, once", async () => {
+    const { base } = await seedSite();
+    const http = request(app());
+    await http.post(`${base}/pages`).send({ slug: "/consultancy", title: "DX Consultancy", status: "planned" }).expect(201);
+    const file = { ...htmlExport, pages: [{ slug: "/dx-consultancy", title: "Old title", html: "<section><h1>DX</h1></section>" }, { slug: "/transformation-services", title: "Transformation", html: "<p>T</p>" }], paths: { "/dx-consultancy": "/consultancy", "/transformation-services": "/consultancy/transformation-services" } };
+    const result = (await http.post(`${base}/import-html`).send(file).expect(200)).body;
+    expect(result).toMatchObject({ updated: ["/consultancy"], created: ["/consultancy/transformation-services"], redirects: [{ from: "/dx-consultancy", to: "/consultancy" }, { from: "/transformation-services", to: "/consultancy/transformation-services" }] });
+    const pages = (await http.get(`${base}/pages`).expect(200)).body as WebsitePageDetail[];
+    expect(pages.find((p) => p.slug === "/dx-consultancy")).toBeUndefined();
+    const consultancy = pages.find((p) => p.slug === "/consultancy")!;
+    expect(consultancy).toMatchObject({ title: "DX Consultancy", status: "draft" });
+    expect(pages.find((p) => p.slug === "/consultancy/transformation-services")?.parentPageId).toBe(consultancy.id);
+    const redirects = (await http.get(`${base}/entries?collection=redirect`).expect(200)).body as WebsiteEntryDetail[];
+    expect(redirects).toHaveLength(2);
+    await http.post(`${base}/import-html`).send(file).expect(200);
+    expect(((await http.get(`${base}/entries?collection=redirect`).expect(200)).body as WebsiteEntryDetail[])).toHaveLength(2);
+  });
+
+  it("imports a page the export left out of every menu (menu: null) with menu none (GRE-4076)", async () => {
+    const { base } = await seedSite();
+    const http = request(app());
+    const file = { ...htmlExport, pages: [{ slug: "/privacy", title: "Privacy", html: "<section><h1>Privacy</h1></section>", menu: null, menuOrder: null, navOrder: null }] };
+    expect((await http.post(`${base}/import-html`).send(file).expect(200)).body).toMatchObject({ created: ["/privacy"] });
+    const pages = (await http.get(`${base}/pages`).expect(200)).body as WebsitePageDetail[];
+    expect(pages.find((p) => p.slug === "/privacy")).toMatchObject({ menu: "none", menuOrder: null });
+  });
+
+  it("refuses a release that mixes HTML pages and block pages", async () => {
+    const { site, page, base } = await seedSite();
+    await db.update(websiteSite).set({ releaseSchemaVersion: 2 }).where(eq(websiteSite.id, site.id));
+    await request(app()).post(`${base}/import-html`).send({ ...htmlExport, pages: [htmlExport.pages[1]] }).expect(200);
+    const pages = (await request(app()).get(`${base}/pages`).expect(200)).body as WebsitePageDetail[];
+    for (const p of pages) await approveLatest(p.id);
+    await approveChrome(base);
+    const release = await publish(base);
+    expect(release.status).toBe("checks_failed");
+    const check = (release.checks as Array<{ name: string; ok: boolean; message?: string }>).find((c) => c.name === "html_pages");
+    expect(check?.ok).toBe(false);
+    expect(check?.message).toContain("/");
+    expect(page.slug).toBe("/");
+    expect(netlify.blobs.size).toBe(0);
+  });
+
+  it("adds a second website and site next to the live one, and import-html writes drafts only to the chosen site (GRE-3993)", async () => {
+    const { company, site: live, page: liveHome } = await seedSite();
+    const [liveDocBefore] = await db.select().from(documents).where(eq(documents.id, (await db.select().from(websitePage).where(eq(websitePage.id, liveHome.id)))[0]!.documentId));
+    const people = express();
+    people.use(express.json());
+    people.use((req, _res, next) => {
+      req.actor = localBoard;
+      next();
+    });
+    people.use("/api", websiteRoutes(db));
+    people.use(errorHandler);
+    const property = (await request(people)
+      .post(`/api/companies/${company.id}/website/properties`)
+      .send({ name: "Greatstone staging", siteUrl: "https://staging.greatstone.test/" })
+      .expect(201)).body as { id: string };
+    const staging = (await request(app())
+      .post(`/api/companies/${company.id}/website/sites`)
+      .send({ name: "Staging", domain: "staging.greatstone.test", netlifySiteId: "netlify-staging", netlifyToken: "nfp_test_token_value_456", propertyId: property.id })
+      .expect(201)).body as WebsiteSite;
+    expect(staging.propertyId).toBe(property.id);
+
+    // An agent cannot import, even with an edit grant.
+    const agent = await seedAgent(company.id, ["website:edit", "website:publish"]);
+    await request(app(agent)).post(`/api/companies/${company.id}/website/sites/${staging.id}/import-html`).send(htmlExport).expect(403);
+
+    const result = (await request(app())
+      .post(`/api/companies/${company.id}/website/sites/${staging.id}/import-html`)
+      .send(htmlExport)
+      .expect(200)).body;
+    expect(result).toMatchObject({ created: ["/", "/about"], updated: [] });
+
+    const stagingPages = await db.select().from(websitePage).where(eq(websitePage.siteId, staging.id));
+    expect(stagingPages.map((p) => [p.slug, p.status]).sort()).toEqual([["/", "draft"], ["/about", "draft"]]);
+    // The live site is as it was: one page, same latest revision, no chrome, no release.
+    const livePages = await db.select().from(websitePage).where(eq(websitePage.siteId, live.id));
+    expect(livePages.map((p) => p.slug)).toEqual(["/"]);
+    const [liveDocAfter] = await db.select().from(documents).where(eq(documents.id, livePages[0]!.documentId));
+    expect(liveDocAfter!.latestRevisionId).toBe(liveDocBefore!.latestRevisionId);
+    expect(await db.select().from(websiteEntry).where(eq(websiteEntry.siteId, live.id))).toEqual([]);
+    expect(await releaseCount(live.id)).toBe(0);
+    expect(await releaseCount(staging.id)).toBe(0);
+    expect(netlify.blobs.size).toBe(0);
+  });
+
+  // ---- page SEO FAQ (GRE-3791) ----
+
+  const servicesFaq = Array.from({ length: 6 }, (_, i) => ({
+    q: `Question ${i + 1}: what does "the service" include?`,
+    a: `Answer ${i + 1}.\nIt keeps  spacing, quotes "like this" and <b>angle</b> text exactly.`,
+  }));
+
+  it("keeps seo.faq from import through an edit to the release, deep-equal", async () => {
+    const { base } = await seedSite();
+    const seo = { title: "Services | Greatstone", description: "What we do", faq: servicesFaq };
+    const imported = (await request(app())
+      .post(`${base}/pages`)
+      .send({ slug: "/services", title: "Services", seo, content: { root: { props: { title: "Services v1" } }, content: [] } })
+      .expect(201)).body as WebsitePageDetail;
+    expect(imported.seo.faq).toEqual(servicesFaq);
+
+    // Edit other fields: the title, then the content as a new revision.
+    await request(app()).patch(`${base}/pages/${imported.id}`).send({ title: "Our services" }).expect(200);
+    await saveAndApprove(base, imported.id, "Services v2");
+    const read = (await request(app()).get(`${base}/pages/${imported.id}`).expect(200)).body as WebsitePageDetail;
+    expect(read.seo).toEqual(seo);
+
+    const release = await publish(base);
+    expect(release.status).toBe("live");
+    const file = JSON.parse(netlify.blobs.get("releases/1.json")!.body);
+    const services = file.pages.find((p: { slug: string }) => p.slug === "/services");
+    expect(services.content.root.props.title).toBe("Services v2");
+    expect(services.seo).toEqual(seo);
+    expect(services.seo.faq).toEqual(servicesFaq);
+  });
+
+  it("refuses a malformed seo.faq on import and edit with a clear error", async () => {
+    const { page, base } = await seedSite();
+    const item = { q: "Q", a: "A" };
+    const cases: Array<[unknown, string]> = [
+      [Array.from({ length: 51 }, () => item), "A page can have up to 50 FAQ items"],
+      [[{ q: "x".repeat(501), a: "A" }], "An FAQ question can be up to 500 characters"],
+      [[{ q: "Q", a: "x".repeat(4001) }], "An FAQ answer can be up to 4000 characters"],
+      [[{ q: 42, a: "A" }], "FAQ questions and answers must be plain text"],
+      [[{ q: "Q", a: "A", html: "<p>A</p>" }], "Unrecognized key"],
+    ];
+    for (const [faq, message] of cases) {
+      const created = await request(app()).post(`${base}/pages`).send({ slug: "/services", title: "Services", seo: { faq } }).expect(400);
+      expect(created.body.details[0].path).toEqual(expect.arrayContaining(["seo", "faq"]));
+      expect(created.body.details[0].message).toContain(message);
+      const edited = await request(app()).patch(`${base}/pages/${page.id}`).send({ seo: { faq } }).expect(400);
+      expect(edited.body.details[0].message).toContain(message);
+    }
+    // The limits themselves are allowed.
+    const atLimit = [...Array.from({ length: 49 }, () => item), { q: "x".repeat(500), a: "y".repeat(4000) }];
+    await request(app()).patch(`${base}/pages/${page.id}`).send({ seo: { faq: atLimit } }).expect(200);
+  });
+
+  it("a malformed seo.faq already stored fails the release checks and uploads nothing", async () => {
+    const { page, base } = await seedSite();
+    await approveLatest(page.id);
+    await db.update(websitePage).set({ seo: { faq: [{ q: "x".repeat(501), a: "A" }] } }).where(eq(websitePage.id, page.id));
+    const release = await publish(base);
+    expect(release.status).toBe("checks_failed");
+    const check = (release.checks as Array<{ name: string; ok: boolean; message?: string }>).find((c) => c.name === "page_seo");
+    expect(check).toMatchObject({ ok: false });
+    expect(check!.message).toContain("/ (seo.faq.0.q: An FAQ question can be up to 500 characters)");
+    expect(netlify.blobs.size).toBe(0);
+    expect(netlify.state.builds).toBe(0);
   });
 
   // ---- Pending and Retry ----

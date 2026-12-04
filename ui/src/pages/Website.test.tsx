@@ -156,7 +156,7 @@ describe("Website page", () => {
   it("shows the switched-off state without calling the Website API when the switch is off", async () => {
     settingsMock.getExperimental.mockResolvedValue({ enableWebsiteView: false });
     await render();
-    await waitForText("The Website view is switched off");
+    await waitForText("The Website section is switched off for this company.");
     expect(websiteApiMock.overview).not.toHaveBeenCalled();
   });
 
@@ -165,7 +165,7 @@ describe("Website page", () => {
       new ApiError("The Website view is not part of this plan", 403, { code: "not_entitled" }),
     );
     await render();
-    await waitForText("The Website view is switched off");
+    await waitForText("The Website section is switched off for this company.");
   });
 
   it("shows a load error with a retry for other failures", async () => {
@@ -183,8 +183,8 @@ describe("Website page", () => {
     });
     websiteApiMock.overview.mockResolvedValue(overview({ properties: [] }));
     await render();
-    await waitForText("No website is set up yet");
-    expect(text()).toContain("A company owner or admin can set up the website here.");
+    await waitForText("Connect your website");
+    expect(text()).toContain("A company owner or admin can connect it.");
     expect(container.querySelector('[data-testid="website-setup"]')).toBeNull();
   });
 
@@ -221,6 +221,88 @@ describe("Website page", () => {
     expect(location).toBe("/website");
   });
 
+  it("adds a second website next to the first and opens it on Releases to connect its site", async () => {
+    const live = property();
+    const staging = property({ id: "prop-2", name: "Greatstone staging", siteUrl: "https://staging.greatstone.example/", ga4PropertyId: null, connectionStatus: "not_connected" });
+    websiteApiMock.overview.mockResolvedValueOnce(overview({ properties: [live] })).mockResolvedValue(overview({ properties: [live, staging] }));
+    websiteApiMock.create.mockResolvedValue(staging);
+    await render("/website?tab=traffic");
+    await waitForText("Visitors per day");
+    const add = await vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll("button")).find((el) => el.textContent === "Add a website");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(async () => { add.click(); });
+    expect(text()).toContain("Your other websites stay as they are.");
+    await act(async () => {
+      for (const [selector, value] of [["#website-setup-name", "Greatstone staging"], ["#website-setup-url", "https://staging.greatstone.example/"]] as const) {
+        const el = container.querySelector(selector) as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const submit = Array.from(container.querySelectorAll("button")).find((el) => el.textContent === "Add website")!;
+    await act(async () => { submit.click(); });
+    await vi.waitFor(() =>
+      expect(websiteApiMock.create).toHaveBeenCalledWith("co-1", { name: "Greatstone staging", siteUrl: "https://staging.greatstone.example/" }),
+    );
+    await vi.waitFor(() => expect(location).toBe("/website?tab=releases"));
+    await vi.waitFor(() => {
+      const switcher = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Website"] button[aria-pressed]'));
+      expect(switcher.map((el) => [el.textContent, el.getAttribute("aria-pressed")])).toEqual([["Greatstone", "false"], ["Greatstone staging", "true"]]);
+    });
+    expect(websiteApiMock.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps one settings box and one hub, for the chosen website, while switching websites", async () => {
+    const live = property();
+    const staging = property({ id: "prop-2", name: "Greatstone staging", siteUrl: "https://staging.greatstone.example/" });
+    websiteApiMock.overview.mockResolvedValue(overview({ properties: [live, staging] }));
+    const consoleError = vi.spyOn(console, "error");
+    await render("/website?tab=traffic");
+    await waitForText("Visitors per day");
+    const button = (label: string) => Array.from(container.querySelectorAll("button")).find((el) => el.textContent === label)!;
+    const settings = await vi.waitFor(() => {
+      expect(button("Website settings")).toBeDefined();
+      return button("Website settings");
+    });
+    await act(async () => { settings.click(); });
+    for (let round = 0; round < 3; round++) {
+      for (const site of [staging, live]) {
+        await act(async () => { button(site.name).click(); });
+        const forms = container.querySelectorAll('[data-testid="website-details"]');
+        expect(forms).toHaveLength(1);
+        expect((forms[0]!.querySelector("input") as HTMLInputElement).value).toBe(site.name);
+        expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+      }
+    }
+    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("same key");
+    consoleError.mockRestore();
+  });
+
+  it("cancels adding a website and does not offer it to people who are not owners or admins", async () => {
+    await render("/website?tab=traffic");
+    await waitForText("Visitors per day");
+    const add = await vi.waitFor(() => Array.from(container.querySelectorAll("button")).find((el) => el.textContent === "Add a website")!);
+    await act(async () => { add.click(); });
+    const cancel = Array.from(container.querySelectorAll("button")).find((el) => el.textContent === "Cancel")!;
+    await act(async () => { cancel.click(); });
+    await waitForText("Visitors per day");
+    expect(websiteApiMock.create).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    accessMock.getCurrentBoardAccess.mockResolvedValue({
+      source: "session",
+      isInstanceAdmin: false,
+      memberships: [{ companyId: "co-1", membershipRole: "operator", status: "active" }],
+    });
+    await render("/website?tab=traffic");
+    await waitForText("Visitors per day");
+    expect(Array.from(container.querySelectorAll("button")).some((el) => el.textContent === "Add a website")).toBe(false);
+  });
+
   it("says plainly that Google Analytics is not linked and lets an owner add it", async () => {
     const noGa4 = property({ ga4PropertyId: null, connectionStatus: "not_connected", lastPullAt: null, lastPullStatus: null, nextPullDueAt: null });
     websiteApiMock.overview.mockResolvedValue(overview({ properties: [noGa4] }));
@@ -231,7 +313,7 @@ describe("Website page", () => {
     await render();
     await waitForText("Google Analytics is not linked to this website yet");
     expect(text()).not.toContain("No Google Analytics data yet");
-    expect(text()).toContain("GSAM then pulls Search Console every day");
+    expect(text()).toContain("GSAM then reads Search Console every day");
     const input = container.querySelector('[data-testid="website-ga4-link"] input') as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "987");
@@ -262,7 +344,7 @@ describe("Website page", () => {
     expect(page).toContain("greatstone consulting");
     expect(page).toContain("1 of 10 checked pages");
     expect(page).toContain("Crawled - currently not indexed");
-    expect(container.querySelector('[data-testid="website-pull-status"]')?.textContent).toContain("Last pull:");
+    expect(container.querySelector('[data-testid="website-pull-status"]')?.textContent).toContain("Last update:");
     // Read-only: a connected property offers no Connect button.
     expect(page).not.toContain("Connect Google");
   });
@@ -278,9 +360,9 @@ describe("Website page", () => {
       }),
     );
     await render();
-    await waitForText("The last pull had a problem");
+    await waitForText("The last update had a problem");
     expect(text()).toContain("Search Console: User does not have sufficient permission");
-    expect(text()).toContain("Partly pulled");
+    expect(text()).toContain("Partly updated");
   });
 
   it("offers Connect Google before the first pull and opens the authorization URL", async () => {
@@ -324,7 +406,7 @@ describe("Website hub tabs", () => {
     await render("/website");
     await waitForText("Link the website project");
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((el) => el.textContent);
-    expect(tabs).toEqual(["Home", "Preview", "Progress", "Sitemap", "Pages", "Collections", "Style", "Releases", "Traffic"]);
+    expect(tabs).toEqual(["Home", "Preview", "Progress", "Sitemap", "Pages", "Collections", "Style", "Documents", "People", "Releases", "Traffic"]);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Home");
     // The site leads the Home: the hero frame comes before anything else.
     const home = container.querySelector('[data-testid="website-home"]')!;

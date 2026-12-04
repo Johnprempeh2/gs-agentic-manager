@@ -37,6 +37,7 @@ const mockSidebarState = vi.hoisted(() => ({
   isMobile: false,
   collapsed: false,
   peeking: false,
+  openFlyout: null as string | null,
 }));
 let currentPathname = "/PAP/dashboard";
 
@@ -136,6 +137,18 @@ vi.mock("./KeyboardShortcutsCheatsheet", () => ({
   OPEN_SHORTCUTS_EVENT: "gsam:open-shortcuts",
 }));
 
+vi.mock("./EverestOrb", () => ({
+  EverestOrb: () => null,
+}));
+
+vi.mock("./OnboardingQuestHost", () => ({
+  OnboardingQuestHost: () => null,
+}));
+
+vi.mock("./MessagesPane", () => ({
+  MessagesPane: () => <div>Messages list</div>,
+}));
+
 vi.mock("./ToastViewport", () => ({
   ToastViewport: () => null,
 }));
@@ -231,6 +244,7 @@ vi.mock("../context/SidebarContext", () => ({
     collapsed: mockSidebarState.collapsed,
     peeking: mockSidebarState.peeking,
     setPeeking: mockSetPeeking,
+    openFlyout: mockSidebarState.openFlyout,
     setForceCollapsed: mockSetForceCollapsed,
     isMobile: mockSidebarState.isMobile,
     routeRequestsCollapsed: false,
@@ -319,6 +333,7 @@ describe("Layout", () => {
     mockSidebarState.isMobile = false;
     mockSidebarState.collapsed = false;
     mockSidebarState.peeking = false;
+    mockSidebarState.openFlyout = null;
     mockSetPeeking.mockClear();
     mockSetForceCollapsed.mockClear();
   });
@@ -430,7 +445,7 @@ describe("Layout", () => {
       [...container.querySelectorAll<HTMLElement>("div")].find(
         (el) =>
           el.className.includes("inset-y-0") &&
-          el.className.includes("overflow-hidden"),
+          el.className.includes("pl-2"),
       );
     const hover = (el: HTMLElement) => {
       // React derives onMouseEnter from a mouseover crossing in from outside.
@@ -462,8 +477,9 @@ describe("Layout", () => {
     await act(async () => {
       hover(railPanel!);
     });
+    // Past the hover intent delay, so only the suppression keeps it shut.
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 250));
     });
     expect(mockSetPeeking).not.toHaveBeenCalledWith(true);
 
@@ -472,7 +488,7 @@ describe("Layout", () => {
     });
   });
 
-  it("opens the peek when hovering a collapsed rail (positive control for the hover sim)", async () => {
+  it("opens the collapsed rail after a short hover, closes it the moment the pointer leaves, and peeks for keyboard focus", async () => {
     mockSidebarState.collapsed = true;
     const root = createRoot(container);
     const queryClient = new QueryClient({
@@ -490,26 +506,113 @@ describe("Layout", () => {
     const panel = [...container.querySelectorAll<HTMLElement>("div")].find(
       (el) =>
         el.className.includes("inset-y-0") &&
-        el.className.includes("overflow-hidden"),
+        el.className.includes("pl-2"),
     );
     expect(panel).toBeTruthy();
-    await act(async () => {
-      panel!.dispatchEvent(
-        new MouseEvent("mouseover", {
-          bubbles: true,
-          relatedTarget: document.body,
-        }),
-      );
+    const wait = (ms: number) => act(async () => {
+      await new Promise((r) => setTimeout(r, ms));
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 80));
+    // React derives onMouseEnter/Leave from mouseover/mouseout crossing the edge.
+    const enter = () => act(async () => {
+      panel!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
     });
-    // A normal collapsed-rail hover (not just-collapsed) opens the peek.
+    const leave = () => act(async () => {
+      panel!.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    });
+
+    // A pointer passing over the rail on its way to the page does not open it.
+    await enter();
+    await wait(80);
+    await leave();
+    await wait(200);
+    expect(mockSetPeeking).not.toHaveBeenCalledWith(true);
+
+    // Resting on it does, after the intent delay.
+    await enter();
+    await wait(100);
+    expect(mockSetPeeking).not.toHaveBeenCalledWith(true);
+    await wait(150);
+    expect(mockSetPeeking).toHaveBeenLastCalledWith(true);
+
+    // Leaving closes it straight away, with no debounce left to catch a click.
+    mockSetPeeking.mockClear();
+    await leave();
+    expect(mockSetPeeking).toHaveBeenCalledWith(false);
+
+    // Tabbing into the rail still opens the full nav with its labels.
+    mockSetPeeking.mockClear();
+    const target = document.createElement("button");
+    panel!.appendChild(target);
+    const matches = vi.spyOn(target, "matches").mockImplementation((selector: string) => selector === ":focus-visible");
+    await act(async () => {
+      target.focus();
+    });
     expect(mockSetPeeking).toHaveBeenCalledWith(true);
+    matches.mockRestore();
 
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it("holds the peek still while a group flyout is open, then closes it with the flyout", async () => {
+    // John, 15 Nov: hovering the rail then clicking Decisions, the flyout went
+    // before he could use it. The peek opened or folded under the open menu
+    // and dragged it away from the pointer on its way in.
+    mockSidebarState.collapsed = true;
+    mockSidebarState.peeking = true;
+    mockSidebarState.openFlyout = "Desk";
+    const root = createRoot(container);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const render = () => act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Layout />
+        </QueryClientProvider>,
+      );
+    });
+    await render();
+    await flushReact();
+    const panel = [...container.querySelectorAll<HTMLElement>("div")].find(
+      (el) => el.className.includes("inset-y-0") && el.className.includes("pl-2"),
+    );
+    expect(panel).toBeTruthy();
+    const wait = (ms: number) => act(async () => {
+      await new Promise((r) => setTimeout(r, ms));
+    });
+    mockSetPeeking.mockClear();
+
+    // The pointer leaves the sidebar for the menu: the peek stays.
+    await act(async () => {
+      panel!.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(mockSetPeeking).not.toHaveBeenCalled();
+
+    // Resting on the rail with a flyout open never opens the peek under it.
+    mockSidebarState.peeking = false;
+    await render();
+    await act(async () => {
+      panel!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await wait(250);
+    expect(mockSetPeeking).not.toHaveBeenCalledWith(true);
+    await act(async () => {
+      panel!.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    });
+
+    // The flyout closes with the pointer off the sidebar: the peek closes too.
+    mockSidebarState.peeking = true;
+    mockSidebarState.openFlyout = null;
+    mockSetPeeking.mockClear();
+    await render();
+    expect(mockSetPeeking).toHaveBeenCalledWith(false);
+
+    await act(async () => {
+      root.unmount();
+    });
+    mockSidebarState.peeking = false;
   });
 
   it("replaces the app sidebar with settings navigation on Streamlined settings routes", async () => {

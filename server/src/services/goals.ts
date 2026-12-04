@@ -35,6 +35,7 @@ import type {
   GoalKpiReading,
   GoalRagRollup,
   KpiDirection,
+  KpiPath,
   KpiRagStatus,
   KpiReadingSource,
   KpiStatus,
@@ -407,7 +408,7 @@ export function goalService(db: Db) {
     const ragById = new Map<string, KpiRagStatus | null>();
     for (const kpi of kpis) {
       const status = computeKpiStatus(
-        { ...kpi, kpiDirection: kpi.kpiDirection as KpiDirection | null, status: kpi.status },
+        { ...kpi, kpiDirection: kpi.kpiDirection as KpiDirection | null, kpiPath: kpi.kpiPath as KpiPath, status: kpi.status },
         latest.get(kpi.id) ?? null,
         first.get(kpi.id) ?? null,
         today,
@@ -768,7 +769,15 @@ export function goalService(db: Db) {
     update: async (id: string, data: Partial<GoalInsert>) => {
       const existing = await db.select().from(goals).where(eq(goals.id, id)).then((rows) => rows[0] ?? null);
       if (!existing) return null;
-      const patch = { ...data };
+      // A goal's identity and company never change (upstream 833d06874).
+      const identity = data as { id?: unknown; companyId?: unknown };
+      if (identity.companyId !== undefined && identity.companyId !== existing.companyId) {
+        throw unprocessable("Goal company cannot be changed");
+      }
+      if (identity.id !== undefined && identity.id !== existing.id) {
+        throw unprocessable("Goal id cannot be changed");
+      }
+      const { id: _id, companyId: _companyId, ...patch } = data;
       // Setting one kind of owner clears the other.
       if (patch.ownerUserId && patch.ownerAgentId === undefined) patch.ownerAgentId = null;
       if (patch.ownerAgentId && patch.ownerUserId === undefined) patch.ownerUserId = null;

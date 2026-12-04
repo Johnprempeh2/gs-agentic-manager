@@ -28,7 +28,7 @@ import type {
   PluginExecutionWorkspaceMetadata,
 } from "@greatstone/plugin-sdk";
 import type { CreateIssueThreadInteraction, InviteJoinType, IssueDocumentSummary, PermissionKey, PrincipalType } from "@greatstone/shared";
-import { isBoardGoalKind, pluginOperationIssueOriginKind } from "@greatstone/shared";
+import { isBoardGoalKind, pluginOperationIssueOriginKind, updateGoalSchema } from "@greatstone/shared";
 import { companyService } from "./companies.js";
 import { agentService } from "./agents.js";
 import { projectService } from "./projects.js";
@@ -77,6 +77,7 @@ import { logger } from "../middleware/logger.js";
 import { getTelemetryClient } from "../telemetry.js";
 import { accessService } from "./access.js";
 import { authorizationService, type AuthorizationActor } from "./authorization.js";
+import { assertCanApproveAsPerson, assertMayDecideRouted } from "./approval-authority.js";
 import { redactEventPayload, sanitizeRecord } from "../redaction.js";
 import type { WorkerHostCallContext } from "@greatstone/plugin-sdk";
 import {
@@ -1904,7 +1905,13 @@ export function buildHostServices(
         const companyId = ensureCompanyId(params.companyId);
         await ensurePluginAvailableForCompany(companyId);
         assertReadableOriginFilter(params.originKind);
-        return applyWindow((await issues.list(companyId, params as any)) as Issue[], params);
+        const limit = parseWindowValue(params.limit);
+        const queried = (await issues.list(companyId, {
+          ...(params as any),
+          limit: limit === 0 ? 1 : limit ?? undefined,
+          offset: parseWindowValue(params.offset) ?? 0,
+        })) as Issue[];
+        return limit === 0 ? [] : queried;
       },
       async get(params) {
         const companyId = ensureCompanyId(params.companyId);
@@ -2668,6 +2675,18 @@ export function buildHostServices(
           throw new Error("actorUserId is required to decide an approval on behalf of a board user");
         }
         await requireActiveHumanMember(companyId, params.actorUserId);
+        await assertMayDecideRouted(db, {
+          type: "board", userId: params.actorUserId, source: "session", companyIds: [companyId], isInstanceAdmin: false,
+        } as AuthorizationActor, existing);
+        if (params.action === "approve") {
+          await assertCanApproveAsPerson(db, authorization, {
+            type: "board",
+            userId: params.actorUserId,
+            source: "session",
+            companyIds: [companyId],
+            isInstanceAdmin: false,
+          } as AuthorizationActor, existing);
+        }
 
         const { approval, applied } = params.action === "approve"
           ? await approvalSvc.approve(params.approvalId, params.actorUserId, params.decisionNote ?? null)
@@ -2882,11 +2901,18 @@ export function buildHostServices(
         const companyId = ensureCompanyId(params.companyId);
         await ensurePluginAvailableForCompany(companyId);
         const existing = requireInCompany("Goal", await goals.getById(params.goalId), companyId);
+        // Plugins send a raw patch: check it against the goal PATCH contract, which has no
+        // id or companyId, so a plugin cannot move a goal to another company (upstream 833d06874).
+        const parsed = updateGoalSchema.safeParse(params.patch);
+        if (!parsed.success) {
+          throw new Error(`Invalid goal update: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`);
+        }
+        const patch = parsed.data;
         // Vision, values and CSFs are for the board only (GRE-1132); plugins act as no board member.
-        if (isBoardGoalKind(existing.kind) || isBoardGoalKind((params.patch as { kind?: string | null }).kind)) {
+        if (isBoardGoalKind(existing.kind) || isBoardGoalKind(patch.kind)) {
           throw new Error("Plugins cannot edit vision, value or critical success factor goals");
         }
-        return (await goals.update(params.goalId, params.patch as any)) as Goal;
+        return (await goals.update(params.goalId, patch as any)) as Goal;
       },
     },
 

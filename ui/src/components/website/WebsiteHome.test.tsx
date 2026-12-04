@@ -10,7 +10,7 @@ import type { DecisionCard, WebsiteHomeSummary, WebsiteProperty, WebsiteSite } f
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const websiteApiMock = vi.hoisted(() => ({ hub: vi.fn(), report: vi.fn(), update: vi.fn() }));
-const moduleApiMock = vi.hoisted(() => ({ sites: vi.fn(), home: vi.fn() }));
+const moduleApiMock = vi.hoisted(() => ({ sites: vi.fn(), home: vi.fn(), review: vi.fn().mockResolvedValue({ pages: [], entries: [] }) }));
 const projectsMock = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), getTree: vi.fn() }));
 const feedMock = vi.hoisted(() => ({ cards: [] as DecisionCard[] }));
 const motionMock = vi.hoisted(() => ({ reduced: false }));
@@ -76,6 +76,7 @@ function summary(overrides: Partial<WebsiteHomeSummary> = {}): WebsiteHomeSummar
     },
     publishApproval: null,
     collections: { product: 12, "public-person": 6, redirect: 3, form: 2 },
+    approvedChanges: 1,
     activity: [
       { id: "a1", action: "website.page_saved", entityType: "website_page", entityId: "p1", actorType: "agent", actorName: "Mikey", subject: "Home", createdAt: "2026-10-23T10:00:00.000Z" },
     ],
@@ -145,8 +146,8 @@ afterEach(() => {
 });
 
 describe("Website Home helpers", () => {
-  it("counts planned, drafted and live pages", () => {
-    expect(pageProgress(summary().pages)).toEqual({ planned: 170, drafted: 6, live: 2, total: 178 });
+  it("counts built pages only, and keeps planned ideas out of the total", () => {
+    expect(pageProgress(summary().pages)).toEqual({ planned: 170, drafted: 6, live: 2, total: 8 });
   });
 
   it("names events in plain words", () => {
@@ -158,7 +159,7 @@ describe("Website Home helpers", () => {
     expect(liveStatus(null, undefined).label).toBe("Not connected");
     expect(liveStatus(site, summary().releases).label).toBe("Pending");
     expect(liveStatus(site, { latest: summary().releases.live, live: summary().releases.live }).label).toBe("Live");
-    expect(liveStatus(site, { latest: null, live: null }).label).toBe("Not published yet");
+    expect(liveStatus(site, { latest: null, live: null }).label).toBe("No release from GSAM yet");
   });
 });
 
@@ -170,8 +171,10 @@ describe("WebsiteHomeTab", () => {
     expect(byTestId("website-home-status")?.textContent).toContain("Pending");
     expect(byTestId("website-home-release")?.textContent).toContain("Release 1 went live");
     expect(byTestId("website-home-needs-you-empty")?.textContent).toContain("Nothing waiting on you");
-    expect(byTestId("website-home-tile-editor")?.textContent).toContain("8 of 178 started");
-    expect(byTestId("website-home-tile-editor")?.textContent).toContain("2 live · 6 drafted · 170 planned");
+    // Sitemap ideas nobody has built are not pages: they never sit in the total.
+    expect(byTestId("website-home-tile-editor")?.textContent).toContain("8 built");
+    expect(byTestId("website-home-tile-editor")?.textContent).toContain("2 live · 6 not live yet");
+    expect(byTestId("website-home-tile-editor")?.textContent).toContain("170 suggested, not built");
     expect(byTestId("website-home-tile-sitemap")?.textContent).toContain("2 options awaiting review");
     expect(byTestId("website-home-tile-releases")?.textContent).toContain("Release 2: Pending");
     await vi.waitFor(() => expect(byTestId("website-home-tile-progress")?.textContent).toContain("12 of 20"));
@@ -199,8 +202,8 @@ describe("WebsiteHomeTab", () => {
     }
     const button = (label: string) => Array.from(container.querySelectorAll("button")).find((el) => el.textContent?.trim() === label)!;
     await act(async () => { button("Edit pages").click(); });
-    expect(onOpenTab).toHaveBeenLastCalledWith("editor");
-    await act(async () => { button("Publish").click(); });
+    expect(onOpenTab).toHaveBeenLastCalledWith("sitemap");
+    await act(async () => { button("Publish to greatstone.example").click(); });
     expect(onOpenTab).toHaveBeenLastCalledWith("releases");
   });
 
@@ -337,5 +340,17 @@ describe("WebsiteHomeTab", () => {
     expect(launch.querySelector('a[href="/issues/GRE-1991"]')).not.toBeNull();
     expect(launch.textContent).toContain("Blocked");
     expect(launch.textContent).toContain("GRE-2663 not found");
+  });
+});
+
+describe("website sweep", () => {
+  it("opens Pages for ?tab=pages and never calls a train Live without a live release", async () => {
+    const { websiteTabFrom } = await import("./WebsiteHub");
+    expect(websiteTabFrom("pages")).toBe("editor");
+    const { TrainPanel } = await import("./WebsiteTrainAndLaunch");
+    const el = document.createElement("div");
+    const train = { state: "live", issue: { id: "i", identifier: "GRE-1", title: "t", status: "done" }, tag: null, card: null, nextRunAt: null } as never;
+    act(() => createRoot(el).render(<MemoryRouter><TrainPanel train={train} releaseLive={false} /></MemoryRouter>));
+    expect(el.querySelector('[data-testid="website-home-train-state"]')?.textContent).toBe("Approved, not deployed");
   });
 });

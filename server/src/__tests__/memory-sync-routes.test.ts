@@ -178,7 +178,7 @@ describeEmbeddedPostgres("one shared memory for Claude Code, Codex and GSAM (GRE
     const first = await request(links.codex.rest).post(`${base}/sync`).send({
       entries: [
         turn("codex:rollout-1:t1", "John: what identity for clients? Answer: Better Auth, one organisation_id per client."),
-        turn("memory:NOW.md", "Handoff: Indago kick-off first.", "2026-10-26T08:00:00.000Z", "memory_file"),
+        turn("memory:NOW.md", "Handoff: Acme kick-off first.", "2026-10-26T08:00:00.000Z", "memory_file"),
       ],
     });
     expect(first.status).toBe(200);
@@ -202,14 +202,14 @@ describeEmbeddedPostgres("one shared memory for Claude Code, Codex and GSAM (GRE
 
     // The same text again: nothing new reaches the engine.
     const again = await request(links.claude_code.rest).post(`${base}/sync`).send({
-      entries: [turn("memory:NOW.md", "Handoff: Indago kick-off first.", "2026-10-26T08:00:00.000Z", "memory_file")],
+      entries: [turn("memory:NOW.md", "Handoff: Acme kick-off first.", "2026-10-26T08:00:00.000Z", "memory_file")],
     });
     expect(again.body.entries[0].outcome).toBe("unchanged");
     expect(fake.docs).toHaveLength(2);
 
     // The file changed: one live entry, the old one superseded (history, not a duplicate).
     const changed = await request(links.claude_code.rest).post(`${base}/sync`).send({
-      entries: [turn("memory:NOW.md", "Handoff: Indago interview on 9 Nov.", "2026-10-26T09:00:00.000Z", "memory_file")],
+      entries: [turn("memory:NOW.md", "Handoff: Acme interview on 9 Nov.", "2026-10-26T09:00:00.000Z", "memory_file")],
     });
     expect(changed.body.entries[0].outcome).toBe("revised");
     const versions = (await ctx.db.select().from(memoryRecords)).filter((row) => row.sourceId === "memory:NOW.md");
@@ -272,6 +272,35 @@ describeEmbeddedPostgres("one shared memory for Claude Code, Codex and GSAM (GRE
     const asBen = routeApp(ctx.db, { type: "agent", agentId: bens.id, companyId, runId: null, source: "agent_key", keyScope: { kind: "memory_only" } } as never, factory);
     expect(JSON.stringify((await request(asBen).post(`${base}/recall`).send({ query: "client identity" })).body)).not.toContain("Better Auth");
     expect((await request(asBen).post(`${base}/recall`).send({ query: "client identity", scopeIds: [scope.id] })).status).toBe(404);
+  });
+
+  it("lets an agent acting for Ben read only Ben's work, and one acting for the owner read John's", async () => {
+    const { links, base, companyId, userId, factory, tools } = await setup("ActingFor");
+    await request(links.codex.rest).post(`${base}/sync`).send({ entries: [turn("codex:r:t1", "Decision: Better Auth for client identity.")] });
+    const scope = (await ctx.db.select().from(memoryScopes)).find((row) => row.kind === "person")!;
+    await ctx.db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: "user-ben", status: "active", membershipRole: "operator", updatedAt: new Date() });
+    const agent = await seedAgent(companyId, "Shared helper");
+    const actingFor = (who: string) =>
+      routeApp(ctx.db, {
+        type: "agent", agentId: agent.id, companyId, runId: null, source: "agent_key",
+        onBehalfOfUserId: who,
+        onBehalfOfMemberships: [{ companyId, membershipRole: who === "user-ben" ? "operator" : "owner", status: "active" }],
+      } as never, factory);
+    const named = (app: ReturnType<typeof routeApp>) =>
+      request(app).post(`${base}/recall`).send({ query: "client identity", scopeIds: [scope.id] });
+    expect((await named(actingFor("user-ben"))).status).toBe(404);
+    const forJohn = await named(actingFor(userId));
+    expect(forJohn.status).toBe(200);
+    expect(JSON.stringify(forJohn.body.results)).toContain("Better Auth");
+
+    // The same through the MCP tools from a live run acting for Ben.
+    const [task] = await ctx.db.insert(issues).values({ companyId, title: "Ben's task", status: "in_progress", priority: "medium" }).returning();
+    const [run] = await ctx.db.insert(heartbeatRuns).values({
+      companyId, agentId: agent.id, status: "running", responsibleUserId: "user-ben", contextSnapshot: { issueId: task.id },
+    }).returning();
+    const runActor = { type: "agent", source: "agent_jwt", agentId: agent.id, companyId, runId: run.id } as never;
+    const byBank = await callTool(routeApp(ctx.db, runActor, tools), "memory_recall", { query: "client identity", scopes: ["greatstone-john"] });
+    expect(JSON.stringify(byBank.body)).not.toContain("Better Auth");
   });
 
   it("refuses to make a person scope through the scope route", async () => {

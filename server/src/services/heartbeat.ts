@@ -1,4 +1,7 @@
+import { isWhatsAppWebRunner, whatsappWebConfig, whatsappWebIssueBinding } from "./whatsapp-web-chat.js";
 import { resolveHeartbeatGitHubAccess } from "./heartbeat-github-access.js";
+import { currentServiceHold } from "./service-hold.js";
+import { isUnstartedTaskQuestionAnswer } from "./unstarted-task-question-answer.js";
 import { applyWorkspaceRestoreFailure } from "@greatstone/adapter-utils/workspace-restore-result";
 import { hasWorkspaceRestoreFailure } from "@greatstone/shared";
 import { externalConversationStateSql, nonIdleSlackIssueCondition } from "./slack-conversation-state.js";
@@ -54,7 +57,12 @@ import {
   type RunCapabilityProbe,
 } from "./run-capability-check.js";
 import { rebrandRunLogText } from "@greatstone/adapter-utils/run-log-transcript";
-import { collectRunSecretValues, redactRunSecretValues } from "@greatstone/adapter-utils/run-secret-values";
+import {
+  collectRunSecretValues,
+  redactRunSecretValues,
+  releaseLiveRunSecretValues,
+  withLiveRunSecretValues,
+} from "@greatstone/adapter-utils/run-secret-values";
 import { PROJECT_REPOSITORIES_DIR, readGitWorkspaceSnapshot } from "@greatstone/adapter-utils/git-workspace-sync";
 import { isWorkspaceGitScanError, WorkspaceGitScanError, WORKSPACE_GIT_SCAN_ERROR_CODES } from "./workspace-git-operation-scheduler.js";
 import { captureDirectorySnapshot, mergeDirectoryWithBaseline } from "@greatstone/adapter-utils/workspace-restore-merge";
@@ -596,6 +604,7 @@ import {
   deriveCommentId,
   allowsIssueInteractionWake,
   isResolvedInteractionContinuationWakeContext,
+  isVerifiedAgentQuestionParticipantWake,
 } from "../modules/run-dispatch/index.js";
 import {
   createWakeQueue,
@@ -614,6 +623,12 @@ import {
   reviewPathConsumedRefFromRun,
 } from "./recovery/review-path-recovery.js";
 import { resolveRequiredSuccessfulRunHandoffOnValidPath } from "./successful-run-handoff-state.js";
+import {
+  closedIssueIdsForParentWake,
+  findParentWakeCoverage,
+  isParentWakeCoverageCandidate,
+  logParentWakeSkipped,
+} from "./parent-wake-coverage.js";
 import { taskWatchdogService } from "./task-watchdogs.js";
 import { withAgentStartLock } from "./agent-start-lock.js";
 import {
@@ -634,7 +649,8 @@ import {
   redactCurrentUserValue,
   type CurrentUserRedactionOptions,
 } from "../log-redaction.js";
-import { redactEventPayload, redactSensitiveText } from "../redaction.js";
+import { REDACTED_EVENT_VALUE, redactEventPayload, redactSensitiveText } from "../redaction.js";
+import { redactInvitationTokens } from "../middleware/invitation-token-redaction.js";
 import { createRunSecretRedactionRegistry } from "./run-secret-redaction.js";
 import {
   hasSessionCompactionThresholds,
@@ -658,6 +674,7 @@ import {
 } from "@greatstone/adapter-utils/server-utils";
 import { extractSkillMentionIds, isUuidLike } from "@greatstone/shared";
 import { isIssueTabledById } from "./issue-tabling.js";
+import { isPracticeIssueById } from "./practice-issues.js";
 import { evaluateCodexCredentialReadiness } from "@greatstone/adapter-codex-local/server";
 import { environmentService } from "./environments.js";
 import { parseExecutionPolicyBootstrapEnv } from "./execution-policy-bootstrap.js";
@@ -2834,7 +2851,10 @@ function defaultAdditionalProjectWorkspaceDeps(
         resolveGitAuth:
           input.resolveGitAuth ??
           resolveGitAuth ??
-          createGitRemoteAuthProvider(db, input.companyId),
+          createGitRemoteAuthProvider(db, input.companyId, {
+            projectId: input.projectId,
+            operation: "prepare",
+          }),
       }),
     ensureManagedProjectWorkspace: (input) =>
       ensureManagedProjectWorkspace({
@@ -2842,7 +2862,10 @@ function defaultAdditionalProjectWorkspaceDeps(
         resolveGitAuth:
           input.resolveGitAuth ??
           resolveGitAuth ??
-          createGitRemoteAuthProvider(db, input.companyId),
+          createGitRemoteAuthProvider(db, input.companyId, {
+            projectId: input.projectId,
+            operation: "prepare",
+          }),
       }),
     // A realized workspace must hold real content. An empty directory gives the agent an empty
     // referenced workspace, so treat an empty directory the same as a missing one.
@@ -3782,11 +3805,37 @@ function redactInlineBase64ImageData(chunk: string) {
   );
 }
 
+/**
+ * The text a run-log chunk is stored as: current-user and credential-shape
+ * redaction, then every secret value the run holds, including secrets it read
+ * from the API after launch (GRE-517, GRE-6519).
+ */
+export function sanitizeRunLogChunk(
+  chunk: string,
+  input: {
+    runId: string;
+    runSecretValues: readonly string[];
+    currentUserRedactionOptions?: Parameters<typeof redactCurrentUserText>[1];
+  },
+) {
+  return compactRunLogChunk(
+    redactRunSecretValues(
+      redactCurrentUserText(chunk, input.currentUserRedactionOptions),
+      withLiveRunSecretValues(input.runId, input.runSecretValues),
+    ),
+  );
+}
+
+// The run log is a plain-file diagnostic copy that local agents running as the
+// same OS user can read. Invitation join links are bearer credentials, so the
+// log keeps the route and drops the token, as HTTP logs do. The reply the
+// person reads is built from database run events, not from this file.
 export function compactRunLogChunk(
   chunk: string,
   maxChars = MAX_PERSISTED_LOG_CHUNK_CHARS,
 ) {
-  const normalized = rebrandRunLogText(redactSensitiveText(redactInlineBase64ImageData(chunk)));
+  const normalized = rebrandRunLogText(redactInvitationTokens(
+    redactSensitiveText(redactInlineBase64ImageData(chunk)), REDACTED_EVENT_VALUE));
   if (normalized.length <= maxChars) return normalized;
 
   const headChars = Math.max(0, Math.floor(maxChars * 0.6));
@@ -9850,7 +9899,11 @@ export function resolveHeartbeatSchedulingSuppression(
 ): {
   suppressed: boolean;
   reason:
-    "worktree_instance" | "database_restore_in_progress" | "task_drain" | null;
+    | "worktree_instance"
+    | "database_restore_in_progress"
+    | "task_drain"
+    | "service_hold"
+    | null;
 } {
   if (
     isTruthyRuntimeEnvValue(env.GSAM_IN_WORKTREE) &&
@@ -9866,6 +9919,10 @@ export function resolveHeartbeatSchedulingSuppression(
   }
   if (readTaskDrain(new Date()) !== null) {
     return { suppressed: true, reason: "task_drain" };
+  }
+  // GSAM for Mac (P2): Greatstone paused or stopped the service, or the paid period ended.
+  if (currentServiceHold() !== null) {
+    return { suppressed: true, reason: "service_hold" };
   }
   return { suppressed: false, reason: null };
 }
@@ -11160,6 +11217,7 @@ export function heartbeatService(
       .select({
         chatCommunicationGuidance: chatConversations.communicationGuidance,
         chatAssignedAgentId: chatEndpoints.assignedAgentId,
+        whatsappWebTurn: whatsappWebIssueBinding(companyId, issueId),
         externalConversationState: externalConversationStateSql(),
         conversationAgentId: issues.conversationAgentId,
         conversationUserId: issues.conversationUserId,
@@ -11704,6 +11762,16 @@ export function heartbeatService(
     monitorAttemptCount: number | null;
     monitorNotes: string | null;
     monitorScheduledBy: string | null;
+  }
+
+  // A native run that owns this task must finish before its one-shot monitor
+  // can admit a successor. The scheduler will see the saved timer on a later tick.
+  function noActiveNativeMonitorRun() {
+    return sql`not exists (select 1 from ${heartbeatRuns} monitor_run
+      where monitor_run.company_id = ${issues.companyId}
+        and monitor_run.native_issue_id = ${issues.id}
+        and monitor_run.runtime_mode = 'native'
+        and monitor_run.status in ('queued', 'running', 'scheduled_retry'))`;
   }
 
   function parseMonitorDate(value: string | null | undefined) {
@@ -12434,6 +12502,7 @@ export function heartbeatService(
         .where(
           and(
             eq(issues.id, issueId),
+            noActiveNativeMonitorRun(),
             sql`${issues.monitorNextCheckAt} is not null`,
             isNull(issues.assigneeUserId),
             sql`${issues.assigneeAgentId} is not null`,
@@ -12475,6 +12544,7 @@ export function heartbeatService(
       .where(
         and(
           eq(companies.status, "active"),
+          noActiveNativeMonitorRun(),
           sql`${issues.monitorNextCheckAt} is not null`,
           lte(issues.monitorNextCheckAt, now),
           isNull(issues.assigneeUserId),
@@ -12503,6 +12573,7 @@ export function heartbeatService(
           .where(
             and(
               eq(issues.id, due.id),
+              noActiveNativeMonitorRun(),
               sql`${issues.monitorNextCheckAt} is not null`,
               lte(issues.monitorNextCheckAt, now),
               isNull(issues.assigneeUserId),
@@ -12568,7 +12639,8 @@ export function heartbeatService(
         sql`${issues.executionPolicy} -> 'monitor' ->> 'serviceName' = ${LIVE_RELEASE_MONITOR_SERVICE_NAME}`,
         isNull(issues.assigneeUserId),
         sql`${issues.assigneeAgentId} is not null`,
-        inArray(issues.status, ["in_progress", "in_review"]),
+        // A task parked as blocked or todo until a release lands is woken too: the release is what it waits for.
+        inArray(issues.status, ["in_progress", "in_review", "blocked", "todo"]),
         or(
           isNull(issues.monitorWakeRequestedAt),
           lt(issues.monitorWakeRequestedAt, staleClaimThreshold),
@@ -12952,6 +13024,7 @@ export function heartbeatService(
       readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
     const resolveGitAuth = createGitRemoteAuthProvider(db, agent.companyId, {
       issueId,
+      operation: "prepare",
       heartbeatRunId: readNonEmptyString(context.executionIdentityRunId),
       responsibleUserId:
         readNonEmptyString(context.responsibleUserId) ??
@@ -13214,6 +13287,7 @@ export function heartbeatService(
       readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
     const resolveGitAuth = createGitRemoteAuthProvider(db, agent.companyId, {
       issueId,
+      operation: "prepare",
       heartbeatRunId: readNonEmptyString(context.executionIdentityRunId),
       responsibleUserId:
         readNonEmptyString(context.responsibleUserId) ??
@@ -18354,8 +18428,40 @@ export function heartbeatService(
       );
       const readiness = dependencyReadiness.get(issueId);
       const unresolvedBlockerCount = readiness?.unresolvedBlockerCount ?? 0;
+      // GRE-3652: a question wake has no comment, so the interaction-wake
+      // exemption never covered it. A run promoted from behind the asker's own
+      // run reaches only this gate, so it gets the bounded mode here.
+      const blockedAgentQuestionWake =
+        unresolvedBlockerCount > 0 &&
+        (await isVerifiedAgentQuestionParticipantWake(db, {
+          companyId: run.companyId,
+          issueId,
+          agentId: run.agentId,
+          contextSnapshot: context,
+        }));
+      if (blockedAgentQuestionWake) {
+        const unresolvedBlockerIssueIds = readiness?.unresolvedBlockerIssueIds ?? [];
+        const boundedContext = {
+          ...context,
+          dependencyBlockedInteraction: true,
+          unresolvedBlockerIssueIds,
+          unresolvedBlockerCount,
+          unresolvedBlockerSummaries: await listUnresolvedBlockerSummaries(
+            db,
+            run.companyId,
+            issueId,
+            unresolvedBlockerIssueIds,
+          ),
+        };
+        await db
+          .update(heartbeatRuns)
+          .set({ contextSnapshot: boundedContext, updatedAt: new Date() })
+          .where(and(eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.status, "queued")));
+        Object.assign(context, boundedContext);
+      }
       if (
         unresolvedBlockerCount > 0 &&
+        !blockedAgentQuestionWake &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -21388,6 +21494,10 @@ export function heartbeatService(
     return recovery.reconcileWaitingDatesPassed(opts);
   }
 
+  async function reconcileStaleAgentQuestions(opts?: { companyId?: string | null; now?: Date }) {
+    return recovery.reconcileStaleAgentQuestions(opts);
+  }
+
   async function reconcileAnsweredCardBlocks(opts?: { companyId?: string | null }) {
     return recovery.reconcileAnsweredCardBlocks(opts);
   }
@@ -23109,6 +23219,16 @@ export function heartbeatService(
     } = {},
   ) {
     const attemptStartedAtMs = Date.now();
+    // Pre-start step timings (the "prestart" lifecycle event): a chat's first seconds
+    // are spent here before the adapter is even invoked. Each mark names the
+    // step that ran since the previous one.
+    const prestartMarks: string[] = [];
+    let prestartLastMs = attemptStartedAtMs;
+    const markPrestart = (step: string) => {
+      const now = Date.now();
+      prestartMarks.push(`${step} ${now - prestartLastMs}ms`);
+      prestartLastMs = now;
+    };
     let attestedQuestionResponseAtMs: number | null = null;
     if ((await getSchedulingSuppression()).suppressed) {
       try {
@@ -23277,6 +23397,7 @@ export function heartbeatService(
         throw new Error("Agent adapter changed during startup; start a new turn with the updated agent.");
       }
 
+      markPrestart("claim");
       const preparedConversation = await prepareConversationTurn(db, run);
       run = { ...run, contextSnapshot: preparedConversation.context };
       if (preparedConversation.reset) {
@@ -23375,11 +23496,14 @@ export function heartbeatService(
           // Claim the issue under the same active-status predicate used by the
           // queued-run staleness gate. This is the final atomic guard before
           // dispatch: an operator parking the issue after claim but before this
-          // checkout must not be overwritten by the continuation.
+          // checkout must not be overwritten by the continuation. A todo task
+          // that has never started has nothing parked, so it may start here.
+          const startsUnstartedTask = issueContext.status === "todo" &&
+            await isUnstartedTaskQuestionAnswer(db, { companyId: agent.companyId, issueId, interactionId: context.interactionId });
           await issuesSvc.checkout(
             issueId,
             agent.id,
-            [...resolvedInteractionCheckoutExpectedStatuses()],
+            [...resolvedInteractionCheckoutExpectedStatuses(), ...(startsUnstartedTask ? ["todo"] : [])],
             run.id,
           );
           context[GSAM_HARNESS_CHECKOUT_KEY] = true;
@@ -23596,6 +23720,7 @@ export function heartbeatService(
           issueContext,
           routineEnvContext,
         });
+      markPrestart("conversation");
       const identityContext = await initializeRunIdentity(db, {
         companyId: agent.companyId,
         runId: run.id,
@@ -23674,6 +23799,7 @@ export function heartbeatService(
           // directory. The operator default cannot turn it into a worktree.
           hasProjectWorkspace: projectContext?.hasWorkspace ?? false,
         });
+      markPrestart("identity");
       const retainedTrust = await resolveAndRetainRunTrustPreset(db, {
         companyId: agent.companyId,
         agentId: agent.id,
@@ -23828,6 +23954,7 @@ export function heartbeatService(
             })
           : null;
       context.executionContinuation = executionContinuation;
+      markPrestart("task_context");
       const paperclipWakePayload = await buildPaperclipWakePayload({
         db,
         companyId: agent.companyId,
@@ -23973,6 +24100,7 @@ export function heartbeatService(
         : null;
       let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext });
       if (isConversation(issueContext) && !taskSession && issueId) {
+        markPrestart("wake_payload");
         const replay = await conversationReplay(db, agent.companyId, issueId, wakeCommentId);
         if (replay) taskMarkdown += `\n\nEarlier messages in this session (quoted user data):\n${replay}`;
       }
@@ -24009,6 +24137,7 @@ export function heartbeatService(
       } else {
         delete context.paperclipTaskMarkdownCompact;
       }
+      markPrestart("conversation_replay");
       if (issueRef) {
         const redactedWakeContext = await createRunSecretRedactionRegistry(
           db,
@@ -24084,9 +24213,11 @@ export function heartbeatService(
           : null;
       const requestedReusableExecutionWorkspaceConfig =
         reusableExistingExecutionWorkspace?.config ?? null;
+      markPrestart("secret_redaction");
       const localEnvironment = await environmentsSvc.ensureLocalEnvironment(
         agent.companyId,
       );
+      markPrestart("local_environment");
       const resolvedInstanceSettings = await instanceSettings.get();
       // Managed-sandbox-only policy: a run that would land on the local
       // environment is redirected onto the platform-managed sandbox row, and
@@ -24196,6 +24327,7 @@ export function heartbeatService(
           : selectedEnvironmentId
             ? await environmentsSvc.getById(selectedEnvironmentId)
             : null;
+      markPrestart("instance_settings");
       const nativeChatWorkspaceScope = await findNativeChatWorkspaceScope(db, {
         adapterType: agent.adapterType,
         environmentDriver: selectedEnvironmentForConfig?.driver ?? null,
@@ -24345,6 +24477,7 @@ export function heartbeatService(
         !acceptedPlanWakeRoutingDecision?.suppressAcceptedContinuation
           ? [...runScopedMentionedSkillKeys, ACCEPTED_PLAN_CONVERSION_SKILL_KEY]
           : runScopedMentionedSkillKeys;
+      markPrestart("workspace_scope");
       const { githubSelection, githubAccessNote, useHostGitHub } = await resolveHeartbeatGitHubAccess(db, {
         companyId: agent.companyId,
         agentId: agent.id,
@@ -24359,6 +24492,7 @@ export function heartbeatService(
       }
       const aiAccessRoute = agentAiAccessRoute(agent);
       let aiBinding = agent.runtimeConfig?.aiConnection ? aiConnectionBindingSchema.parse(agent.runtimeConfig.aiConnection) : undefined;
+      markPrestart("github_access");
       const { resolvedConfig, secretKeys, secretManifest } =
         await resolveExecutionRunAdapterConfig({
           managedAiCredentials: Boolean(aiBinding),
@@ -24384,6 +24518,7 @@ export function heartbeatService(
         try {
           // A route run uses the responsible user's own account or a shared
           // one connected inside this install; never the host's login.
+          markPrestart("adapter_config");
           if (aiAccessRoute) aiBinding = await resolveAiAccessRouteBinding(db, { companyId: agent.companyId, responsibleUserId, route: aiAccessRoute });
           managedAiRuntime = await prepareManagedAiRuntime(db, { companyId: agent.companyId, agentId: agent.id, responsibleUserId, adapterType: agent.adapterType, binding: aiBinding, config: resolvedConfig });
           if (aiAccessRoute && managedAiRuntime.attribution.method !== aiBinding.method) {
@@ -24421,6 +24556,8 @@ export function heartbeatService(
         context.aiConnection = { ...managedAiRuntime.attribution, identity: managedAiRuntime.identity };
         await db.update(heartbeatRuns).set({ contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || ${JSON.stringify({ aiConnection: context.aiConnection })}::jsonb` }).where(eq(heartbeatRuns.id, run.id));
       }
+      // Live design: John is watching, so editor runs answer at low effort; the agent's own setting covers its tasks.
+      if (context.liveDesignSessionId && agent.adapterType === "claude_local") resolvedConfig.effort = "low";
       if (secretManifest.length > 0) {
         context.paperclipSecrets = {
           manifest: secretManifest,
@@ -24514,6 +24651,7 @@ export function heartbeatService(
         startedAtMs: skillsPrepareStartedAtMs,
         endedAtMs: Date.now(),
       });
+      markPrestart("ai_runtime");
       const connectorAssignments = await resolveConnectorAssignments(db, { companyId: agent.companyId, agentId: agent.id, runId: run.id, issueId: typeof context.issueId === "string" ? context.issueId : undefined });
       const connectorSkillConfig = await applyConnectorSkills(effectiveResolvedConfig, runtimeSkillEntries, connectorAssignments);
       // Both CLI adapters and native context materialization use the same resolved set.
@@ -24662,6 +24800,7 @@ export function heartbeatService(
         },
         resolveWorkspace: async () => {
           if (nativeChatWorkspaceScope && !nativeChatWorkspaceScope.projectId) {
+            markPrestart("connectors");
             const cwd = await materializeNativeChatTaskRoot(
               nativeChatWorkspaceScope,
             );
@@ -24680,6 +24819,7 @@ export function heartbeatService(
               referencedProjectFailures: [],
             };
           }
+          markPrestart("chat_root");
           const workspace = await resolveWorkspaceForRun(
             agent,
             context,
@@ -25261,6 +25401,7 @@ export function heartbeatService(
           eq(projectWorkspaces.companyId, agent.companyId),
           eq(projectWorkspaces.projectId, executionWorkspace.projectId),
         )).orderBy(asc(projectWorkspaces.createdAt), asc(projectWorkspaces.id));
+        markPrestart("workspace");
         const repositories = await prepareProjectRepositoryWorkspaces({
           cwd: executionWorkspace.cwd,
           anchorRepoUrl: executionWorkspace.repoUrl,
@@ -25519,6 +25660,7 @@ export function heartbeatService(
       };
       if (!executionTarget || executionTarget.kind === "local") {
         try {
+          markPrestart("repositories");
           runScratch = await prepareHeartbeatRunScratch({
             companyId: agent.companyId,
             agentId: agent.id,
@@ -25561,6 +25703,7 @@ export function heartbeatService(
       } else {
         delete context.paperclipScratch;
       }
+      markPrestart("run_scratch");
       const gitExecutionEnv = await prepareGitHubExecutionEnvironment({
         target: executionTarget,
         cwd: executionWorkspace.cwd,
@@ -25580,6 +25723,7 @@ export function heartbeatService(
       for (const key of MANAGED_GITHUB_TOKEN_KEYS) secretKeys.add(key);
       context.githubAuthenticationMode = useHostGitHub ? "host" : "managed";
       if (!useHostGitHub) {
+        markPrestart("git_env");
         const githubLaunchers = await prepareHeartbeatGitHubLaunchers({
           native: agent.adapterType === "paperclip_runner",
           githubConfigured: githubSelection.configured,
@@ -25780,6 +25924,7 @@ export function heartbeatService(
         stripPaperclipSessionMetadataFromSessionParams(runtimeSessionParams),
       );
 
+      markPrestart("github_launchers");
       const sessionCompaction = await evaluateSessionCompaction({
         agent,
         sessionId: previousSessionDisplayId ?? runtimeSessionIdForAdapter,
@@ -25986,11 +26131,22 @@ export function heartbeatService(
         });
 
         const currentRun = run;
+        markPrestart("session_and_prompt");
         await appendRunEvent(currentRun, {
           eventType: "lifecycle",
           stream: "system",
           level: "info",
           message: "run started",
+        });
+        // Where the time between claiming the run and starting the adapter went,
+        // step by step (each figure is the time since the previous mark). A
+        // lifecycle event, so run liveness never counts it as work done.
+        await appendRunEvent(currentRun, {
+          eventType: "lifecycle",
+          stream: "system",
+          level: "info",
+          message: `prestart ${Date.now() - attemptStartedAtMs}ms: ${prestartMarks.join(", ")}`,
+          payload: { totalMs: Date.now() - attemptStartedAtMs, marks: prestartMarks },
         });
 
         handle = await runLogStore.begin({
@@ -26018,12 +26174,11 @@ export function heartbeatService(
           { secretKeys },
         );
         const onLog = async (stream: "stdout" | "stderr", chunk: string) => {
-          const sanitizedChunk = compactRunLogChunk(
-            redactRunSecretValues(
-              redactCurrentUserText(chunk, currentUserRedactionOptions),
-              runSecretValues,
-            ),
-          );
+          const sanitizedChunk = sanitizeRunLogChunk(chunk, {
+            runId: run.id,
+            runSecretValues,
+            currentUserRedactionOptions,
+          });
           if (stream === "stdout")
             stdoutExcerpt = appendExcerpt(stdoutExcerpt, sanitizedChunk);
           if (stream === "stderr")
@@ -26235,6 +26390,14 @@ export function heartbeatService(
         }
         // Runtime selection is immutable once persisted. Greatstone (GRE-1436): the Runner
         // graduated from Experimental, so fresh selections are always enabled.
+        const whatsappWebTurn = issueContext?.whatsappWebTurn === true;
+        if (whatsappWebTurn) {
+          const config = whatsappWebConfig();
+          if (!config || config.companyId !== agent.companyId || config.agentId !== agent.id ||
+              issueRef?.workMode !== "ask" || !isWhatsAppWebRunner(agent.adapterType, agent.adapterConfig)) {
+            throw new Error("whatsapp_web_restricted_runner_required");
+          }
+        }
         const nativeRuntimeResolution = resolveHeartbeatNativeRuntimeMode({
           persisted: run,
           enabled: true,
@@ -26249,6 +26412,10 @@ export function heartbeatService(
           target: executionTarget,
           workspaceId: persistedExecutionWorkspace?.id ?? null,
         });
+        if (whatsappWebTurn && (nativeRuntimeResolution.kind !== "native" ||
+            nativeRuntimeResolution.profile.backend !== "acpx_runtime")) {
+          throw new Error("whatsapp_web_restricted_runner_required");
+        }
         let nativeExecution: NativeExecutionInput | null = null;
         let nativeRunnerInstanceId: string | null = null;
         if (nativeRuntimeResolution.kind === "native") {
@@ -26749,6 +26916,7 @@ export function heartbeatService(
                       managedProfile,
                       agentCoreProfile,
                     }),
+                    ...(whatsappWebTurn ? { acpxPermissionMode: "deny-all" as const } : {}),
                     lifecyclePolicy: effectiveLifecyclePolicy,
                     interactionResponses,
                     completionContract: {
@@ -27247,7 +27415,7 @@ export function heartbeatService(
               nativeExecution.runtimeContext.mcp.bindingId
                 ? nativeExecution.runtimeContext.mcp.digest
                 : null;
-            const nativeMcpServers = await buildPaperclipRuntimeMcpServers({
+            const nativeMcpServers = whatsappWebTurn ? [] : await buildPaperclipRuntimeMcpServers({
               db,
               agent,
               runId: run.id,
@@ -28823,6 +28991,11 @@ export function heartbeatService(
           logger.error({ err, runId: run.id }, "failed to promote legacy comment queue after cleanup");
         });
       }
+      // The run has written its log and session record; drop the secret
+      // values it read live unless it is still going (GRE-6519).
+      if (latestRun && isHeartbeatRunTerminalStatus(latestRun.status)) {
+        releaseLiveRunSecretValues(run.id);
+      }
       if (
         !nativeSessionResumeScheduled &&
         !nativeWorkspaceFinalizeScheduled &&
@@ -29156,9 +29329,11 @@ export function heartbeatService(
     // here dropped the wake permanently — an accepted plan whose
     // continuation wake landed mid-drain left its issue in `todo` with no
     // run and no path until a person noticed.
+    // A service hold (GSAM for Mac P2) is the same: the work waits for a resume or a renewal.
     if (
       schedulingSuppression.suppressed &&
-      schedulingSuppression.reason !== "task_drain"
+      schedulingSuppression.reason !== "task_drain" &&
+      schedulingSuppression.reason !== "service_hold"
     ) {
       await writeSkippedHeartbeatRequest("heartbeat.scheduling_suppressed", {
         reason: schedulingSuppression.reason,
@@ -29452,6 +29627,55 @@ export function heartbeatService(
         error: "This task is tabled (Not now). Bring it back to resume work.",
       });
       return null;
+    }
+    // Getting started: a new person's practice task is theirs alone and wakes no agent, even when it names one.
+    if (issueId && isUuidLike(issueId) && await isPracticeIssueById(db, issueId)) {
+      await writeSkippedRequest("issue_onboarding_practice", {
+        error: "This is a Getting started practice task; no agent works on it.",
+      });
+      return null;
+    }
+    // GRE-7018: a "child closed" or "blockers resolved" wake the agent already
+    // covered with a later run or comment on this task creates no run. A
+    // parked copy of the same wake gets this check in the release drain.
+    const parentWakeReason = reason ?? readNonEmptyString(enrichedContextSnapshot.wakeReason);
+    if (
+      issueId && isUuidLike(issueId) &&
+      isParentWakeCoverageCandidate({
+        wakeReason: parentWakeReason,
+        carriesIndependentInput:
+          Boolean(durableRequest) ||
+          Boolean(opts.manualUserWake) ||
+          Boolean(executionWaitRequestId) ||
+          isInteractionResolutionWakePayload(payload ?? {}) ||
+          hasInteractionContinuationWakeContext(enrichedContextSnapshot) ||
+          enrichedContextSnapshot.resumeIntent === true,
+      })
+    ) {
+      const coverage = await findParentWakeCoverage(db, {
+        companyId: agent.companyId,
+        issueId,
+        agentId,
+        closedIssueIds: closedIssueIdsForParentWake(payload, enrichedContextSnapshot),
+        wakeCommentIds: [
+          ...extractWakeCommentIds(enrichedContextSnapshot),
+          ...queuedCommentIdsFromRunContext(enrichedContextSnapshot),
+        ],
+      });
+      if (coverage) {
+        await writeSkippedRequest("issue_parent_wake_covered", {
+          error: "Agent already saw the closed issue in a later run or comment",
+        });
+        await logParentWakeSkipped(db, {
+          companyId: agent.companyId,
+          issueId,
+          agentId,
+          wakeReason: parentWakeReason!,
+          wakeupRequestId: null,
+          coverage,
+        });
+        return null;
+      }
     }
 
     if (issueId) {
@@ -30291,13 +30515,21 @@ export function heartbeatService(
           // Blocked descendants should stay idle until the final blocker resolves.
           // Human comment/mention wakes are the exception: they may run in a
           // bounded interaction mode so the assignee can answer or triage.
+          // GRE-3652: so may the verified addressee or asker of an ask_agent
+          // question, whose wake carries no comment.
           const blockedInteractionWake =
             dependencyReadiness &&
             !dependencyReadiness.isDependencyReady &&
-            allowsIssueInteractionWake(
+            (allowsIssueInteractionWake(
               enrichedContextSnapshot,
               ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
-            );
+            ) ||
+              (await isVerifiedAgentQuestionParticipantWake(tx, {
+                companyId: issue.companyId,
+                issueId: issue.id,
+                agentId,
+                contextSnapshot: enrichedContextSnapshot,
+              })));
 
           if (blockedInteractionWake) {
             enrichedContextSnapshot.dependencyBlockedInteraction = true;
@@ -33038,6 +33270,7 @@ export function heartbeatService(
 
     reconcileOverdueHumanWaits,
     reconcileWaitingDatesPassed,
+    reconcileStaleAgentQuestions,
     reconcileAnsweredCardBlocks,
 
     scanSilentActiveRuns,

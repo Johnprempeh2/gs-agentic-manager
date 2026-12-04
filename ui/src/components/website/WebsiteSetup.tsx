@@ -6,6 +6,7 @@ import { projectsApi } from "../../api/projects";
 import { websiteApi } from "../../api/website";
 import { canBoardRelease } from "../../hooks/useReleases";
 import { queryKeys } from "../../lib/queryKeys";
+import { useConfirm } from "../../context/ConfirmContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -37,8 +38,16 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
   );
 }
 
-/** First-time setup on the Website page: site name, address, optional GA4 id and the project that builds it. */
-export function WebsiteSetupForm({ companyId, onCreated }: { companyId: string; onCreated: (property: WebsiteProperty) => void }) {
+/**
+ * Setup on the Website page: site name, address, optional GA4 id and the project that builds it.
+ * First-time setup, or (with `onCancel`) adding another website next to the ones that exist (GRE-3993).
+ */
+export function WebsiteSetupForm({ companyId, onCreated, onCancel }: {
+  companyId: string;
+  onCreated: (property: WebsiteProperty) => void;
+  onCancel?: () => void;
+}) {
+  const adding = Boolean(onCancel);
   const queryClient = useQueryClient();
   const projectsQuery = useQuery({
     queryKey: queryKeys.projects.list(companyId),
@@ -77,9 +86,11 @@ export function WebsiteSetupForm({ companyId, onCreated }: { companyId: string; 
       }}
     >
       <div className="space-y-0.5">
-        <h2 id="website-setup-title" className="text-lg font-semibold">Set up your website</h2>
+        <h2 id="website-setup-title" className="text-lg font-semibold">{adding ? "Add a website" : "Set up your website"}</h2>
         <p className="text-xs text-muted-foreground">
-          Progress, the sitemap and previews work straight away. Google Analytics is optional and can be added later.
+          {adding
+            ? "For example a staging copy of your site. Your other websites stay as they are. After this, connect its site on the Releases tab."
+            : "Progress, the sitemap and previews work straight away. Google Analytics is optional and can be added later."}
         </p>
       </div>
       <fieldset disabled={create.isPending} className="grid gap-4 sm:grid-cols-2">
@@ -139,8 +150,11 @@ export function WebsiteSetupForm({ companyId, onCreated }: { companyId: string; 
         {create.isError ? (
           <p role="alert" className="mr-auto text-xs text-status-danger">{errorStateMessage(create.error)}</p>
         ) : null}
+        {onCancel ? (
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={create.isPending}>Cancel</Button>
+        ) : null}
         <Button type="submit" disabled={create.isPending || !name.trim() || !siteUrl.trim()}>
-          {create.isPending ? "Setting up" : "Set up website"}
+          {create.isPending ? (adding ? "Adding" : "Setting up") : adding ? "Add website" : "Set up website"}
         </Button>
       </div>
     </form>
@@ -196,6 +210,76 @@ export function WebsiteGa4Link({ companyId, property, onDone }: {
           <Button type="button" variant="ghost" onClick={onDone} disabled={save.isPending}>Cancel</Button>
         ) : null}
         <Button type="submit" disabled={save.isPending || next === (property.ga4PropertyId ?? null)}>
+          {save.isPending ? "Saving" : "Save"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Rename a website, change its address, or remove it from the list. */
+export function WebsiteDetailsForm({ companyId, property, onDone, onRemoved }: {
+  companyId: string;
+  property: WebsiteProperty;
+  onDone: () => void;
+  onRemoved: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const [name, setName] = useState(property.name);
+  const [siteUrl, setSiteUrl] = useState(property.siteUrl);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.website.overview(companyId) });
+  const save = useMutation({
+    mutationFn: () => websiteApi.update(companyId, property.id, {
+      ...(name.trim() !== property.name ? { name: name.trim() } : {}),
+      ...(siteUrl.trim() !== property.siteUrl ? { siteUrl: siteUrl.trim() } : {}),
+    }),
+    onSuccess: () => { void refresh(); onDone(); },
+  });
+  const remove = useMutation({
+    mutationFn: () => websiteApi.remove(companyId, property.id),
+    onSuccess: () => { void refresh(); onRemoved(); },
+  });
+  const changed = name.trim() !== property.name || siteUrl.trim() !== property.siteUrl;
+  const busy = save.isPending || remove.isPending;
+  const error = save.error ?? remove.error;
+  return (
+    <form
+      className="space-y-3 rounded-lg border border-border bg-card p-4"
+      data-testid="website-details"
+      onSubmit={(event) => { event.preventDefault(); save.mutate(); }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">Name</span>
+          <Input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">Address</span>
+          <Input value={siteUrl} onChange={(event) => setSiteUrl(event.target.value)} disabled={busy} />
+        </label>
+      </div>
+      {error ? <p role="alert" className="text-xs text-status-danger">{errorStateMessage(error)}</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          className="mr-auto text-status-danger"
+          disabled={busy}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Remove "${property.name}" from the website list?`,
+              description: "Its reports go with it. The site itself is not touched.",
+              confirmLabel: "Remove website",
+              tone: "destructive",
+            });
+            if (ok) remove.mutate();
+          }}
+        >
+          {remove.isPending ? "Removing" : "Remove website"}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone} disabled={busy}>Cancel</Button>
+        <Button type="submit" disabled={busy || !changed || !name.trim() || !siteUrl.trim()}>
           {save.isPending ? "Saving" : "Save"}
         </Button>
       </div>

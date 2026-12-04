@@ -11,6 +11,7 @@ import { needsYouItems } from "./morning-summary.js";
 import { needsMeService } from "./needs-me.js";
 import { isHeld, localClock, notificationPreferencesService } from "./notification-preferences.js";
 import type { DecisionPushMessage } from "./push-notifications.js";
+import { notTestClient } from "./test-client.js";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const AGENT_ITEM_LIMIT = 3;
@@ -139,6 +140,7 @@ export function weeklyReportService(db: Db, options: { buildNeedsMe?: (companyId
             inArray(pipelineCaseEvents.type, STAGE_MOVE_TYPES),
             gte(pipelineCaseEvents.createdAt, since),
             isNull(pipelineCases.retiredAt),
+            notTestClient(pipelineCases.organisationId),
           ),
         )
         .orderBy(desc(pipelineCaseEvents.createdAt))
@@ -158,12 +160,20 @@ export function weeklyReportService(db: Db, options: { buildNeedsMe?: (companyId
             inArray(pipelineCaseEvents.type, STAGE_MOVE_TYPES),
             gte(pipelineCaseEvents.createdAt, since),
             isNull(pipelineCases.retiredAt),
+            notTestClient(pipelineCases.organisationId),
           ),
         ),
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(pipelineCases)
-        .where(and(eq(pipelineCases.companyId, companyId), gte(pipelineCases.createdAt, since), isNull(pipelineCases.retiredAt))),
+        .where(
+          and(
+            eq(pipelineCases.companyId, companyId),
+            gte(pipelineCases.createdAt, since),
+            isNull(pipelineCases.retiredAt),
+            notTestClient(pipelineCases.organisationId),
+          ),
+        ),
       db
         .select({ agentId: costEvents.agentId, name: agents.name, cents: sql<number>`sum(${costEvents.costCents})::int` })
         .from(costEvents)

@@ -15,6 +15,9 @@ export type WebsitePageMenu = (typeof WEBSITE_PAGE_MENUS)[number];
 /** Largest page or entry body GSAM saves (ADR section 3: about 280 times today's largest page). */
 export const WEBSITE_CONTENT_MAX_BYTES = 2 * 1024 * 1024;
 
+/** greatstoneint.com's Netlify site: its record publishes to staging, and only Deploy reaches it. */
+export const PUBLIC_NETLIFY_SITE_ID = "3b1e97e6-e184-4251-badd-deed532be3ab";
+
 export type WebsiteNetlifyTokenSource = "own" | "shared";
 
 /** A company secret a site can use as its Netlify token: id and name only. */
@@ -31,6 +34,16 @@ export interface WebsiteAccess {
   view: boolean;
   edit: boolean;
   publish: boolean;
+}
+
+/** What `importHtml` did: paths by outcome. Every change is a draft; nothing is published. */
+export interface WebsiteHtmlImportResult {
+  /** Live paths that moved to their sitemap path, each with a draft 301 redirect. */
+  redirects: Array<{ from: string; to: string }>;
+  updated: string[];
+  created: string[];
+  unchanged: string[];
+  chrome: string[];
 }
 
 export interface WebsiteSite {
@@ -70,6 +83,13 @@ export interface WebsitePageSeo {
   canonical?: string;
   ogImageAssetId?: string;
   noindex?: boolean;
+  /** FAQ items the site engine writes as FAQPage JSON-LD (up to 50; q up to 500, a up to 4000 characters). */
+  faq?: WebsitePageFaqItem[];
+}
+
+export interface WebsitePageFaqItem {
+  q: string;
+  a: string;
 }
 
 interface WebsiteContentRow {
@@ -98,12 +118,54 @@ export interface WebsitePage extends WebsiteContentRow {
   seo: WebsitePageSeo;
 }
 
+/**
+ * The few fields a list needs to say what an entry is, read from its content. Never the whole content.
+ * The names match the site's catalogue rows, so one set of screen helpers reads both.
+ */
+export interface WebsiteEntrySummary {
+  name: string | null;
+  slug: string | null;
+  /** The entry's own one-line text: a product's short description, a person's role, a form's intro. */
+  short_description: string | null;
+  /** The start of the long description, cut short. */
+  description: string | null;
+  from_price_minor: number | null;
+  from_price_currency: string | null;
+  vendor: string | null;
+  category: string | null;
+  /** A product's editions, for search by SKU. */
+  variants: { sku: string | null; name: string | null }[];
+}
+
 export interface WebsiteEntry extends WebsiteContentRow {
+  /** Set on the entry list and the review list. Null when the content names nothing. */
+  summary?: WebsiteEntrySummary | null;
   collection: string;
   entryKey: string;
   orgId: string | null;
   status: WebsiteEntryStatus;
   sortOrder: number | null;
+}
+
+/** The pages and entries waiting for a person with Publish rights (GRE-4078). */
+export interface WebsiteReviewQueue {
+  pages: WebsitePage[];
+  entries: WebsiteEntry[];
+}
+
+/** One item the bulk approve did not approve, and why. */
+export interface WebsiteReviewSkipped {
+  kind: "page" | "entry";
+  id: string;
+  title: string;
+  reason: string;
+}
+
+/** The answer to a bulk approve: what was approved, and what was left in review. */
+export interface WebsiteReviewApproveResult {
+  approvedPageIds: string[];
+  approvedEntryIds: string[];
+  skipped: WebsiteReviewSkipped[];
 }
 
 /** A page or entry with its latest content (parsed JSON). */
@@ -177,6 +239,10 @@ export const WEBSITE_RELEASE_STATUSES = [
   "checks_failed",
   "uploading",
   "switched",
+  /** The public site's content release is in staging's store (staging rebuilds it); only Deploy takes it live. */
+  "staged",
+  /** Made for Deploy straight to live (John, 13 Nov): uploaded beside staging's releases, staging never served it. */
+  "sent_live",
   "pending",
   "live",
   "superseded",
@@ -209,6 +275,8 @@ export interface WebsiteReleaseCheck {
   name: string;
   ok: boolean;
   message?: string;
+  /** Version numbers, ids and script names for the website team, shown under "Details". */
+  details?: string;
 }
 
 export interface WebsiteRelease {
@@ -254,6 +322,15 @@ export interface WebsitePublishChange {
   revisionId: string;
   /** Page title, or `collection/entryKey` for an entry. */
   label: string;
+  /** Pages: the URL path, e.g. `/consultancy`. */
+  path?: string;
+  /** Pages: what changed against the version live now, in words (empty when unknown). */
+  changeLines?: string[];
+  /** Pages: the first added or edited section, so a link can land on it. */
+  firstChangedBlockId?: string | null;
+  /** Pages: the SEO title and description this Publish puts live. */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 }
 
 /** Payload of a `website_publish` approval. The server builds it; callers cannot set it. */
@@ -277,6 +354,16 @@ export interface WebsiteChangeRequestResult {
   title: string;
   assigneeAgentId: string | null;
   projectId: string | null;
+}
+
+/** An image stored on a change request task (GRE-2527). */
+export interface WebsiteChangeImage {
+  attachmentId: string;
+  issueId: string;
+  contentType: string;
+  byteSize: number;
+  originalFilename: string | null;
+  contentPath: string;
 }
 
 /**
@@ -343,19 +430,59 @@ export const WEBSITE_MODULE_API_ROUTES = {
   pageRevisionRestore: "/companies/:companyId/website/sites/:siteId/pages/:pageId/revisions/:revisionId/restore",
   /** GET → `WebsitePageEditorLoad` (website:view; saves need website:edit). 404 until the site's editor frame origin is set and passes C1.1. */
   pageEditor: "/companies/:companyId/website/sites/:siteId/pages/:pageId/editor",
+  /** POST → `LiveDesignView`: open live design on the page (website:edit; plan revision 8). */
+  pageLive: "/companies/:companyId/website/sites/:siteId/pages/:pageId/live",
+  /** GET `?revision=` → HTML: the page with Impeccable's live tools, in the attachment sandbox (website:view). */
+  pageLiveFrame: "/companies/:companyId/website/sites/:siteId/pages/:pageId/live-frame",
+  /** POST `{ revisionId }` → `LiveDesignView`: bring an earlier version back as the newest one (website:edit). */
+  pageLiveRestore: "/companies/:companyId/website/sites/:siteId/pages/:pageId/live-restore",
+  /** GET `?revision=` → `{ page, chrome, stylesheet }`: the draft the site's /live-design route renders (website:view). */
+  pageLiveDraft: "/companies/:companyId/website/sites/:siteId/pages/:pageId/live-draft",
+  /** GET → `WebsiteDeployChanges`: commits on staging that the public site does not have yet, for the editor's deploy button (website:view). 503 when GitHub or Netlify cannot say. */
+  siteDeployChanges: "/companies/:companyId/website/sites/:siteId/deploy-changes",
+  /** GET → `WebsiteProductionStatus`: what staging serves, what is live, what Deploy would change, the checks and recent Deploys and Roll backs (website:view). */
+  production: "/companies/:companyId/website/sites/:siteId/production",
+  /** POST `{ stagingCommit, stagingRelease }` → 202 `{ request }`: John's Deploy of what staging serves to the public site (website:deploy, a signed-in person). */
+  productionDeploy: "/companies/:companyId/website/sites/:siteId/production/deploy",
+  /** POST `{ deployId }` → 202 `{ request }`: put the previous live deploy back (website:deploy, a signed-in person). */
+  productionRollback: "/companies/:companyId/website/sites/:siteId/production/rollback",
+  /**
+   * POST `{ mainCommit, confirm: "live" }` → 202 `{ request, release }`: John's Deploy straight to live, skipping
+   * staging (13 Nov). Makes a content release of the approved content and deploys main's head with it
+   * (website:deploy, a signed-in person; never an agent).
+   */
+  productionDeployDirect: "/companies/:companyId/website/sites/:siteId/production/deploy-direct",
+  /** GET → text/css: the site stylesheet for schema 2 pages, for agents (website:view). */
+  siteStylesheet: "/companies/:companyId/website/sites/:siteId/stylesheet",
+  /** POST a schema 2 release file → `{ updated, created, unchanged, chrome }`: import the site's pages as HTML drafts (people, website:edit). */
+  importHtml: "/companies/:companyId/website/sites/:siteId/import-html",
   /**
    * GET → `WebsitePageComment[]`, the page's open comments, oldest first (website:view).
    * POST `CreateWebsiteChangeRequest` → 201 `WebsiteChangeRequestResult` (website:edit). One task for the website agent; 200 with the same task on a repeated requestId.
    */
   pageChangeRequests: "/companies/:companyId/website/sites/:siteId/pages/:pageId/change-requests",
+  /**
+   * POST multipart `file` → 201 `WebsiteChangeImage` (website:edit). GRE-2527: an image the person
+   * attached to that page's change request task. PNG, JPEG, WebP or GIF by its bytes, no SVG, at most 8 MB.
+   */
+  pageChangeRequestImages: "/companies/:companyId/website/sites/:siteId/pages/:pageId/change-requests/:issueId/images",
   /** GET → `WebsiteMediaItem[]`, the site's media entries. */
   media: "/companies/:companyId/website/sites/:siteId/media",
+  /** GET → the file of one of the site's own media entries, released or not, by its site name `<sha256>.<ext>`; else 404 (website:view). The live design frame loads `/media/…` from here. */
+  mediaFile: "/companies/:companyId/website/sites/:siteId/media/:file",
   /** POST → `WebsitePage` (website:edit). Draft to review: asks a person with Publish rights to approve it. */
   pageSubmit: "/companies/:companyId/website/sites/:siteId/pages/:pageId/submit",
   /** POST → `WebsitePage` (website:publish, people only). The latest revision becomes the approved one. */
   pageApprove: "/companies/:companyId/website/sites/:siteId/pages/:pageId/approve",
   /** POST `{ note }` → `WebsitePage` (website:publish, people only). Back to draft. */
   pageSendBack: "/companies/:companyId/website/sites/:siteId/pages/:pageId/send-back",
+  /** GET → `WebsiteReviewQueue` (website:view): every page and entry in review. */
+  review: "/companies/:companyId/website/sites/:siteId/review",
+  /**
+   * POST `ApproveWebsiteReview` → `WebsiteReviewApproveResult` (website:publish, people only).
+   * Approves every page and entry in review, or the chosen ones; items not in review are left as they are.
+   */
+  reviewApprove: "/companies/:companyId/website/sites/:siteId/review/approve",
   /** GET → `WebsiteEntry[]` (`?collection=product`). POST `CreateWebsiteEntry` → 201 `WebsiteEntryDetail`. */
   entries: "/companies/:companyId/website/sites/:siteId/entries",
   /** POST → imported draft counts from the dated public snapshot. */
@@ -397,7 +524,42 @@ export const WEBSITE_MODULE_API_ROUTES = {
   home: "/companies/:companyId/website/sites/:siteId/home",
   /** GET → `WebsiteSiteStyle` (website:view): colours, fonts and building blocks from the site's stylesheet and release theme. */
   style: "/companies/:companyId/website/sites/:siteId/style",
+  /**
+   * GET → `WebsiteRedirect[]` (website:view). POST `WebsiteRedirectInput` → 201 `WebsiteRedirect` draft (website:edit);
+   * 200 with the same redirect when one from that path to the same place is already there (GRE-4785).
+   */
+  redirects: "/companies/:companyId/website/sites/:siteId/redirects",
+  /** PATCH `SaveWebsiteRedirect` → `WebsiteRedirect`, a new draft. DELETE → `{ entryId }`: it leaves the site at the next Publish (website:edit). */
+  redirect: "/companies/:companyId/website/sites/:siteId/redirects/:entryId",
+  /**
+   * PATCH `RenameWebsiteMedia` → `WebsiteMediaItem`. DELETE → `{ entryId }`, or 409 `website_media_in_use` with
+   * `details.usedBy`: it leaves the site at the next Publish, and the file stays in the company's files (website:edit).
+   */
+  mediaEntry: "/companies/:companyId/website/sites/:siteId/media/:entryId",
 } as const;
+
+/** The status codes the site's release schema takes for a redirect. 301 is the default. */
+export const WEBSITE_REDIRECT_STATUSES = [301, 302, 307, 308] as const;
+export type WebsiteRedirectStatus = (typeof WEBSITE_REDIRECT_STATUSES)[number];
+
+/** One redirect on the site: a `redirect` collection entry, published with the site release (GRE-4785). */
+export interface WebsiteRedirect {
+  entryId: string;
+  key: string;
+  from: string;
+  to: string;
+  status: WebsiteRedirectStatus;
+  state: WebsiteEntryStatus;
+  latestRevisionId: string | null;
+  updatedAt: string;
+}
+
+/** A page or entry whose draft, approved or live content uses a media file, so the media cannot be deleted. */
+export interface WebsiteMediaUse {
+  kind: "page" | "entry";
+  id: string;
+  title: string;
+}
 
 /** A release as the Home shows it: who published it by name. */
 export interface WebsiteHomeRelease {
@@ -481,6 +643,8 @@ export interface WebsiteHomeSummary {
   publishApproval: { id: string; title: string; changeCount: number; createdAt: string } | null;
   /** Non-archived entries by collection (media excluded). */
   collections: Record<string, number>;
+  /** Approved pages and entries: what the next Publish takes live. */
+  approvedChanges: number;
   activity: WebsiteHomeActivity[];
   /**
    * Whether the Live view's address (the mirror when set, else
@@ -492,4 +656,68 @@ export interface WebsiteHomeSummary {
   devFraming: "allowed" | "refused" | "unknown";
   train: WebsiteHomeTrain;
   launch: WebsiteHomeLaunch;
+}
+
+/** What the editor's deploy button would put live: staging's commits that are not on the public site. */
+/** One run of the production workflow (deploy-production.yml): a Deploy or a Roll back. */
+export interface WebsiteProductionRun {
+  id: number;
+  /** `direct`: Deploy straight to live, skipping staging (John, 13 Nov). */
+  action: "deploy" | "direct" | "rollback";
+  /** GSAM's id for the request (the ticket id). */
+  request: string;
+  status: "queued" | "in_progress" | "completed";
+  /** When completed: "success", "failure", "cancelled" and so on, as GitHub says. */
+  conclusion: string | null;
+  createdAt: string;
+  url: string;
+  /** The steps of the newest run, while it runs and once it ends. */
+  steps?: { name: string; status: string; conclusion: string | null }[];
+}
+
+/** What the Deploy panel shows (John, 11 Nov 2026): Live, Staging, the difference and the checks. */
+export interface WebsiteProductionStatus {
+  /** `changedAt`: when staging last took a new upload. `url`: the staging address. */
+  staging: { commit: string | null; release: number | null; changedAt: string | null; url: string };
+  live: { commit: string | null; release: number | null; deployId: string | null; publishedAt: string | null; url: string };
+  /** Commits on staging the public site does not have, newest first. */
+  commits: { sha: string; title: string }[];
+  /** Reasons Deploy must not run now, in plain words; empty when it may. */
+  blockers: string[];
+  /** The live deploy before the current one, which Roll back puts back. */
+  rollback: { deployId: string; commit: string | null; publishedAt: string | null } | null;
+  runs: WebsiteProductionRun[];
+  /** True only for a signed-in person holding website:deploy. */
+  canDeploy: boolean;
+  /** GitHub has the production workflow on main. */
+  workflowReady: boolean;
+  /** The public half of GSAM's deploy signing key, for the GitHub environment variable (only for a person who can deploy). */
+  publicKey: string | null;
+  /** When GSAM could not read part of this, in plain words. */
+  problems: string[];
+  /**
+   * Deploy straight to live (John, 13 Nov): main's head and approved content, skipping staging. `supported` is
+   * false until the website's deploy-ticket.mjs on main accepts direct tickets.
+   */
+  direct: {
+    supported: boolean;
+    main: { sha: string; title: string } | null;
+    /** Commits on main the public site does not have, newest first. */
+    commits: { sha: string; title: string }[];
+    /** Approved pages and entries not yet on any release, by name. */
+    approved: { pages: string[]; entries: string[] };
+  };
+}
+
+export interface WebsiteDeployChanges {
+  /** The commit the public site was last deployed from. */
+  liveCommit: string;
+  /** The commit staging serves: what Deploy promotes. */
+  stagingCommit: string;
+  /** The GSAM content release the public site's store points at (null: none yet). */
+  liveContentRelease: number | null;
+  /** The content release staging's store points at: what Deploy promotes with the commit. */
+  stagingContentRelease: number | null;
+  /** Newest first. */
+  commits: { sha: string; title: string }[];
 }

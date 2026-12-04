@@ -36,6 +36,7 @@ import { ErrorState } from "../ErrorState";
 import { pickLivePreviewService } from "../LivePreviewCard";
 import { RELEASE_STATUS_COPY, isReleaseActive, releaseDate, releaseTime } from "./WebsiteReleases";
 import { useCanPublishWebsite, useWebsiteSite } from "./WebsiteSiteConnection";
+import { WebsiteReviewQueue } from "./WebsiteReviewQueue";
 import { WebsiteFeaturesSection } from "./features/WebsiteFeatureCards";
 import { TrainAndLaunch } from "./WebsiteTrainAndLaunch";
 import {
@@ -53,6 +54,7 @@ import {
   workItemIcon,
   type WebsiteTab,
 } from "./WebsiteHub";
+import { publishLabel } from "../../lib/website-status";
 
 // The Website Home (John, 24 Oct 2026): the admin's at-a-glance screen. The
 // live site leads as the hero; then what needs a person, one tile per part of
@@ -66,6 +68,7 @@ export const HOME_COLLECTIONS: { key: string; label: string }[] = [
   { key: "public-person", label: "Team" },
   { key: "redirect", label: "Redirects" },
   { key: "form", label: "Forms" },
+  { key: "service", label: "Services" },
 ];
 
 const ACTIVITY_VERBS: Record<string, string> = {
@@ -89,6 +92,7 @@ const ACTIVITY_VERBS: Record<string, string> = {
   "website.entry_approved": "approved",
   "website.entry_sent_back": "sent back",
   "website.public_drafts_imported": "imported drafts from the live site",
+  "website.review_bulk_approved": "approved everything in review on",
   "website.publish_started": "started a Publish:",
   "website.release_retried": "retried",
   "website.rollback_started": "started a roll back:",
@@ -116,18 +120,18 @@ export function activityActor(event: Pick<WebsiteHomeActivity, "actorName" | "ac
 /** Planned, drafted (draft, review or approved) and live pages. */
 export function pageProgress(pages: WebsiteHomeSummary["pages"]) {
   const drafted = pages.draft + pages.review + pages.approved;
-  const total = pages.planned + drafted + pages.published;
-  return { planned: pages.planned, drafted, live: pages.published, total };
+  // A planned row is a sitemap idea nobody has built, so it is not a page and not in the total.
+  return { planned: pages.planned, drafted, live: pages.published, total: drafted + pages.published };
 }
 
 /** The live status line of the hero. */
 export function liveStatus(site: WebsiteSite | null, releases: WebsiteHomeSummary["releases"] | undefined) {
   if (!site) return { label: "Not connected", tone: "bg-status-neutral-soft text-status-neutral-foreground" };
   const latest = releases?.latest ?? null;
-  if (latest && isReleaseActive(latest.status)) return { label: "Publishing", tone: "bg-status-info-soft text-status-info-foreground" };
+  if (latest && isReleaseActive(latest.status)) return { label: "Preparing", tone: "bg-status-info-soft text-status-info-foreground" };
   if (latest?.status === "pending") return { label: "Pending", tone: "bg-status-warning-soft text-status-warning-foreground" };
   if (releases?.live) return { label: "Live", tone: "bg-status-success-soft text-status-success-foreground" };
-  return { label: "Not published yet", tone: "bg-status-neutral-soft text-status-neutral-foreground" };
+  return { label: "No release from GSAM yet", tone: "bg-status-neutral-soft text-status-neutral-foreground" };
 }
 
 
@@ -307,6 +311,7 @@ function Hero({
   onOpenTab: (tab: WebsiteTab) => void;
   onEditPages?: () => void;
 }) {
+  const editPages = () => (onEditPages ? onEditPages() : onOpenTab("sitemap"));
   const live = site ? `https://${site.domain}/` : liveSiteUrl(property.siteUrl);
   // The Live view frames the exact copy of the live deploy when one is set.
   const liveView = site ? websitePreviewAddresses(site).live : live;
@@ -356,7 +361,7 @@ function Hero({
           ) : liveRelease ? (
             <ReleaseLine release={liveRelease} />
           ) : (
-            <p className="text-sm text-muted-foreground">Nothing published from GSAM yet.</p>
+            <p className="text-sm text-muted-foreground">No release from GSAM yet</p>
           )}
           {latest && latest.id !== liveRelease?.id ? (
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -368,13 +373,13 @@ function Hero({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => (onEditPages ? onEditPages() : onOpenTab("editor"))}>
+          <Button type="button" onClick={editPages}>
             <PenLine />
             Edit pages
           </Button>
           <Button type="button" variant="outline" onClick={() => onOpenTab("releases")}>
             <Send />
-            Publish
+            {site ? publishLabel(site) : "Publish"}
           </Button>
           {siteLink ? (
             <Button asChild variant="ghost">
@@ -427,7 +432,7 @@ function NeedsYou({
   return (
     <section className="space-y-4" aria-labelledby="website-home-needs-you" data-testid="website-home-needs-you">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="website-home-needs-you" className="text-lg font-semibold">Needs you</h2>
+        <h2 id="website-home-needs-you" className="text-lg font-semibold">Decisions</h2>
         <Link to="/decisions" className="rounded-sm text-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           All decisions
         </Link>
@@ -514,7 +519,7 @@ function Small({ children }: { children: ReactNode }) {
 function SlimBar({ parts, label }: { parts: { value: number; className: string }[]; label: string }) {
   const total = Math.max(parts.reduce((sum, part) => sum + part.value, 0), 1);
   return (
-    <span role="img" aria-label={label} className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
+    <span role="img" aria-label={label} className="flex h-1.5 w-full overflow-hidden rounded-full bg-track">
       {parts.filter((part) => part.value > 0).map((part, index) => (
         <span key={index} className={cn("h-full", part.className)} style={{ width: `${(part.value / total) * 100}%` }} />
       ))}
@@ -572,12 +577,13 @@ function Tiles({
       <Tile label="Pages" icon={FileText} onOpen={() => onOpenTab("editor")} testId="website-home-tile-editor">
         {!site ? notConnected : !pages ? loading : (
           <>
-            <Big>{count(pages.live + pages.drafted)} <span className="text-sm font-medium text-muted-foreground">of {count(pages.total)} started</span></Big>
+            <Big>{count(pages.total)} <span className="text-sm font-medium text-muted-foreground">built</span></Big>
             <SlimBar
-              label={`${pages.live} live, ${pages.drafted} drafted, ${pages.planned} planned`}
-              parts={[{ value: pages.live, className: "bg-status-success" }, { value: pages.drafted, className: "bg-status-info" }, { value: pages.planned, className: "bg-transparent" }]}
+              label={`${pages.live} live, ${pages.drafted} not live yet`}
+              parts={[{ value: pages.live, className: "bg-status-success" }, { value: pages.drafted, className: "bg-status-info" }]}
             />
-            <Small>{count(pages.live)} live · {count(pages.drafted)} drafted · {count(pages.planned)} planned</Small>
+            <Small>{count(pages.live)} live · {count(pages.drafted)} not live yet</Small>
+            {pages.planned > 0 ? <Small>{count(pages.planned)} suggested, not built</Small> : null}
           </>
         )}
       </Tile>
@@ -631,8 +637,8 @@ function Tiles({
           </>
         ) : reportQuery.isLoading ? loading : !ga4 ? (
           <>
-            <span className="block text-sm font-semibold">Waiting for the first pull</span>
-            <Small>Visitors show after the next daily pull.</Small>
+            <span className="block text-sm font-semibold">Waiting for the first update</span>
+            <Small>Visitors show after the next daily update.</Small>
           </>
         ) : (
           <>
@@ -743,11 +749,16 @@ export function WebsiteHomeTab({
   companyId: string;
   property: WebsiteProperty;
   onOpenTab: (tab: WebsiteTab) => void;
-  /** Edit pages: the full-screen editor (GRE-2296). Without it, the Pages tab. */
-  onEditPages?: () => void;
+  /** Edit pages: live design on the home page (plan revision 8), or the sitemap when the site has no home page yet. */
+  onEditPages?: (siteId: string, homePageId: string | null) => void;
 }) {
   const projectId = property.projectId;
   const { site } = useWebsiteSite(companyId, property.id);
+  // Edit pages opens live design on the home page; without one, the sitemap.
+  const openHomeDesign = async (siteId: string) => {
+    const pages = await websiteModuleApi.pages(companyId, siteId).catch(() => []);
+    onEditPages?.(siteId, pages.find((p) => p.slug === "/" && !p.archivedAt)?.id ?? null);
+  };
   const { canPublish } = useCanPublishWebsite(companyId, site?.id ?? null, !!site);
   const homeQuery = useQuery({
     queryKey: queryKeys.website.home(companyId, site?.id ?? ""),
@@ -773,9 +784,10 @@ export function WebsiteHomeTab({
 
   return (
     <div className="space-y-6" data-testid="website-home">
-      <Hero property={property} site={site} home={home} devUrl={devUrl} onOpenTab={onOpenTab} onEditPages={site?.editorFrameOrigin ? onEditPages : undefined} />
+      <Hero property={property} site={site} home={home} devUrl={devUrl} onOpenTab={onOpenTab} onEditPages={site && onEditPages ? () => void openHomeDesign(site.id) : undefined} />
       <NeedsYou companyId={companyId} projectId={projectId} tree={treeQuery.data} home={home} />
-      {home ? <TrainAndLaunch train={home.train ?? null} launch={home.launch ?? null} /> : null}
+      {site ? <WebsiteReviewQueue companyId={companyId} siteId={site.id} /> : null}
+      {home ? <TrainAndLaunch train={home.train ?? null} launch={home.launch ?? null} releaseLive={!!home.releases.live} /> : null}
       <WebsiteFeaturesSection companyId={companyId} site={site} canChange={canPublish} />
       <Tiles companyId={companyId} property={property} site={site} home={home} tree={treeQuery.data} onOpenTab={onOpenTab} />
       {projectId ? null : <LinkProjectFirst companyId={companyId} property={property} />}

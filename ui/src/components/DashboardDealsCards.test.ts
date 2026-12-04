@@ -25,4 +25,23 @@ describe("summariseDevtoolsDeals", () => {
       wonThisMonth: { count: 1, totals: [{ currency: "GBP", total: 3000 }] },
     });
   });
+
+  it("leaves the Greatstone Test Client's deals out of every card (GRE-7004)", () => {
+    const test = (kind: string, fields: Record<string, unknown>) => ({ ...row(kind, fields), isTestClient: true });
+    const summary = summariseDevtoolsDeals(
+      [
+        row("working", { dealStatus: "Open", dealValue: 1000, dealCurrency: "GBP", nextActivityDate: "2026-10-25" }),
+        test("working", { dealStatus: "Open", dealValue: 8000, dealCurrency: "GBP", probability: 50 }),
+        test("done", { dealStatus: "Won", dealValue: 7000, dealCurrency: "GBP", wonOn: "2026-10-05" }),
+      ],
+      new Date("2026-10-17T12:00:00Z"),
+    );
+    expect(summary).toEqual({
+      openCount: 1,
+      openValue: "1,000 GBP",
+      weightedValue: "",
+      needingNextStep: 0,
+      wonThisMonth: { count: 0, totals: [] },
+    });
+  });
 });

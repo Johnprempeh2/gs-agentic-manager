@@ -1,8 +1,8 @@
-import { agentAvatarUrl } from "@/lib/agent-avatar-url";
-import { useState } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { resolveAgentAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
+import { renderGemSvg } from "@greatstone/shared/gem-avatar";
 import { cn } from "@/lib/utils";
-import { deriveInitials } from "./Identity";
+import { followPointer } from "@/lib/pointer-follow";
 
 export type AvatarAgent = { id?: string; name?: string; appearance?: AgentAppearance | null; avatarUrl?: string | null };
 export const avatarSizeClasses: Record<AgentAvatarSize, string> = {
@@ -17,18 +17,29 @@ export interface AgentAvatarProps {
   label?: string;
   pose?: CharacterState;
   muted?: boolean;
+  /** Look towards the mouse pointer. On by default from 24px up; tiny avatars stay still. */
+  follow?: boolean;
   className?: string;
 }
-export function AgentAvatar({ agent, appearance, size = 24, name, label, pose = "rest", muted = false, className }: AgentAvatarProps) {
+/**
+ * An agent's gem, drawn inline so its face can follow the pointer. The SVG is
+ * built from the validated appearance only (enum ids and fixed colours), never
+ * from free text, so it is safe to inline.
+ */
+export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest", muted = false, follow, className }: AgentAvatarProps) {
   const identity = resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id);
-  const src = agentAvatarUrl(identity, size, 1, pose, muted);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const prefix = `gem${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const svg = useMemo(
+    () => renderGemSvg(identity, size, 1, pose, muted, { idPrefix: prefix, live: true }),
+    [identity.paletteId, identity.gemStyle, identity.gemCut, size, pose, muted, prefix],
+  );
+  const ref = useRef<HTMLSpanElement>(null);
+  const following = follow ?? size >= 24;
+  useEffect(() => (following && ref.current ? followPointer(ref.current) : undefined), [following]);
   return (
-    <span data-slot="agent-avatar" className={cn("relative inline-flex shrink-0 items-center justify-center align-middle", avatarSizeClasses[size], className)}
-      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      {failedUrl === src ? <span className="text-xs text-current">{deriveInitials(name ?? agent?.name ?? "Agent")}</span> :
-        <img src={src} srcSet={`${agentAvatarUrl(identity, size, 2, pose, muted)} 2x`} alt="" width={size} height={size}
-          decoding="async" loading="lazy" className="size-full object-contain" onError={() => setFailedUrl(src)} />}
-    </span>
+    <span ref={ref} data-slot="agent-avatar" data-gem-style={identity.gemStyle} data-gem-cut={identity.gemCut}
+      className={cn("relative inline-flex shrink-0 items-center justify-center align-middle [&>svg]:size-full", avatarSizeClasses[size], className)}
+      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
+      dangerouslySetInnerHTML={{ __html: svg }} />
   );
 }

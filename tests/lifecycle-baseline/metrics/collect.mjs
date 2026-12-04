@@ -33,6 +33,7 @@ if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(host)) {
 const postgres = createRequire(join(root, "packages/db/package.json"))("postgres");
 const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
 const since = new Date(now.getTime() - windowDays * 86_400_000);
+const priorSince = new Date(since.getTime() - windowDays * 86_400_000);
 const scope = (column) => (companyId ? sql`and ${sql(column)} = ${companyId}` : sql``);
 
 const snapshot = await sql.begin("read only", async (tx) => {
@@ -42,7 +43,7 @@ const snapshot = await sql.begin("read only", async (tx) => {
       conversation_user_id as "conversationUserId", conversation_state as "conversationState",
       monitor_next_check_at as "monitorNextCheckAt", monitor_wake_requested_at as "monitorWakeRequestedAt", hidden_at as "hiddenAt",
       execution_run_id as "executionRunId", execution_policy as "executionPolicy", updated_at as "updatedAt", completed_at as "completedAt",
-      tabled_by_user_id as "tabledByUserId"
+      tabled_by_user_id as "tabledByUserId", unblock_descriptor as "unblockDescriptor"
     from issues where true ${scope("company_id")}`;
   // Who last put each backlog issue there: tabling, a status change or creation.
   const backlogParkers = await tx`
@@ -54,6 +55,7 @@ const snapshot = await sql.begin("read only", async (tx) => {
   const runs = await tx`
     select r.id, r.company_id as "companyId", r.agent_id as "agentId", r.status,
       r.context_snapshot->>'issueId' as "issueId", r.context_snapshot->>'taskId' as "taskId",
+      r.context_snapshot->>'wakeReason' as "wakeReason",
       r.native_issue_id as "nativeIssueId", r.error_code as "errorCode",
       coalesce(r.error ilike '%terminal access failure%', false) as "errorMentionsAccessFailure",
       case when r.status in ('failed', 'timed_out', 'interrupted') then left(r.error, 2000) end as "errorText",
@@ -64,6 +66,17 @@ const snapshot = await sql.begin("read only", async (tx) => {
         where e.run_id = r.id and e.event_type = 'run.phase.timing' and e.payload->>'phase' = 'prepare_turn') as "promptSentAt"
     from heartbeat_runs r left join agent_wakeup_requests w on w.id = r.wakeup_request_id
     where (r.finished_at is null or r.finished_at >= ${since} or r.created_at >= ${since}) ${scope("r.company_id")}`;
+  // GRE-7098: the window before this one, for S1's report-only same-mix median.
+  const priorRuns = await tx`
+    select r.id, r.agent_id as "agentId", r.status, r.context_snapshot->>'wakeReason' as "wakeReason",
+      r.created_at as "createdAt", w.requested_at as "wakeRequestedAt"
+    from heartbeat_runs r left join agent_wakeup_requests w on w.id = r.wakeup_request_id
+    where coalesce(w.requested_at, r.created_at) >= ${priorSince} and coalesce(w.requested_at, r.created_at) < ${since}
+      ${scope("r.company_id")}`;
+  const priorActivity = await tx`
+    select actor_type as "actorType", action, run_id as "runId", created_at as "createdAt"
+    from activity_log
+    where created_at >= ${priorSince} and actor_type = 'agent' and run_id is not null ${scope("company_id")}`;
   const activity = await tx`
     select actor_type as "actorType", action, entity_type as "entityType", entity_id as "entityId",
       run_id as "runId", created_at as "createdAt"
@@ -90,8 +103,11 @@ const snapshot = await sql.begin("read only", async (tx) => {
     select issue_id as "blockerIssueId", related_issue_id as "blockedIssueId" from issue_relations
     where type = 'blocks' ${scope("company_id")}`;
   const agents = await tx`
-    select id, name, status, coalesce((runtime_config->'heartbeat'->>'enabled')::boolean, false) as "timerHeartbeat"
+    select id, name, status, adapter_type as "adapterType", coalesce((runtime_config->'heartbeat'->>'enabled')::boolean, false) as "timerHeartbeat"
     from agents where true ${scope("company_id")}`;
+  const routines = await tx`
+    select parent_issue_id as "parentIssueId", status from routines
+    where parent_issue_id is not null ${scope("company_id")}`;
   const retryExhaustions = await tx`
     select e.run_id as "runId", e.created_at as "createdAt" from heartbeat_run_events e
     where e.message like 'Bounded retry exhausted%' and e.created_at >= ${since} ${scope("e.company_id")}`;
@@ -120,7 +136,7 @@ const snapshot = await sql.begin("read only", async (tx) => {
       payload->'heartbeatSkip'->>'requestedReason' as "requestedReason"
     from agent_wakeup_requests
     where status = 'skipped' and reason = 'issue_rewake_throttled' and requested_at >= ${since} ${scope("company_id")}`;
-  return { now, issues, backlogParkers, runs, activity, wakeRequests, retryExhaustions, interactions, approvals, recoveryActions, treeHolds, relations, agents, repairEscalations, repairRuns, throttledWakes };
+  return { now, issues, backlogParkers, runs, priorRuns, activity, priorActivity, wakeRequests, retryExhaustions, interactions, approvals, recoveryActions, treeHolds, relations, agents, routines, repairEscalations, repairRuns, throttledWakes };
 });
 await sql.end();
 
@@ -162,6 +178,18 @@ const markdown = [
   "- **Platform failure rate**: runs that failed because of the platform. Rejected logins and account or setup refusals are left out of both sides; this is the number the R2 budget checks.",
   "- **Login refusals**: runs that failed because the provider refused the login. That is an account problem for John, not a platform bug.",
   "- **Account and setup refusals**: runs refused for an expired credential, no personal default account, a connection not permitted for the agent, low trust with no sandbox, or a task with no project workspace (GRE-745). Account or setup state for the board, not a platform bug.",
+  "",
+  "## S1 by wake reason and adapter (report only)",
+  "",
+  `Same mix as the previous ${windowDays} days (this window's runs reweighted to last window's wake-reason shares): median **${fmt(metrics.s1.byWake.sameMix.medianMs, " ms")}** against pooled ${fmt(metrics.s1.medianMs, " ms")}; last window's pooled median ${fmt(metrics.s1.byWake.sameMix.priorMedianMs, " ms")} (n=${metrics.s1.byWake.sameMix.priorSampleSize}). Reasons seen this window cover ${pct(metrics.s1.byWake.sameMix.coveredPriorShare)} of last window's runs; ${metrics.s1.byWake.sameMix.runsWithReasonNotInPrior} runs this window have a reason last window did not. No budget reads these numbers (GRE-7098).`,
+  "",
+  "| Wake reason | Runs | Median | p95 |",
+  "|---|---:|---:|---:|",
+  ...metrics.s1.byWake.byWakeReason.map((row) => `| ${row.wakeReason} | ${row.sampleSize} | ${fmt(row.medianMs, " ms")} | ${fmt(row.p95Ms, " ms")} |`),
+  "",
+  "| Adapter | Runs | Median | p95 |",
+  "|---|---:|---:|---:|",
+  ...metrics.s1.byWake.byAdapter.map((row) => `| ${row.adapterType} | ${row.sampleSize} | ${fmt(row.medianMs, " ms")} | ${fmt(row.p95Ms, " ms")} |`),
   "",
   "## Repair escalations to the board",
   "",

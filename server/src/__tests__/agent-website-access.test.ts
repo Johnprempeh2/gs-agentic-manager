@@ -12,7 +12,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { accessService } from "../services/access.js";
-import { setAgentWebsiteAccess } from "../services/agent-website-access.js";
+import { setAgentWebsiteAccess, syncAgentCommerceAccess } from "../services/agent-website-access.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -74,17 +74,17 @@ describeEmbeddedPostgres("agent website access (GRE-2239)", () => {
         .filter((grant) => !grant.permissionKey.startsWith("website:"));
 
     expect(await setAgentWebsiteAccess(access, { companyId, agentId, level: "view", grantedByUserId: "board-user" }))
-      .toEqual({ before: "none", after: "view" });
+      .toEqual({ before: { level: "none", siteIds: null }, after: { level: "view", siteIds: null } });
     expect(await websiteKeys()).toEqual(["website:view"]);
     expect(await nonWebsite()).toEqual(otherGrants);
 
     expect(await setAgentWebsiteAccess(access, { companyId, agentId, level: "edit", grantedByUserId: "board-user" }))
-      .toEqual({ before: "view", after: "edit" });
+      .toEqual({ before: { level: "view", siteIds: null }, after: { level: "edit", siteIds: null } });
     expect(await websiteKeys()).toEqual(["website:edit", "website:view"]);
     expect(await nonWebsite()).toEqual(otherGrants);
 
     expect(await setAgentWebsiteAccess(access, { companyId, agentId, level: "none", grantedByUserId: "board-user" }))
-      .toEqual({ before: "edit", after: "none" });
+      .toEqual({ before: { level: "edit", siteIds: null }, after: { level: "none", siteIds: null } });
     expect(await websiteKeys()).toEqual([]);
     expect(await nonWebsite()).toEqual(otherGrants);
   });
@@ -103,5 +103,66 @@ describeEmbeddedPostgres("agent website access (GRE-2239)", () => {
     ).rejects.toMatchObject({ status: 422 });
     const keys = (await access.listPrincipalGrants(companyId, "agent", agentId)).map((grant) => grant.permissionKey);
     expect(keys).not.toContain("website:publish");
+  });
+
+  it("limits view to one chosen site, then removes it (GRE-3992)", async () => {
+    const { access, companyId, agentId } = await seedAgentWithOtherGrants();
+    const siteId = "33333333-3333-4333-8333-333333333333";
+    const otherSiteId = "44444444-4444-4444-8444-444444444444";
+
+    expect(await setAgentWebsiteAccess(access, { companyId, agentId, level: "view", siteId, grantedByUserId: "board-user" }))
+      .toEqual({ before: { level: "none", siteIds: null }, after: { level: "view", siteIds: [siteId] } });
+    const decide = (site: string | null) =>
+      access.decide({
+        actor: { type: "agent", agentId, companyId, source: "agent_key" },
+        action: "website:view",
+        resource: { type: "company", companyId },
+        scope: site ? { siteId: site } : null,
+      });
+    expect((await decide(siteId)).allowed).toBe(true);
+    expect((await decide(otherSiteId)).allowed).toBe(false);
+
+    expect(await setAgentWebsiteAccess(access, { companyId, agentId, level: "none", grantedByUserId: "board-user" }))
+      .toEqual({ before: { level: "view", siteIds: [siteId] }, after: { level: "none", siteIds: null } });
+    expect((await decide(siteId)).allowed).toBe(false);
+  });
+
+  it("grants Commerce with the website site scope, follows it, and clears it with website access (GRE-4814)", async () => {
+    const { access, companyId, agentId } = await seedAgentWithOtherGrants();
+    const siteId = "33333333-3333-4333-8333-333333333333";
+    const otherSiteId = "44444444-4444-4444-8444-444444444444";
+    const decide = (site: string) =>
+      access.decide({
+        actor: { type: "agent", agentId, companyId, source: "agent_key" },
+        action: "website:commerce",
+        resource: { type: "company", companyId },
+        scope: { siteId: site },
+      });
+    const commerceScope = async () =>
+      (await access.listPrincipalGrants(companyId, "agent", agentId))
+        .find((grant) => grant.permissionKey === "website:commerce")?.scope;
+
+    await setAgentWebsiteAccess(access, { companyId, agentId, level: "edit", siteId, grantedByUserId: "board-user" });
+    expect((await decide(siteId)).allowed).toBe(false);
+    expect(await syncAgentCommerceAccess(access, { companyId, agentId, enabled: true, grantedByUserId: "board-user" }))
+      .toEqual({ before: false, after: true });
+    expect(await commerceScope()).toEqual({ siteIds: [siteId] });
+    expect((await decide(siteId)).allowed).toBe(true);
+    expect((await decide(otherSiteId)).allowed).toBe(false);
+
+    await setAgentWebsiteAccess(access, { companyId, agentId, level: "edit", grantedByUserId: "board-user" });
+    expect(await syncAgentCommerceAccess(access, { companyId, agentId, grantedByUserId: "board-user" })).toBeNull();
+    expect(await commerceScope()).toBeNull();
+    expect((await decide(otherSiteId)).allowed).toBe(true);
+
+    await setAgentWebsiteAccess(access, { companyId, agentId, level: "none", grantedByUserId: "board-user" });
+    expect(await syncAgentCommerceAccess(access, { companyId, agentId, grantedByUserId: "board-user" }))
+      .toEqual({ before: true, after: false });
+    expect((await decide(siteId)).allowed).toBe(false);
+    expect((await access.decide({
+      actor: { type: "agent", agentId, companyId, source: "agent_key" },
+      action: "website:publish",
+      resource: { type: "company", companyId },
+    })).allowed).toBe(false);
   });
 });

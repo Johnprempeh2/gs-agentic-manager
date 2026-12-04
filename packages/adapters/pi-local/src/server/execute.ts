@@ -26,6 +26,7 @@ import {
   startAdapterExecutionTargetPaperclipBridge,
 } from "@greatstone/adapter-utils/execution-target";
 import {
+  linkDirectory,
   asString,
   asNumber,
   asStringArray,
@@ -51,6 +52,7 @@ import {
   DEFAULT_GSAM_AGENT_PROMPT_TEMPLATE,
   DEFAULT_GSAM_CONVERSATION_PROMPT_TEMPLATE,
   runChildProcess,
+  sanitizeInheritedPaperclipEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
@@ -134,7 +136,7 @@ async function buildPiSkillsDir(config: Record<string, unknown>): Promise<string
   for (const entry of availableEntries) {
     if (!desiredNames.has(entry.key)) continue;
     if (isPaperclipSkillSourceMissing(entry)) continue;
-    await fs.symlink(entry.source, path.join(target, entry.runtimeName));
+    await linkDirectory(entry.source, path.join(target, entry.runtimeName));
   }
   return target;
 }
@@ -346,7 +348,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const skillBinDirs = piSkillEntries
       .filter((entry) => injectedSkillKeys.has(entry.key) && entry.source.length > 0)
       .map((entry) => path.join(entry.source, "bin"));
-    const mergedEnv = ensurePathInEnv({ ...process.env, ...env });
+    const mergedEnv = ensurePathInEnv({ ...sanitizeInheritedPaperclipEnv(process.env), ...env });
     const pathKey =
       typeof mergedEnv.Path === "string" && mergedEnv.Path.length > 0 && !mergedEnv.PATH
         ? "Path"
@@ -491,7 +493,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         Object.assign(env, paperclipBridge.env);
         loggedEnv = buildInvocationEnvForLogs(env, {
           runtimeEnv: Object.fromEntries(
-            Object.entries(ensurePathInEnv({ ...process.env, ...env })).filter(
+            Object.entries(ensurePathInEnv({ ...sanitizeInheritedPaperclipEnv(process.env), ...env })).filter(
               (entry): entry is [string, string] => typeof entry[1] === "string",
             ),
           ),

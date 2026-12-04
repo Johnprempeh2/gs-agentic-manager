@@ -6,6 +6,7 @@ import "@greatstone/shared/legacy-env-bootstrap";
 // instrumentationReady before opening DB connections or constructing the
 // HTTP server, so trace coverage does not depend on incidental timing.
 import { instrumentationReady, shutdownInstrumentation } from "./instrumentation.js";
+import { createTrackedSingleFlight } from "./lib/single-flight.js";
 import { sentryReady, shutdownSentry, captureException } from "./sentry.js";
 import { waitForPendingRunFailureReports } from "./services/run-failure-report.js";
 import { setBoardIdentityDeploymentMode } from "./services/board-identity.js";
@@ -65,6 +66,8 @@ import {
   type ManagedInstanceConfig,
 } from "./services/managed-config.js";
 import { readEntitlementConfig } from "./services/entitlement-document.js";
+import { startFleetSpoke } from "./services/fleet-spoke.js";
+import { serverVersion } from "./version.js";
 import { createEntitlementRuntime, setEntitlementRuntime } from "./services/entitlement-runtime.js";
 import { entitlementActivityAuditSink } from "./services/entitlement-audit.js";
 import { getOperatorSettingDefaults } from "./services/setting-defaults.js";
@@ -108,6 +111,7 @@ import { websiteService } from "./services/website/index.js";
 import { stallRecoveryService } from "./services/stall-recovery.js";
 import { websitePublishService } from "./services/website/publish.js";
 import { raiseWebsitePendingAlerts } from "./services/website/pending-alert.js";
+import { runStagingWatch } from "./services/website/staging-watch.js";
 import { questionResponseDeliveryService } from "./services/question-response-delivery.js";
 import { deliverNativeQuestionResponse } from "./services/native-runtime/native-question-bridge.js";
 import { queueIssueAssignmentWakeup } from "./services/issue-assignment-wakeup.js";
@@ -149,6 +153,8 @@ import { printStartupBanner } from "./startup-banner.js";
 import { startTempFolderSweeper } from "./services/managed-ai-home-sweep.js";
 import { supportQueueService } from "./services/support-queue.js";
 import { deliverableService } from "./services/deliverables.js";
+import { buildService } from "./services/builds.js";
+import { captureSiteScreenshot, enqueueScreenshot } from "./services/deliverable-links.js";
 import { scrubAcpSessionEnvironments } from "./services/acp-session-env-scrub.js";
 import {
   LEFTOVER_PROCESS_SWEEP_INTERVAL_MS,
@@ -1343,6 +1349,16 @@ async function startServerWithDatabaseTeardown(
       });
     heartbeatSchedulerInFlight.add(tracked);
   };
+  const runPeriodicRecovery = createTrackedSingleFlight({
+    trackWork: trackHeartbeatSchedulerWork,
+    onSkipped: (inFlightForMs) => {
+      if (inFlightForMs >= 3 * config.heartbeatSchedulerIntervalMs) {
+        logger.error({ inFlightForMs }, "periodic heartbeat recovery remains in flight; duplicate pass suppressed");
+      } else {
+        logger.warn({ inFlightForMs }, "skipped periodic heartbeat recovery tick; previous chain still in flight");
+      }
+    },
+  });
   const waitForHeartbeatSchedulerIdle = async () => {
     while (heartbeatSchedulerInFlight.size > 0) {
       await Promise.allSettled([...heartbeatSchedulerInFlight]);
@@ -1399,6 +1415,10 @@ async function startServerWithDatabaseTeardown(
     ["strategy_board_emails", () => runScheduledStrategyBoardEmails(db, { sender: boardEmailSender, publicBaseUrl: config.authPublicBaseUrl ?? null })],
     // GRE-2132: one alert task per website release still Pending 30 minutes after its switch. Never retries or calls Netlify.
     ["website_pending_alert", () => raiseWebsitePendingAlerts(db)],
+    // Staging holds the edits (John, 7 Nov): hand a moved website main to the team to put on staging.
+    ["website_staging_watch", () => runStagingWatch(db)],
+    // John, 8 Nov: a release whose deploy request has no deploy 5 minutes on never spins forever. Never calls Netlify.
+    ["website_stuck_releases", () => websitePublishService(db as any).expireStuckReleases()],
   ] as const;
   const sweepExecutionControl = () => {
     if (heartbeatSchedulerStopped) return;
@@ -1578,6 +1598,27 @@ async function startServerWithDatabaseTeardown(
           logger.error({ err }, "deliverable link check failed");
         })
         .finally(() => { deliverableLinkCheckInFlight = false; }));
+    };
+    // Build previews (John, 2 Dec): GSAM screenshots each build's live link
+    // itself and retakes it after a redeploy or new work, a couple per tick.
+    const buildPreviews = buildService(db as any);
+    const buildPreviewDeliverables = deliverableService(db as any, storageService);
+    let buildScreenshotSweepInFlight = false;
+    const scheduleBuildScreenshotSweep = () => {
+      if (heartbeatSchedulerStopped || buildScreenshotSweepInFlight) return;
+      buildScreenshotSweepInFlight = true;
+      trackHeartbeatSchedulerWork(buildPreviews
+        .refreshDueScreenshots({
+          capture: (url) => enqueueScreenshot(() => captureSiteScreenshot(url)),
+          save: (companyId, workProductId, image) => buildPreviewDeliverables.saveScreenshot(companyId, workProductId, image),
+        })
+        .then((result) => {
+          if (result.captured + result.failed > 0) logger.info(result, "build screenshot sweep");
+        })
+        .catch((err) => {
+          logger.error({ err }, "build screenshot sweep failed");
+        })
+        .finally(() => { buildScreenshotSweepInFlight = false; }));
     };
     // Hold at a budget hard stop (GRE-1365): wake each held task once its
     // scope resumes. The resume itself releases at once; this catches a
@@ -1803,7 +1844,8 @@ async function startServerWithDatabaseTeardown(
     // session-goal recovery below is deferred to that first tick.
     const startupRestartRecoveryAllowed =
       !heartbeatSchedulingSuppression.suppressed ||
-      heartbeatSchedulingSuppression.reason === "task_drain";
+      heartbeatSchedulingSuppression.reason === "task_drain" ||
+      heartbeatSchedulingSuppression.reason === "service_hold";
     let sessionGoalRecoveryDeferred = false;
     const recoverSessionGoals = async (phase: "startup" | "deferred") => {
       const recoveredGoalActions = await heartbeat.recoverPendingSessionGoalActions();
@@ -2088,6 +2130,7 @@ async function startServerWithDatabaseTeardown(
         scheduleSupportClockSweep();
         scheduleBudgetHoldReleaseSweep();
         scheduleDeliverableLinkCheck();
+        scheduleBuildScreenshotSweep();
         scheduleUnrecordedWorktreeSweep();
         scheduleLooksFinishedSweep();
         scheduleRunProcessSweep();
@@ -2231,7 +2274,7 @@ async function startServerWithDatabaseTeardown(
           }
           // Periodically reap orphaned runs (5-min staleness threshold) and make sure
           // persisted queued work is still being driven forward.
-          trackHeartbeatSchedulerWork(heartbeat
+          runPeriodicRecovery(() => heartbeat
             .reapOrphanedRuns({ staleThresholdMs: 5 * 60 * 1000 })
             .then(() => heartbeat.promoteDueScheduledRetries())
             .then(async (promotion) => {
@@ -2278,6 +2321,12 @@ async function startServerWithDatabaseTeardown(
               const reconciled = await heartbeat.reconcileWaitingDatesPassed();
               if (reconciled.issueIds.length > 0) {
                 logger.info({ ...reconciled }, "periodic waiting-date sweep woke assignees whose expected date passed");
+              }
+            })
+            .then(async () => {
+              const reconciled = await heartbeat.reconcileStaleAgentQuestions();
+              if (reconciled.issueIds.length > 0) {
+                logger.info({ ...reconciled }, "periodic unanswered agent-question sweep woke askers or their managers");
               }
             })
             .then(async () => {
@@ -2432,6 +2481,15 @@ async function startServerWithDatabaseTeardown(
     throw err;
   }
 
+  // GSAM for Mac (P1): owner and operator set-up, and check-ins to the hub. Only when the app activated a licence.
+  const stopFleetSpoke = startFleetSpoke({
+    db: db as any,
+    instanceRoot: resolvePaperclipInstanceRoot(),
+    port: listenPort,
+    backupDir: config.databaseBackupDir,
+    appVersion: serverVersion,
+  });
+
   setStartupRecoveryPhase("ready");
   logger.info(`Server startup recovery complete on ${config.host}:${listenPort}`);
   void systemdNotify(["--ready", `--status=Listening on ${config.host}:${listenPort}`]).then((notified) => {
@@ -2491,6 +2549,7 @@ async function startServerWithDatabaseTeardown(
     heartbeatSchedulerStopped = true;
     clearInterval(executionControlInterval);
     entitlementRuntime?.stop();
+    stopFleetSpoke?.();
     decisionPushStopped = true;
     if (decisionPushTimer) clearTimeout(decisionPushTimer);
     agentDailyDigestStopped = true;

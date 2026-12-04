@@ -1,5 +1,6 @@
 import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck, KeyRound, Globe, ReceiptText } from "lucide-react";
 import { MarkdownBody } from "./MarkdownBody";
+import { Link } from "@/lib/router";
 import { formatCents } from "../lib/utils";
 import { getAdapterDisplay } from "../adapters/adapter-display-registry";
 import type { PermissionKey } from "@greatstone/shared";
@@ -12,6 +13,9 @@ export const typeLabel: Record<string, string> = {
   permission_grant: "Permission request",
   website_publish: "Publish proposal",
   commerce_refund_request: "Refund request",
+  commerce_publish_request: "Catalogue publish request",
+  website_access_change: "Access change request",
+  commerce_change_request: "Commerce change request",
 };
 
 /**
@@ -23,6 +27,9 @@ export function approvalActionLabels(type: string) {
   if (type === "permission_grant") return { approve: "Grant", approving: "Granting...", reject: "Deny", rejecting: "Denying..." };
   if (type === "website_publish") return { approve: "Approve and Publish", approving: "Starting Publish...", reject: "Not now", rejecting: "Declining..." };
   if (type === "commerce_refund_request") return { approve: "Approve refund", approving: "Recording...", reject: "Reject refund", rejecting: "Recording..." };
+  if (type === "commerce_publish_request") return { approve: "Approve and publish", approving: "Publishing...", reject: "Reject", rejecting: "Rejecting..." };
+  if (type === "website_access_change") return { approve: "Approve and change", approving: "Changing...", reject: "Reject", rejecting: "Rejecting..." };
+  if (type === "commerce_change_request") return { approve: "Approve and change", approving: "Changing...", reject: "Reject", rejecting: "Rejecting..." };
   return { approve: "Approve", approving: "Approving...", reject: "Reject", rejecting: "Rejecting..." };
 }
 
@@ -62,6 +69,9 @@ export const typeIcon: Record<string, typeof UserPlus> = {
   permission_grant: KeyRound,
   website_publish: Globe,
   commerce_refund_request: ReceiptText,
+  commerce_publish_request: Globe,
+  website_access_change: KeyRound,
+  commerce_change_request: ReceiptText,
 };
 
 export const defaultTypeIcon = ShieldCheck;
@@ -165,6 +175,7 @@ export function scopeTypeLabel(value: unknown): unknown {
 }
 
 const PERMISSION_KEY_LABELS: Record<PermissionKey, string> = {
+  "agents:allowlist": "Limit which agents they work with",
   "agents:create": "Add new agents",
   "agents:configure": "Change agent settings",
   "agents:suggest-changes": "Suggest changes to agents",
@@ -200,6 +211,7 @@ const PERMISSION_KEY_LABELS: Record<PermissionKey, string> = {
   "website:view": "See the website's pages and content",
   "website:edit": "Edit website drafts",
   "website:publish": "Publish the website",
+  "website:deploy": "Deploy the website to the public site",
   "website:commerce": "Change the website's catalogue, prices and invoices, and ask for refunds",
 };
 
@@ -290,8 +302,8 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
         </div>
       )}
       {recommendedAction && (
-        <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3.5 py-3">
-          <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-amber-700 dark:text-amber-300">
+        <div className="rounded-lg border border-status-warning/30 bg-status-warning-soft px-3.5 py-3">
+          <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-status-warning-foreground">
             Recommended action
           </p>
           <MarkdownBody className="mt-1 leading-6 text-foreground">{recommendedAction}</MarkdownBody>
@@ -342,11 +354,23 @@ function PermissionGrantPayload({ payload }: { payload: Record<string, unknown> 
 }
 
 /** GRE-2109: an agent proposes a Publish; the summary says what it costs and in whose name it runs. */
+type PublishChangeView = {
+  kind: string;
+  id?: string;
+  label: string;
+  path?: string;
+  changeLines?: string[];
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+};
+
+/** John, 8 Nov: each page on the card says what changed and opens the draft. */
 function WebsitePublishPayload({ payload }: { payload: Record<string, unknown> }) {
   const changes = Array.isArray(payload.changes)
-    ? payload.changes.filter((change): change is { label: string; kind: string } =>
+    ? payload.changes.filter((change): change is PublishChangeView =>
       typeof change === "object" && change !== null && typeof (change as { label?: unknown }).label === "string")
     : [];
+  const siteId = typeof payload.siteId === "string" ? payload.siteId : null;
   return (
     <div className="mt-3 space-y-2 text-sm">
       <PayloadField label="Site" value={payload.siteName} />
@@ -354,9 +378,32 @@ function WebsitePublishPayload({ payload }: { payload: Record<string, unknown> }
       {changes.length > 0 && (
         <div className="space-y-1">
           <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground">What goes live</p>
-          <ul className="space-y-0.5 text-muted-foreground">
+          <ul className="space-y-2">
             {changes.map((change, index) => (
-              <li key={`${index}-${change.label}`}>{change.label}</li>
+              <li key={`${index}-${change.label}`} className="space-y-0.5">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-medium text-foreground">{change.label}</span>
+                  {change.path && <code className="text-xs text-muted-foreground">{change.path}</code>}
+                  {change.kind === "page" && siteId && change.id && (
+                    <Link to={`/website/sites/${siteId}/pages/${change.id}/design`} className="text-xs underline underline-offset-2">
+                      View page
+                    </Link>
+                  )}
+                </div>
+                {change.changeLines && change.changeLines.length > 0 && (
+                  <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
+                    {change.changeLines.map((line, i) => <li key={i}>{line}</li>)}
+                  </ul>
+                )}
+                {change.kind === "page" && change.changeLines && change.changeLines.length === 0 && (
+                  <p className="pl-5 text-muted-foreground">No content change: page details only</p>
+                )}
+                {(change.seoTitle || change.seoDescription) && (
+                  <p className="pl-5 text-xs text-muted-foreground">
+                    SEO: {change.seoTitle ?? "no title"}{change.seoDescription ? `, ${change.seoDescription}` : ""}
+                  </p>
+                )}
+              </li>
             ))}
           </ul>
         </div>
@@ -373,12 +420,76 @@ function CommerceRefundRequestPayload({ payload }: { payload: Record<string, unk
   return (
     <div className="mt-3 space-y-1.5 text-sm">
       <PayloadField label="Site" value={payload.siteName} />
-      <PayloadField label="Order" value={payload.orderId} />
+      <PayloadField label="Bought" value={payload.orderSummary} />
+      <PayloadField label="Order" value={payload.orderReference ?? payload.orderId} />
       <PayloadField label="Amount" value={amount} />
       <PayloadField label="Reason" value={payload.reason} />
       <PayloadField label="Asked by" value={payload.requestedBy} />
       <PayloadField label="On the site" value={payload.requestStatus ?? "Not confirmed yet: deciding sends the request first"} />
       <p className="leading-6 text-muted-foreground">Approving records the decision on the website. A person still makes the refund in Stripe.</p>
+    </div>
+  );
+}
+
+/** GRE-4089: an agent asks to publish or archive a catalogue record; approving does it on the site in your name. */
+function CommercePublishRequestPayload({ payload }: { payload: Record<string, unknown> }) {
+  const before = (payload.before ?? {}) as { status?: unknown; rowVersion?: unknown };
+  const after = (payload.after ?? {}) as { status?: unknown };
+  const item = payload.item && typeof payload.item === "object" ? payload.item as Record<string, unknown> : null;
+  return (
+    <div className="mt-3 space-y-1.5 text-sm">
+      <PayloadField label="Site" value={payload.siteName} />
+      <PayloadField label="Record" value={`${String(payload.resource ?? "")} ${String(payload.itemName ?? payload.itemId ?? "")}`.trim()} />
+      <PayloadField label="Change" value={`${String(before.status ?? "unknown")} → ${String(after.status ?? "")}`} />
+      <PayloadField label="Row version" value={before.rowVersion == null ? null : String(before.rowVersion)} />
+      <PayloadField label="Asked by" value={payload.requestedBy} />
+      <PayloadField label="Note" value={payload.note} />
+      {item && (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer">The record as asked</summary>
+          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs">{JSON.stringify(item, null, 2)}</pre>
+        </details>
+      )}
+      <p className="leading-6 text-muted-foreground">Approving does this on the website in your name. If the record changed after the ask, the card is void and nothing is published.</p>
+    </div>
+  );
+}
+
+/** GRE-4085: an agent asks to change a staff role, portal approver or client member; approving does it in your name. */
+function WebsiteAccessChangePayload({ payload }: { payload: Record<string, unknown> }) {
+  return (
+    <div className="mt-3 space-y-1.5 text-sm">
+      <PayloadField label="Site" value={payload.siteName} />
+      <PayloadField label="Change" value={`${String(payload.beforeText ?? "unknown")} → ${String(payload.afterText ?? "")}`} />
+      <PayloadField label="Asked by" value={payload.requestedBy} />
+      <PayloadField label="Note" value={payload.note} />
+      <p className="leading-6 text-muted-foreground">Approving does this on the website in your name. If this person's access changed after the ask, the card is void and nothing is changed.</p>
+    </div>
+  );
+}
+
+/**
+ * GRE-4783: an agent asks for a commerce change only a person may make (a client email, a licence, a client's tier, a
+ * shared timeline item, deleting a lead); approving makes it in your name. A licence key shows its last four only.
+ */
+function CommerceChangeRequestPayload({ payload }: { payload: Record<string, unknown> }) {
+  const body = payload.body && typeof payload.body === "object" && Object.keys(payload.body).length ? payload.body : null;
+  const vaultedFields = Array.isArray(payload.vaultedFields) ? payload.vaultedFields.map(String) : [];
+  return (
+    <div className="mt-3 space-y-1.5 text-sm">
+      <PayloadField label="Site" value={payload.siteName} />
+      <PayloadField label="Change" value={payload.title} />
+      <PayloadField label="Licence key" value={typeof payload.licenceKeyLast4 === "string" ? `ending ${payload.licenceKeyLast4}` : null} />
+      <PayloadField label="Kept safe" value={vaultedFields.length ? vaultedFields.join(", ") : null} />
+      <PayloadField label="Asked by" value={payload.requestedBy} />
+      <PayloadField label="Note" value={payload.note} />
+      {body && (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer">The change as asked</summary>
+          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs">{JSON.stringify(body, null, 2)}</pre>
+        </details>
+      )}
+      <p className="leading-6 text-muted-foreground">{String(payload.summary ?? "Approving makes this change on the website in your name.")}</p>
     </div>
   );
 }
@@ -397,6 +508,9 @@ export function ApprovalPayloadRenderer({
   if (type === "permission_grant") return <PermissionGrantPayload payload={payload} />;
   if (type === "website_publish") return <WebsitePublishPayload payload={payload} />;
   if (type === "commerce_refund_request") return <CommerceRefundRequestPayload payload={payload} />;
+  if (type === "commerce_publish_request") return <CommercePublishRequestPayload payload={payload} />;
+  if (type === "website_access_change") return <WebsiteAccessChangePayload payload={payload} />;
+  if (type === "commerce_change_request") return <CommerceChangeRequestPayload payload={payload} />;
   if (type === "request_board_approval") {
     return <BoardApprovalPayload payload={payload} hideTitle={hidePrimaryTitle} />;
   }

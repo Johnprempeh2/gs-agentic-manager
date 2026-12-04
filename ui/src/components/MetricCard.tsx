@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "@/lib/router";
+import { activateOnEnterOrSpace } from "@/lib/keyboard-activation";
 
 interface MetricCardProps {
   icon: LucideIcon;
@@ -41,9 +42,19 @@ export function MetricCard({ icon: Icon, value, label, description, to, onClick 
     );
   }
 
+  // No link: the card body holds block content (<p>), which a <button> could
+  // not contain, so the wrapper div takes the button role, a tab stop and
+  // Enter/Space activation. The shared focus-visible ring in index.css
+  // covers [role="button"]; the glass-card hover styles are unchanged.
   if (onClick) {
     return (
-      <div className="h-full" onClick={onClick}>
+      <div
+        className="h-full rounded-xl"
+        onClick={onClick}
+        role="button"
+        tabIndex={0}
+        onKeyDown={activateOnEnterOrSpace(onClick)}
+      >
         {inner}
       </div>
     );

@@ -45,8 +45,30 @@ const SECRET_SENSITIVE_HTTP_PATHS = [
   /^\/api\/companies\/[^/]+\/mailbox-oauth\/apps\/[^/]+\/?$/,
   // Connecting a website site carries its Netlify token (GRE-2137).
   /^\/api\/companies\/[^/]+\/website\/sites(?:\/[^/]+)?\/?$/,
+  // A website licence's key or download link (GRE-4783): issuing or editing one, or asking for it on a card.
+  /^\/api\/companies\/[^/]+\/website\/sites\/[^/]+\/commerce\/(?:customers\/[^/]+\/licences|licences\/[^/]+|change-requests)\/?$/i,
 ];
 const SECRET_SENSITIVE_HTTP_METHODS = new Set(["POST", "PUT", "PATCH"]);
+
+const TOOL_CALL_HTTP_PATHS = [
+  /^\/api\/tool-gateway\/tools\/call\/?$/i,
+  /^\/api\/tool-gateway\/gateways\/[^/]+\/mcp\/?$/i,
+  /^\/mcp\/gateways\/[^/]+\/?$/i,
+  /^\/mcp\/native-runs\/[^/]+\/?$/i,
+  /^\/mcp\/runtime-tools\/?$/i,
+  /^\/mcp\/runner\/?$/i,
+  /^\/api\/mcp\/project-tools\/?$/i,
+  /^\/api\/issues\/[^/]+\/mcp-app-views\/[^/]+\/tool-calls\/?$/i,
+  /^\/api\/tool-connections\/[^/]+\/test-calls\/?$/i,
+];
+
+export function isPrivateToolCallHttpRequest(url: string | undefined): boolean {
+  if (!url) return false;
+  const pathname = normalizePath(url).replace(/^https?:\/\/[^/]*/i, "");
+  return TOOL_CALL_HTTP_PATHS.some((pattern) => pattern.test(pathname));
+}
+
+const PRIVATE_WEBHOOK_HTTP_PATH = /^\/api\/(?:chat-webhooks|private-chat\/whatsapp-web|routine-triggers\/public|inbound\/tasks|calendar-feeds)(?:\/|$)/i;
 
 /** Provider payloads are private even when a method/signature is rejected. */
 export function isPrivateWebhookHttpRequest(
@@ -59,7 +81,7 @@ export function isPrivateWebhookHttpRequest(
     // Do not let URL dot-segment normalization erase an explicitly supplied
     // ingress namespace on a malformed absolute-form callback.
     const rawPath = pathname.replace(/^https?:\/\/[^/]*/i, "");
-    if (/^\/api\/(?:chat-webhooks|routine-triggers\/public|inbound\/tasks|calendar-feeds)(?:\/|$)/i.test(rawPath)) return true;
+    if (PRIVATE_WEBHOOK_HTTP_PATH.test(rawPath)) return true;
     try {
       pathname = new URL(url).pathname;
     } catch {
@@ -68,7 +90,7 @@ export function isPrivateWebhookHttpRequest(
   }
   // This namespace is reserved for provider ingress, including malformed or
   // unknown callback paths. Rejecting a route must not make its payload public.
-  return /^\/api\/(?:chat-webhooks|routine-triggers\/public|inbound\/tasks|calendar-feeds)(?:\/|$)/i.test(pathname);
+  return PRIVATE_WEBHOOK_HTTP_PATH.test(pathname);
 }
 
 /**
@@ -92,6 +114,11 @@ export function isSecretSensitiveHttpRequest(
 const MEMORY_CONTENT_HTTP_PATHS = [
   /^\/api\/companies\/[^/]+\/memory\/(?:records|recall)\/?$/i,
   /^\/api\/mcp\/memory-tools\/?$/i,
+  // Licence activation steps (GRE-3982) are free text the site refuses when it holds a licence key: the refused
+  // body is the key. Both ways to write them (the PUT and a vendor PATCH) are left out.
+  /^\/api\/companies\/[^/]+\/website\/sites\/[^/]+\/commerce\/vendors\/[^/]+(?:\/activation-steps)?\/?$/i,
+  // A client member's email and name (GRE-4085): adding one, or asking for it on a card.
+  /^\/api\/companies\/[^/]+\/website\/sites\/[^/]+\/access\/(?:clients\/[^/]+\/members|change-requests)\/?$/i,
 ];
 
 /**

@@ -172,11 +172,12 @@ function permissionForAction(action: AuthorizationAction): PermissionKey | null 
 }
 
 function canCreateAgentsLegacy(agent: { role: string; permissions: unknown }) {
-  if (agent.role === "ceo") return true;
-  // Raw agent rows may predate permission normalization; apply the same
-  // defaults the agent service applies on read so enforcement matches what
-  // the API reports.
-  return normalizeAgentPermissions(agent.permissions).canCreateAgents;
+  // A saved hiring denial is the access policy for every role: the CEO title
+  // must not override a denial the board recorded on the permissions page.
+  // The CEO role only fills in hiring authority for rows without one. Raw rows
+  // may predate permission normalization; apply the same defaults the agent
+  // service applies on read so enforcement matches what the API reports.
+  return normalizeAgentPermissions(agent.permissions, { role: agent.role }).canCreateAgents;
 }
 
 function scopeValueList(value: unknown): string[] {
@@ -402,10 +403,39 @@ async function scopeAllows(
   companyId: string,
   grantScope: Record<string, unknown> | null,
   requestedScope: Record<string, unknown> | null | undefined,
-  options: { requireStructuredScope?: boolean } = {},
+  options: { requireStructuredScope?: boolean; connectionManagement?: boolean } = {},
 ) {
+  if (options.connectionManagement && grantScope !== null && !isPlainRecord(grantScope)) return false;
   if (!grantScope || Object.keys(grantScope).length === 0) return !options.requireStructuredScope;
   if (!requestedScope) return false;
+
+  if (options.connectionManagement) {
+    const selectors: Record<string, string[]> = {
+      connectionId: ["connectionId", "connectionIds"],
+      provider: ["provider", "providers"],
+      purpose: ["purpose", "purposes"],
+      operation: ["operation", "operations"],
+      targetAgentId: ["targetAgentId", "targetAgentIds"],
+    };
+    const known = new Set(Object.values(selectors).flat());
+    // Management grants are security boundaries. Unknown or malformed keys
+    // cannot silently turn a narrow grant into an unscoped one.
+    if (Object.keys(grantScope).some((key) => !known.has(key))) return false;
+    for (const [selector, keys] of Object.entries(selectors)) {
+      const requested = requestedScope[selector];
+      for (const key of keys) {
+        if (!Object.hasOwn(grantScope, key)) continue;
+        const value = grantScope[key];
+        const valid = key === selector
+          ? typeof value === "string" && value.trim().length > 0 && value.trim() === requested
+          : Array.isArray(value) && value.length > 0 && value.every((entry) =>
+            typeof entry === "string" && entry.trim().length > 0
+          ) && value.some((entry) => entry.trim() === requested);
+        if (!valid) return false;
+      }
+    }
+    return true;
+  }
 
   const targetAssigneeAgentId =
     typeof requestedScope.assigneeAgentId === "string"
@@ -703,6 +733,37 @@ export function authorizationService(db: Db | DbTransaction) {
       .then((rows) => rows[0] ?? null);
   }
 
+  /**
+   * The owner's per-person agent allow-list (`agents:allowlist`, scope
+   * { agentIds }). A deny when the target agent of a wake or an assignment is
+   * not on the person's list; null when the person has no list, is owner or
+   * admin, or the action has no agent target.
+   */
+  async function denyOutsideAgentAllowList(
+    companyId: string,
+    userId: string,
+    input: { action: AuthorizationAction; resource: AuthorizationResource },
+  ): Promise<AuthorizationDecision | null> {
+    const targetAgentId =
+      input.action === "agent:wake" && input.resource.type === "agent"
+        ? input.resource.agentId
+        : input.action === "tasks:assign" && input.resource.type === "issue"
+          ? input.resource.assigneeAgentId ?? null
+          : null;
+    if (!targetAgentId) return null;
+    const grant = await findGrant(companyId, "user", userId, "agents:allowlist");
+    if (!grant) return null;
+    const membership = await getActiveMembership(companyId, "user", userId);
+    if (membership?.membershipRole === "owner" || membership?.membershipRole === "admin") return null;
+    const allowed = scopeValueList((grant.scope ?? {})["agentIds"]);
+    if (allowed.includes(targetAgentId)) return null;
+    return deny({
+      action: input.action,
+      reason: "deny_scope",
+      explanation: "The owner has not added this agent to the agents this person works with.",
+    });
+  }
+
   async function decidePrincipalGrant(input: {
     companyId: string;
     principalType: PrincipalType;
@@ -711,8 +772,8 @@ export function authorizationService(db: Db | DbTransaction) {
     permissionKey: PermissionKey;
     scope?: Record<string, unknown> | null;
   }): Promise<PrincipalGrantDecision> {
-    // website:publish is for people only, even if a grant row got in by import.
-    if (input.principalType === "agent" && input.permissionKey === "website:publish") {
+    // website:publish and website:deploy are for people only, even if a grant row got in by import.
+    if (input.principalType === "agent" && (input.permissionKey === "website:publish" || input.permissionKey === "website:deploy")) {
       return deny({
         action: input.action,
         reason: "deny_missing_grant",
@@ -736,7 +797,7 @@ export function authorizationService(db: Db | DbTransaction) {
         grantsForHumanRole(role).some((g) => g.permissionKey === input.permissionKey)
         || pipelineRoleDefaultAllows(role, input.permissionKey)
         || websiteRoleDefaultAllows(role, input.permissionKey);
-      if (input.permissionKey === "website:publish" || !roleDefault) {
+      if (input.permissionKey === "website:publish" || input.permissionKey === "website:deploy" || !roleDefault) {
         return deny({
           action: input.action,
           reason: "deny_missing_grant",
@@ -781,6 +842,7 @@ export function authorizationService(db: Db | DbTransaction) {
     if (
       !(await scopeAllows(db, input.companyId, grant.scope, input.scope, {
         requireStructuredScope: input.permissionKey === "tasks:assign_scope",
+        connectionManagement: input.permissionKey === "tools:manage_connections",
       }))
     ) {
       return deny({
@@ -1824,6 +1886,8 @@ export function authorizationService(db: Db | DbTransaction) {
           explanation: "Board user id is required.",
         });
       }
+      const allowListDeny = await denyOutsideAgentAllowList(companyId, input.actor.userId, input);
+      if (allowListDeny) return allowListDeny;
       if (input.action === "tasks:assign") {
         if (!(await assignmentTargetIsInCompany(input.resource))) {
           return deny({
@@ -2447,6 +2511,13 @@ export function authorizationService(db: Db | DbTransaction) {
     }
 
     const companyId = companyIdForResource(input.resource);
+    // An agent acting for a person works only with that person's agents
+    // (itself excepted: a chat agent always answers its own chat).
+    const targetIsSelf = input.resource.type === "agent" && input.resource.agentId === input.actor.agentId;
+    if (!targetIsSelf) {
+      const allowListDeny = await denyOutsideAgentAllowList(companyId, responsibleUserId, input);
+      if (allowListDeny) return allowListDeny;
+    }
     const snapshot = await getResponsibleUserSnapshot({
       actor: input.actor,
       companyId,

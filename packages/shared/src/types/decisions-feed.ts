@@ -102,6 +102,19 @@ export interface DecisionCardClarity {
   agent: DecisionCardAgentRef | null;
   /** First comment from that agent on the task after the question. */
   answer: { commentId: string; body: string; answeredAt: string } | null;
+  /**
+   * The card's mini chat (GRE-6542): every question asked from Decisions in
+   * the last week and that agent's replies, oldest first. The newest question
+   * and its answer are `question` and `answer`.
+   */
+  thread?: DecisionCardClarityMessage[];
+}
+
+export interface DecisionCardClarityMessage {
+  commentId: string;
+  from: "you" | "agent";
+  body: string;
+  at: string;
 }
 
 /**
@@ -190,6 +203,11 @@ export interface DecisionCardEscalation {
 
 export interface DecisionCard {
   /**
+   * Set when the card waits on someone other than the viewer: the owner sees
+   * it marked as theirs, with Take over (Ben's access, Nov 2026).
+   */
+  routedTo?: { userId: string; name: string } | null;
+  /**
    * `task:<issueId>` for task cards, `item:<dedupKey>` for company-level cards,
    * `setup:<agentId>:<cause>` for one setup gap that stopped several tasks.
    */
@@ -276,6 +294,15 @@ export interface NeedsMeTask {
 }
 
 /**
+ * An assigned task where the user is the blocker: another open task waits on
+ * it (`blocksCount` > 0) or it is due within a week. Shown in Decisions.
+ */
+export interface NeedsMeBlockingTask extends NeedsMeTask {
+  blocksCount: number;
+  dueDate: string | null;
+}
+
+/**
  * A task that has waited on the user or the board for more than 24h
  * (GRE-500). `waitingForMs` is its age at `generatedAt`.
  */
@@ -317,7 +344,7 @@ export interface NeedsMe {
   count: number;
   /**
    * The one "needs you" number shown everywhere: every decision card except
-   * "At your desk" ones (GRE-450), every overdue wait and every expired
+   * "At your desk" ones (GRE-450), every task the user is blocking, every overdue wait and every expired
    * question listed here.
    */
   decisionCount: number;
@@ -325,6 +352,8 @@ export interface NeedsMe {
   decisions: DecisionCard[];
   /** Assigned open tasks, without the ones already shown as a decision card. */
   assignedTasks: NeedsMeTask[];
+  /** The `assignedTasks` the user is blocking; counted in `decisionCount`. */
+  blockingTasks?: NeedsMeBlockingTask[];
   /**
    * Waits on the user or the board older than 24h, oldest first. A task here
    * is not repeated in `assignedTasks`. It may also have a decision card:

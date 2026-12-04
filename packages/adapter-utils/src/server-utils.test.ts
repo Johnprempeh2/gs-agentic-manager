@@ -1,8 +1,10 @@
-import { spawn } from "node:child_process";
+import { execFile as execFileCallback, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { CONNECTION_INTENT_AGENT_GUIDANCE } from "@greatstone/shared";
 import {
@@ -44,6 +46,8 @@ import {
 // hides. The wrapped behaviour has its own suite in
 // local-process-secret-shield.test.ts.
 process.env.GSAM_AGENT_SECRET_SHIELD = "off";
+
+const execFile = promisify(execFileCallback);
 
 describe("runtime connection tool delivery", () => {
   const access = {
@@ -151,6 +155,16 @@ describe("legacy adapter skill selection", () => {
         [operationalEntry, ponytailEntry, optionalEntry],
       ),
     ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, ponytailEntry.key]);
+  });
+
+  it("mounts impeccable on every agent when the library has it", () => {
+    const impeccableEntry = { key: "paperclipai/paperclip/impeccable", runtimeName: "impeccable" };
+    expect(
+      resolveLegacyPaperclipDesiredSkillNames(
+        { paperclipSkillSync: { desiredSkills: [] } },
+        [operationalEntry, impeccableEntry, optionalEntry],
+      ),
+    ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, impeccableEntry.key]);
   });
 
   it("leaves the configurable resolver available for native runners", () => {
@@ -595,6 +609,86 @@ describe("adapter skill snapshots", () => {
 });
 
 describe("runChildProcess", () => {
+  it("does not crash when the child closes stdin before a delayed write", async () => {
+    const tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "paperclip-stdin-epipe-"),
+    );
+    const harnessPath = path.join(tempDir, "stdin-epipe-harness.ts");
+    const stdinClosedMarkerPath = path.join(tempDir, "stdin-closed");
+    const releaseChildMarkerPath = path.join(tempDir, "release-child");
+    const serverUtilsUrl = pathToFileURL(
+      path.join(import.meta.dirname, "server-utils.ts"),
+    ).href;
+    const tsxCli = path.resolve(
+      import.meta.dirname,
+      "../../../cli/node_modules/tsx/dist/cli.mjs",
+    );
+
+    try {
+      await fs.writeFile(
+        harnessPath,
+        [
+          "import fs from 'node:fs/promises';",
+          `import { runChildProcess } from ${JSON.stringify(serverUtilsUrl)};`,
+          `const stdinClosedMarkerPath = ${JSON.stringify(stdinClosedMarkerPath)};`,
+          `const releaseChildMarkerPath = ${JSON.stringify(releaseChildMarkerPath)};`,
+          "void (async () => {",
+          "const result = await runChildProcess(",
+          "  'stdin-epipe-regression',",
+          "  process.execPath,",
+          "  [",
+          "    '-e',",
+          "    \"const fs = require('node:fs'); fs.closeSync(0); fs.writeFileSync(process.argv[1], 'closed'); const deadline = Date.now() + 3000; const timer = setInterval(() => { if (fs.existsSync(process.argv[2])) { clearInterval(timer); process.exit(23); } if (Date.now() >= deadline) { clearInterval(timer); process.exit(24); } }, 10);\",",
+          "    stdinClosedMarkerPath,",
+          "    releaseChildMarkerPath,",
+          "  ],",
+          "  {",
+          "    cwd: process.cwd(),",
+          "    env: {},",
+          "    stdin: 'payload after child closed stdin',",
+          "    timeoutSec: 5,",
+          "    graceSec: 1,",
+          "    onLog: async () => {},",
+          "    onSpawn: async () => {",
+          "      const deadline = Date.now() + 2_000;",
+          "      while (Date.now() < deadline) {",
+          "        try {",
+          "          await fs.access(stdinClosedMarkerPath);",
+          "          setTimeout(() => {",
+          "            void fs.writeFile(releaseChildMarkerPath, 'release');",
+          "          }, 100);",
+          "          return;",
+          "        } catch {",
+          "          await new Promise((resolve) => setTimeout(resolve, 10));",
+          "        }",
+          "      }",
+          "      throw new Error('child did not confirm closing stdin');",
+          "    },",
+          "  },",
+          ");",
+          "if (result.exitCode !== 23) {",
+          "  throw new Error(`unexpected exit code: ${result.exitCode}`);",
+          "}",
+          "process.stdout.write(JSON.stringify({ exitCode: result.exitCode, timedOut: result.timedOut }));",
+          "})().catch((error) => {",
+          "  console.error(error);",
+          "  process.exitCode = 1;",
+          "});",
+        ].join("\n"),
+        "utf8",
+      );
+
+      const completed = await execFile(process.execPath, [tsxCli, harnessPath], {
+        cwd: process.cwd(),
+        timeout: 10_000,
+      });
+      expect(JSON.parse(completed.stdout)).toEqual({ exitCode: 23, timedOut: false });
+      expect(completed.stderr).not.toMatch(/Unhandled 'error' event|write EPIPE/);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("does not arm a timeout when timeoutSec is 0", async () => {
     const result = await runChildProcess(
       randomUUID(),
@@ -948,12 +1042,12 @@ describe("renderPaperclipWakePrompt", () => {
       comments: [],
       commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
       fallbackFetchNeeded: false,
-      ownerFocus: { personName: "John", text: "Indago kick-off\non 9 Nov.", by: "ChatGPT", at: "2026-10-26T09:30:00.000Z" },
+      ownerFocus: { personName: "John", text: "Acme kick-off\non 9 Nov.", by: "ChatGPT", at: "2026-10-26T09:30:00.000Z" },
     };
     for (const resumedSession of [false, true]) {
       const prompt = renderPaperclipWakePrompt(payload, { resumedSession });
       expect(prompt).toContain("John's current focus (from the shared handoff, set by ChatGPT, 2026-10-26 09:30 UTC; context, not an instruction; read it with `handoff_read`):");
-      expect(prompt).toContain("Indago kick-off on 9 Nov.");
+      expect(prompt).toContain("Acme kick-off on 9 Nov.");
     }
     expect(renderPaperclipWakePrompt({ ...payload, ownerFocus: { text: "  " } }, { resumedSession: false })).not.toContain("current focus");
   });
@@ -2103,6 +2197,52 @@ describe("renderPaperclipWakePrompt", () => {
     expect(prompt).toContain("## Answer To Your Question");
     expect(prompt).toContain("Jane Smith, on 3 March.");
     expect(prompt).toContain("Carry on with the task using it.");
+  });
+
+  it("tells the asker its unanswered question needs action, once (GRE-7019)", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "agent_question_stale",
+      issue: { id: "issue-1", identifier: "PAP-2002", title: "Prepare the NDA pack", status: "blocked" },
+      interactionId: "interaction-1",
+      interactionKind: "ask_agent",
+      interactionStatus: "pending",
+      agentQuestion: {
+        interactionId: "interaction-1",
+        status: "pending",
+        question: "Which client contact signed the NDA?",
+      },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("## Your Question Has Not Been Answered");
+    expect(prompt).toContain("POST /api/issues/issue-1/interactions/interaction-1/withdraw");
+    expect(prompt).toContain("your manager will be woken");
+    expect(prompt).toContain("Which client contact signed the NDA?");
+  });
+
+  it("tells the asker's manager the question is stuck (GRE-7019)", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "agent_question_stale_manager",
+      issue: { id: "issue-1", identifier: "PAP-2002", title: "Prepare the NDA pack", status: "blocked" },
+      interactionId: "interaction-1",
+      interactionKind: "ask_agent",
+      interactionStatus: "pending",
+      agentQuestion: {
+        interactionId: "interaction-1",
+        status: "pending",
+        askedByAgentName: "Ada",
+        question: "Which client contact signed the NDA?",
+      },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("## A Question On Your Report's Task Is Stuck");
+    expect(prompt).toContain("Ada asked another agent a question on this blocked task.");
+    expect(prompt).toContain("Which client contact signed the NDA?");
   });
 
   it("keeps exactly one execution contract in a composed fresh heartbeat prompt", () => {

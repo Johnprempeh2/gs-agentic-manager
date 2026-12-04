@@ -49,10 +49,13 @@ import {
 } from "../hooks/useResourceMemberships";
 import { ErrorState } from "../components/ErrorState";
 import { ProjectClientChips } from "../components/ProjectClientChips";
+import { ProjectGitAuthorization } from "../components/ProjectGitAuthorization";
+import { ProjectDeliverablesTab, useProjectDeliverables } from "../components/deliverables/ProjectDeliverables";
+import { BuildsSection, useBuildCount } from "../components/builds/BuildList";
 
 /* ── Top-level tab types ── */
 
-type ProjectBaseTab = "list" | "plugin-operations" | "workspaces" | "configuration" | "budget";
+type ProjectBaseTab = "list" | "builds" | "deliverables" | "plugin-operations" | "workspaces" | "configuration" | "budget";
 type ProjectPluginTab = `plugin:${string}`;
 type ProjectTab = ProjectBaseTab | ProjectPluginTab;
 
@@ -68,6 +71,8 @@ function resolveProjectTab(pathname: string, projectId: string): ProjectTab | nu
   if (tab === "overview") return "configuration";
   if (tab === "configuration") return "configuration";
   if (tab === "budget") return "budget";
+  if (tab === "deliverables") return "deliverables";
+  if (tab === "builds") return "builds";
   if (tab === "issues") return "list";
   if (tab === "plugin-operations") return "plugin-operations";
   if (tab === "workspaces") return "workspaces";
@@ -249,6 +254,7 @@ function ProjectIssuesList({ projectId, companyId }: { projectId: string; compan
       projects={projects}
       liveIssueIds={liveIssueIds}
       projectId={projectId}
+      toolbarPresentation="collection"
       viewStateKey="paperclip:project-issues-view"
       onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}
     />
@@ -323,6 +329,7 @@ function ProjectPluginOperationsList({
       projects={projects}
       liveIssueIds={liveIssueIds}
       projectId={projectId}
+      toolbarPresentation="collection"
       viewStateKey={`paperclip:project-plugin-operations-view:${pluginKey}`}
       onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}
     />
@@ -378,6 +385,9 @@ export function ProjectDetail() {
   const canonicalProjectRef = project ? projectRouteRef(project) : routeProjectRef;
   const projectLookupRef = project?.id ?? routeProjectRef;
   const resolvedCompanyId = project?.companyId ?? selectedCompanyId;
+  // The tab's count badge shares the tab's own query, so it costs one request.
+  const projectDeliverables = useProjectDeliverables(resolvedCompanyId, project?.id);
+  const buildCount = useBuildCount(resolvedCompanyId, project?.id);
   const membershipsQuery = useResourceMemberships(resolvedCompanyId);
   const membershipMutation = useResourceMembershipMutation(resolvedCompanyId);
   const projectMembershipState = project?.id
@@ -544,6 +554,14 @@ export function ProjectDetail() {
       navigate(`/projects/${canonicalProjectRef}/budget`, { replace: true });
       return;
     }
+    if (activeTab === "builds") {
+      navigate(`/projects/${canonicalProjectRef}/builds`, { replace: true });
+      return;
+    }
+    if (activeTab === "deliverables") {
+      navigate(`/projects/${canonicalProjectRef}/deliverables`, { replace: true });
+      return;
+    }
     if (activeTab === "plugin-operations") {
       navigate(`/projects/${canonicalProjectRef}/plugin-operations`, { replace: true });
       return;
@@ -695,6 +713,12 @@ export function ProjectDetail() {
     if (cachedTab === "budget") {
       return <Navigate to={`/projects/${canonicalProjectRef}/budget`} replace />;
     }
+    if (cachedTab === "builds") {
+      return <Navigate to={`/projects/${canonicalProjectRef}/builds`} replace />;
+    }
+    if (cachedTab === "deliverables") {
+      return <Navigate to={`/projects/${canonicalProjectRef}/deliverables`} replace />;
+    }
     if (cachedTab === "plugin-operations" && project?.managedByPlugin) {
       return <Navigate to={`/projects/${canonicalProjectRef}/plugin-operations`} replace />;
     }
@@ -748,6 +772,10 @@ export function ProjectDetail() {
       navigate(`/projects/${canonicalProjectRef}/workspaces`);
     } else if (tab === "budget") {
       navigate(`/projects/${canonicalProjectRef}/budget`);
+    } else if (tab === "builds") {
+      navigate(`/projects/${canonicalProjectRef}/builds`);
+    } else if (tab === "deliverables") {
+      navigate(`/projects/${canonicalProjectRef}/deliverables`);
     } else if (tab === "plugin-operations") {
       navigate(`/projects/${canonicalProjectRef}/plugin-operations`);
     } else if (tab === "configuration") {
@@ -893,6 +921,8 @@ export function ProjectDetail() {
         <PageTabBar
           items={[
             { value: "list", label: "Tasks" },
+            { value: "builds", label: "Prototypes and builds", count: buildCount },
+            { value: "deliverables", label: "Deliverables", count: projectDeliverables.documents.length },
 
             ...(project.managedByPlugin ? [{ value: "plugin-operations", label: "Plugin operations" }] : []),
             ...(showWorkspacesTab ? [{ value: "workspaces", label: "Workspaces" }] : []),
@@ -914,6 +944,14 @@ export function ProjectDetail() {
       {activeTab === "list" && project?.id && resolvedCompanyId && (
         <ProjectIssuesList projectId={project.id} companyId={resolvedCompanyId} />
       )}
+
+      {activeTab === "builds" && project?.id && resolvedCompanyId ? (
+        <BuildsSection companyId={resolvedCompanyId} projectId={project.id} />
+      ) : null}
+
+      {activeTab === "deliverables" && project?.id && resolvedCompanyId ? (
+        <ProjectDeliverablesTab companyId={resolvedCompanyId} projectId={project.id} />
+      ) : null}
 
       {activeTab === "plugin-operations" && project?.id && resolvedCompanyId && project.managedByPlugin && (
         <ProjectPluginOperationsList
@@ -952,6 +990,7 @@ export function ProjectDetail() {
         <div className="max-w-4xl">
           <ProjectProperties
             project={project}
+            gitAuthorization={<ProjectGitAuthorization key={project.id} companyId={project.companyId} projectId={project.id} />}
             onUpdate={(data) => updateProject.mutate(data)}
             onFieldUpdate={updateProjectField}
             getFieldSaveState={(field) => fieldSaveStates[field] ?? "idle"}

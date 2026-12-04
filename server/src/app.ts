@@ -1,6 +1,7 @@
 import { slackToolRoutes } from "./routes/slack-tools.js";
 import { agentAvatarRoutes } from "./routes/agent-avatars.js";
 import { aiConnectionRoutes } from "./routes/ai-connections.js";
+import { memberTeamRoutes } from "./routes/member-teams.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
 import { emailChannelService } from "./services/email-channels.js";
 import { emailRoutes, emailWebhookRoutes } from "./routes/email.js";
@@ -51,6 +52,7 @@ import {
 import { companyTransferRunService } from "./services/company-transfer-runs.js";
 import { healthRoutes } from "./routes/health.js";
 import { fleetHubRoutes, fleetSpokeRoutes } from "./routes/fleet.js";
+import { fleetBillingEventRoutes, fleetBillingHubRoutes } from "./routes/fleet-billing.js";
 import {
   connectivityProbeUrlsFromEnv,
   connectivityWatcher,
@@ -79,6 +81,9 @@ import { websiteDataBridgeRoutes } from "./routes/website-data-bridge.js";
 import { websiteBridgeInboundRoutes, websiteDeepDiveSyncRoutes } from "./routes/website-deep-dive-sync.js";
 import { websiteDataBridgeService } from "./services/website/data-bridge.js";
 import { startWebsiteEnquiryScheduler, type WebsiteEnquiryReader } from "./services/website/enquiries.js";
+import { startWebsiteActivityScheduler } from "./services/website/activity.js";
+import { interviewBridgeFromEnv } from "./services/website/interview-bridge.js";
+import { startInterviewWithdrawalPromptScheduler } from "./services/deep-dive-interview-withdrawal-prompts.js";
 import { websiteEnquiryPipedriveCopy } from "./services/website/enquiry-pipedrive.js";
 import { registerWebsitePublishStarter } from "./services/website/publish-approval.js";
 import { websitePublishStarter } from "./services/website/publish.js";
@@ -109,6 +114,7 @@ import { deepDiveBoardsRoutes } from "./routes/deep-dive-boards.js";
 import { deepDiveOpportunitiesRoutes } from "./routes/deep-dive-opportunities.js";
 import { deepDiveTraceabilityRoutes } from "./routes/deep-dive-traceability.js";
 import { deepDiveOverviewRoutes } from "./routes/deep-dive-overview.js";
+import { deepDiveDraftsRoutes } from "./routes/deep-dive-drafts.js";
 import { fileResourceRoutes } from "./routes/file-resources.js";
 import { routineRoutes } from "./routes/routines.js";
 import { pipelineRoutes } from "./routes/pipelines.js";
@@ -164,6 +170,7 @@ import { sidebarBadgeRoutes } from "./routes/sidebar-badges.js";
 import { sidebarPreferenceRoutes } from "./routes/sidebar-preferences.js";
 import { announcementRoutes } from "./routes/announcements.js";
 import { tourDismissalRoutes } from "./routes/tour-dismissals.js";
+import { onboardingQuestRoutes } from "./routes/onboarding-quest.js";
 import { serverVersion } from "./version.js";
 import { resourceMembershipRoutes } from "./routes/resource-memberships.js";
 import { inboxDismissalRoutes } from "./routes/inbox-dismissals.js";
@@ -183,6 +190,8 @@ import { llmRoutes } from "./routes/llms.js";
 import { authRoutes } from "./routes/auth.js";
 import { releaseReauthRoutes } from "./routes/release-reauth.js";
 import { assetRoutes } from "./routes/assets.js";
+import { referenceRoutes } from "./routes/references.js";
+import { linkRoutes } from "./routes/links.js";
 import { generatedImageRoutes } from "./routes/generated-images.js";
 import { generatedVideoRoutes } from "./routes/generated-videos.js";
 import { motionStudyRoutes } from "./routes/motion-studies.js";
@@ -261,6 +270,7 @@ import {
 import { COMPANY_IMPORT_API_PATH } from "./routes/company-import-paths.js";
 import { apiCompression } from "./middleware/api-compression.js";
 import { chatWebhookBodyParser } from "./middleware/chat-webhook-body.js";
+import { websitePingRoutes } from "./routes/website-ping.js";
 import { createChatWebhookDiagnostics } from "./services/chat-webhook-diagnostics.js";
 
 type UiMode = "none" | "static" | "vite-dev";
@@ -622,6 +632,7 @@ export async function createApp(
     createChatWebhookDiagnostics(),
     chatWebhookBodyParser,
   );
+  app.use("/api/private-chat/whatsapp-web", express.json({ limit: "24kb", verify: captureRawBody }));
   app.use(
     express.json({
       limit: DEFAULT_JSON_BODY_LIMIT,
@@ -707,7 +718,12 @@ export async function createApp(
   app.use(emailWebhookRoutes(emailChannels));
   // Fleet spokes sign each message with their own key (GRE-1082); no session.
   app.use(fleetSpokeRoutes(db, { storage: opts.storageService, heartbeat: connectionIntentHeartbeat }));
-  app.use(chatWebhookRoutes(chatChannels));
+  // Stripe events for GSAM for Mac (P3), signed with the shared billing secret; no session.
+  app.use(fleetBillingEventRoutes(db));
+  app.use(chatWebhookRoutes(chatChannels, { enablePrivateWhatsAppWeb: opts.deploymentExposure === "private" }));
+  // The website pings when an enquiry arrives (no data, no key); the pull itself uses GSAM's signed bridge.
+  let websitePing = (_siteId: string) => {};
+  app.use("/api", websitePingRoutes((siteId) => websitePing(siteId)));
   // The instance validates single-use registration state and its trusted
   // current origin. This exact GET is the only public setup return.
   app.get("/api/chat-github/manifest/callback", async (req, res) => {
@@ -772,6 +788,7 @@ export async function createApp(
   api.use("/cloud", cloudRoutes());
   api.use(releasesFloorRoutes());
   api.use(fleetHubRoutes(db));
+  api.use(fleetBillingHubRoutes(db));
   api.use("/companies", companyRoutes(db, opts.storageService));
   api.use(llmRoutes(db));
   api.use(folderRoutes(db));
@@ -791,6 +808,7 @@ export async function createApp(
       allowLocalhostEditor: process.env.NODE_ENV !== "production",
       heartbeat: connectionIntentHeartbeat,
       enquiryReader: websiteEnquiryReader,
+      storage: opts.storageService,
     }),
   );
   api.use(websiteFeaturesRoutes(db));
@@ -887,6 +905,8 @@ export async function createApp(
     }),
   );
   api.use(assetRoutes(db, opts.storageService));
+  api.use(referenceRoutes(db));
+  api.use(linkRoutes(db));
   api.use(generatedImageRoutes(db, opts.storageService));
   api.use(generatedVideoRoutes(db, opts.storageService));
   api.use(motionStudyRoutes(db, opts.storageService));
@@ -897,11 +917,14 @@ export async function createApp(
   api.use(caseRoutes(db, opts.storageService));
   api.use(deepDiveFindingsRoutes(db));
   api.use(deepDiveSessionsRoutes(db));
-  api.use(deepDiveInterviewsRoutes(db));
+  // One bridge for the routes and the withdrawal poller, so the sandbox's in-memory fake is shared.
+  const interviewBridge = interviewBridgeFromEnv(db);
+  api.use(deepDiveInterviewsRoutes(db, { interviewBridge }));
   api.use(deepDiveBoardsRoutes(db));
   api.use(deepDiveOpportunitiesRoutes(db));
   api.use(deepDiveTraceabilityRoutes(db));
   api.use(deepDiveOverviewRoutes(db));
+  api.use(deepDiveDraftsRoutes(db));
   api.use(issueTreeControlRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(issueTablingRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(fileResourceRoutes(db));
@@ -999,6 +1022,7 @@ export async function createApp(
   api.use(sidebarPreferenceRoutes(db));
   api.use(announcementRoutes(db, { ...opts.announcements, version: opts.hostVersion ?? serverVersion }));
   api.use(tourDismissalRoutes(db));
+  api.use(onboardingQuestRoutes(db));
   api.use(resourceMembershipRoutes(db));
   api.use(inboxDismissalRoutes(db));
   api.use(issueFollowRoutes(db));
@@ -1057,6 +1081,7 @@ export async function createApp(
   app.locals.toolActionDeliveries = toolActionDeliveries;
   app.use(mcpGatewayProtocolRoutes(toolGateway));
   api.use(aiConnectionRoutes(db, { deploymentMode: opts.deploymentMode, deploymentExposure: opts.deploymentExposure, trustedLocalStdioRuntimeHost }));
+  api.use(memberTeamRoutes(db));
   api.use(
     toolAccessRoutes(db, {
       deploymentMode: opts.deploymentMode,
@@ -1442,6 +1467,19 @@ export async function createApp(
       logger.warn({ err, siteId }, "website enquiry pull failed");
     },
   );
+  const stopWebsiteActivityScheduler = startWebsiteActivityScheduler(db, (err, siteId) => {
+    logger.warn({ err, siteId }, "website activity pull failed");
+  });
+  // GRE-4304: a participant's withdrawal gives the round's owner one task to re-run and re-release the synthesis.
+  const stopInterviewWithdrawalPromptScheduler = startInterviewWithdrawalPromptScheduler(
+    db, interviewBridge, { heartbeat: heartbeatService(db, { pluginWorkerManager: workerManager }) }, (err, roundId) => {
+      logger.warn({ err, roundId }, "interview withdrawal read failed");
+    },
+  );
+  websitePing = (siteId) => {
+    void stopWebsiteEnquiryScheduler.pull(siteId);
+    void stopWebsiteActivityScheduler.pull(siteId);
+  };
   // Startup only (never on the hourly interval — that would kill live
   // applies): apply jobs are in-memory in this single process, so any run
   // still "applying" now was interrupted by the previous shutdown and would
@@ -1550,6 +1588,8 @@ export async function createApp(
       }
       stopCrmSyncScheduler();
       stopWebsiteEnquiryScheduler();
+      stopWebsiteActivityScheduler();
+      stopInterviewWithdrawalPromptScheduler();
       devWatcher?.close();
       viteHtmlRenderer?.dispose();
       void viteDevServer?.close().catch(() => undefined);

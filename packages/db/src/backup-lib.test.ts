@@ -559,6 +559,63 @@ describeEmbeddedPostgres("runDatabaseBackup", () => {
   );
 
   it(
+    "copy engine writes COPY blocks, honours row filters, and restores through psql",
+    async () => {
+      const sourceConnectionString = await createTempDatabase();
+      const restoreConnectionString = await createSiblingDatabase(sourceConnectionString, "paperclip_copy_engine_restore");
+      const backupDir = createTempDir("paperclip-db-copy-engine-");
+      const sourceSql = postgres(sourceConnectionString, { max: 1, onnotice: () => {} });
+      const restoreSql = postgres(restoreConnectionString, { max: 1, onnotice: () => {} });
+      const originalPgDumpPath = process.env.GSAM_PG_DUMP_PATH;
+      process.env.GSAM_PG_DUMP_PATH = "/bin/false"; // must never be used by the copy engine
+
+      try {
+        await sourceSql.unsafe(`
+          CREATE TABLE "public"."copy_events" ("id" serial PRIMARY KEY, "note" text, "meta" jsonb, "created_at" timestamptz NOT NULL);
+          CREATE INDEX "copy_events_created_idx" ON "public"."copy_events" ("created_at");
+          INSERT INTO "public"."copy_events" ("note", "meta", "created_at") VALUES
+            (E'tab\there\nnew line \\\\ back', '{"path":"/x/y"}', now()),
+            ('old', NULL, now() - interval '30 days'),
+            (NULL, '{"a":"\u00e9"}', now());
+        `);
+
+        const result = await runDatabaseBackup({
+          connectionString: sourceConnectionString,
+          backupDir,
+          retention: { dailyDays: 7, weeklyWeeks: 4, monthlyMonths: 1 },
+          filenamePrefix: "paperclip-copy-engine",
+          backupEngine: "copy",
+          rowFilters: { copy_events: "created_at > now() - interval '14 days'" },
+        });
+
+        const backupSql = gunzipSync(await fs.promises.readFile(result.backupFile)).toString("utf8");
+        expect(backupSql).toContain(" FROM stdin;");
+        expect(backupSql).toContain("-- Data for: public.copy_events (2 rows)");
+
+        await runDatabaseRestore({ connectionString: restoreConnectionString, backupFile: result.backupFile });
+
+        const rows = await restoreSql.unsafe<{ note: string | null; meta: unknown }[]>(
+          `SELECT "note", "meta" FROM "public"."copy_events" ORDER BY "id"`,
+        );
+        expect(rows).toEqual([
+          { note: "tab\there\nnew line \\ back", meta: { path: "/x/y" } },
+          { note: null, meta: { a: "\u00e9" } },
+        ]);
+        const next = await restoreSql.unsafe<{ id: number }[]>(
+          `INSERT INTO "public"."copy_events" ("created_at") VALUES (now()) RETURNING "id"`,
+        );
+        expect(next[0]?.id).toBe(4);
+      } finally {
+        if (originalPgDumpPath === undefined) delete process.env.GSAM_PG_DUMP_PATH;
+        else process.env.GSAM_PG_DUMP_PATH = originalPgDumpPath;
+        await sourceSql.end();
+        await restoreSql.end();
+      }
+    },
+    60_000,
+  );
+
+  it(
     "backs up and restores CHECK constraints, keeping NOT VALID ones not validated",
     async () => {
       const sourceConnectionString = await createTempDatabase();
@@ -616,6 +673,66 @@ describeEmbeddedPostgres("runDatabaseBackup", () => {
         await expect(restoreSql.unsafe(`
           INSERT INTO "public"."check_test_events" ("type", "amount") VALUES ('bogus', 1)
         `)).rejects.toThrow(/check_test_events_type_check/);
+      } finally {
+        await sourceSql.end();
+        await restoreSql.end();
+      }
+    },
+    60_000,
+  );
+
+  it(
+    "backs up and restores NULLS NOT DISTINCT on unique constraints (GRE-3437)",
+    async () => {
+      const sourceConnectionString = await createTempDatabase();
+      const restoreConnectionString = await createSiblingDatabase(
+        sourceConnectionString,
+        "paperclip_restore_nulls_not_distinct",
+      );
+      const backupDir = createTempDir("paperclip-db-backup-nulls-not-distinct-");
+      const sourceSql = postgres(sourceConnectionString, { max: 1, onnotice: () => {} });
+      const restoreSql = postgres(restoreConnectionString, { max: 1, onnotice: () => {} });
+
+      try {
+        await sourceSql.unsafe(`
+          CREATE TABLE "public"."unique_test_slots" (
+            "id" serial PRIMARY KEY,
+            "scope_id" text,
+            "slot_key" text NOT NULL,
+            CONSTRAINT "unique_test_slots_scope_slot_uq" UNIQUE NULLS NOT DISTINCT ("scope_id", "slot_key"),
+            CONSTRAINT "unique_test_slots_plain_uq" UNIQUE ("id", "scope_id")
+          );
+          INSERT INTO "public"."unique_test_slots" ("scope_id", "slot_key") VALUES (NULL, 'a'), ('s1', 'a');
+        `);
+
+        const result = await runDatabaseBackup({
+          connectionString: sourceConnectionString,
+          backupDir,
+          retention: { dailyDays: 7, weeklyWeeks: 4, monthlyMonths: 1 },
+          filenamePrefix: "paperclip-test",
+          backupEngine: "javascript",
+        });
+
+        await runDatabaseRestore({
+          connectionString: restoreConnectionString,
+          backupFile: result.backupFile,
+        });
+
+        const constraints = await restoreSql.unsafe<{ conname: string; definition: string }[]>(`
+          SELECT c.conname, pg_get_constraintdef(c.oid) AS definition
+          FROM pg_constraint c
+          JOIN pg_class t ON t.oid = c.conrelid
+          WHERE t.relname = 'unique_test_slots' AND c.contype = 'u'
+          ORDER BY c.conname
+        `);
+        expect(constraints).toEqual([
+          { conname: "unique_test_slots_plain_uq", definition: "UNIQUE (id, scope_id)" },
+          { conname: "unique_test_slots_scope_slot_uq", definition: "UNIQUE NULLS NOT DISTINCT (scope_id, slot_key)" },
+        ]);
+
+        await expect(restoreSql.unsafe(`
+          INSERT INTO "public"."unique_test_slots" ("scope_id", "slot_key") VALUES (NULL, 'a')
+        `)).rejects.toThrow(/unique_test_slots_scope_slot_uq/);
       } finally {
         await sourceSql.end();
         await restoreSql.end();

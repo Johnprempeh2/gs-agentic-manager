@@ -235,6 +235,14 @@ The board can select multiple repositories from its usable personal and shared
 GitHub grants. Selection does not grant runtime credential access. Legacy workspace
 URLs remain valid. Project creation and repository replacement are transactional.
 See `doc/project-repositories.md` for the API and UI contract.
+Background project Git access requires a separate, explicit selection of one
+active personal GitHub Connector grant by an active project writer. Store the
+exact grant and consenting user on the project, with no inferred migration.
+Check current membership, project access, trust policy, workspace and repository
+scope, connection state, and repository permission on each background request.
+Public GitHub repositories use anonymous Git. Private or unknown repositories
+without valid consent receive no credential. Foreground task Git retains its
+active run identity policy.
 
 ## 7.6 `issues` (core task entity)
 
@@ -435,6 +443,7 @@ Operational policy:
   - `asset_id` uuid fk not null
   - `issue_comment_id` uuid fk null
 - V1 attachment serving contract:
+  - Stored object keys may contain consecutive dots inside filename segments; only `.` or `..` path segments and backslashes are invalid. This keeps existing uploads readable without allowing path traversal.
   - Default upload allowlist includes common images, PDF, plain text/markdown/JSON/CSV/HTML, ZIP, and video artifacts (`video/mp4`, `video/webm`, `video/quicktime`).
   - Attachment reads are company-scoped and expose stable path metadata: `contentPath`/`openPath` for inline-safe viewing and `downloadPath` for forced download.
   - Inline-safe responses use `Content-Disposition: inline`; unsafe types and explicit download requests use `attachment`.
@@ -1675,6 +1684,24 @@ harness/model routing and fails closed without ambient credential fallback.
 Legacy agents retain their authentication until validated adoption. See
 [AI Connections](connections/AI-CONNECTIONS.md) for company isolation, compatible
 methods, lifecycle, runtime enforcement, and migration details.
+
+### Delegated personal tool setup
+
+An agent may save a credential-free remote MCP draft only during its current
+standard assigned run. The agent needs an explicit `tools:manage_connections`
+grant. Its responsible user must be active in the same company and hold current
+connection-management authority, even when the general responsible-user check
+runs in shadow mode. The initial agent API accepts only a fixed HTTPS `/mcp`
+endpoint for a supported remote MCP gallery method; the user finishes OAuth or
+credential entry in the existing Apps UI. Agents can read credential-free
+metadata, rename an owned or personally granted tool connection, request a
+human reconnect, and install it on one named agent when both principals may
+configure that agent. The agent API cannot create an organization grant, add a
+company install, rotate credentials, edit policy, or call spending/sending tests.
+Grant scopes for this permission match `connectionId`, `provider`, `purpose`,
+`operation`, and `targetAgentId`; unknown keys fail closed. A draft creation is
+checked before it has an ID and checked again against its saved ID. Existing
+board connection routes keep their current behavior.
 ### Experimental task-bound email
 
 AgentMail channel connections extend the experimental conversation/task pipeline

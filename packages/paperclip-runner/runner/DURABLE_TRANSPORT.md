@@ -63,6 +63,10 @@ the P0 reserve. When the soft limit is reached, the runner enters backpressure
 and rejects the new non-P0 event rather than silently losing it. Exhausting the
 P0 reserve is an explicit unrecoverable condition.
 
+The ACPX sidecar separately caps queued stdout at 4 MiB. Exceeding that bound
+stops the owned provider and exits the sidecar with failure, rather than
+allowing unbounded process memory while the runner cannot read.
+
 ## Current boundary
 
 Durable mode is selected only when `paperclip-runnerd` receives

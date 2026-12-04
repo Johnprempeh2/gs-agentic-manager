@@ -1,6 +1,6 @@
-import { useId, useState, type ReactNode } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronDown, ChevronUp, ExternalLink, Loader2, MessageCircleQuestion } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpRight, ChevronDown, ChevronUp, ExternalLink, Loader2, MessageCircleQuestion, Sparkles } from "lucide-react";
 import type {
   Agent,
   AttentionDetailDeliverable,
@@ -22,6 +22,8 @@ import { AttentionInteractionResolver } from "../AttentionInteractionResolver";
 import { DecisionResolver } from "../DecisionResolver";
 import { ImageGalleryModal, type GalleryMediaItem } from "../ImageGalleryModal";
 import { MarkdownBody } from "../MarkdownBody";
+import { ApprovalPayloadRenderer } from "../ApprovalPayload";
+import { approvalsApi } from "../../api/approvals";
 import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
@@ -29,7 +31,7 @@ import { NotNowButton } from "./NotNowButton";
 import { AtDeskPanel } from "./AtDeskPanel";
 import { useIsPhone } from "../../hooks/useIsPhone";
 import { attachmentThumbnailSrc } from "../../lib/issue-attachments";
-import { DeliverableDocumentView } from "../deliverables/DeliverableDocument";
+import { DeliverableDocumentView, isHtmlDeliverable } from "../deliverables/DeliverableDocument";
 import { ReviewWorkEvidence, reviewDetailOf } from "../ReviewDecisionSummary";
 import { useToastActions } from "../../context/ToastContext";
 
@@ -108,6 +110,8 @@ export interface DecisionFeedCardProps {
    */
   compact?: boolean;
   className?: string;
+  /** The owner viewing a member's Desk: every card is theirs, decided only by Take over. */
+  viewingMember?: { userId: string; name: string } | null;
 }
 
 /**
@@ -149,6 +153,7 @@ export function DecisionFeedCard({
   quietSuccess = false,
   compact = false,
   className,
+  viewingMember = null,
 }: DecisionFeedCardProps) {
   const queryClient = useQueryClient();
   const { pushToast } = useToastActions();
@@ -185,6 +190,23 @@ export function DecisionFeedCard({
   const busy = actionMutation.isPending;
 
   const clarityAction = card.actions.find((action) => action.id === "ask_clarity") ?? null;
+  // A review keeps a mini chat with the agent that sent it (GRE-6542): ask,
+  // read the answer here, then approve or request changes.
+  const reviewChat = card.kinds.includes("review") && clarityAction !== null && !clarityAction.disabledReason;
+  const awaitingAnswer = reviewChat && clarityAwaitingAnswer(card.clarity);
+  useEffect(() => {
+    if (!awaitingAnswer) return;
+    // The feed refreshes each minute; while an answer is due, look sooner.
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - started > CLARITY_FAST_POLL_MS) {
+        window.clearInterval(timer);
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.attention(companyId) });
+    }, CLARITY_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [awaitingAnswer, companyId, queryClient]);
   const notNowAction = card.actions.find((action) => action.id === "not_now") ?? null;
   const actions = visibleCardActions(card);
   const openAction = actions.find((action) => action.id === openActionId) ?? null;
@@ -213,9 +235,18 @@ export function DecisionFeedCard({
   };
 
   const Frame = embedded ? "section" : "article";
+  // A card waiting on someone else (Ben's access): marked as theirs, and the
+  // owner decides it only after pressing Take over.
+  const routedTo = card.routedTo ?? viewingMember ?? null;
+  const [takenOver, setTakenOver] = useState(false);
+  const locked = Boolean(routedTo) && !takenOver;
+  const routedBar = routedTo ? (
+    <RoutedToBar name={routedTo.name} takenOver={takenOver} onTakeOver={() => setTakenOver(true)} />
+  ) : null;
 
   if (compact && !expanded) {
-    const mainAction = compactMainAction(card);
+    // A card waiting on someone else shows no quick action until Take over.
+    const mainAction = locked ? null : compactMainAction(card);
     // The short card says why it waits; what to do is the main action below.
     const reason = card.reason || card.decision;
     return (
@@ -224,9 +255,11 @@ export function DecisionFeedCard({
         data-decision-card={card.id}
         data-decision-kind={card.kind}
         data-decision-compact
+        data-decision-routed={routedTo ? routedTo.userId : undefined}
         aria-label={card.title}
       >
-        <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", severity.accent)} />
+        <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", routedTo ? "bg-status-info" : severity.accent)} />
+        {routedBar}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="shrink-0 rounded-full border border-border bg-accent px-2 py-0.5 font-medium text-foreground">
             {decisionKindLabel(card, card.kind)}
@@ -307,9 +340,11 @@ export function DecisionFeedCard({
       id={compact ? detailsId : undefined}
       data-decision-card={card.id}
       data-decision-kind={card.kind}
+      data-decision-routed={routedTo ? routedTo.userId : undefined}
       aria-label={embedded ? "Also on this task" : card.title}
     >
-      {embedded ? null : <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", severity.accent)} />}
+      {embedded ? null : <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", routedTo ? "bg-status-info" : severity.accent)} />}
+      {routedBar}
 
       {/* Eyebrow: every merged kind, the task, and when it last moved. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -393,6 +428,7 @@ export function DecisionFeedCard({
         ) : null}
         {card.setup ? <SetupFacts setup={card.setup} showTasks={!card.task} /> : null}
       </dl>
+      <WebsitePublishChanges card={card} />
 
       {card.atDesk ? (
         <AtDeskPanel
@@ -405,11 +441,21 @@ export function DecisionFeedCard({
 
       {reviewItem ? <ReviewWorkEvidence item={reviewItem} agentMap={agentMap} knownAgent={card.waiting} /> : null}
 
+      {reviewChat && !locked ? (
+        <ReviewMiniChat
+          companyId={companyId}
+          cardId={card.id}
+          clarity={card.clarity}
+          agentName={card.clarity?.agent?.name ?? card.waiting?.name ?? null}
+          onAsked={refresh}
+        />
+      ) : null}
+
       <DecisionCardDeliverables card={card} />
 
       <DecisionCardImages card={card} />
 
-      {questionItem && focusItemIssueId(questionItem) ? (
+      {questionItem && focusItemIssueId(questionItem) && !locked ? (
         <AttentionInteractionResolver
           companyId={companyId}
           issueId={focusItemIssueId(questionItem)!}
@@ -421,7 +467,7 @@ export function DecisionFeedCard({
         />
       ) : null}
 
-      {decisionItems.map((item) => (
+      {(locked ? [] : decisionItems).map((item) => (
         <DecisionResolver
           key={item.id}
           companyId={companyId}
@@ -432,7 +478,7 @@ export function DecisionFeedCard({
         />
       ))}
 
-      {card.clarity ? <ClarityThread clarity={card.clarity} /> : null}
+      {reviewChat ? null : card.clarity ? <ClarityThread clarity={card.clarity} /> : null}
 
       {card.recommendation ? (
         <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm" data-decision-recommendation>
@@ -441,7 +487,7 @@ export function DecisionFeedCard({
         </p>
       ) : null}
 
-      {actions.length > 0 ? (
+      {actions.length > 0 && !locked ? (
         <CardOptions
           title={answersInPlace ? "Other options" : "Your options"}
           actions={actions}
@@ -455,7 +501,7 @@ export function DecisionFeedCard({
 
       {clarityAction || (notNowAction && taskId) || card.task?.href ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          {clarityAction ? (
+          {clarityAction && !reviewChat ? (
             <Button
               type="button"
               size={isPhone ? "sm" : "xs"}
@@ -473,7 +519,7 @@ export function DecisionFeedCard({
           {notNowAction && taskId ? (
             <NotNowButton companyId={companyId} issueId={taskId} issueLabel={taskIdentifier} onTabled={onActed} />
           ) : null}
-          {clarityAction?.disabledReason ? (
+          {clarityAction?.disabledReason && !reviewChat ? (
             <span id={`clarity-reason-${card.id}`} className="text-xs text-muted-foreground">
               {clarityAction.disabledReason}
             </span>
@@ -497,7 +543,7 @@ export function DecisionFeedCard({
         </p>
       ) : null}
 
-      {clarityOpen && taskId && clarityAction && !clarityAction.disabledReason ? (
+      {clarityOpen && taskId && clarityAction && !clarityAction.disabledReason && !reviewChat ? (
         <AskForClarityForm
           companyId={companyId}
           cardId={card.id}
@@ -933,6 +979,13 @@ function DecisionCardDeliverables({ card }: { card: DecisionCard }) {
         ) : (
           <p className="min-w-0 flex-1 truncate text-sm font-medium">{shown.title}</p>
         )}
+        {shown.issueId && shown.attachmentId && isHtmlDeliverable(shown) ? (
+          <Button asChild size="xs" variant="secondary">
+            <Link to={`/issues/${shown.issueId}/design/${shown.attachmentId}?deliverable=${shown.id}`} disableIssueQuicklook data-decision-edit-live>
+              <Sparkles /> Edit live
+            </Link>
+          </Button>
+        ) : null}
         <Button asChild size="xs" variant="ghost">
           <a href={shown.contentPath} target="_blank" rel="noreferrer">
             Open full size
@@ -943,6 +996,132 @@ function DecisionCardDeliverables({ card }: { card: DecisionCard }) {
       <div className="h-80 sm:h-96">
         <DeliverableDocumentView source={{ ...shown, originalFilename: shown.originalFilename ?? null }} />
       </div>
+    </section>
+  );
+}
+
+const CLARITY_POLL_INTERVAL_MS = 5_000;
+const CLARITY_FAST_POLL_MS = 3 * 60_000;
+
+/** The last message in the card's mini chat is the board's own question. */
+export function clarityAwaitingAnswer(clarity: DecisionCard["clarity"]): boolean {
+  if (!clarity) return false;
+  const thread = clarity.thread ?? [];
+  if (thread.length > 0) return thread[thread.length - 1]!.from === "you";
+  return clarity.answer === null;
+}
+
+/**
+ * The review card's mini chat (GRE-6542): John asks the agent that sent the
+ * work, reads the answer here, and still has Approve and Request changes.
+ * A question never moves the task.
+ */
+export function ReviewMiniChat({
+  companyId,
+  cardId,
+  clarity,
+  agentName,
+  onAsked,
+}: {
+  companyId: string;
+  cardId: string;
+  clarity: DecisionCard["clarity"];
+  agentName: string | null;
+  onAsked: () => void;
+}) {
+  const who = agentName ?? "the agent";
+  const [question, setQuestion] = useState("");
+  const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
+  const ask = useMutation({
+    mutationFn: (text: string) => decisionsFeedApi.askClarity(companyId, cardId, { question: text, clientRequestId }),
+    onSuccess: () => {
+      setQuestion("");
+      setClientRequestId(newClientRequestId());
+      onAsked();
+    },
+  });
+  const messages = clarity?.thread?.length
+    ? clarity.thread
+    : clarity
+      ? [
+          { commentId: clarity.questionCommentId, from: "you" as const, body: clarity.question, at: clarity.askedAt },
+          ...(clarity.answer
+            ? [{ commentId: clarity.answer.commentId, from: "agent" as const, body: clarity.answer.body, at: clarity.answer.answeredAt }]
+            : []),
+        ]
+      : [];
+  const waiting = clarityAwaitingAnswer(clarity);
+  const fieldId = `review-chat-${cardId}`;
+  const submit = () => {
+    const text = question.trim();
+    if (text && !ask.isPending) ask.mutate(text);
+  };
+  return (
+    <section className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm" data-review-mini-chat>
+      {messages.length > 0 ? (
+        <ol className="space-y-2" aria-label={`Your questions to ${who}`}>
+          {messages.map((message) => (
+            <li
+              key={message.commentId}
+              className={cn(
+                "max-w-md rounded-lg px-3 py-2",
+                message.from === "you" ? "ml-auto bg-accent" : "mr-auto border border-border bg-card",
+              )}
+              data-review-chat-message={message.from}
+            >
+              <p className="text-xs font-medium text-muted-foreground">
+                {message.from === "you" ? "You" : who} · {relativeTime(message.at)}
+              </p>
+              {message.from === "you" ? (
+                <p className="whitespace-pre-wrap break-words">{message.body}</p>
+              ) : (
+                <MarkdownBody className="text-sm">{message.body}</MarkdownBody>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {waiting ? (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          <Loader2 className="size-3 animate-spin" aria-hidden /> {who} is answering.
+        </p>
+      ) : null}
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <label htmlFor={fieldId} className="sr-only">
+          Ask {who} a question
+        </label>
+        <Textarea
+          id={fieldId}
+          value={question}
+          rows={1}
+          maxLength={2000}
+          className="min-h-9 flex-1 resize-none"
+          placeholder={`Ask ${who} a question before you decide`}
+          onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <Button type="submit" size="sm" disabled={ask.isPending || question.trim() === ""}>
+          {ask.isPending ? <Loader2 className="animate-spin" /> : null}
+          Ask
+        </Button>
+      </form>
+      <p className="text-xs text-muted-foreground">The task stays with you. Approve or request changes when you are ready.</p>
+      {ask.error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {(ask.error as Error).message}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -966,6 +1145,41 @@ function ClarityThread({ clarity }: { clarity: NonNullable<DecisionCard["clarity
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 className="size-3 animate-spin" /> Waiting for {agentName} to answer.
         </p>
+      )}
+    </div>
+  );
+}
+
+/** John, 8 Nov: a Publish card lists each page, what changed and a View page link. */
+function WebsitePublishChanges({ card }: { card: DecisionCard }) {
+  const item = card.items.find((i) => i.sourceKind === "approval" && i.subject.metadata?.type === "website_publish");
+  const approvalId = item?.subject.id ?? null;
+  const { data } = useQuery({
+    queryKey: queryKeys.approvals.detail(approvalId ?? ""),
+    queryFn: () => approvalsApi.get(approvalId!),
+    enabled: !!approvalId,
+  });
+  if (data?.type !== "website_publish" || !data.payload) return null;
+  return <ApprovalPayloadRenderer type={data.type} payload={data.payload as Record<string, unknown>} />;
+}
+
+/**
+ * Marks a card that waits on someone else, in the info tone (a colour token,
+ * never faded text), with Take over for the owner.
+ */
+function RoutedToBar({ name, takenOver, onTakeOver }: { name: string; takenOver: boolean; onTakeOver: () => void }) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-info/40 bg-status-info-soft px-3 py-1.5 text-sm text-status-info-foreground"
+      data-decision-routed-bar
+    >
+      <span className="font-medium">
+        {takenOver ? `Deciding on behalf of ${name}` : `${name} to decide`}
+      </span>
+      {takenOver ? null : (
+        <Button type="button" size="xs" variant="outline" onClick={onTakeOver}>
+          Take over
+        </Button>
       )}
     </div>
   );

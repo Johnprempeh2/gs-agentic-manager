@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyIssueGraphLiveness } from "../services/issue-liveness.ts";
+import { classifyIssueReviewPaths } from "../services/recovery/issue-graph-liveness.ts";
 
 const companyId = "company-1";
 const managerId = "manager-1";
@@ -566,39 +567,82 @@ describe("issue graph liveness classifier", () => {
     });
   });
 
-  it("still flags a stalled in_review issue when its blocker has an active run", () => {
+  it("waits on an in_review issue's open blocker, then flags it once the blocker is done", () => {
+    // GRE-7050: while the blocker is open the review waits on it; once the
+    // blocker is done a pathless review is flagged as before.
     const reviewIssueId = "review-1";
     const activeBlockerId = "active-blocker-1";
+    const classify = (blockerStatus: string) =>
+      classifyIssueGraphLiveness({
+        issues: [
+          issue({
+            id: reviewIssueId,
+            identifier: "PAP-2279",
+            title: "Screenshot acceptance review",
+            status: "in_review",
+            assigneeAgentId: coderId,
+            executionState: null,
+          }),
+          issue({
+            id: activeBlockerId,
+            identifier: "PAP-2280",
+            title: "Active blocker",
+            status: blockerStatus,
+            assigneeAgentId: coderId,
+          }),
+        ],
+        relations: [{ companyId, blockerIssueId: activeBlockerId, blockedIssueId: reviewIssueId }],
+        agents: [agent(), manager],
+        activeRuns: blockerStatus === "done"
+          ? []
+          : [{ companyId, issueId: activeBlockerId, agentId: coderId, status: "running" }],
+      });
 
-    const findings = classifyIssueGraphLiveness({
-      issues: [
-        issue({
-          id: reviewIssueId,
-          identifier: "PAP-2279",
-          title: "Screenshot acceptance review",
-          status: "in_review",
-          assigneeAgentId: coderId,
-          executionState: null,
-        }),
-        issue({
-          id: activeBlockerId,
-          identifier: "PAP-2280",
-          title: "Active blocker",
-          status: "in_progress",
-          assigneeAgentId: coderId,
-        }),
-      ],
-      relations: [{ companyId, blockerIssueId: activeBlockerId, blockedIssueId: reviewIssueId }],
-      agents: [agent(), manager],
-      activeRuns: [{ companyId, issueId: activeBlockerId, agentId: coderId, status: "running" }],
-    });
+    expect(classify("in_progress")).toEqual([]);
 
+    const findings = classify("done");
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({
       issueId: reviewIssueId,
       state: "in_review_without_action_path",
       recoveryIssueId: reviewIssueId,
     });
+  });
+
+  it("does not count an agent reviewer as a live path while the review has an open blocker", () => {
+    // GRE-7050: the reviewer is not woken while a blocker is open, so a
+    // stranded blocker is still found through the review.
+    const reviewIssueId = "review-1";
+    const reviewerId = "reviewer-1";
+    const reviewIssue = issue({
+      id: reviewIssueId,
+      identifier: "PAP-2281",
+      title: "Blocked review",
+      status: "in_review",
+      assigneeAgentId: coderId,
+      executionState: { status: "pending", currentParticipant: { type: "agent", agentId: reviewerId } },
+    });
+    const input = {
+      issues: [
+        reviewIssue,
+        issue({
+          id: blockerId,
+          identifier: "PAP-2282",
+          title: "Unassigned blocker",
+          status: "todo",
+          assigneeAgentId: null,
+        }),
+      ],
+      relations: [{ companyId, blockerIssueId: blockerId, blockedIssueId: reviewIssueId }],
+      agents: [agent(), manager, agent({ id: reviewerId, name: "Reviewer" })],
+    };
+
+    expect(classifyIssueReviewPaths(input, reviewIssue)).toEqual([
+      expect.objectContaining({ kind: "blocker", ref: blockerId }),
+    ]);
+    expect(classifyIssueGraphLiveness(input)).toEqual([
+      expect.objectContaining({ issueId: reviewIssueId, state: "blocked_by_unassigned_issue" }),
+    ]);
   });
 
   it("ignores cross-company waiting paths for stalled in_review issues", () => {
@@ -626,5 +670,43 @@ describe("issue graph liveness classifier", () => {
       state: "in_review_without_action_path",
       recoveryIssueId: reviewIssueId,
     });
+  });
+
+  // GRE-7052 (row 198): GRE-1673 stayed "covered" for 45 days on wakes that never ran.
+  it("does not count a review wake queued more than 24 hours ago as a live path", () => {
+    const reviewIssueId = "review-1";
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const review = issue({
+      id: reviewIssueId,
+      identifier: "GRE-1673",
+      title: "PR #853 review",
+      status: "in_review",
+      assigneeAgentId: coderId,
+      executionState: null,
+    });
+    const wake = (queuedAt: string) => ({
+      id: `wake-${queuedAt}`,
+      companyId,
+      issueId: reviewIssueId,
+      agentId: coderId,
+      status: "deferred_issue_execution",
+      createdAt: queuedAt,
+    });
+    const classify = (queuedWakeRequests: ReturnType<typeof wake>[]) => {
+      const input = { issues: [review], relations: [], agents: [agent(), manager], queuedWakeRequests, now };
+      return { paths: classifyIssueReviewPaths(input, review), findings: classifyIssueGraphLiveness(input) };
+    };
+
+    const stale = classify([wake("2026-10-19T05:38:44.778Z"), wake("2026-12-02T11:59:59.000Z")]);
+    expect(stale.paths).toEqual([]);
+    expect(stale.findings).toEqual([
+      expect.objectContaining({ state: "in_review_without_action_path", recoveryIssueId: reviewIssueId }),
+    ]);
+
+    const fresh = classify([wake("2026-10-19T05:38:44.778Z"), wake("2026-12-02T12:00:00.000Z")]);
+    expect(fresh.paths).toEqual([
+      expect.objectContaining({ kind: "queued_wake", ref: "wake-2026-12-02T12:00:00.000Z" }),
+    ]);
+    expect(fresh.findings).toEqual([]);
   });
 });

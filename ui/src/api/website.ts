@@ -1,15 +1,22 @@
+import type { LiveDesignView, WebsiteDeployChanges, WebsiteProductionStatus } from "@greatstone/shared";
 import { api, ApiError, plainHttpErrorMessage } from "./client";
 import {
   WEBSITE_NOT_ENTITLED_CODE,
   type CreateWebsiteSitemapOption,
   type UpdateWebsiteSitemapOption,
   type WebsiteSitemapApproveResult,
+  type ApproveWebsiteReview,
+  type WebsiteReviewApproveResult,
+  type WebsiteReviewQueue,
   type WebsiteSitemapOption,
   type CreateWebsiteProperty,
   type CreateWebsiteSite,
   type UpdateWebsiteProperty,
   type UpdateWebsiteSite,
   type WebsiteMediaItem,
+  type WebsiteRedirect,
+  type WebsiteRedirectInput,
+  type SaveWebsiteRedirect,
   type WebsitePage,
   type WebsitePageDetail,
   type WebsitePageEditorLoad,
@@ -19,7 +26,8 @@ import {
   type WebsiteEntryDetail,
   type CreateWebsiteEntry,
   type CreateWebsiteChangeRequest,
-  type WebsiteChangeRequestResult,
+  type WebsiteChangeImage,
+  WebsiteChangeRequestResult,
   type WebsitePageComment,
   type WebsiteRelease,
   type WebsiteHomeSummary,
@@ -29,6 +37,7 @@ import {
   type WebsiteSite,
   type WebsiteTokenSecretOption,
   type WebsiteAccess,
+  type WebsiteHtmlImportResult,
   type WebsiteGoogleConnectStart,
   type WebsiteHub,
   type WebsiteOverview,
@@ -65,6 +74,9 @@ export const websiteApi = {
       `/companies/${encodeURIComponent(companyId)}/website/properties/${encodeURIComponent(propertyId)}`,
       patch,
     ),
+  /** Remove a website from the list (owners and admins). Refused while a site record still uses it. */
+  remove: (companyId: string, propertyId: string) =>
+    api.delete<void>(`/companies/${encodeURIComponent(companyId)}/website/properties/${encodeURIComponent(propertyId)}`),
   /** The linked project's website work (website hub, 23 Oct 2026). */
   hub: (companyId: string, propertyId: string) =>
     api.get<WebsiteHub>(
@@ -122,8 +134,39 @@ export const websiteModuleApi = {
       `${pagePath(companyId, siteId, pageId)}/revisions/${encodeURIComponent(revisionId)}`,
     ),
   /** Request publish: draft to review. A person with Publish rights approves it; nothing goes live here. */
+  /** The draft the site's /live-design route renders: the page's own part, its shared parts and the stylesheet. */
+  /** `sessionId`: the open editor's session, so its edits not saved yet show in the draft. */
+  liveDraft: (companyId: string, siteId: string, pageId: string, revisionId: string, sessionId?: string | null) =>
+    api.get<Record<string, unknown>>(
+      `${pagePath(companyId, siteId, pageId)}/live-draft?revision=${encodeURIComponent(revisionId)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}`,
+      { cache: "no-store" },
+    ),
+  /** Commits on staging that the public site does not have yet, for the editor's deploy button. Fails with 503 when unknown. */
+  deployChanges: (companyId: string, siteId: string) =>
+    api.get<WebsiteDeployChanges>(`${sitePath(companyId, siteId)}/deploy-changes`),
+  /** Live, Staging, what Deploy would change, the checks and recent Deploys (John, 11 Nov). 503 when GSAM cannot read them. */
+  production: (companyId: string, siteId: string) =>
+    api.get<WebsiteProductionStatus>(`${sitePath(companyId, siteId)}/production`, { cache: "no-store" }),
+  /** John's Deploy of what staging serves; refused if staging moved since the panel read it. */
+  deploy: (companyId: string, siteId: string, stagingCommit: string, stagingRelease: number) =>
+    api.post<{ request: string }>(`${sitePath(companyId, siteId)}/production/deploy`, { stagingCommit, stagingRelease }),
+  /** John's Deploy straight to live (skip staging): main's head with the approved content. */
+  deployDirect: (companyId: string, siteId: string, mainCommit: string) =>
+    api.post<{ request: string; release: number }>(`${sitePath(companyId, siteId)}/production/deploy-direct`, { mainCommit, confirm: "live" }),
+  /** Puts the previous live deploy back. */
+  rollbackLive: (companyId: string, siteId: string, deployId: string) =>
+    api.post<{ request: string }>(`${sitePath(companyId, siteId)}/production/rollback`, { deployId }),
+  /** Live design on the page (plan revision 8): opens or joins the session. */
+  liveStart: (companyId: string, siteId: string, pageId: string) =>
+    api.post<LiveDesignView>(`${pagePath(companyId, siteId, pageId)}/live`, {}),
+  /** Brings an earlier version back as the newest one, in the open live session. */
+  liveRestore: (companyId: string, siteId: string, pageId: string, revisionId: string) =>
+    api.post<LiveDesignView>(`${pagePath(companyId, siteId, pageId)}/live-restore`, { revisionId }),
   submitPage: (companyId: string, siteId: string, pageId: string) =>
     api.post<WebsitePage>(`${pagePath(companyId, siteId, pageId)}/submit`, {}),
+  /** Approve the page's latest saved version, from draft or review (website:publish, people only). Nothing is published. */
+  approvePage: (companyId: string, siteId: string, pageId: string) =>
+    api.post<WebsitePage>(`${pagePath(companyId, siteId, pageId)}/approve`, {}),
   restoreRevision: (companyId: string, siteId: string, pageId: string, revisionId: string, baseRevisionId: string) =>
     saveAnswer(
       api.post<WebsiteSaveResult>(
@@ -137,9 +180,34 @@ export const websiteModuleApi = {
     api.get<WebsitePageComment[]>(`${pagePath(companyId, siteId, pageId)}/change-requests`),
   requestChange: (companyId: string, siteId: string, pageId: string, input: CreateWebsiteChangeRequest) =>
     api.post<WebsiteChangeRequestResult>(`${pagePath(companyId, siteId, pageId)}/change-requests`, input),
+  /** GRE-2527: an image the person attached, stored on that change request task. The server checks type and size. */
+  uploadChangeImage: async (companyId: string, siteId: string, pageId: string, issueId: string, file: File) => {
+    // A pasted file can lose its data after the paste handler returns: read it now.
+    const safeFile = new File([await file.arrayBuffer()], file.name, { type: file.type });
+    const form = new FormData();
+    form.append("file", safeFile);
+    return api.postForm<WebsiteChangeImage>(`${pagePath(companyId, siteId, pageId)}/change-requests/${encodeURIComponent(issueId)}/images`, form);
+  },
   media: (companyId: string, siteId: string) => api.get<WebsiteMediaItem[]>(`${sitePath(companyId, siteId)}/media`),
+  /** GRE-4785: a media entry's new name; the file and the pages that use it do not change. */
+  renameMedia: (companyId: string, siteId: string, entryId: string, name: string) =>
+    api.patch<WebsiteMediaItem>(`${sitePath(companyId, siteId)}/media/${encodeURIComponent(entryId)}`, { name }),
+  /** GRE-4785: leaves the site at the next Publish. 409 `website_media_in_use` names the pages that use it. */
+  deleteMedia: (companyId: string, siteId: string, entryId: string) =>
+    api.delete<{ entryId: string }>(`${sitePath(companyId, siteId)}/media/${encodeURIComponent(entryId)}`),
+  /** GRE-4785: the site's redirects. Each change is a draft a person approves; it goes live with the next Publish. */
+  redirects: (companyId: string, siteId: string) => api.get<WebsiteRedirect[]>(`${sitePath(companyId, siteId)}/redirects`),
+  createRedirect: (companyId: string, siteId: string, input: WebsiteRedirectInput) =>
+    api.post<WebsiteRedirect>(`${sitePath(companyId, siteId)}/redirects`, input),
+  saveRedirect: (companyId: string, siteId: string, entryId: string, input: SaveWebsiteRedirect) =>
+    api.patch<WebsiteRedirect>(`${sitePath(companyId, siteId)}/redirects/${encodeURIComponent(entryId)}`, input),
+  deleteRedirect: (companyId: string, siteId: string, entryId: string) =>
+    api.delete<{ entryId: string }>(`${sitePath(companyId, siteId)}/redirects/${encodeURIComponent(entryId)}`),
   entries: (companyId: string, siteId: string, collection: string) =>
     api.get<WebsiteEntry[]>(`${sitePath(companyId, siteId)}/entries?collection=${encodeURIComponent(collection)}`),
+  /** Import a schema 2 release file as HTML drafts (people, website:edit). Nothing is published. */
+  importHtml: (companyId: string, siteId: string, file: unknown) =>
+    api.post<WebsiteHtmlImportResult>(`${sitePath(companyId, siteId)}/import-html`, file),
   importPublicDrafts: (companyId: string, siteId: string) =>
     api.post<{ imported: number; skipped: number; capturedAt: string }>(`${sitePath(companyId, siteId)}/entries/import-public-drafts`, {}),
   entry: (companyId: string, siteId: string, entryId: string) =>
@@ -154,6 +222,11 @@ export const websiteModuleApi = {
     api.post<WebsiteEntry>(`${entryPath(companyId, siteId, entryId)}/submit`, {}),
   approveEntry: (companyId: string, siteId: string, entryId: string) =>
     api.post<WebsiteEntry>(`${entryPath(companyId, siteId, entryId)}/approve`, {}),
+  /** Every page and entry in review (GRE-4078). */
+  review: (companyId: string, siteId: string) => api.get<WebsiteReviewQueue>(`${sitePath(companyId, siteId)}/review`),
+  /** Approve every item in review, or the chosen ids (website:publish, people only). Nothing is published. */
+  approveReview: (companyId: string, siteId: string, input: ApproveWebsiteReview = {}) =>
+    api.post<WebsiteReviewApproveResult>(`${sitePath(companyId, siteId)}/review/approve`, input),
   archiveEntry: (companyId: string, siteId: string, entryId: string) =>
     api.post<WebsiteEntry>(`${entryPath(companyId, siteId, entryId)}/archive`, {}),
   entryRevisions: (companyId: string, siteId: string, entryId: string) =>

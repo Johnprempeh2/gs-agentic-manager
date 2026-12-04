@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { windowsProcessKillGuardFiles } from "./process-kill-guard-windows.js";
 import { shellQuote } from "./ssh.js";
 
 /**
@@ -24,9 +25,12 @@ export type ProcessKillGuard = {
 
 export const PROCESS_KILL_GUARD_COMMANDS = ["pkill", "killall"] as const;
 
-/** The wrappers rely on procps/psmisc (Linux) or the BSD tools (macOS). */
+/**
+ * The wrappers rely on procps/psmisc (Linux) or the BSD tools (macOS); on
+ * Windows a taskkill guard asks Windows itself (process-kill-guard-windows.ts).
+ */
 export function processKillGuardSupported(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === "linux" || platform === "darwin";
+  return platform === "linux" || platform === "darwin" || platform === "win32";
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -48,9 +52,16 @@ function pathForms(value: string): string[] {
 /** Protected and exempt directories as the wrapper embeds them. */
 export function processKillGuardPaths(guard: ProcessKillGuard, homeDir = os.homedir()) {
   // A root or home directory would protect nearly every process the agent
-  // starts, so it is never used as a marker of live.
-  const protectedPaths = [...new Set(guard.protectedPaths.flatMap(pathForms))]
-    .filter((candidate) => candidate !== path.parse(candidate).root && !isInside(candidate, homeDir));
+  // starts, so it is never used as a marker of live. Reject all forms of a
+  // configured path together, since a symlink alias can point at home.
+  const homeForms = pathForms(homeDir);
+  const protectedPaths = [...new Set(guard.protectedPaths.flatMap((value) => {
+    const forms = pathForms(value);
+    return forms.some((candidate) =>
+      candidate === path.parse(candidate).root ||
+      homeForms.some((home) => isInside(candidate, home))
+    ) ? [] : forms;
+  }))];
   const exemptPaths = [...new Set(guard.ownWorkspace ? pathForms(guard.ownWorkspace) : [])]
     .filter((own) => protectedPaths.some((guarded) => own !== guarded && isInside(guarded, own)))
     .filter((own) => !protectedPaths.some((guarded) => isInside(own, guarded)));
@@ -507,6 +518,7 @@ export function processKillGuardFiles(
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   if (!guard || !processKillGuardSupported(platform)) return {};
+  if (platform === "win32") return windowsProcessKillGuardFiles(guard);
   const script = processKillGuardScript(guard, platform);
   return Object.fromEntries(PROCESS_KILL_GUARD_COMMANDS.map((name) => [name, script]));
 }

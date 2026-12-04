@@ -31,6 +31,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { errorHandler } from "../middleware/error-handler.js";
 import { gsamServedOrigins, websiteModuleRoutes } from "../routes/website-module.js";
 import { websiteModuleService } from "../services/website/module.js";
+import { resetLiveDesignSessions, startLiveDesign } from "../services/live-design.js";
 import { checkWebsiteConnection, type WebsiteConnectInput, type WebsiteConnectionChecker } from "../services/website/connect-check.js";
 import { fakeNetlifyConnect, type FakeNetlifyConnect } from "./helpers/fake-netlify-connect.js";
 import { accessService, instanceSettingsService } from "../services/index.js";
@@ -38,6 +39,10 @@ import { companySearchService } from "../services/company-search.js";
 import { secretService } from "../services/secrets.js";
 import { createLocalDiskStorageProvider } from "../storage/local-disk-provider.js";
 import { createStorageService } from "../storage/service.js";
+import type { StorageService } from "../storage/types.js";
+import { signWebsiteMediaLink, WEBSITE_MEDIA_LINK_TTL_SECONDS } from "../services/website/media-file.js";
+import publicImport from "../services/website/public-import-v1.json" with { type: "json" };
+import firstImportKeys from "./fixtures/website-public-import-2026-10-22-keys.json" with { type: "json" };
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -90,23 +95,24 @@ describeEmbeddedPostgres("website module routes", () => {
     rmSync(keyFolder, { recursive: true, force: true });
   });
 
+  const MEDIA_SECRET = "test-media-link-secret";
   const localBoard: Actor = { type: "board", userId: "local-board", source: "local_implicit", isInstanceAdmin: true };
 
   // The connect check (GRE-2137) calls Netlify and the site: every test gets a passing fake unless it sets its own.
-  const passingCheck: WebsiteConnectionChecker = async () => ({ ok: true, engineVersion: "0.1.0" });
+  const passingCheck: WebsiteConnectionChecker = async () => ({ ok: true, engineVersion: "0.1.0", releaseSchemaVersion: 1 });
   let connectCheck: WebsiteConnectionChecker = passingCheck;
   afterEach(() => {
     connectCheck = passingCheck;
   });
 
-  function app(actor: Actor = localBoard) {
+  function app(actor: Actor = localBoard, storage?: StorageService) {
     const instance = express();
     instance.use(express.json({ limit: "10mb" }));
     instance.use((req, _res, next) => {
       req.actor = actor;
       next();
     });
-    instance.use("/api", websiteModuleRoutes(db, { gsamOrigins: ["https://gsam.example.test"], checkConnection: (input) => connectCheck(input) }));
+    instance.use("/api", websiteModuleRoutes(db, { gsamOrigins: ["https://gsam.example.test"], checkConnection: (input) => connectCheck(input), storage, mediaLinkSecret: () => MEDIA_SECRET }));
     instance.use(errorHandler);
     return instance;
   }
@@ -206,11 +212,13 @@ describeEmbeddedPostgres("website module routes", () => {
   it("connect check: stores the engine version /_release reports, and checks with the pasted token", async () => {
     await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
     const company = await seedCompany("Checked");
-    const netlify = withFakeNetlify({});
+    const netlify = withFakeNetlify({ release: { status: 200, body: { number: 1, engine: { version: "0.2.0", commit: "abc" }, supportedReleaseSchemas: [1, 2], siteContract: 1 } } });
     const site = (await request(app()).post(`/api/companies/${company.id}/website/sites`).send(connectBody).expect(201)).body as WebsiteSite;
     expect(site.engineVersion).toBe("0.2.0");
     const [row] = await db.select().from(websiteSite).where(eq(websiteSite.id, site.id));
     expect(row!.engineVersion).toBe("0.2.0");
+    expect(site.releaseSchemaVersion).toBe(2);
+    expect(row!.releaseSchemaVersion).toBe(2);
     expect(netlify.calls.map((call) => call.url)).toEqual([
       "https://api.netlify.com/api/v1/sites/netlify-site",
       "https://www.check.test/_release",
@@ -276,9 +284,13 @@ describeEmbeddedPostgres("website module routes", () => {
     await request(app()).patch(base).send({ domain: "check.test" }).expect(200);
     expect(moved.calls[0]!.authorization).toBe("Bearer nfp_check_token_value_1");
 
-    withFakeNetlify({ site: { id: "netlify-site", name: "check-site", custom_domain: "check.test" }, release: { status: 200, body: { engine: { version: "0.3.1" }, supportedReleaseSchemas: [1], siteContract: 1 } } });
+    withFakeNetlify({ site: { id: "netlify-site", name: "check-site", custom_domain: "check.test" }, release: { status: 200, body: { engine: { version: "0.3.1" }, supportedReleaseSchemas: [1, 2], siteContract: 1 } } });
     const updated = await request(app()).patch(base).send({ netlifyToken: "nfp_good_token_value_33" }).expect(200);
     expect(updated.body.engineVersion).toBe("0.3.1");
+    // GRE-4215: re-verify records the newest release schema the engine reads.
+    expect(updated.body.releaseSchemaVersion).toBe(2);
+    const [after] = await db.select().from(websiteSite).where(eq(websiteSite.id, site.id));
+    expect(after!.releaseSchemaVersion).toBe(2);
   });
 
   it("isolation 1, 2, 8: company A cannot read or list company B's site, page, entry or revisions", async () => {
@@ -407,18 +419,232 @@ describeEmbeddedPostgres("website module routes", () => {
     expect(changed.body).toMatchObject({ status: "draft", approvedRevisionId: null });
   });
 
+  describe("bulk approve (GRE-4078)", () => {
+    /** Alpha with two more pages: home and /about in review, /draft left as a draft, and the entry in review. */
+    async function seedReview() {
+      const world = await seedWorld("Bulk", "bulk.test");
+      const http = request(app());
+      const base = `/api/companies/${world.company.id}/website/sites/${world.site.id}`;
+      const about = (await http.post(`${base}/pages`).send({ slug: "/about", title: "About" }).expect(201)).body as WebsitePageDetail;
+      const draft = (await http.post(`${base}/pages`).send({ slug: "/draft", title: "Draft" }).expect(201)).body as WebsitePageDetail;
+      await http.post(`${base}/pages/${world.page.id}/submit`).send({}).expect(200);
+      await http.post(`${base}/pages/${about.id}/submit`).send({}).expect(200);
+      await http.post(`${base}/entries/${world.entry.id}/submit`).send({}).expect(200);
+      return { ...world, base, about, draft };
+    }
+
+    async function statusOf(table: typeof websitePage | typeof websiteEntry, id: string) {
+      const [row] = await db.select({ status: table.status, approvedRevisionId: table.approvedRevisionId }).from(table).where(eq(table.id, id));
+      return row!;
+    }
+
+    it("a person with Publish rights approves every item in review in one call, with the single-approve record", async () => {
+      await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+      const world = await seedReview();
+      const owner = await seedUser(world.company.id, "owner");
+      const http = request(app(owner));
+
+      const queue = (await http.get(`${world.base}/review`).expect(200)).body;
+      expect(queue.pages.map((page: { slug: string }) => page.slug)).toEqual(["/", "/about"]);
+      expect(queue.entries.map((entry: { id: string }) => entry.id)).toEqual([world.entry.id]);
+      // The list says what the entry is, so no screen has to show its key. The content itself stays out.
+      expect(queue.entries[0].summary).toEqual({
+        name: "Bulk product", slug: "aspose-pdf-net", short_description: "Test product", description: null,
+        from_price_minor: null, from_price_currency: null, vendor: "Aspose", category: "PDF", variants: [],
+      });
+      expect(queue.entries[0].content).toBeUndefined();
+
+      const res = await http.post(`${world.base}/review/approve`).send({}).expect(200);
+      expect(new Set(res.body.approvedPageIds)).toEqual(new Set([world.page.id, world.about.id]));
+      expect(res.body.approvedEntryIds).toEqual([world.entry.id]);
+      expect(res.body.skipped).toEqual([]);
+
+      expect(await statusOf(websitePage, world.page.id)).toEqual({ status: "approved", approvedRevisionId: world.page.latestRevisionId });
+      expect(await statusOf(websitePage, world.about.id)).toEqual({ status: "approved", approvedRevisionId: world.about.latestRevisionId });
+      expect(await statusOf(websiteEntry, world.entry.id)).toEqual({ status: "approved", approvedRevisionId: world.entry.latestRevisionId });
+      // Not in review: not changed.
+      expect(await statusOf(websitePage, world.draft.id)).toEqual({ status: "draft", approvedRevisionId: null });
+      // Approving does not publish.
+      expect(await db.select().from(websiteRelease).where(eq(websiteRelease.siteId, world.site.id))).toHaveLength(0);
+
+      // Each item has the record a single approve writes: same action, actor and details.
+      const logged = await db.select().from(activityLog).where(eq(activityLog.companyId, world.company.id));
+      const approvals = logged.filter((row) => row.action === "website.page_approved" || row.action === "website.entry_approved");
+      expect(approvals).toHaveLength(3);
+      for (const row of approvals) {
+        expect(row).toMatchObject({ actorType: "user", actorId: owner.type === "board" ? owner.userId : null });
+        expect(Object.keys(row.details ?? {}).sort()).toEqual(["revisionId", "siteId"]);
+      }
+      expect(logged.find((row) => row.action === "website.review_bulk_approved")?.details).toEqual({ pages: 2, entries: 1, skipped: 0 });
+
+      // Nothing left in review.
+      expect((await http.get(`${world.base}/review`).expect(200)).body).toEqual({ pages: [], entries: [] });
+    });
+
+    it("approves only the chosen ids and skips the ones not in review, with the reason", async () => {
+      await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+      const world = await seedReview();
+      const http = request(app());
+      const res = await http.post(`${world.base}/review/approve`).send({ pageIds: [world.about.id, world.draft.id], entryIds: [] }).expect(200);
+      expect(res.body.approvedPageIds).toEqual([world.about.id]);
+      expect(res.body.approvedEntryIds).toEqual([]);
+      expect(res.body.skipped).toEqual([
+        { kind: "page", id: world.draft.id, title: "Draft", reason: "This is not in review, so it was not approved." },
+      ]);
+      // The ones not chosen stay in review; the draft stays a draft.
+      expect((await statusOf(websitePage, world.page.id)).status).toBe("review");
+      expect((await statusOf(websiteEntry, world.entry.id)).status).toBe("review");
+      expect((await statusOf(websitePage, world.draft.id)).status).toBe("draft");
+    });
+
+    it("mixed states: an archived item and an entry with incomplete fields are skipped, the rest approved", async () => {
+      await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+      const world = await seedReview();
+      const http = request(app());
+      await http.post(`${world.base}/pages/${world.about.id}/archive`).send({}).expect(200);
+      // An entry in review whose saved fields no longer pass the schema (as an old import could leave it).
+      await db.update(documents).set({ latestBody: JSON.stringify({ data: { name: "Incomplete" } }) }).where(eq(documents.id, world.entry.documentId));
+
+      const res = await http.post(`${world.base}/review/approve`).send({}).expect(200);
+      expect(res.body.approvedPageIds).toEqual([world.page.id]);
+      expect(res.body.approvedEntryIds).toEqual([]);
+      expect(res.body.skipped.map((item: { kind: string; id: string }) => [item.kind, item.id])).toEqual([
+        ["page", world.about.id],
+        ["entry", world.entry.id],
+      ]);
+      expect((await statusOf(websitePage, world.about.id)).status).toBe("review");
+      expect((await statusOf(websiteEntry, world.entry.id)).status).toBe("review");
+      expect((await statusOf(websitePage, world.draft.id)).status).toBe("draft");
+    });
+
+    it("a person or agent without Publish rights gets 403 and nothing changes", async () => {
+      await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+      const world = await seedReview();
+      const operator = await seedUser(world.company.id, "operator");
+      const { actor: agent } = await seedAgent(world.company.id, ["website:view", "website:edit", "website:publish"]);
+
+      // Both may see the list.
+      await request(app(operator)).get(`${world.base}/review`).expect(200);
+      await request(app(agent)).get(`${world.base}/review`).expect(200);
+
+      const person = await request(app(operator)).post(`${world.base}/review/approve`).send({}).expect(403);
+      expect(person.body.details).toMatchObject({ code: "website_permission_missing", permission: "website:publish" });
+      const byAgent = await request(app(agent)).post(`${world.base}/review/approve`).send({}).expect(403);
+      expect(byAgent.body.details).toMatchObject({ code: "website_publish_agent_refused" });
+
+      expect((await statusOf(websitePage, world.page.id)).status).toBe("review");
+      expect((await statusOf(websiteEntry, world.entry.id)).status).toBe("review");
+    });
+
+    it("another company's ids and a scoped grant on another site change nothing", async () => {
+      await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+      const world = await seedReview();
+      const other = await seedWorld("Other", "other.test");
+      await request(app()).post(`/api/companies/${other.company.id}/website/sites/${other.site.id}/pages/${other.page.id}/submit`).send({}).expect(200);
+
+      // Company B's page id, sent to company A's site: not on this site, so not touched.
+      const res = await request(app()).post(`${world.base}/review/approve`).send({ pageIds: [other.page.id] }).expect(200);
+      expect(res.body).toEqual({ approvedPageIds: [], approvedEntryIds: [], skipped: [] });
+      expect((await statusOf(websitePage, other.page.id)).status).toBe("review");
+
+      // A person of A calling under B's company id.
+      const owner = await seedUser(world.company.id, "owner");
+      await request(app(owner)).post(`/api/companies/${other.company.id}/website/sites/${other.site.id}/review/approve`).send({}).expect(403);
+
+      // Publish rights scoped to another site of A: not found.
+      const second = (await request(app()).post(`/api/companies/${world.company.id}/website/sites`)
+        .send({ name: "Second", domain: "second.bulk.test", netlifySiteId: "n2" }).expect(201)).body as WebsiteSite;
+      const scoped = await seedUser(world.company.id, "operator", [{ key: "website:publish", scope: { siteIds: [second.id] } }]);
+      await request(app(scoped)).post(`${world.base}/review/approve`).send({}).expect(404);
+      expect((await statusOf(websitePage, world.page.id)).status).toBe("review");
+    });
+  });
+
   it("imports the dated public snapshot once as drafts", async () => {
     await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
     const { company, site } = await seedWorld("Import", "import.test");
     const http = request(app());
     const path = `/api/companies/${company.id}/website/sites/${site.id}/entries/import-public-drafts`;
     const first = await http.post(path).send({}).expect(200);
-    expect(first.body).toMatchObject({ imported: 75, skipped: 0 });
+    expect(first.body).toMatchObject({ imported: 210, skipped: 0 });
     const second = await http.post(path).send({}).expect(200);
-    expect(second.body).toMatchObject({ imported: 0, skipped: 75 });
+    expect(second.body).toMatchObject({ imported: 0, updated: 0, skipped: 210 });
     const team = await http.get(`/api/companies/${company.id}/website/sites/${site.id}/entries?collection=public-person`).expect(200);
     expect(team.body).toHaveLength(6);
+    expect(team.body[0].summary).toMatchObject({ name: publicImport.people[0].name, short_description: publicImport.people[0].role });
+    // A product is keyed by its id: the list carries its name, price and edition SKUs, not its whole content.
+    const source = publicImport.products.find((product) => product.variants.some((variant) => variant.sku))!;
+    const products = await http.get(`/api/companies/${company.id}/website/sites/${site.id}/entries?collection=product`).expect(200);
+    const listed = products.body.find((entry: { entryKey: string }) => entry.entryKey === source.id);
+    expect(listed.summary).toMatchObject({ name: source.name, slug: source.slug, from_price_minor: source.from_price_minor, vendor: source.vendor.name, category: source.category.name });
+    expect(listed.summary.variants).toHaveLength(source.variants.length);
+    expect(listed.content).toBeUndefined();
+    expect(JSON.stringify(products.body).length).toBeLessThan(400_000);
     expect(JSON.stringify(team.body)).not.toContain("inviteToken");
+  });
+
+  it("re-import over the 24-product snapshot adds only the missing products and keeps existing entries (GRE-4698)", async () => {
+    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+    const { company, site, entry: seeded } = await seedWorld("Reimport", "reimport.test");
+    const service = websiteModuleService(db);
+    const actor = { agentId: null, userId: "local-board" };
+    // The site as the 22 Oct import left it: 10 vendors, 32 categories, 24 products, 6 people, 3 forms.
+    // Each old product carries a local edit, so an overwrite would show.
+    const bundled = Object.fromEntries(["vendors", "categories", "products"].map((key) =>
+      [key, new Map((publicImport[key as "vendors"] as Array<{ id: string }>).map((row) => [row.id, row]))])) as Record<string, Map<string, Record<string, unknown>>>;
+    const collectionOf = { vendors: "vendor", categories: "category", products: "product" } as const;
+    // The last old product is left as its import wrote it, with a stale price: a re-run refreshes it.
+    const staleKey = firstImportKeys.products.at(-1)!;
+    for (const key of ["vendors", "categories", "products"] as const) {
+      for (const id of firstImportKeys[key]) {
+        const data = bundled[key].get(id)!;
+        if (key === "products" && id === staleKey) {
+          await service.createEntry(company.id, site.id, { collection: "product", entryKey: id, content: { data: { ...data, from_price_minor: null } } }, actor);
+          continue;
+        }
+        const entry = await service.createEntry(company.id, site.id, { collection: collectionOf[key], entryKey: id, content: { data } }, actor);
+        if (key !== "products") continue;
+        const row = (await service.getEntryRow(company.id, site.id, entry.id))!;
+        await service.saveEntryRevision(row, { content: { data: { ...data, name: `Edited ${id}` } }, baseRevisionId: entry.latestRevisionId!, actor });
+      }
+    }
+    for (const [index, person] of publicImport.people.entries()) {
+      await service.createEntry(company.id, site.id, { collection: "public-person", entryKey: `public-person-${index + 1}`, content: person }, actor);
+    }
+    for (const form of publicImport.forms) await service.createEntry(company.id, site.id, { collection: "form", entryKey: form.key, content: form }, actor);
+    const imports = new Set(["vendor", "category", "product", "public-person", "form"]);
+    const before = new Map((await service.listEntries(company.id, site.id)).filter((entry) => imports.has(entry.collection) && entry.id !== seeded.id).map((entry) => [entry.id, entry.latestRevisionId]));
+    expect(before.size).toBe(75);
+
+    const path = `/api/companies/${company.id}/website/sites/${site.id}/entries/import-public-drafts`;
+    const result = await request(app()).post(path).send({}).expect(200);
+    expect(result.body).toMatchObject({ imported: 135, updated: 1, skipped: 74 });
+
+    const after = (await service.listEntries(company.id, site.id)).filter((entry) => entry.id !== seeded.id);
+    const count = (collection: string) => after.filter((entry) => entry.collection === collection).length;
+    expect({ product: count("product"), category: count("category"), vendor: count("vendor") }).toEqual({ product: 159, category: 32, vendor: 10 });
+    expect(new Set(after.map((entry) => `${entry.collection}:${entry.entryKey}`)).size).toBe(after.length);
+    const stale = after.find((entry) => entry.collection === "product" && entry.entryKey === staleKey)!;
+    for (const [id, revisionId] of before) if (id !== stale.id) expect(after.find((entry) => entry.id === id)?.latestRevisionId).toBe(revisionId);
+    const refreshed = await service.entryDetail((await service.getEntryRow(company.id, site.id, stale.id))!);
+    expect(refreshed?.content).toEqual({ data: bundled.products.get(staleKey) });
+    expect(stale.latestRevisionNumber).toBe(2);
+    // A second run changes nothing.
+    expect((await request(app()).post(path).send({}).expect(200)).body).toMatchObject({ imported: 0, updated: 0, skipped: 210 });
+    const oldProduct = after.find((entry) => entry.collection === "product" && entry.entryKey === firstImportKeys.products[0])!;
+    const row = await service.getEntryRow(company.id, site.id, oldProduct.id);
+    const detail = await service.entryDetail(row!);
+    expect((detail?.content as { data: { name: string } }).data.name).toBe(`Edited ${firstImportKeys.products[0]}`);
+  });
+
+  it("the bundled public snapshot holds the full catalogue: 159 products, 32 categories, 10 vendors", () => {
+    expect({ products: publicImport.products.length, categories: publicImport.categories.length, vendors: publicImport.vendors.length })
+      .toEqual({ products: 159, categories: 32, vendors: 10 });
+    for (const key of ["vendors", "categories", "products"] as const) {
+      const ids = (publicImport[key] as Array<{ id: string }>).map((row) => row.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual(expect.arrayContaining(firstImportKeys[key]));
+    }
   });
 
   it("isolation 9: page and entry documents never show in company search", async () => {
@@ -1000,6 +1226,137 @@ describeEmbeddedPostgres("website module routes", () => {
       await expect(storage.getObject(a.company.id, `${a.company.id}/../${b.company.id}/x.png`)).rejects.toMatchObject({ status: 400 });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("media files (GRE-4265): a site's own media entry is served by <sha256>.<ext> before release; anything else is 404", async () => {
+    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+    const a = await seedWorld("Alpha", "alpha.test");
+    const b = await seedWorld("Bravo", "bravo.test");
+    const root = mkdtempSync(path.join(os.tmpdir(), "gsam-media-file-"));
+    try {
+      const storage = createStorageService(createLocalDiskStorageProvider(root));
+      const store = async (companyId: string, body: string, contentType: string, name: string) => {
+        const put = await storage.putFile({ companyId, namespace: "website", originalFilename: name, contentType, body: Buffer.from(body) });
+        const [row] = await db.insert(assets).values({ companyId, ...put }).returning();
+        return row!;
+      };
+      const logo = await store(a.company.id, "alpha-logo-bytes", "image/png", "logo.png");
+      const icon = await store(a.company.id, "<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", "icon.svg");
+      const unlisted = await store(a.company.id, "not-in-media", "image/png", "loose.png");
+      const bravo = await store(b.company.id, "bravo-logo-bytes", "image/png", "bravo.png");
+      const add = (world: typeof a, entryKey: string, assetId: string) =>
+        request(app()).post(`/api/companies/${world.company.id}/website/sites/${world.site.id}/entries`).send({ collection: "media", entryKey, content: { assetId, alt: entryKey } }).expect(201);
+      await add(a, "logo", logo.id);
+      await add(a, "icon", icon.id);
+      await add(b, "bravo", bravo.id);
+
+      const http = request(app(localBoard, storage));
+      const aMedia = `/api/companies/${a.company.id}/website/sites/${a.site.id}/media`;
+      const png = await http.get(`${aMedia}/${logo.sha256}.png`).buffer(true).expect(200);
+      expect(png.headers["content-type"]).toBe("image/png");
+      expect(png.headers["x-content-type-options"]).toBe("nosniff");
+      expect(Buffer.from(png.body).toString()).toBe("alpha-logo-bytes");
+      const svg = await http.get(`${aMedia}/${icon.sha256}.svg`).buffer(true).expect(200);
+      expect(svg.headers["content-type"]).toBe("image/svg+xml");
+      expect(svg.headers["content-security-policy"]).toContain("sandbox");
+
+      for (const url of [
+        `${aMedia}/${bravo.sha256}.png`, // another company's site media
+        `/api/companies/${a.company.id}/website/sites/${b.site.id}/media/${bravo.sha256}.png`,
+        `${aMedia}/${unlisted.sha256}.png`, // an asset with no media entry
+        `${aMedia}/${"0".repeat(64)}.png`, // unknown hash
+        `${aMedia}/${logo.sha256}.jpg`, // wrong ext
+        `${aMedia}/${logo.sha256}`,
+        `${aMedia}/..%2F..%2F${logo.objectKey.replace(/\//g, "%2F")}`,
+        `${aMedia}/${logo.sha256}.png%2F..%2F..%2Fx`,
+      ]) {
+        const response = await http.get(url);
+        expect(response.status, url).toBe(404);
+        expect(JSON.stringify(response.body)).not.toContain("bravo-logo-bytes");
+      }
+      // Read only: no other method answers.
+      for (const method of ["post", "put", "patch", "delete"] as const) {
+        expect((await http[method](`${aMedia}/${logo.sha256}.png`)).status, method).toBe(404);
+      }
+      // An agent of company A is refused at B's company and gets nothing of B's file.
+      const { actor: agentActor } = await seedAgent(a.company.id, ["website:view"]);
+      const crossCompany = await request(app(agentActor, storage)).get(`/api/companies/${b.company.id}/website/sites/${b.site.id}/media/${bravo.sha256}.png`).expect(403);
+      expect(JSON.stringify(crossCompany.body)).not.toContain("bravo-logo-bytes");
+      await request(app(agentActor, storage)).get(`${aMedia}/${logo.sha256}.png`).expect(200);
+      // Signed links (the sandboxed frame sends no cookie): a good signature serves with no session.
+      const anon = request(app({ type: "none", source: "none" } as Actor, storage));
+      const file = `${logo.sha256}.png`;
+      const sig = (input: { companyId?: string; siteId?: string; file?: string }, now = Date.now()) =>
+        signWebsiteMediaLink(MEDIA_SECRET, { companyId: a.company.id, siteId: a.site.id, file, ...input }, now);
+      const signedPng = await anon.get(`${aMedia}/${file}?sig=${sig({})}`).buffer(true).expect(200);
+      expect(signedPng.headers["content-type"]).toBe("image/png");
+      expect(Buffer.from(signedPng.body).toString()).toBe("alpha-logo-bytes");
+      expect((await anon.get(`${aMedia}/${file}`)).status).toBeGreaterThanOrEqual(401);
+      const good = sig({});
+      for (const bad of [
+        "", // empty
+        "garbage",
+        `${good.split(".")[0]}.${"A".repeat(43)}`, // forged mac
+        `${Number(good.split(".")[0]) + 60}.${good.split(".")[1]}`, // moved expiry
+        sig({}, Date.now() - (WEBSITE_MEDIA_LINK_TTL_SECONDS + 1) * 1000), // expired
+        sig({ file: `${icon.sha256}.svg` }), // signed for another file
+        sig({ siteId: b.site.id }), // signed for another site
+        signWebsiteMediaLink("another-secret", { companyId: a.company.id, siteId: a.site.id, file }),
+      ]) {
+        expect((await anon.get(`${aMedia}/${file}?sig=${encodeURIComponent(bad)}`)).status, bad).toBe(404);
+      }
+      // A link signed for B's own file still serves only B's site, and never A's file under B.
+      const bravoFile = `${bravo.sha256}.png`;
+      const bravoSig = signWebsiteMediaLink(MEDIA_SECRET, { companyId: b.company.id, siteId: b.site.id, file: bravoFile });
+      await anon.get(`/api/companies/${b.company.id}/website/sites/${b.site.id}/media/${bravoFile}?sig=${bravoSig}`).expect(200);
+      await anon.get(`${aMedia}/${bravoFile}?sig=${bravoSig}`).expect(404);
+      const aSigForBravo = signWebsiteMediaLink(MEDIA_SECRET, { companyId: a.company.id, siteId: a.site.id, file: bravoFile });
+      await anon.get(`${aMedia}/${bravoFile}?sig=${aSigForBravo}`).expect(404);
+      // An archived entry no longer serves its file.
+      const [logoEntry] = (await http.get(`${aMedia.replace(/\/media$/, "")}/entries?collection=media`).expect(200)).body.filter((e: { entryKey: string }) => e.entryKey === "logo");
+      await http.post(`${aMedia.replace(/\/media$/, "")}/entries/${logoEntry.id}/archive`).expect(200);
+      await http.get(`${aMedia}/${logo.sha256}.png`).expect(404);
+      await anon.get(`${aMedia}/${file}?sig=${sig({})}`).expect(404);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("live frame (GRE-4265): media paths point at GSAM's media route and the frame's CSP allows them", async () => {
+    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+    const a = await seedWorld("Alpha", "alpha.test");
+    const http = request(app());
+    const pageUrl = `/api/companies/${a.company.id}/website/sites/${a.site.id}/pages/${a.page.id}`;
+    const hash = "b".repeat(64);
+    const detail = (await http.get(pageUrl).expect(200)).body;
+    const saved = (await http.put(`${pageUrl}/content`).send({ content: { format: "gs-html", html: `<img src="/media/${hash}.png" alt="Logo">`, css: "" }, baseRevisionId: detail.latestRevisionId }).expect(200)).body;
+    const frame = await http.get(`${pageUrl}/live-frame?revision=${saved.revisionId}`).expect(200);
+    const link = new RegExp(`src="/api/companies/${a.company.id}/website/sites/${a.site.id}/media/${hash}\\.png\\?sig=(\\d+\\.[A-Za-z0-9_-]{43})"`);
+    const sig = link.exec(frame.text)?.[1];
+    expect(sig).toBe(signWebsiteMediaLink(MEDIA_SECRET, { companyId: a.company.id, siteId: a.site.id, file: `${hash}.png` }, Number(sig!.split(".")[0]) * 1000 - WEBSITE_MEDIA_LINK_TTL_SECONDS * 1000));
+    expect(frame.headers["content-security-policy"]).toMatch(/img-src data: blob:[^;]*'self'/);
+  });
+
+  it("live frame and draft: with the editor's session they show its edits not saved yet, and only for its version", async () => {
+    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: true });
+    const a = await seedWorld("Alpha", "alpha.test");
+    const http = request(app());
+    const pageUrl = `/api/companies/${a.company.id}/website/sites/${a.site.id}/pages/${a.page.id}`;
+    const detail = (await http.get(pageUrl).expect(200)).body;
+    const saved = (await http.put(`${pageUrl}/content`).send({ content: { format: "gs-html", html: `<h1>Old words</h1><p>Keep</p>`, css: "" }, baseRevisionId: detail.latestRevisionId }).expect(200)).body;
+    const { session } = startLiveDesign({ companyId: a.company.id, issueId: `website-page:${a.page.id}`, attachmentId: saved.revisionId, agentId: "agent-1" });
+    try {
+      session.staged.push({ id: "e1", element: null, ops: [{ ref: "body>main#gs-page:nth-of-type(1)>h1:nth-of-type(1)", originalText: "Old words", newText: "New words", leaf: { tagName: "h1" } }] });
+      const frame = await http.get(`${pageUrl}/live-frame?revision=${saved.revisionId}&session=${session.id}`).expect(200);
+      expect(frame.text).toContain("<h1>New words</h1>");
+      const draft = (await http.get(`${pageUrl}/live-draft?revision=${saved.revisionId}&session=${session.id}`).expect(200)).body;
+      expect(draft.page.html).toContain("<h1>New words</h1>");
+      // Without the session, or for another version, the page is as saved.
+      expect((await http.get(`${pageUrl}/live-frame?revision=${saved.revisionId}`).expect(200)).text).toContain("<h1>Old words</h1>");
+      expect((await http.get(`${pageUrl}/live-draft?revision=${detail.latestRevisionId}&session=${session.id}`).expect(200)).body.page.html).not.toContain("New words");
+    } finally {
+      resetLiveDesignSessions();
     }
   });
 

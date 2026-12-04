@@ -237,6 +237,47 @@ describeEmbeddedPostgres("issue review attention", () => {
     ]));
   });
 
+  // GRE-7052 (row 198): wakes parked for weeks kept GRE-1673 "covered" for 45 days.
+  it("shows a review kept alive only by wakes queued over 24 hours ago as stalled", async () => {
+    const { companyId, agentId } = await seed();
+    const issueId = await insertReview({ companyId, agentId, identifier: "RVA-9" });
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (const [status, ageMs] of [
+      ["queued", 45 * dayMs],
+      ["deferred_issue_execution", 30 * dayMs],
+      ["claimed", dayMs + 60_000],
+    ] as const) {
+      await db.insert(agentWakeupRequests).values({
+        companyId,
+        agentId,
+        source: "automation",
+        reason: "issue_commented",
+        status,
+        payload: { issueId },
+        requestedAt: new Date(Date.now() - ageMs),
+      });
+    }
+
+    let row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({ state: "stalled", paths: [] });
+    expect(row?.reviewAttention?.reason).toContain("no participant, interaction, approval");
+
+    await db.insert(agentWakeupRequests).values({
+      companyId,
+      agentId,
+      source: "automation",
+      reason: "issue_commented",
+      status: "queued",
+      payload: { issueId },
+      requestedAt: new Date(Date.now() - 60_000),
+    });
+    row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({
+      state: "covered",
+      paths: [expect.objectContaining({ kind: "queued_wake", label: "Queued issue commented wake" })],
+    });
+  });
+
   it("does not let a transiently skipped recovery consume its fingerprint", async () => {
     const { companyId, agentId } = await seed();
     const idempotencyKey = `issue_review_path_lost:${randomUUID()}:fingerprint`;

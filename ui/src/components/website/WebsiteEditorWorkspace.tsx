@@ -32,6 +32,7 @@ import {
 import {
   WEBSITE_FRAME_SANDBOX,
   createWebsiteFrameNonce,
+  isWebsiteHtmlPage,
   websiteFrameSrc,
   type WebsiteEditMode,
   type WebsiteEditorCommand,
@@ -49,14 +50,12 @@ import {
   type WebsiteProperty,
   type WebsiteRevision,
   type WebsiteSite,
-  SITE_CONTRACT_OUT_OF_DATE_MESSAGE,
-  siteContractDetail,
 } from "@greatstone/shared";
 import { websiteModuleApi } from "../../api/website";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useCompanyLiveEvent } from "../../context/LiveUpdatesProvider";
 import { queryKeys } from "../../lib/queryKeys";
-import { Navigate, useLocation, useNavigate, useSearchParams } from "@/lib/router";
+import { Navigate, useNavigate, useSearchParams } from "@/lib/router";
 import { cn, formatTime, relativeTime } from "@/lib/utils";
 import {
   WebsiteFrameHostSession,
@@ -75,7 +74,11 @@ import {
   blockMotionOptions,
   editorOpenProblem,
   fetchAssetBlob,
+  EDITOR_ERR,
+  editorOutOfDateDetails,
   frameConnectionMessage,
+  siteOutOfDateDetails,
+  type FrameProblem,
   frameDraft,
   insertMediaAssetUrl,
   insertMediaEntry,
@@ -86,6 +89,7 @@ import {
   saveThroughGsam,
   setMotionMessage,
   websiteEditorPath,
+  websitePageDesignPath,
   type BackgroundSelection,
   type BlockMotionOptions,
   type MotionOption,
@@ -109,7 +113,9 @@ import { useIsPhone } from "../../hooks/useIsPhone";
 import { WebsiteChangeRequestPanel, websiteScreenshotFile, type WebsiteChangeTarget } from "./WebsiteChangeRequest";
 import { WebsiteCommentsPanel, useWebsitePageComments } from "./WebsitePageComments";
 import { WEBSITE_PREVIEW_DEVICES, type WebsitePreviewDevice, type WebsiteTab } from "./WebsiteHub";
+import { countOf, isBuiltPage } from "./sitemap/model";
 import { useWebsiteSite } from "./WebsiteSiteConnection";
+import { useWebsiteContentLive, WEBSITE_STATUS_TONE, websitePagePreviewUrl, websiteStatusWord } from "../../lib/website-status";
 import { WebsiteStyleForSite } from "./WebsiteStyle";
 import { WebsiteMediaCard, WebsiteMediaPicker, type MediaPickerKind, type PickedWebsiteMedia } from "./WebsiteStudioMedia";
 
@@ -118,8 +124,8 @@ import { WebsiteMediaCard, WebsiteMediaPicker, type MediaPickerKind, type Picked
 // own Puck editor in a frame across the whole canvas (GRE-1916 contract), and
 // one drawer for History, Media, Motion and click to change that opens only
 // when asked for. Every save goes through GSAM's API; the frame holds no
-// login, and nothing publishes from here: Request publish asks a person with
-// Publish rights to approve the page.
+// login, and nothing publishes from here: Send for review asks a person with
+// Publish rights to approve the page; that person gets Save and approve instead.
 
 const ORIGIN_CHANGED_NOTICE = "The editor address for this site changed. Reload to continue.";
 
@@ -127,26 +133,19 @@ type Mode = "edit" | "preview";
 type Source = "draft" | "live";
 type Drawer = "history" | "media" | "motion" | "change" | "comments" | "style" | null;
 
-const PAGE_STATUS_COPY: Record<WebsitePageStatus, { label: string; tone: string }> = {
-  planned: { label: "Planned", tone: "bg-muted text-muted-foreground" },
-  draft: { label: "Draft", tone: "bg-status-running-soft text-status-running-foreground" },
-  review: { label: "Waiting for approval", tone: "bg-status-warning-soft text-status-warning-foreground" },
-  approved: { label: "Approved", tone: "bg-status-info-soft text-status-info-foreground" },
-  published: { label: "Live", tone: "bg-status-success-soft text-status-success-foreground" },
-};
+/**
+ * The review button. A person with Publish rights saves and approves in one click (Approve when nothing is
+ * unsaved); anyone else sends the saved version for review.
+ */
+export function reviewButton(canPublish: boolean, dirty: boolean, status: WebsitePageStatus): { label: string; disabled: boolean; approve: boolean } {
+  if (canPublish) {
+    if (dirty) return { label: "Save and approve", disabled: false, approve: true };
+    return { label: "Approve", disabled: status !== "draft" && status !== "review", approve: true };
+  }
+  return status === "review" ? { label: "In review", disabled: true, approve: false } : { label: "Send for review", disabled: false, approve: false };
+}
 
 /* ---- Pages tab ---- */
-
-/** Where the full-screen editor goes back to: the page that opened it. */
-export function useOpenWebsiteEditor() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  return useCallback(
-    (input: { propertyId?: string | null; pageId?: string | null; motion?: string | null } = {}) =>
-      navigate(websiteEditorPath(input), { state: { from: `${location.pathname}${location.search}` } }),
-    [location.pathname, location.search, navigate],
-  );
-}
 
 function SiteNotReady({ site, onOpenTab }: { site: WebsiteSite | null; onOpenTab: (tab: WebsiteTab) => void }) {
   if (!site) {
@@ -171,7 +170,7 @@ function SiteNotReady({ site, onOpenTab }: { site: WebsiteSite | null; onOpenTab
   );
 }
 
-/** The Pages tab: every page of the site, each with Edit into the full-screen editor. */
+/** The Pages tab: every page of the site that exists, each with Edit into live design. Sitemap entries nobody has built are ideas, and stay on the Sitemap tab. */
 export function WebsitePagesTab({
   companyId,
   property,
@@ -182,12 +181,15 @@ export function WebsitePagesTab({
   onOpenTab: (tab: WebsiteTab) => void;
 }) {
   const { site, isLoading, error, refetch } = useWebsiteSite(companyId, property.id);
+  const onLive = useWebsiteContentLive(companyId, site);
   const [searchParams] = useSearchParams();
-  const openEditor = useOpenWebsiteEditor();
+  const navigate = useNavigate();
+  // GRE-4822: pages are HTML since the schema 2 release, so Edit opens live design, as Home and Sitemap do.
+  const openPage = (pageId: string) => navigate(websitePageDesignPath(site!.id, pageId));
   const pagesQuery = useQuery({
     queryKey: queryKeys.website.pages(companyId, site?.id ?? ""),
     queryFn: () => websiteModuleApi.pages(companyId, site!.id),
-    enabled: !!site?.editorFrameOrigin,
+    enabled: !!site,
   });
 
   // The old in-page editor's links (`?tab=editor&page=` and GS Studio's `&motion=`) open the full-screen editor.
@@ -199,12 +201,25 @@ export function WebsitePagesTab({
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading the site</p>;
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} />;
-  if (!site || !site.editorFrameOrigin) return <SiteNotReady site={site} onOpenTab={onOpenTab} />;
+  // Live design frames the page itself, so the Pages tab needs no editor address.
+  if (!site) return <SiteNotReady site={site} onOpenTab={onOpenTab} />;
   if (pagesQuery.isLoading) return <p className="text-sm text-muted-foreground">Loading pages</p>;
   if (pagesQuery.error) return <ErrorState error={pagesQuery.error} onRetry={() => void pagesQuery.refetch()} />;
-  const pages = pagesQuery.data ?? [];
+  const pages = (pagesQuery.data ?? []).filter(isBuiltPage);
+  const ideas = (pagesQuery.data ?? []).filter((entry) => !entry.archivedAt && !isBuiltPage(entry)).length;
   if (pages.length === 0) {
-    return <EmptyState icon={FileText} title="No pages yet" message="Pages appear here once the sitemap is approved and its pages are created." />;
+    return ideas > 0 ? (
+      <EmptyState
+        icon={FileText}
+        title="No pages built yet"
+        message={`The sitemap has ${countOf(ideas, "suggested page")}, and none is built. On the Sitemap tab, choose Build this page on the one to start with.`}
+        action="Open Sitemap"
+        onAction={() => onOpenTab("sitemap")}
+        hideActionIcon
+      />
+    ) : (
+      <EmptyState icon={FileText} title="No pages yet" message="Pages appear here once the sitemap is approved and its pages are created." />
+    );
   }
 
   return (
@@ -212,26 +227,46 @@ export function WebsitePagesTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 id="website-pages-title" className="text-sm font-semibold">Pages</h2>
-          <p className="text-xs text-muted-foreground">Edit opens the page full screen. Click any words or image on the page to change them.</p>
+          <p className="text-xs text-muted-foreground">
+            Edit opens the page full screen. Click any words or image on the page to change them.
+            {ideas > 0 ? (
+              <>
+                {" "}
+                {countOf(ideas, "suggested page")} from the sitemap {ideas === 1 ? "is" : "are"} not built, so {ideas === 1 ? "it is" : "they are"} not listed here:{" "}
+                <button type="button" className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpenTab("sitemap")}>
+                  see {ideas === 1 ? "it" : "them"} on the Sitemap tab
+                </button>
+                .
+              </>
+            ) : null}
+          </p>
         </div>
-        <Button type="button" size="sm" onClick={() => openEditor({ propertyId: property.id, pageId: pages[0]!.id })}>
+        <Button type="button" size="sm" onClick={() => openPage(pages[0]!.id)} data-tour="website-pages-edit">
           <PenLine />
           Edit pages
         </Button>
       </div>
-      <ul className="divide-y divide-border rounded-xl border border-border">
+      <ul className="divide-y divide-border rounded-xl border border-border" data-tour="website-pages-list">
         {pages.map((entry) => (
           <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
             <button
               type="button"
-              onClick={() => openEditor({ propertyId: property.id, pageId: entry.id })}
+              onClick={() => openPage(entry.id)}
               className="flex min-w-0 flex-1 basis-48 flex-col rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="truncate text-sm font-medium">{entry.title}</span>
               <span className="truncate font-mono text-xs text-muted-foreground">{entry.slug}</span>
             </button>
-            <PageStatusPill status={entry.status} />
-            <Button type="button" size="xs" variant="outline" onClick={() => openEditor({ propertyId: property.id, pageId: entry.id })} aria-label={`Edit ${entry.title}`}>
+            <PageStatusPill status={entry.status} onLive={onLive} />
+            {websitePagePreviewUrl(companyId, entry) ? (
+              <Button asChild size="xs" variant="ghost">
+                <a href={websitePagePreviewUrl(companyId, entry)!} target="_blank" rel="noopener" aria-label={`Preview ${entry.title}`} title="The newest saved version, drawn by GSAM. Free: no Netlify build.">
+                  <Eye />
+                  Preview
+                </a>
+              </Button>
+            ) : null}
+            <Button type="button" size="xs" variant="outline" onClick={() => openPage(entry.id)} aria-label={`Edit ${entry.title}`}>
               <PenLine />
               Edit
             </Button>
@@ -242,9 +277,9 @@ export function WebsitePagesTab({
   );
 }
 
-function PageStatusPill({ status }: { status: WebsitePageStatus }) {
-  const copy = PAGE_STATUS_COPY[status] ?? PAGE_STATUS_COPY.draft;
-  return <span className={cn("inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", copy.tone)}>{copy.label}</span>;
+function PageStatusPill({ status, onLive }: { status: WebsitePageStatus; onLive: boolean }) {
+  const word = websiteStatusWord(status, onLive);
+  return <span className={cn("inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", WEBSITE_STATUS_TONE[word])} data-tour="website-page-status">{word}</span>;
 }
 
 /* ---- Full-screen editor ---- */
@@ -310,6 +345,25 @@ function ScreenMessage({ children }: { children: ReactNode }) {
   return <div className="flex flex-1 items-start justify-center overflow-auto p-6 text-sm text-muted-foreground">{children}</div>;
 }
 
+/** A frame that did not open (copy 4): what to do, "Try again", and the versions under a closed "Details". */
+function FrameProblemScreen({ problem, onRetry, testId }: { problem: FrameProblem; onRetry: () => void; testId: string }) {
+  return (
+    <div data-testid={testId}>
+      <EmptyState icon={TriangleAlert} message={problem.text} action="Try again" onAction={onRetry} hideActionIcon />
+      {problem.details ? <FrameProblemDetails details={problem.details} className="text-center" /> : null}
+    </div>
+  );
+}
+
+function FrameProblemDetails({ details, className }: { details: string; className?: string }) {
+  return (
+    <details className={cn("text-xs", className)} data-testid="website-frame-problem-details">
+      <summary className="cursor-pointer">Details</summary>
+      <p className="mt-1 break-all">{details}</p>
+    </details>
+  );
+}
+
 function TopBar({ children }: { children: ReactNode }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2 sm:gap-1.5" data-testid="website-editor-topbar">
@@ -341,6 +395,22 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
   });
   const pages = pagesQuery.data ?? [];
   const page = pages.find((entry) => entry.id === searchParams.get("page")) ?? pages[0] ?? null;
+  /**
+   * GRE-4822: this editor reads blocks only. A page in the HTML format (release schema 2)
+   * has none, so it would open as "Not built yet" over a live page; it opens in live design.
+   * On a site that builds HTML pages, every page does: a page planned by the sitemap starts
+   * as an empty block document and an older page may still hold blocks, and both used to land
+   * here with "Add block". Live design builds the first and shows the second as it is.
+   */
+  const htmlSite = site.releaseSchemaVersion >= 2;
+  const detailQuery = useQuery({
+    queryKey: queryKeys.website.page(companyId, site.id, page?.id ?? ""),
+    queryFn: () => websiteModuleApi.page(companyId, site.id, page!.id),
+    enabled: !!page,
+  });
+  const htmlPage = isWebsiteHtmlPage(detailQuery.data?.content);
+  /** Until GSAM knows the page is in blocks, no empty state shows: it might be a live HTML page. */
+  const blocksPage = !htmlPage && (detailQuery.isSuccess || detailQuery.isError);
   const comments = useWebsitePageComments(companyId, site.id, page?.id ?? null).data;
   const openComments = comments?.length ?? 0;
   /** A pin clicked in the frame (GRE-2361): the thread the Comments drawer opens on. */
@@ -577,21 +647,49 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
     mutationFn: (target: WebsitePage) => websiteModuleApi.submitPage(companyId, site.id, target.id),
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.website.pages(companyId, site.id) });
-      setMessage({ text: `${updated.title} is waiting for approval. A person with Publish rights reviews it and publishes it; nothing is live yet.`, tone: "success" });
+      setMessage({ text: "Sent for review. A person with Publish rights can approve it.", tone: "success" });
     },
     onError: (error) => setMessage({ text: errorStateMessage(error), tone: "warn" }),
   });
 
+  // Save and approve (people with Publish rights; agents never): approve runs only once this save has landed.
+  const access = useQuery({
+    queryKey: queryKeys.website.access(companyId, site.id),
+    queryFn: () => websiteModuleApi.access(companyId, site.id),
+    retry: false,
+  });
+  const canPublish = access.data?.publish ?? false;
+  const onLive = useWebsiteContentLive(companyId, site);
+  const [approveAfterSave, setApproveAfterSave] = useState(false);
+  const approve = useMutation({
+    mutationFn: (target: WebsitePage) => websiteModuleApi.approvePage(companyId, site.id, target.id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.website.pages(companyId, site.id) });
+      setMessage({ text: "Approved. Queue for live lines it up for the next Deploy, and Deploy to live puts it on greatstoneint.com.", tone: "success" });
+    },
+    onError: (error) => setMessage({ text: `Not approved: ${errorStateMessage(error)}`, tone: "warn" }),
+  });
+  const saveAndApprove = () => {
+    if (!page) return;
+    if (!dirty) return approve.mutate(page);
+    if (mode !== "edit" || !run("save")) {
+      setMessage({ text: "This site's editor saves from its own Save button. Save there, then select Approve.", tone: "warn" });
+      return;
+    }
+    setApproveAfterSave(true);
+  };
+
   const askToPublish = async () => {
     if (!page) return;
+    if (canPublish) return saveAndApprove();
     if (dirty) {
-      setMessage({ text: "Save the page first. Request publish sends the saved version.", tone: "warn" });
+      setMessage({ text: "Save the page first. Send for review sends the saved version.", tone: "warn" });
       return;
     }
     const ok = await confirm({
-      title: `Request publish for ${page.title}?`,
-      description: "A person with Publish rights reviews the saved version and publishes it. Nothing goes live now.",
-      confirmLabel: "Request publish",
+      title: `Send ${page.title} for review?`,
+      description: "A person with Publish rights can approve the saved version. Nothing goes live now.",
+      confirmLabel: "Send for review",
     });
     if (ok) requestPublish.mutate(page);
   };
@@ -612,6 +710,13 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
     setFrameKey((key) => key + 1);
     void queryClient.invalidateQueries({ queryKey: queryKeys.website.pages(companyId, site.id) });
   };
+
+  useEffect(() => {
+    if (mode !== "edit" || connection.phase !== "ready" || draftLoads === 0) return;
+    const session = sessionRef.current;
+    if (session?.editorCommands.has("viewport")) session.setViewport(device === "laptop" ? null : WEBSITE_PREVIEW_DEVICES.find((entry) => entry.value === device)!.width);
+    else if (device !== "laptop") setDevice("laptop");
+  }, [mode, device, connection.phase, draftLoads]);
 
   if (pagesQuery.isLoading || pagesQuery.error || !page) {
     return (
@@ -667,13 +772,16 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
   const motionOptions =
     motionReady && insertBlockId ? blockMotionOptions(session.motionCapabilities, session.shownPageData, insertBlockId) : null;
   const engineEffects = motionReady ? session.motionCapabilities.effects : [];
+  // GRE-2527: Ask an agent offers the site's effects library whenever the site's editor sent one.
+  const askEffects = session?.motionCapabilities.effects ?? [];
   // GRE-2522: the frozen Two Doors home page takes no Background change from the picker.
   const motionBlockType = motionOptions?.blockType ?? (insertBlockId && editorState?.selection?.blockId === insertBlockId ? editorState.selection.blockType : null);
   const motionFrozen = isFrozenBackground(page.slug, motionBlockType, motionReady ? session.shownPageData : null);
 
   const deviceWidth = WEBSITE_PREVIEW_DEVICES.find((entry) => entry.value === device)!.width;
-  // Editing at laptop width fills the canvas; tablet and phone show the page at that width.
-  const width = mode === "preview" || device !== "laptop" ? deviceWidth : null;
+  // The outer editor frame includes the tools and inspector. Only Preview scales it.
+  const width = mode === "preview" ? deviceWidth : null;
+
   const editing = mode === "edit";
   const ready = connection.phase === "ready";
   const canUndo = editing && ready && commands.has("undo") && Boolean(editorState?.canUndo);
@@ -681,7 +789,8 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
   const canAddBlock = editing && ready && commands.has("add-block");
   const canOutline = editing && ready && commands.has("outline");
   const outlineOn = Boolean(editorState?.outline);
-  const waiting = page.status === "review";
+  const review = reviewButton(canPublish, dirty, page.status);
+  const reviewBusy = requestPublish.isPending || approve.isPending || approveAfterSave;
   const connectionMessage = frameConnectionMessage(connection, site.editorFrameOrigin!);
   // GRE-2357: an editor host older than the shell's contract never shows its own studio.
   const outOfDate = editing && connection.phase === "out-of-date";
@@ -699,7 +808,7 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
       if (outlineOn) setEditorState((current) => (current ? { ...current, outline: false } : current));
     }
   };
-  const emptyDraft = ready && draftEmpty === true && (editing || source === "draft");
+  const emptyDraft = ready && blocksPage && draftEmpty === true && (editing || source === "draft");
   const importable = emptyDraft && editing && liveContent !== null;
   /** Edit copy and Preview cover an empty canvas; Layout keeps it to add blocks, with a line above. */
   const coverCanvas = emptyDraft && (!editing || copy);
@@ -708,12 +817,14 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
     else setMessage({ text: "GSAM could not ask the site's editor to import this page. Reload and try again.", tone: "warn" });
   };
 
+  if (page && (htmlPage || htmlSite)) return <Navigate replace to={websitePageDesignPath(site.id, page.id)} />;
+
   return (
     <FullScreen>
       <TopBar>
         <BackButton onClick={() => void leave()} />
         <PagePicker pages={pages} page={page} onOpen={(id) => void openPage(id)} />
-        <SaveStatePill mode={mode} connection={connection} saveState={saveState} dirty={dirty} status={page.status} />
+        <SaveStatePill mode={mode} connection={connection} saveState={saveState} dirty={dirty} status={page.status} onLive={onLive} />
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           {editing && copyAvailable ? (
             <Segmented
@@ -748,7 +859,7 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
             <Segmented
               label="Width"
               value={device}
-              options={WEBSITE_PREVIEW_DEVICES.map((entry) => ({ value: entry.value, label: entry.label, title: `${entry.label} ${entry.width}` }))}
+              options={WEBSITE_PREVIEW_DEVICES.map((entry) => ({ value: entry.value, label: entry.label, disabled: editing && entry.value !== "laptop" && !commands.has("viewport"), title: editing && entry.value !== "laptop" && !commands.has("viewport") ? "Use Preview for this width until the website editor is updated." : `${entry.label} ${entry.width}` }))}
               onChange={setDevice}
             />
             {mode === "preview" ? (
@@ -794,12 +905,12 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
             type="button"
             size="sm"
             onClick={() => void askToPublish()}
-            disabled={waiting || requestPublish.isPending}
+            disabled={review.disabled || reviewBusy}
             className="hidden sm:inline-flex"
             data-testid="website-request-publish"
           >
-            <Send />
-            {waiting ? "Waiting for approval" : "Request publish"}
+            {review.approve ? <Check /> : <Send />}
+            {review.label}
           </Button>
           <MoreMenu
             mode={mode}
@@ -807,11 +918,12 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
             device={device}
             drawer={drawer}
             openComments={openComments}
-            waiting={waiting}
+            review={{ ...review, disabled: review.disabled || reviewBusy }}
             canUndo={canUndo}
             canRedo={canRedo}
             canAddBlock={canAddBlock}
             canOutline={canOutline}
+            canResizeCanvas={commands.has("viewport")}
             outlineOn={outlineOn}
             onMode={() => void switchView({ mode: mode === "preview" ? "edit" : "preview", source: "draft" })}
             onDevice={setDevice}
@@ -859,29 +971,15 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
         <div className={cn("relative min-w-0 flex-1", width ? "bg-muted" : "bg-background")}>
           {notice ? null : siteOutOfDate ? (
             <ScreenMessage>
-              <div data-testid="website-site-out-of-date">
-                <EmptyState
-                  icon={TriangleAlert}
-                  title={SITE_CONTRACT_OUT_OF_DATE_MESSAGE}
-                  message={`${siteContractDetail(connection)} Deploy the website from its main branch, then press Retry.`}
-                  action="Retry"
-                  onAction={reload}
-                  hideActionIcon
-                />
-              </div>
+              <FrameProblemScreen testId="website-site-out-of-date" problem={{ text: EDITOR_ERR.protocol, details: siteOutOfDateDetails(connection) }} onRetry={reload} />
             </ScreenMessage>
           ) : outOfDate ? (
             <ScreenMessage>
-              <div data-testid="website-editor-out-of-date">
-                <EmptyState
-                  icon={TriangleAlert}
-                  title="Editor host is out of date"
-                  message={`Redeploy the editor host (${site.editorFrameOrigin}) from the website's main branch, then press Retry.`}
-                  action="Retry"
-                  onAction={reload}
-                  hideActionIcon
-                />
-              </div>
+              <FrameProblemScreen
+                testId="website-editor-out-of-date"
+                problem={{ text: EDITOR_ERR.protocol, details: editorOutOfDateDetails(connection.contract, site.editorFrameOrigin!) }}
+                onRetry={reload}
+              />
             </ScreenMessage>
           ) : (
             <EditorFrame
@@ -911,11 +1009,17 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
               }}
               onSaveState={(next) => {
                 setSaveState(next);
+                if (approveAfterSave && (next.status === "saved" || next.status === "failed" || next.status === "conflict")) {
+                  setApproveAfterSave(false);
+                  // Only the version this click saved is approved; a failed or conflicting save approves nothing.
+                  if (next.status === "saved") approve.mutate(page);
+                  else setMessage({ text: "The save did not go through, so nothing was approved. Fix the save, then try again.", tone: "warn" });
+                }
                 if (next.status === "saved") {
                   // The import's save fills the empty draft.
                   setDraftEmpty(sessionRef.current?.draftEmpty ?? null);
                   setImporting((was) => {
-                    if (was) setMessage({ text: "The live page is now in the draft. Nothing is published.", tone: "success" });
+                    if (was) setMessage({ text: "The live page is now in the draft. Nothing is live yet.", tone: "success" });
                     return false;
                   });
                 } else if (next.status === "failed" || next.status === "conflict") setImporting(false);
@@ -956,7 +1060,7 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
                   icon={CloudDownload}
                   title="Live content, not in GSAM"
                   page={page}
-                  help="This page has live content that isn't in GSAM yet. Import it to change the words here. Nothing is published."
+                  help="This page has live content that isn't in GSAM yet. Import it to change the words here. Nothing goes live."
                   action={{ label: importing ? "Importing" : "Import it", onClick: importLive, disabled: importing }}
                 />
               ) : (
@@ -1066,6 +1170,7 @@ function EditorScreen({ companyId, site, onLeave }: { companyId: string; site: W
                 dirty={dirty}
                 capture={captureFor(ask.target)}
                 markupHost={markupHost}
+                effects={askEffects}
                 onCancel={() => {
                   if (ask.picked) sessionRef.current?.highlight(null);
                   setAsk(null);
@@ -1141,7 +1246,7 @@ const DRAWER_TITLES: Record<Exclude<Drawer, null>, string> = {
  * narrows and reflows instead of hiding under it; below lg it lies over the
  * right of the canvas, and on a phone it is a bottom sheet. Not modal.
  */
-function EditorDrawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function EditorDrawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <aside
       aria-label={title}
@@ -1272,12 +1377,14 @@ function SaveStatePill({
   saveState,
   dirty,
   status,
+  onLive,
 }: {
   mode: Mode;
   connection: WebsiteFrameConnection;
   saveState: WebsiteFrameSaveState;
   dirty: boolean;
   status: WebsitePageStatus;
+  onLive: boolean;
 }) {
   let text: string;
   // Full-strength text on a neutral fill: the state is a must-have, so never the faint grey.
@@ -1296,10 +1403,9 @@ function SaveStatePill({
     text = `Saved ${formatTime(saveState.savedAt)}`;
     tone = "bg-status-success-soft text-status-success-foreground";
   } else {
-    const copy = PAGE_STATUS_COPY[status] ?? PAGE_STATUS_COPY.draft;
-    text = copy.label;
-    // Draft keeps the neutral pill: the draft token is green in this palette and read as Saved.
-    if (status !== "planned" && status !== "draft") tone = copy.tone;
+    const word = websiteStatusWord(status, onLive);
+    text = word;
+    if (word !== "Draft") tone = WEBSITE_STATUS_TONE[word];
   }
   return (
     <span
@@ -1319,11 +1425,12 @@ function MoreMenu({
   device,
   drawer,
   openComments,
-  waiting,
+  review,
   canUndo,
   canRedo,
   canAddBlock,
   canOutline,
+  canResizeCanvas,
   outlineOn,
   onMode,
   onDevice,
@@ -1340,11 +1447,12 @@ function MoreMenu({
   device: WebsitePreviewDevice;
   drawer: Drawer;
   openComments: number;
-  waiting: boolean;
+  review: { label: string; disabled: boolean; approve: boolean };
   canUndo: boolean;
   canRedo: boolean;
   canAddBlock: boolean;
   canOutline: boolean;
+  canResizeCanvas: boolean;
   outlineOn: boolean;
   onMode: () => void;
   onDevice: (device: WebsitePreviewDevice) => void;
@@ -1367,9 +1475,9 @@ function MoreMenu({
           {mode === "preview" ? <PenLine /> : <Eye />}
           {mode === "preview" ? "Edit" : "Preview"}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onRequestPublish} disabled={waiting} className="sm:hidden">
-          <Send />
-          {waiting ? "Waiting for approval" : "Request publish"}
+        <DropdownMenuItem onSelect={onRequestPublish} disabled={review.disabled} className="sm:hidden">
+          {review.approve ? <Check /> : <Send />}
+          {review.label}
         </DropdownMenuItem>
         {mode === "edit" ? (
           <>
@@ -1423,7 +1531,7 @@ function MoreMenu({
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs text-muted-foreground">Width</DropdownMenuLabel>
         {WEBSITE_PREVIEW_DEVICES.map((entry) => (
-          <DropdownMenuItem key={entry.value} onSelect={() => onDevice(entry.value)}>
+          <DropdownMenuItem key={entry.value} disabled={mode === "edit" && entry.value !== "laptop" && !canResizeCanvas} onSelect={() => onDevice(entry.value)}>
             <entry.icon />
             {`${entry.label} ${entry.width}`}
             {entry.value === device ? <Check className="ml-auto" aria-hidden="true" /> : null}
@@ -1446,7 +1554,7 @@ function Segmented<T extends string>({
   label: string;
   value: T;
   /** `short`: the label below sm, where the top bar is narrow. */
-  options: { value: T; label: string; short?: string; title?: string }[];
+  options: { value: T; label: string; short?: string; title?: string; disabled?: boolean }[];
   onChange: (value: T) => void;
   disabled?: boolean;
   /** The chosen segment takes the primary fill, so the control stands out from Width. */
@@ -1461,7 +1569,7 @@ function Segmented<T extends string>({
           type="button"
           aria-pressed={option.value === value}
           title={option.title}
-          disabled={disabled}
+          disabled={disabled || option.disabled}
           onClick={() => onChange(option.value)}
           className={cn(
             "inline-flex h-8 items-center px-2.5 text-xs font-medium first:rounded-l-md last:rounded-r-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -1551,7 +1659,7 @@ function ProblemStrip({
 }: {
   mode: Mode;
   connection: WebsiteFrameConnection;
-  connectionMessage: string | null;
+  connectionMessage: FrameProblem | null;
   saveState: WebsiteFrameSaveState;
   dirty: boolean;
   frameError: string | null;
@@ -1565,8 +1673,8 @@ function ProblemStrip({
 
   if (connectionMessage) {
     tone = connection.phase === "no-answer" ? "warning" : "danger";
-    text = connectionMessage;
-    action = { label: "Retry", onClick: onReconnect };
+    text = connectionMessage.text;
+    action = { label: "Try again", onClick: onReconnect };
   } else if (connection.phase === "connecting") {
     return null;
   } else if (frameError) {
@@ -1595,6 +1703,7 @@ function ProblemStrip({
   return (
     <Strip tone={tone} action={action} testId="website-save-banner" state={connectionMessage ? connection.phase : saveState.status}>
       {text}
+      {connectionMessage?.details ? <FrameProblemDetails details={connectionMessage.details} /> : null}
     </Strip>
   );
 }
@@ -1741,7 +1850,7 @@ function EditorFrame({
   if (notLive) {
     return (
       <div className="p-6">
-        <EmptyState icon={FileText} title="This page is not live yet" message="It has no published version. Preview the draft instead." />
+        <EmptyState icon={FileText} title="This page is not live yet" message="It has no live version. Preview the draft instead." />
       </div>
     );
   }
@@ -1757,7 +1866,7 @@ function EditorFrame({
         allow=""
         onLoad={start}
         testId="website-editor-frame"
-        viewport={mode === "preview" || width ? device : "editor"}
+        viewport={mode === "preview" ? device : "editor"}
       />
     </div>
   );

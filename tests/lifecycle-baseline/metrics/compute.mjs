@@ -128,6 +128,9 @@ export function computeStrandedTrees(snapshot, { now, windowDays = 7, graceMinut
     const next = ms(issue.monitorNextCheckAt);
     if (next != null && next > nowMs - graceMs) addLive([issue.id], "monitor:scheduled");
   }
+  for (const routine of snapshot.routines ?? []) {
+    if (routine.status === "active") addLive([routine.parentIssueId], "routine:active");
+  }
 
   const agents = new Map((snapshot.agents ?? []).map((agent) => [agent.id, agent]));
   for (const issue of issues) {
@@ -173,7 +176,12 @@ export function computeStrandedTrees(snapshot, { now, windowDays = 7, graceMinut
   }
   // An agent chat in `waiting` is on its user's turn, so the user owns it.
   const waitsOnUser = (issue) => Boolean(issue.conversationUserId) && issue.conversationState === "waiting";
-  const covered = new Set(open.filter((issue) => liveReasons.has(issue.id) || issue.assigneeUserId || waitsOnUser(issue) || isHeld(issue)).map((issue) => issue.id));
+  const waitsOnHumanUnblockOwner = (issue) => issue.unblockDescriptor?.owner === "board"
+    || Boolean(issue.unblockDescriptor?.owner?.userId);
+  const waitsOnScheduledUnblockDate = (issue) => Boolean(issue.assigneeAgentId)
+    && /^\d{4}-\d{2}-\d{2}$/.test(issue.unblockDescriptor?.expectedBy ?? "")
+    && issue.unblockDescriptor.expectedByWokenFor !== issue.unblockDescriptor.expectedBy;
+  const covered = new Set(open.filter((issue) => liveReasons.has(issue.id) || issue.assigneeUserId || waitsOnUser(issue) || waitsOnHumanUnblockOwner(issue) || waitsOnScheduledUnblockDate(issue) || isHeld(issue)).map((issue) => issue.id));
   // A parent waits on its open children and a blocked issue on its blockers:
   // either is covered once what it waits on is covered. Iterate to a fixed point.
   for (let changed = true; changed;) {
@@ -534,10 +542,17 @@ export function computeRunFailures(snapshot, { now, windowDays = 7 } = {}) {
  * S1-work is the same clock stopped at the first useful action that is not a
  * comment (`issue.comment_added`). An early "on it" comment moves S1 but not
  * S1-work, so a speed claim needs both (GRE-74).
+ *
+ * `byWake` is report only (GRE-7098): S1 per wake reason and per adapter, plus
+ * this window's median reweighted to the previous window's wake-reason shares.
+ * When the pooled median moves but the same-mix median does not, the change is
+ * in which runs were counted, not in how fast they were. No budget reads it.
  */
 export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
   const nowMs = ms(now ?? snapshot.now);
   const windowStart = nowMs - windowDays * 86_400_000;
+  const adapters = new Map((snapshot.agents ?? []).map((agent) => [agent.id, agent.adapterType]));
+  const timed = [];
   const firstUseful = new Map();
   const firstWork = new Map();
   const keepEarliest = (map, runId, at) => {
@@ -565,6 +580,7 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
     const first = firstUseful.get(run.id);
     if (first == null) { withoutUsefulAction += 1; continue; }
     samples.push(first - wake);
+    timed.push({ ms: first - wake, wakeReason: run.wakeReason ?? "unknown", adapterType: adapters.get(run.agentId) ?? "unknown" });
     const work = firstWork.get(run.id);
     if (work != null) workSamples.push(work - wake);
     const promptSent = ms(run.promptSentAt);
@@ -595,7 +611,94 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
       medianMs: median(workSamples),
       p95Ms: percentile(workSamples, 95),
     },
+    byWake: wakeLatencyByMix(timed, priorWakeLatencySamples(snapshot, { windowStart, windowDays, adapters })),
     samplesMs: [...samples].sort((a, b) => a - b),
+  };
+}
+
+// Timed S1 samples for the window before this one. The collector passes them
+// as `priorRuns` / `priorActivity`; without those, `runs` / `activity` are used.
+function priorWakeLatencySamples(snapshot, { windowStart, windowDays, adapters }) {
+  const prior = computeWakeLatencySamples(
+    { runs: snapshot.priorRuns ?? snapshot.runs, activity: snapshot.priorActivity ?? snapshot.activity },
+    { start: windowStart - windowDays * 86_400_000, end: windowStart },
+  );
+  return prior.map((sample) => ({ ...sample, adapterType: adapters.get(sample.agentId) ?? "unknown" }));
+}
+
+function computeWakeLatencySamples(snapshot, { start, end }) {
+  const firstUseful = new Map();
+  for (const row of snapshot.activity ?? []) {
+    if (!row.runId || row.actorType !== "agent" || !isUsefulAgentAction(row.action)) continue;
+    const at = ms(row.createdAt);
+    if (!firstUseful.has(row.runId) || at < firstUseful.get(row.runId)) firstUseful.set(row.runId, at);
+  }
+  const samples = [];
+  for (const run of snapshot.runs ?? []) {
+    const wake = ms(run.wakeRequestedAt ?? run.createdAt);
+    // Half-open [start, end): a run woken exactly at the boundary is in this window, not the prior one.
+    if (wake == null || wake < start || wake >= end) continue;
+    if (!["succeeded", ...FAILED_RUN_STATUSES].includes(run.status)) continue;
+    const first = firstUseful.get(run.id);
+    if (first != null) samples.push({ ms: first - wake, wakeReason: run.wakeReason ?? "unknown", agentId: run.agentId });
+  }
+  return samples;
+}
+
+function groupLatency(samples, key) {
+  const groups = new Map();
+  for (const sample of samples) {
+    const value = sample[key];
+    if (!groups.has(value)) groups.set(value, []);
+    groups.get(value).push(sample.ms);
+  }
+  return [...groups.entries()]
+    .map(([value, times]) => ({ [key]: value, sampleSize: times.length, medianMs: median(times), p95Ms: percentile(times, 95) }))
+    .sort((a, b) => b.sampleSize - a.sampleSize || String(a[key]).localeCompare(String(b[key])));
+}
+
+/**
+ * Weighted median with the same midpoint rule as `median`: equal weights give
+ * the same answer. Weights are normalised to sum to 1.
+ */
+export function weightedMedian(entries) {
+  const sorted = entries.filter((entry) => entry.weight > 0).sort((a, b) => a.value - b.value);
+  const total = sorted.reduce((sum, entry) => sum + entry.weight, 0);
+  if (!total) return null;
+  let cumulative = 0;
+  for (let index = 0; index < sorted.length; index += 1) {
+    cumulative += sorted[index].weight / total;
+    if (Math.abs(cumulative - 0.5) < 1e-9 && index + 1 < sorted.length) return (sorted[index].value + sorted[index + 1].value) / 2;
+    if (cumulative > 0.5) return sorted[index].value;
+  }
+  return sorted[sorted.length - 1].value;
+}
+
+function wakeLatencyByMix(current, prior) {
+  const priorCounts = new Map();
+  for (const sample of prior) priorCounts.set(sample.wakeReason, (priorCounts.get(sample.wakeReason) ?? 0) + 1);
+  const currentCounts = new Map();
+  for (const sample of current) currentCounts.set(sample.wakeReason, (currentCounts.get(sample.wakeReason) ?? 0) + 1);
+  // Each run this window carries its reason's prior share, split across that reason's runs.
+  // Reasons with no run this window drop out; their prior share is reported as uncovered.
+  const covered = [...priorCounts.entries()].filter(([reason]) => currentCounts.has(reason));
+  const coveredPriorShare = prior.length ? covered.reduce((sum, [, count]) => sum + count, 0) / prior.length : null;
+  const weighted = current.map((sample) => ({
+    value: sample.ms,
+    weight: (priorCounts.get(sample.wakeReason) ?? 0) / (currentCounts.get(sample.wakeReason) * (prior.length || 1)),
+  }));
+  return {
+    reportOnly: true,
+    byWakeReason: groupLatency(current, "wakeReason"),
+    byAdapter: groupLatency(current, "adapterType"),
+    sameMix: {
+      mixKey: "wakeReason",
+      priorSampleSize: prior.length,
+      priorMedianMs: median(prior.map((sample) => sample.ms)),
+      coveredPriorShare,
+      runsWithReasonNotInPrior: current.filter((sample) => !priorCounts.has(sample.wakeReason)).length,
+      medianMs: prior.length ? weightedMedian(weighted) : null,
+    },
   };
 }
 

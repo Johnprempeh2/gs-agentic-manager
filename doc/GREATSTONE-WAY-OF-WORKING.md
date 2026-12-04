@@ -120,8 +120,9 @@ to it.
   blocks the merge like any other lane: fix the test or the code (never skip
   a test); if you think it is a flake, rerun the job once and say so on the
   issue. Only the runner's Rust tests stay manual. Every push to main runs the
-  same matrix on the merged commit, and that GitHub run is the release gate
-  (step 3).
+  same matrix on the merged commit (at most 6 shards at a time, about 36
+  minutes, so merges close together leave job slots for pull requests), and
+  that GitHub run is the release gate (step 3).
   Run the tests your change touches before you open the pull request, and
   name them under "Tests run".
 
@@ -139,6 +140,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `<sha> <reason>`.
 - `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026).
   Do not add new lines there; use the commit line.
+- **Adapt decisions** (Beacon decided to port the behaviour by hand) go in
+  `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
+  The pending list marks them `adapt (since <date>)` and prints
+  `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
+  daily note. Remove the line when the port lands or the commit is skipped. An
+  item that misses 2 Monday syncs goes back to Beacon once for take or skip.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
 (`01d9a1218`) that none of these records name, security-looking ones first,
@@ -148,9 +155,12 @@ and partial ones in their own list. It only reads git. Fetch first:
 Upstream security advisories have a verdict each in `doc/upstream-advisories.txt`:
 `<GHSA id> <severity> <updated_at> <verdict> [note]`, where the verdict is
 `in-base`, `taken #<PR>`, `n/a: <reason>` or `check`. The daily check runs
-`scripts/upstream-pending.sh --advisories`, which reads the advisories with
-`gh api` and prints `NEW`, `CHANGED` and `OPEN` lines, and lists a pending
-commit as security when an advisory names its sha or PR number. Each `NEW` or
+`scripts/upstream-pending.sh --advisories-only`, which reads the advisories with
+`gh api` and prints `NEW`, `CHANGED` and `OPEN` lines, and a `NAMES` line with
+the shas and PR numbers each advisory names. It takes seconds: it does not walk
+the pending commits. The Monday sync runs the full
+`scripts/upstream-pending.sh --advisories`, which also lists a pending commit
+as security when an advisory names its sha or PR number. Each `NEW` or
 `CHANGED` line gets a verdict the same day; a `check` that may expose us goes
 to GRE-483 as a bug row.
 
@@ -193,7 +203,8 @@ any `check` lines (GPL, AGPL, LGPL, SSPL, BUSL, unknown, none) on the
   `doc/DEVELOPING.md`).
 
 A `pre-push` hook in the dev checkout (shared by every worktree) checks pushes
-only. On this machine it refuses a push to `main`, a tag push that does not come
+only. `scripts/git-hooks/install.sh` installs it with the `pre-commit` guard
+each time a worktree is provisioned. On this machine it refuses a push to `main`, a tag push that does not come
 from the release script, a push that deletes a branch or tag, and any push to
 `public-fork`. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on
@@ -261,10 +272,12 @@ Merging does not change the live app. A version goes live in these steps.
    then merge it and list it on the next release task with the numbers.
    Nothing runs this on GitHub; Keystone runs it locally.
 
-   **Licence check (GRE-624).** If the pull request changes `pnpm-lock.yaml`,
-   run `scripts/licence-diff.sh origin/main <pr-head>` (add `--fetch` if it
-   says the pnpm store lacks a package). Paste every `check` line on the issue
-   for Harbor. No `check` lines: say "licences ok" in the ready check.
+   **Licence check (GRE-624, GRE-7023).** CI does this: on a pull request that
+   changes `pnpm-lock.yaml`, Fork CI's "Licence check" job runs
+   `scripts/licence-diff.sh` against the base and puts the list in its job
+   summary; other pull requests skip it. A `check` line fails that job (not
+   the Fork CI result): Harbor clears it with a note on the pull request
+   before the merge. Green or skipped: say "licences ok" in the ready check.
 2. **Merge (Keystone).** `gh pr merge` when the verdict is "Ready to merge" and
    CI is green (Fork CI, or `local-ci` when GitHub could not start it; see
    "The merge rule"); for a big change, also after Flint's checks pass. Keystone never
@@ -316,7 +329,7 @@ Merging does not change the live app. A version goes live in these steps.
      main is such a commit, so it needs no second run.
 
    While Fork CI still runs on the commit, it waits (at most
-   `GSAM_GITHUB_GATE_WAIT_SECONDS`, 30 minutes). A red job refuses the release
+   `GSAM_GITHUB_GATE_WAIT_SECONDS`, 50 minutes). A red job refuses the release
    and names the failing jobs; fix it on `main` (root cause: fix the code, or
    the test if it asserts stale behaviour; never skip or delete a test to go
    green). A test that fails only sometimes is a flake: fix its timing, and
@@ -389,11 +402,21 @@ Merging does not change the live app. A version goes live in these steps.
    Keystone may run the check itself.
 
    ```sh
-   scripts/greatstone-preview.sh start rc-YYYY-MM-DD.N   # http://localhost:3200
-   scripts/greatstone-preview.sh status                  # tag, commit, migrations applied, agent runs since start
+   scripts/greatstone-preview.sh start rc-YYYY-MM-DD.N   # http://localhost:3200; returns at once, runs on in the background
+   scripts/greatstone-preview.sh wait                    # waits until up (exit 0) or failed (exit 1); --timeout-seconds N, default 900
+   scripts/greatstone-preview.sh status                  # Start: starting, up or failed; tag, commit, migrations, agent runs
    scripts/greatstone-preview.sh switch-tests            # tests of every Experimental switch on in live
    scripts/greatstone-preview.sh script walk.mjs         # your own Playwright walk-through (never in ~/GSAM/live)
    ```
+
+   `start` takes 8 to 12 minutes and goes on after your run ends (log:
+   `~/GSAM/preview/start.log`). Wait for it with `wait` instead of a loop of
+   your own; give `--timeout-seconds` below your tool's time limit, or run it
+   in the background (it only reads, so stopping it changes nothing). Or check
+   it on your next wake with `status`. Do not start it again while it says
+   "starting". A start that has not
+   ended after 30 minutes stops its step and says "failed" with the last
+   lines of its log.
 
    One preview step at a time: if `start`, `switch-tests` or `stop` says
    "another preview step runs", wait for that run; do not kill it.
@@ -419,8 +442,11 @@ Merging does not change the live app. A version goes live in these steps.
    issue, titled "John: release rc-YYYY-MM-DD.N to live (by hand)". It holds
    the change list (big changes first), the proof for each line, the release
    command (step 6, "By hand") and the rollback command. Keystone also creates
-   a Flint "check live" task blocked by John's task. John may try the preview
-   too. "Not yet" leaves live as it is; the fixes become new issues.
+   a Flint "check live" task blocked by John's task. That task carries a fixed
+   scope line: "Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above." John may try the preview too. "Not yet" leaves live as it is; the
+   fixes become new issues.
    John runs releases from Claude (15 Oct 2026), so release tasks stay out
    of Decisions and the "needs me" list: a task whose title names an `rc-*`
    or `live-*` tag and the word "release" (`server/src/services/release-task.ts`).
@@ -587,9 +613,13 @@ Merging does not change the live app. A version goes live in these steps.
    names the processes. It cannot run from the app.
 7. **Check live (Flint, then Keystone).** When John's task is done, Flint runs
    `curl -s http://localhost:3100/api/health`: the `commit` is the tag's
-   commit. Flint spot-checks the changes in live and reports on the release
+   commit. Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above. Flint spot-checks the changes in live and reports on the release
    issue. Keystone closes it, or gives John the rollback command if live is
-   broken.
+   broken: `scripts/greatstone-release-audit.sh` names the previous live tag
+   and the rollback command on its "previous live tag" line, so Flint does
+   not find it by hand.
 
 ### The release queue
 
@@ -625,7 +655,7 @@ tests, the database backup before the switch, and the rollback command.
    it); the others show "Released with another". A request whose commit live
    already runs ends as "Nothing to release".
 2. **Gate (tests on GitHub):** `greatstone-github-gate.mjs` on the commit
-   (step 3). Green: on at once. Still running: it waits, at most 30 minutes.
+   (step 3). Green: on at once. Still running: it waits, at most 50 minutes.
    Red: the request ends with the failing jobs. GitHub out of reach, or a
    request made with `--pc-gate`: the PC gate runs instead (and the release
    uses `--pc-gate`). With nothing queued the worker runs no tests; it only

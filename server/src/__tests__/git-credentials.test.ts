@@ -15,6 +15,9 @@ import {
   resolveManagedGitHubIdentitySelection,
   scrubGitCredentialText,
 } from "../services/git-credentials.ts";
+import { agentGitHubPolicy, CLIENT_PROTOTYPE_REPO } from "../services/github-agent-policy.ts";
+
+const prototypeRepo = CLIENT_PROTOTYPE_REPO.toLowerCase();
 
 const toolAccess = vi.hoisted(() => ({ refreshManagedGitHubGrantAccess: vi.fn() }));
 vi.mock("../services/tool-access.js", () => ({ toolAccessService: () => toolAccess }));
@@ -155,7 +158,7 @@ describe("createGitRemoteAuthProvider", () => {
     expect(invocation?.secretName).toBe("GH_TOKEN");
   });
 
-  it("ignores a managed connection installed only for another agent", async () => {
+  it("does not use an agent's legacy token for an unscoped background request", async () => {
     const query = (rows: unknown[]) => ({
       from: () => ({ where: async () => rows }),
     });
@@ -181,12 +184,8 @@ describe("createGitRemoteAuthProvider", () => {
       env: {},
     });
 
-    const invocation = await provider(githubUrl);
-
-    expect(invocation?.source).toBe("company_secret");
-    expect(invocation?.secretName).toBe("GH_TOKEN");
-    expect(invocation?.env[GIT_CREDENTIAL_TOKEN_ENV_KEY]).toBe("agent-b-legacy-token");
-    expect(db.select).toHaveBeenCalledTimes(2);
+    await expect(provider(githubUrl)).rejects.toThrow(/host project operation/i);
+    expect(secrets.getByName).not.toHaveBeenCalled();
   });
 });
 
@@ -242,16 +241,14 @@ describe("resolveManagedGitHubCredential with missing GitHub details", () => {
     });
   });
 
-  it("skips a grant on a connection that is not github.code and falls back to legacy credentials", async () => {
+  it("does not fall back to a legacy token for an unscoped background request", async () => {
     toolAccess.refreshManagedGitHubGrantAccess.mockReset();
     const db = buildDb([[connection()], [install], [grant()], []]);
     const secrets = buildSecretsFake({ GITHUB_TOKEN: "legacy-token" });
     const provider = createGitRemoteAuthProvider(db, "company-1", context, { secrets, env: {} });
 
-    const invocation = await provider("https://github.com/example/repo.git");
-
-    expect(invocation?.source).toBe("company_secret");
-    expect(invocation?.env[GIT_CREDENTIAL_TOKEN_ENV_KEY]).toBe("legacy-token");
+    await expect(provider("https://github.com/example/repo.git")).rejects.toThrow(/host project operation/i);
+    expect(secrets.getByName).not.toHaveBeenCalled();
     expect(toolAccess.refreshManagedGitHubGrantAccess).not.toHaveBeenCalled();
   });
 
@@ -356,14 +353,14 @@ describe("credential helper execution (real git, no network)", () => {
       || path.basename(path.dirname(entry)) === "paperclip-github-runtime";
   }
 
-  async function runCredentialFill(description: string) {
+  async function runCredentialFill(description: string, options?: { repositories?: readonly string[] }) {
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-git-cred-fill-"));
     try {
       const invocation = buildGitAuthInvocation({
         token: "abc123",
         source: "company_secret",
         secretName: "GITHUB_TOKEN",
-      });
+      }, options);
       return await new Promise<{ code: number | null; stdout: string; stderr: string }>(
         (resolve, reject) => {
           const child = spawn("git", [...invocation.configArgs, "credential", "fill"], {
@@ -417,6 +414,76 @@ describe("credential helper execution (real git, no network)", () => {
     const result = await runCredentialFill("protocol=http\nhost=github.com\n\n");
     expect(result.code).not.toBe(0);
     expect(result.stdout).not.toContain("abc123");
+  });
+
+  // GRE-6168: an agent's token reaches every repository its owner has; the
+  // scoped helper hands it out only for the policy's repositories.
+  const repositories = ["johnprempeh2/gs-agentic-manager", "johnprempeh2/greatstone-website"];
+
+  it.each([
+    "url=https://github.com/Johnprempeh2/gs-agentic-manager.git",
+    "url=https://github.com/johnprempeh2/greatstone-website",
+    "url=https://www.github.com/Johnprempeh2/gs-agentic-manager/",
+  ])("answers an allowed repository: %s", async (request) => {
+    const result = await runCredentialFill(`${request}\n\n`, { repositories });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("password=abc123");
+  });
+
+  it.each([
+    "url=https://github.com/Johnprempeh2/client-portal.git",
+    "url=https://github.com/Johnprempeh2/gs-agentic-manager-copy.git",
+    "url=https://github.com/attacker/gs-agentic-manager.git",
+    "protocol=https\nhost=github.com",
+  ])("refuses any other repository: %s", async (request) => {
+    const result = await runCredentialFill(`${request}\n\n`, { repositories });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).not.toContain("abc123");
+  });
+
+  // GRE-6578: the default policy now includes the client prototype repository.
+  it("answers for the client prototype repository under the default policy, and still refuses others", async () => {
+    const defaults = { repositories: agentGitHubPolicy("some-agent", {}).repositories };
+    const allowed = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}.git\n\n`, defaults);
+    expect(allowed.code).toBe(0);
+    expect(allowed.stdout).toContain("password=abc123");
+    const refused = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}-copy.git\n\n`, defaults);
+    expect(refused.code).not.toBe(0);
+    expect(refused.stdout).not.toContain("abc123");
+  });
+
+  it("fails closed with an empty repository list", async () => {
+    const result = await runCredentialFill("url=https://github.com/Johnprempeh2/gs-agentic-manager.git\n\n", { repositories: [] });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).not.toContain("abc123");
+  });
+});
+
+describe("agentGitHubPolicy", () => {
+  it("allows the platform, website and client prototype repositories, and tags only for Keystone", () => {
+    expect(agentGitHubPolicy("some-agent", {})).toEqual({
+      repositories: [
+        "johnprempeh2/gs-agentic-manager",
+        "johnprempeh2/greatstone-website",
+        prototypeRepo,
+      ],
+      branchOnlyRepositories: [prototypeRepo],
+      allowTagPush: false,
+    });
+    expect(agentGitHubPolicy("003c68ec-ee61-4134-b748-01443997f802", {}).allowTagPush).toBe(true);
+  });
+
+  it("reads overrides from the server environment", () => {
+    expect(agentGitHubPolicy("a1", {
+      GSAM_GITHUB_AGENT_REPOSITORIES: "Owner/One, owner/two.git bad",
+      GSAM_GITHUB_TAG_PUSH_AGENT_IDS: "a1",
+    })).toEqual({ repositories: ["owner/one", "owner/two"], branchOnlyRepositories: [], allowTagPush: true });
+  });
+
+  it("keeps the client prototype repository branch-only when the list is overridden", () => {
+    expect(agentGitHubPolicy("a1", {
+      GSAM_GITHUB_AGENT_REPOSITORIES: CLIENT_PROTOTYPE_REPO,
+    }).branchOnlyRepositories).toEqual([prototypeRepo]);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { WebsiteDataResource, WebsiteFeature } from "@greatstone/shared";
+import { purchaseSummary, type WebsiteDataResource, type WebsiteFeature } from "@greatstone/shared";
 
 // Commerce, Phase A (GRE-2383, plan on GRE-2326): read-only screens for the
 // website's quotes, orders, invoices and licences, read through the admin
@@ -53,15 +53,25 @@ export function formatMinor(minor: unknown, currency: unknown): string | null {
   return `${(amount / 100).toFixed(2)}${code ? ` ${code}` : ""}`;
 }
 
-/** The record's own name: its invoice number or reference, else a short id. */
+/** What was bought, by name (John, 8 Nov); the record's code only when no line has a name. */
 export function recordTitle(resource: CommerceResource, record: CommerceRecord): string {
   const id = text(record.id) ?? "";
+  if (resource !== "licences") {
+    const bought = purchaseSummary(record.items);
+    if (bought) return bought;
+  }
   if (resource === "invoices") return text(record.invoice_number) ?? text(record.reference) ?? id.slice(0, 8);
   if (resource === "licences") {
     const product = [text(record.offering_name), text(record.variant_name)].filter(Boolean).join(", ");
     return product || `Licence ${id.slice(0, 8)}`;
   }
   return text(record.reference) ?? id.slice(0, 8);
+}
+
+/** The record's code (reference, invoice number) for the small print, when the title is not already it. */
+export function recordCode(resource: CommerceResource, record: CommerceRecord): string | null {
+  const code = resource === "invoices" ? text(record.invoice_number) ?? text(record.reference) : resource === "licences" ? null : text(record.reference);
+  return code && code !== recordTitle(resource, record) ? code : null;
 }
 
 /** The bridge masks licence keys to their last four characters (GRE-2330); GSAM never sees more. */
@@ -110,6 +120,22 @@ const STATUS_TONES: Record<string, string> = {
   declined: "bg-status-neutral-soft text-status-neutral-foreground",
   revoked: "bg-status-danger-soft text-status-danger-foreground",
   failed: "bg-status-danger-soft text-status-danger-foreground",
+  // the catalogue, imports and refund requests (GRE-3972)
+  published: "bg-status-success-soft text-status-success-foreground",
+  archived: "bg-status-neutral-soft text-status-neutral-foreground",
+  validated: "bg-status-info-soft text-status-info-foreground",
+  applied: "bg-status-success-soft text-status-success-foreground",
+  rolled_back: "bg-status-warning-soft text-status-warning-foreground",
+  approved: "bg-status-success-soft text-status-success-foreground",
+  rejected: "bg-status-neutral-soft text-status-neutral-foreground",
+  done: "bg-status-success-soft text-status-success-foreground",
+  confirmed: "bg-status-success-soft text-status-success-foreground",
+  // commerce settings (GRE-4784): enquiries, licences, the client timeline and portal receipts
+  contacted: "bg-status-review-soft text-status-review-foreground",
+  closed: "bg-status-neutral-soft text-status-neutral-foreground",
+  issued: "bg-status-success-soft text-status-success-foreground",
+  shared: "bg-status-success-soft text-status-success-foreground",
+  queued: "bg-status-info-soft text-status-info-foreground",
 };
 
 export function statusTone(status: string): string {
@@ -161,4 +187,49 @@ export function websiteCustomerFor(organisation: CommerceOrganisationRef, custom
 export function organisationFor<T extends CommerceOrganisationRef>(customer: CommerceRecord | null | undefined, organisations: readonly T[]): T | null {
   if (!customer) return null;
   return organisations.find((organisation) => websiteCustomerFor(organisation, [customer]) !== null) ?? null;
+}
+
+/** The longest activation steps the site takes (WEBSITE_ACTIVATION_STEPS_MAX). */
+export const ACTIVATION_STEPS_MAX = 20_000;
+
+/**
+ * The body for a vendor's activation steps (GRE-3982): the trimmed text, or null to clear when it is empty, and the
+ * vendor's row version as last read. Null when the text is over the limit, so the screen can say so before sending.
+ */
+export function activationStepsInput(steps: string, expectedRowVersion: number):
+  { activationSteps: string | null; expectedRowVersion: number } | null {
+  const trimmed = steps.trim();
+  if (trimmed.length > ACTIVATION_STEPS_MAX) return null;
+  return { activationSteps: trimmed || null, expectedRowVersion };
+}
+
+/** "Shows on 12 licences": how far the steps reach. */
+export function licencesInRangeLabel(count: number): string {
+  if (count === 0) return "Shows on no licences yet";
+  return `Shows on ${count} licence${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The vendor whose activation steps a licence shows (GRE-3983). A licence has no vendor id, so the site matches its
+ * product name to a vendor by token (`activationInstructionsFor` in the website's `src/lib/activation-match.mjs`):
+ * a token holds the vendor's dot-stripped name, or strictly extends its first 3+ letter token. The site skips vendors
+ * with no steps, so a vendor with steps wins; with none, the first match is the one to give steps to.
+ */
+export function vendorForLicence<T extends CommerceRecord>(offeringName: unknown, vendors: readonly T[]): T | null {
+  const tokens = String(offeringName ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!tokens.length) return null;
+  const matches = vendors.filter((vendor) => {
+    const name = String(vendor.name ?? "").toLowerCase();
+    const dotless = name.replace(/[^a-z0-9]+/g, "");
+    const first = name.split(/[^a-z0-9]+/).find((token) => token.length >= 3) ?? "";
+    return tokens.some((token) => (dotless.length >= 3 && token.includes(dotless)) || (first && token.startsWith(first) && token.length > first.length));
+  });
+  return matches.find((vendor) => text(vendor.activation_instructions)) ?? matches[0] ?? null;
+}
+
+/** The website's printable VAT invoice for an order with an invoice number (the site's /invoice/<orderId>). */
+export function invoiceWebsiteUrl(record: Record<string, unknown>, domain: string | null | undefined): string | null {
+  const id = text(record.id);
+  const host = text(domain);
+  return id && host && text(record.invoice_number) ? `https://${host}/invoice/${encodeURIComponent(id)}` : null;
 }

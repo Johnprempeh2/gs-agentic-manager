@@ -267,7 +267,7 @@ export const wakeAgentSchema = z.object({
 export type WakeAgent = z.infer<typeof wakeAgentSchema>;
 
 export const resetAgentSessionSchema = z.object({
-  taskKey: z.string().min(1).optional().nullable(),
+  taskKey: z.string().trim().min(1).optional().nullable(),
 });
 
 export type ResetAgentSession = z.infer<typeof resetAgentSessionSchema>;
@@ -334,8 +334,17 @@ export const updateAgentPermissionsSchema = z.object({
   // Website access (GRE-2239): board users with users:manage_permissions
   // only. No publish level; website:publish is for people only.
   websiteAccess: z.enum(AGENT_WEBSITE_ACCESS_LEVELS).optional(),
+  // Limits websiteAccess to one site of this company (GRE-3992). Null or
+  // absent: every site. Sent only together with websiteAccess.
+  websiteSiteId: z.string().uuid().nullable().optional(),
+  // Commerce (GRE-4814): sets or clears website:commerce. Board users with
+  // users:manage_permissions only; needs website access view or higher.
+  canUseCommerce: z.boolean().optional(),
   trustPreset: trustPresetSchema.optional(),
   authorizationPolicy: trustAuthorizationPolicySchema.optional(),
+}).refine((body) => !body.websiteSiteId || body.websiteAccess, {
+  message: "websiteSiteId needs websiteAccess",
+  path: ["websiteSiteId"],
 });
 
 export type UpdateAgentPermissions = z.infer<typeof updateAgentPermissionsSchema>;

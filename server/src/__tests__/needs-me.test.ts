@@ -8,7 +8,9 @@ import {
   companies,
   companyMemberships,
   createDb,
+  inboxDismissals,
   issueComments,
+  issueRelations,
   issueThreadInteractions,
   issues,
 } from "@greatstone/db";
@@ -43,8 +45,10 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
   });
 
   afterEach(async () => {
+    await db.delete(issueRelations);
     await db.delete(issueComments);
     await db.delete(issueThreadInteractions);
+    await db.delete(inboxDismissals);
     await db.delete(activityLog);
     await db.delete(issues);
     await db.delete(companyMemberships);
@@ -98,7 +102,9 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
   }
 
   async function question(companyId: string, issueId: string, agentId: string, values: Partial<typeof issueThreadInteractions.$inferInsert> = {}) {
+    const id = randomUUID();
     await db.insert(issueThreadInteractions).values({
+      id,
       companyId,
       issueId,
       kind: "ask_user_questions",
@@ -108,6 +114,7 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
       payload: { version: 1, questions: [{ id: "month", prompt: "Which month?", selectionMode: "single", options: [{ id: "sep", label: "September" }] }] },
       ...values,
     });
+    return id;
   }
 
   function app(companyId: string, actor?: Record<string, unknown>) {
@@ -228,6 +235,33 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     expect(body).toMatchObject({ count: 2, decisionCount: 1, assignedTaskCount: 1 });
   });
 
+  it("puts an assigned task in Decisions only when the user is its blocker", async () => {
+    const { companyId } = await seedCompany();
+    const blocker = await task(companyId, { assigneeUserId: USER_ID });
+    const waiting = await task(companyId, { status: "blocked" });
+    const staleBlocker = await task(companyId, { assigneeUserId: USER_ID });
+    const finished = await task(companyId, { status: "done" });
+    const today = new Date().toISOString().slice(0, 10);
+    const due = await task(companyId, { assigneeUserId: USER_ID, dueDate: today });
+    const later = await task(companyId, { assigneeUserId: USER_ID, dueDate: "2099-01-01" });
+    const chore = await task(companyId, { assigneeUserId: USER_ID, status: "backlog" });
+    await db.insert(issueRelations).values([
+      { companyId, issueId: blocker, relatedIssueId: waiting, type: "blocks" },
+      // Blocking only finished work does not make the user a blocker.
+      { companyId, issueId: staleBlocker, relatedIssueId: finished, type: "blocks" },
+    ]);
+
+    const body = await needsMe(companyId);
+
+    expect(body.blockingTasks?.map((t) => [t.id, t.blocksCount, t.dueDate]).sort()).toEqual(
+      [[blocker, 1, null], [due, 0, today]].sort(),
+    );
+    expect(body.decisionCount).toBe(2);
+    expect(body.assignedTaskCount).toBe(3);
+    expect(taskIds(body)).toEqual([blocker, staleBlocker, due, later, chore].sort());
+    expect(body.count).toBe(body.decisionCount + body.assignedTaskCount);
+  });
+
   it("leaves release tasks out: releases run from Claude", async () => {
     const { companyId, agentId } = await seedCompany();
     const check = await task(companyId, {
@@ -253,6 +287,11 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     const closed = await task(companyId, { status: "done", assigneeAgentId: agentId });
     const old = await task(companyId, { status: "todo", assigneeAgentId: agentId });
     const otherUser = await task(companyId, { status: "todo", assigneeAgentId: agentId });
+    const answeredInComment = await task(companyId, { status: "blocked", assigneeAgentId: agentId });
+    await question(companyId, answeredInComment, agentId, {
+      status: "expired",
+      result: { version: 1, answers: [], expirationReason: "superseded_by_comment", commentId: randomUUID() },
+    });
     await question(companyId, expiredOnOpen, agentId, { status: "expired", title: "Older question" });
     await question(companyId, expiredOnOpen, agentId, { status: "expired", title: "Which month?" });
     await question(companyId, reAsked, agentId, { status: "expired" });
@@ -271,6 +310,32 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     // The re-asked task shows as a decision instead.
     expect(body.decisions.map((card) => card.task?.id)).toEqual([reAsked]);
     expect(body.count).toBe(2);
+  });
+
+  it("drops an expired question once it was re-asked and answered, or the user cleared it", async () => {
+    const { companyId, agentId } = await seedCompany();
+    const reAskedAndAccepted = await task(companyId, { status: "backlog" });
+    const cleared = await task(companyId, { status: "todo", assigneeAgentId: agentId });
+    const stillMissed = await task(companyId, { status: "todo", assigneeAgentId: agentId });
+    await question(companyId, reAskedAndAccepted, agentId, {
+      kind: "request_confirmation",
+      status: "expired",
+      payload: { version: 1, prompt: "Apply this change?" },
+      result: { version: 1, outcome: "superseded_by_newer_request" },
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    await question(companyId, reAskedAndAccepted, agentId, {
+      kind: "request_confirmation",
+      status: "accepted",
+      payload: { version: 1, prompt: "Apply this change?" },
+    });
+    const clearedId = await question(companyId, cleared, agentId, { status: "expired" });
+    await db.insert(inboxDismissals).values({ companyId, userId: USER_ID, itemKey: `interaction:${clearedId}`, kind: "dismiss" });
+    await question(companyId, stillMissed, agentId, { status: "expired" });
+
+    const body = await needsMe(companyId);
+
+    expect(body.expiredCards?.map((card) => card.id)).toEqual([stillMissed]);
   });
 
   it("refuses agents", async () => {

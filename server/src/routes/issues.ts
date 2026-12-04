@@ -1,10 +1,49 @@
+import { injectReviewBridge, renderReviewImage } from "../services/prototype-review.js";
+import { previewEdits } from "../services/live-design-direct.js";
+import {
+  canStoreLiveDesignMarkup,
+  endLiveDesign,
+  getLiveDesign,
+  isLiveDesignEnded,
+  openLiveDesignFor,
+  recordLiveDesignMarkup,
+  restoreLiveDesign,
+  setLiveDesignDeliverable,
+  liveDesignAcceptsPage,
+  readLiveDesignPage,
+  type LiveDesignSession,
+  type LivePageSource,
+  touchLiveDesign,
+  isLiveDesignAgentConnected,
+  LiveDesignConflict,
+  saveLiveDesignEditsDirect,
+  liveDesignWakeMessage,
+  pollLiveDesign,
+  pollLiveDesignFrames,
+  replyLiveDesign,
+  startLiveDesign,
+  steerLiveDesign,
+  undoLiveDesignEdit,
+  quickLiveDesignEdit,
+  redoLiveDesignEdit,
+  liveDesignPreviewOps,
+  refuseLiveDesignSave,
+  viewLiveDesign,
+  acceptLiveDesignDirect,
+  liveDesignNote,
+} from "../services/live-design.js";
+import { hasIslands, islandsForAgents, loadCompanyIslandManifest, withIslandPlaceholders } from "../services/website/islands.js";
+import { acceptOf, handleImpeccableRequest, injectImpeccableLive } from "../services/impeccable-helper.js";
+import { deliverableService, latestDeliverableIdsByAttachment } from "../services/deliverables.js";
+import { LIVE_KIND_GUIDANCE } from "../services/live-design-kinds.js";
+import { agentHasActiveRun, pickLiveDesigner, wakeLiveDesignAgent } from "../services/live-design-agents.js";
 import { buildDraftReviewAgentMessage } from "../services/draft-review-wake.js";
 import { assertCanSaveStepsSecret, buildStepsAgentMessage, saveStepsSecret } from "../services/request-steps.js";
 import { quietClientsService } from "../services/quiet-clients.js";
 import { queuedInteractionId, readQueuedInteractionResponse, hasQueuedInteractionResponse } from "../services/queued-interaction-response.js";
 import { deliverConversationComments, isConversation } from "../services/agent-conversations.js";
 import { isBoardQuestionChat, strategyBoardChatService } from "../services/strategy-board-chat.js";
-import { isTeamChat, teamChatService } from "../services/team-chats.js";
+import { chatStats, isTeamChat, teamChatService } from "../services/team-chats.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
 import {
@@ -15,7 +54,8 @@ import {
 } from "../services/entitlements.js";
 import { decideReassignmentRunStop } from "../services/reassignment-handover.js";
 import { blankScreenshotWarning } from "../services/screenshot-blank-check.js";
-import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, ISSUE_WORK_FILTERS, requiresExecutionReconciliation, type IssueWorkFilter } from "@greatstone/shared";
+import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
+} from "@greatstone/shared";
 import {
   validateExecutionReconciliation,
   markExecutionReconciliation,
@@ -72,6 +112,7 @@ import {
 } from "@greatstone/db";
 import {
   addIssueCommentSchema,
+  escalateToOwnerSchema,
   acceptIssueThreadInteractionSchema,
   stepsProgressSchema,
   attachmentArtifactWorkProductMetadataSchema,
@@ -94,6 +135,7 @@ import {
   documentEvidenceBulletIdSchema,
   upsertDocumentEvidenceSchema,
   BLOCKED_WITHOUT_REASON_MESSAGE,
+  SELF_OWNED_BLOCK_WITHOUT_WAKE_MESSAGE,
   createChildIssueSchema,
   createIssueSchema,
   resolveCreateIssueStatusDefault,
@@ -149,6 +191,7 @@ import {
   type IssueRelationIssueSummary,
   type IssueReviewPolicy,
   type IssueThreadInteractionCanonicalResolverPolicy,
+  type AgentChatSummary,
   type IssueComment,
   type IssueCommentPresentation,
   type IssueQueuedCommentQueue,
@@ -172,6 +215,7 @@ import { validate, validateIssueMutationBody } from "../middleware/validate.js";
 import * as serviceIndex from "../services/index.js";
 import {
   accessService,
+  activeRunIdsForIssue,
   agentService,
   agentTeamService,
   budgetService,
@@ -263,8 +307,11 @@ import {
   assertCompanyAccess,
   getAccessibleResource,
   getActorInfo,
+  assertOwnerOrAdminForPerson,
+  canSeeAgentChat,
   hasCompanyAccess,
   hasCompanyBoardRole,
+  privateChatViewerUserId,
 } from "./authz.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
@@ -349,13 +396,24 @@ import {
   redactIssueMonitorExternalRef,
   setIssueExecutionPolicyMonitorScheduledBy,
 } from "../services/issue-execution-policy.js";
-import { userMatchesPrincipal, viewerPrincipalUserIds } from "../services/board-identity.js";
+import type { PermissionKey } from "@greatstone/shared";
+import { isActiveCompanyOwner, userMatchesPrincipal, viewerPrincipalUserIds } from "../services/board-identity.js";
+import { companyOwnerUserId, personName } from "../services/approval-authority.js";
 import {
   authorizeReviewOverride,
   describeReviewOverride,
   issueReviewOverrideFieldsSchema,
+  REVIEW_OVERRIDE_PERMISSION,
 } from "../services/review-override.js";
 import { prepareReviewLoopNotice } from "../services/review-loop-notice.js";
+import {
+  REVIEWER_CHAT_AGENT_HOP_LIMIT,
+  actorMatchesExecutionParticipant,
+  reviewerCommentWorkOwnerAgentId,
+  reviewerTakeBackComment,
+  wakeCommentIdsFromContext,
+  trailingAgentCommentCount,
+} from "../services/reviewer-comment-recipient.js";
 import { parseIssueExecutionWorkspaceSettings } from "../services/execution-workspace-policy.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 import {
@@ -374,12 +432,17 @@ import { externalObjectService } from "../services/external-objects.js";
 import { getExternalChannelBindingSummary } from "../services/chat-channel-binding.js";
 import { deliverAgentUnblockNotification } from "../services/routable-blocked.js";
 import {
+  hasDeferredUnblockWake,
+  isSelfOwnedUnblock,
+} from "../services/recovery/self-owned-block.js";
+import {
   assertIssueReviewVerdictActorAllowed,
   isIssueReviewVerdictInteraction,
   resolveIssueReviewRequester,
 } from "../services/issue-review-policy.js";
 import {
   evaluateIssueThreadInteractionResolverAudience,
+  conversationInteractionResponderAllowed,
   issueThreadInteractionAttentionAgentAllowed,
   type IssueThreadInteractionResolverAudienceDecision,
   type IssueThreadInteractionResolverRestriction,
@@ -428,6 +491,19 @@ const updateIssueRouteSchema = updateIssueSchema.extend({
   interrupt: z.boolean().optional(),
   ...issueReviewOverrideFieldsSchema.shape,
 });
+function queuedCommentDiscardDenial(issue: { identifier?: string | null }, comment: { authorAgentId: string | null }) {
+  const identifier = issue.identifier ?? null;
+  const prefix = identifier && /^[A-Z][A-Z0-9]*-\d+$/.test(identifier) ? identifier.split("-")[0] : null;
+  const where = identifier && prefix ? `[${identifier}](/${prefix}/issues/${identifier})` : "its task";
+  if (comment.authorAgentId) {
+    return `A board user with access to ${where} can discard this agent-authored queued message from its queue. `
+      + "The authoring agent can also cancel its own message. Do not try other agent routes.";
+  }
+  return `Only the author of a queued comment can discard it, from that queued message's menu on ${where}. `
+    + "This denial is final: no board, admin or agent override exists, so do not try other routes. "
+    + `Tell the author to discard it there.`;
+}
+
 const queuedCommentMutationTargetSchema = z.object({
   queueId: z.string().min(1),
   revision: z.string().min(1),
@@ -550,6 +626,7 @@ type CompanySearchService = {
   search(
     companyId: string,
     query: CompanySearchQuery,
+    opts?: { chatViewerUserId?: string | null },
   ): Promise<CompanySearchResponse>;
 };
 type ActivityIssueRelationSummary = {
@@ -683,6 +760,8 @@ const DELIVERABLE_WORK_PRODUCT_ROUTE_ERROR =
   "Deliverables are registered with POST /api/issues/{id}/deliverables, not the work-products routes.";
 
 const HTML_CONTENT_TYPES = new Set(["text/html", "application/xhtml+xml"]);
+const REVIEWABLE_HTML_LIMIT_BYTES = 8 * 1024 * 1024;
+const LIVE_MARKUP_LIMIT_BYTES = 7 * 1024 * 1024;
 
 /** A malformed id filter is the caller's mistake: a 422 naming it, not a database 500. */
 function uuidQuery(req: Request, ...names: string[]): string | undefined {
@@ -1529,12 +1608,15 @@ const ISSUE_WAKE_DIAGNOSTIC_KNOWN_REASONS = new Set([
   "issue_dependencies_blocked",
   "agent_question",
   "agent_question_answered",
+  "agent_question_stale",
+  "agent_question_stale_manager",
   "issue_tree_hold_active",
   "missing_issue_comment",
   "process_lost_retry",
   "pull_request_merged",
   "run_liveness_continuation",
   "waiting_date_passed",
+  "execution_reconciliation_required",
   "heartbeat.disabled",
   "heartbeat.timer.no_actionable_work",
   "heartbeat.timer.nothing_changed",
@@ -1564,7 +1646,7 @@ function projectWakeDiagnosticSource(value: string | null) {
   return ISSUE_WAKE_DIAGNOSTIC_KNOWN_SOURCES.has(value) ? value : "other";
 }
 
-function projectWakeDiagnosticReason(value: string | null) {
+export function projectWakeDiagnosticReason(value: string | null) {
   if (!value) return null;
   return ISSUE_WAKE_DIAGNOSTIC_KNOWN_REASONS.has(value) ? value : "other";
 }
@@ -2166,27 +2248,38 @@ function executionPrincipalsEqual(
     : left.userId === right.userId;
 }
 
-function actorMatchesExecutionParticipant(
-  actor: { actorType: "user" | "agent"; actorId: string },
-  participant: ParsedExecutionState["currentParticipant"] | null,
-  actorUserIdAliases?: readonly string[],
-) {
-  if (!participant) return false;
-  // Require the actor kind to match the participant kind before comparing ids. Without this
-  // an agent and a user that happen to share an id value would falsely satisfy participant
-  // gating on the auto-approval path.
-  if (participant.type !== actor.actorType) return false;
-  if (participant.type === "agent") return participant.agentId === actor.actorId;
-  return participant.userId === actor.actorId ||
-    Boolean(participant.userId && actorUserIdAliases?.includes(participant.userId));
-}
-
 /**
  * The stage participant a signed-in user also answers for: an active owner
  * of the company stands in for the legacy `local-board` user (one rule, in
  * `board-identity.ts`). Undefined when the actor is not a user or is the
  * participant itself.
  */
+/**
+ * May this board actor take a task out of a review that waits on a named
+ * person? Only that person (or an alias they answer for), the owner, or a
+ * `reviews:override` holder who gives a reason. Agents keep their own rules.
+ */
+async function mayClearPersonReview(
+  db: Db,
+  access: { hasPermission: (companyId: string, principalType: "user", principalId: string, key: PermissionKey) => Promise<boolean> },
+  req: Request,
+  issue: { companyId: string; executionState: unknown },
+  reason: unknown,
+): Promise<boolean> {
+  if (req.actor.type !== "board") return true;
+  const state = parseIssueExecutionState(issue.executionState);
+  const reviewer = state?.status === "pending" ? state.currentParticipant : null;
+  if (!reviewer || reviewer.type !== "user" || !reviewer.userId) return true;
+  const userId = req.actor.userId;
+  if (req.actor.source === "local_implicit") return true;
+  if (!userId) return false;
+  if (userId === reviewer.userId) return true;
+  if (await userMatchesPrincipal(db, issue.companyId, userId, reviewer.userId)) return true;
+  if (await isActiveCompanyOwner(db, issue.companyId, userId)) return true;
+  const hasReason = typeof reason === "string" && reason.trim().length > 0;
+  return hasReason && (await access.hasPermission(issue.companyId, "user", userId, REVIEW_OVERRIDE_PERMISSION));
+}
+
 async function stageParticipantAliasesForActor(
   db: Db,
   companyId: string,
@@ -2200,6 +2293,101 @@ async function stageParticipantAliasesForActor(
   return (await userMatchesPrincipal(db, companyId, actor.actorId, participantUserId))
     ? [participantUserId]
     : undefined;
+}
+
+/**
+ * The work owner a reviewer's plain comment wakes (GRE-6542), or null. Two
+ * agents can answer each other forever, so an agent reviewer stops waking
+ * the owner after a run of agent-only comments; it still holds the stage.
+ */
+async function reviewerCommentWakeTarget(input: {
+  db: Db;
+  issue: { id: string; companyId: string; status: string; executionState: unknown };
+  actor: { actorType: "user" | "agent"; actorId: string };
+  listRecentComments: (issueId: string) => Promise<Array<{
+    authorType?: string | null;
+    authorAgentId?: string | null;
+    authorUserId?: string | null;
+  }>>;
+}): Promise<string | null> {
+  if (input.issue.status !== "in_review") return null;
+  const workOwnerAgentId = reviewerCommentWorkOwnerAgentId({
+    issueStatus: input.issue.status,
+    executionState: input.issue.executionState,
+    actor: input.actor,
+    actorUserIdAliases: await stageParticipantAliasesForActor(
+      input.db,
+      input.issue.companyId,
+      input.actor,
+      input.issue.executionState,
+    ),
+  });
+  if (!workOwnerAgentId || input.actor.actorType !== "agent") return workOwnerAgentId;
+  const recent = await input.listRecentComments(input.issue.id);
+  if (trailingAgentCommentCount(recent) > REVIEWER_CHAT_AGENT_HOP_LIMIT) {
+    logger.info(
+      { issueId: input.issue.id, reviewerAgentId: input.actor.actorId, workOwnerAgentId },
+      "reviewer comment did not wake the work owner: agent-only chat hop limit reached",
+    );
+    return null;
+  }
+  return workOwnerAgentId;
+}
+
+/**
+ * The reviewer's comment that lets the work owner take the task back from
+ * review (GRE-6542), or null. Read from the run that woke the agent, so only
+ * a wake by the reviewer's own message counts.
+ */
+async function resolveReviewerTakeBack(input: {
+  db: Db;
+  issue: { id: string; companyId: string; status: string; executionState: unknown };
+  actor: { actorType: "user" | "agent"; agentId?: string | null; runId?: string | null };
+  requestedStatus: string | undefined;
+  getComment: (commentId: string) => Promise<{
+    id: string;
+    issueId: string;
+    body: string;
+    authorUserId?: string | null;
+    authorAgentId?: string | null;
+    createdAt?: Date | string | null;
+  } | null>;
+}) {
+  const { db, issue, actor } = input;
+  if (actor.actorType !== "agent" || !actor.agentId || !actor.runId) return null;
+  if (issue.status !== "in_review" || input.requestedStatus !== "in_progress") return null;
+  const state = parseIssueExecutionState(issue.executionState);
+  const reviewer = state?.status === "pending" ? state.currentParticipant : null;
+  if (reviewer?.type !== "user" || !reviewer.userId) return null;
+  if (state?.returnAssignee?.type !== "agent" || state.returnAssignee.agentId !== actor.agentId) return null;
+  const run = await db
+    .select({ agentId: heartbeatRuns.agentId, contextSnapshot: heartbeatRuns.contextSnapshot })
+    .from(heartbeatRuns)
+    .where(and(eq(heartbeatRuns.id, actor.runId), eq(heartbeatRuns.companyId, issue.companyId)))
+    .then((rows) => rows[0] ?? null);
+  if (!run || run.agentId !== actor.agentId) return null;
+  // A question asked from Decisions is a question only: it never takes the task back.
+  const source = (run.contextSnapshot as Record<string, unknown> | null)?.source;
+  if (source === "decisions.clarity") return null;
+  const ids = wakeCommentIdsFromContext(run.contextSnapshot).slice(0, 20);
+  if (ids.length === 0) return null;
+  const comments = (await Promise.all(ids.map((id) => input.getComment(id).catch(() => null))))
+    .filter((comment): comment is NonNullable<typeof comment> => Boolean(comment));
+  const aliases: string[] = [];
+  for (const comment of comments) {
+    const authorUserId = comment.authorUserId;
+    if (!authorUserId || authorUserId === reviewer.userId || aliases.includes(authorUserId)) continue;
+    if (await userMatchesPrincipal(db, issue.companyId, authorUserId, reviewer.userId)) aliases.push(authorUserId);
+  }
+  return reviewerTakeBackComment({
+    issueId: issue.id,
+    issueStatus: issue.status,
+    executionState: issue.executionState,
+    actorAgentId: actor.agentId,
+    requestedStatus: input.requestedStatus,
+    wakeComments: comments,
+    reviewerUserIdAliases: aliases,
+  });
 }
 
 // Negation/rejection markers that invalidate an otherwise approval-looking heading.
@@ -5519,8 +5707,13 @@ export function issueRoutes(
   async function assertIssueReadAllowed(
     req: Request,
     res: Response,
-    issue: Parameters<typeof decideIssueAccess>[1],
+    issue: Parameters<typeof decideIssueAccess>[1] & { conversationAgentId?: string | null; conversationUserId?: string | null },
   ) {
+    // Someone else's agent chat answers like a missing task.
+    if (!canSeeAgentChat(req, issue)) {
+      res.status(404).json({ error: "Issue not found" });
+      return false;
+    }
     const key = `${issue.id}:${issue.companyId}:${issue.projectId ?? ""}:${issue.parentId ?? ""}:${issue.assigneeAgentId ?? ""}:${issue.assigneeUserId ?? ""}:${issue.status}`;
     const value = memoizeIssueReadDecision(req, key, () =>
       decideIssueAccess(req, issue, "issue:read"),
@@ -5690,9 +5883,16 @@ export function issueRoutes(
       reviewPolicy?: IssueReviewPolicy | null;
       /** Used only to name the task in denial copy (plan §6). */
       identifier?: string | null;
+      conversationAgentId?: string | null;
+      conversationUserId?: string | null;
     },
     options: { allowVisibleIssueWrite?: boolean } = {},
   ) {
+    // Someone else's agent chat answers like a missing task.
+    if (!canSeeAgentChat(req, issue)) {
+      res.status(404).json({ error: "Issue not found" });
+      return false;
+    }
     if (req.actor.type !== "agent") return true;
     const actorAgentId = req.actor.agentId;
     if (!actorAgentId) {
@@ -6167,7 +6367,7 @@ export function issueRoutes(
     issue: Parameters<typeof assertAgentIssueMutationAllowed>[2] & { conversationAgentId?: string | null; conversationUserId?: string | null },
     interactionId: string,
   ) {
-    if (issue.conversationAgentId && req.actor.type === "board" && req.actor.userId !== issue.conversationUserId) {
+    if (req.actor.type === "board" && !conversationInteractionResponderAllowed(issue, req.actor.userId)) {
       throw forbidden("Only the conversation owner can respond to chat interactions");
     }
     // Actor-only gates deliberately precede the interaction lookup. An actor
@@ -7009,6 +7209,21 @@ export function issueRoutes(
    * the reply of its agent from a run that serves this chat. Lets the write
    * past the viewer rule; nothing else on the chat is opened up.
    */
+  /**
+   * A chat message wakes its agent, so the owner's agent allow-list
+   * (`agents:allowlist`) applies. Only the list: who may chat at all is
+   * unchanged. Owners and admins are never limited.
+   */
+  async function assertMayChatWithAgent(req: Request, companyId: string, agentId: string) {
+    if (req.actor.type !== "board" || !req.actor.userId || !privateChatViewerUserId(req, companyId)) return;
+    const grants = await access.listPrincipalGrants(companyId, "user", req.actor.userId);
+    const list = grants.find((grant) => grant.permissionKey === "agents:allowlist");
+    if (!list) return;
+    const ids = (list.scope as { agentIds?: unknown } | null)?.agentIds;
+    if (Array.isArray(ids) && ids.includes(agentId)) return;
+    throw forbidden("The owner has not added this agent to the agents you work with.");
+  }
+
   async function boardChatWriteAllowed(
     req: Request,
     issue: { id: string; companyId: string; originKind?: string | null; conversationAgentId: string | null; conversationUserId: string | null },
@@ -7057,6 +7272,22 @@ export function issueRoutes(
     }
     return (await svc.getDependencyReadiness(issue.id))
       .unresolvedBlockerIssueIds;
+  }
+
+  async function assertAgentMayLeaveBlocked(
+    req: Request,
+    res: Response,
+    issue: { id: string; companyId: string; status: string },
+    nextStatus: string,
+  ) {
+    if (req.actor.type !== "agent" || issue.status !== "blocked" || nextStatus === "blocked" || isClosedIssueStatus(nextStatus)) return true;
+    const hold = await getExecutionBlocker(db, issue.companyId, issue.id, { recoveryHoldOnly: true });
+    if (!hold?.recoveryActionId) return true;
+    res.status(409).json({
+      error: `Issue stays blocked until its execution recovery hold is released. ${hold.nextAction}`,
+      details: { issueId: issue.id, recoveryActionId: hold.recoveryActionId, cause: hold.cause, nextAction: hold.nextAction },
+    });
+    return false;
   }
 
   async function assertExplicitResumeIntentAllowed(
@@ -7516,14 +7747,25 @@ export function issueRoutes(
     return runToInterrupt?.status === "running" ? runToInterrupt : null;
   }
 
+  async function resolveQueuedOutgoingAssigneeRun(issue: {
+    companyId: string;
+    assigneeAgentId: string | null;
+    executionRunId?: string | null;
+  }) {
+    if (!issue.executionRunId || !issue.assigneeAgentId) return null;
+    const run = await heartbeat.getRun(issue.executionRunId);
+    return run && run.status === "queued" && run.companyId === issue.companyId &&
+      run.agentId === issue.assigneeAgentId ? run : null;
+  }
+
   type IssueQueueDb = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
   type IssueQueueTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
   type IssueQueueWake = typeof agentWakeupRequests.$inferSelect;
   type IssueQueueRun = typeof heartbeatRuns.$inferSelect;
   type IssueQueueState = {
-    wake: IssueQueueWake;
+    wake: Pick<IssueQueueWake, "id" | "companyId" | "payload" | "status" | "runId">;
     state: "deferred" | "queued";
-    queueRun: IssueQueueRun | null;
+    queueRun: Pick<IssueQueueRun, "runtimeMode"> | null;
   };
 
   async function findQueuedCommentWake(
@@ -7532,12 +7774,31 @@ export function issueRoutes(
   ): Promise<IssueQueueState | null> {
     if (!issue.assigneeAgentId) return null;
     const rows = await executor
-      .select()
+      .select({
+        id: agentWakeupRequests.id,
+        companyId: agentWakeupRequests.companyId,
+        status: agentWakeupRequests.status,
+        runId: agentWakeupRequests.runId,
+        payload: sql<Record<string, unknown>>`jsonb_build_object(
+          'issueId', ${agentWakeupRequests.payload}->'issueId',
+          'mutation', ${agentWakeupRequests.payload}->'mutation',
+          'interactionId', ${agentWakeupRequests.payload}->'interactionId',
+          'interactionStatus', ${agentWakeupRequests.payload}->'interactionStatus',
+          'externalChatContinuation', ${agentWakeupRequests.payload}->'externalChatContinuation',
+          'executionWait', jsonb_build_object(
+            'reason', ${agentWakeupRequests.payload}->'executionWait'->'reason',
+            'message', ${agentWakeupRequests.payload}->'executionWait'->'message'),
+          '_paperclipWakeContext', jsonb_build_object(
+            'wakeCommentIds', ${agentWakeupRequests.payload}->'_paperclipWakeContext'->'wakeCommentIds',
+            'forceFreshSession', ${agentWakeupRequests.payload}->'_paperclipWakeContext'->'forceFreshSession')
+        )`,
+      })
       .from(agentWakeupRequests)
       .where(
         and(
           eq(agentWakeupRequests.companyId, issue.companyId),
           eq(agentWakeupRequests.agentId, issue.assigneeAgentId),
+          sql`${agentWakeupRequests.payload}->'issueId' = to_jsonb(${issue.id}::text)`,
           inArray(agentWakeupRequests.status, [
             "deferred_issue_execution",
             "queued",
@@ -7557,7 +7818,7 @@ export function issueRoutes(
       }
       if (!wake.runId) continue;
       const queueRun = await executor
-        .select()
+        .select({ runtimeMode: heartbeatRuns.runtimeMode })
         .from(heartbeatRuns)
         .where(
           and(
@@ -7578,7 +7839,7 @@ export function issueRoutes(
   async function queueCommentsForWake(
     executor: IssueQueueDb,
     issueId: string,
-    wake: IssueQueueWake | null,
+    wake: Pick<IssueQueueWake, "companyId" | "payload"> | null,
   ) {
     if (wake && queuedInteractionId(wake.payload)) {
       const response = await readQueuedInteractionResponse(executor as Db, wake.companyId, issueId, wake.payload);
@@ -8778,7 +9039,9 @@ export function issueRoutes(
       });
       return;
     }
-    const result = await getSearchService().search(companyId, query);
+    const result = await getSearchService().search(companyId, query, {
+      chatViewerUserId: privateChatViewerUserId(req, companyId),
+    });
     res.json(result);
   });
 
@@ -9054,6 +9317,7 @@ export function issueRoutes(
       hasPlanDocument,
       work,
       q: req.query.q as string | undefined,
+      chatViewerUserId: privateChatViewerUserId(req, companyId),
       limit,
       offset,
       sortField: sortField === "updated" || sortField === "id" ? sortField : undefined,
@@ -10423,7 +10687,15 @@ export function issueRoutes(
           );
         }
         let issue = lockedIssue;
-        const sourceStatusChanged = sourceIssueStatus !== lockedIssue.status;
+        // A chat is never done or handed on. Restoring it as done or in review
+        // puts it back to waiting for the next message, with the same agent,
+        // as a finished reply does (GRE-6508).
+        const parksConversation =
+          Boolean(lockedIssue.conversationAgentId) &&
+          outcome === "restored" &&
+          (sourceIssueStatus === "done" || sourceIssueStatus === "in_review");
+        const nextStatus = parksConversation ? "in_review" : sourceIssueStatus;
+        const sourceStatusChanged = nextStatus !== lockedIssue.status;
         if (outcome === "blocked" && sourceStatusChanged) {
           const unresolvedBlockers = await tx
             .select({ id: issueRows.id })
@@ -10469,8 +10741,8 @@ export function issueRoutes(
 
           if (
             lockedIssue.status === "in_review" &&
-            (sourceIssueStatus === "done" ||
-              sourceIssueStatus === "cancelled") &&
+            (nextStatus === "done" ||
+              nextStatus === "cancelled") &&
             lockedIssue.reviewPolicy != null &&
             lockedIssue.reviewPolicy !== "anyone"
           ) {
@@ -10481,7 +10753,7 @@ export function issueRoutes(
           }
 
           const updateFields: Record<string, unknown> = {
-            status: sourceIssueStatus,
+            status: nextStatus,
           };
           if (!safeHandBack) {
             await assertInReviewReviewPath({
@@ -10500,7 +10772,7 @@ export function issueRoutes(
               issue: lockedIssue,
               policy: executionPolicy,
               previousPolicy: executionPolicy,
-              requestedStatus: sourceIssueStatus,
+              requestedStatus: nextStatus,
               requestedAssigneePatch: {},
               actor: {
                 agentId: actor.agentId ?? null,
@@ -10513,6 +10785,7 @@ export function issueRoutes(
                 lockedIssue.executionState,
               ),
               allowBoardOverride: req.actor.type === "board",
+              mayClearPersonReview: await mayClearPersonReview(tx as unknown as Db, access, req, lockedIssue, null),
               commentBody: resolutionNote ?? null,
             });
             Object.assign(updateFields, transition.patch);
@@ -10552,7 +10825,7 @@ export function issueRoutes(
             actorUserId: actor.actorType === "user" ? actor.actorId : null,
           };
           const updatedIssue =
-            sourceIssueStatus === "done" || sourceIssueStatus === "cancelled"
+            nextStatus === "done" || nextStatus === "cancelled"
               ? await svc.update(
                   id,
                   issueUpdate,
@@ -10568,6 +10841,24 @@ export function issueRoutes(
                 );
           if (!updatedIssue) throw notFound("Issue not found");
           issue = updatedIssue;
+        }
+        if (parksConversation && issue.conversationState !== "waiting") {
+          // The conversation fields are fixed for `svc.update`; this is the
+          // same write a finished reply makes (settleConversationTurn).
+          if (!sourceStatusChanged) {
+            await requireRecoverySourceMutationAuthority(
+              req,
+              lockedIssue,
+              tx as unknown as Db,
+            );
+          }
+          const [parked] = await tx
+            .update(issueRows)
+            .set({ conversationState: "waiting", updatedAt: new Date() })
+            .where(eq(issueRows.id, issue.id))
+            .returning();
+          if (!parked) throw notFound("Issue not found");
+          issue = parked;
         }
 
         const recordedOutcome =
@@ -13502,8 +13793,10 @@ export function issueRoutes(
       // Do not auto-wake the onboarding first task. Nothing should run and no
       // token should be spent until the user types: the greeting is posted above
       // (deterministic, no LLM) and the user's first comment wakes the assignee
-      // through the normal comment path. Every other create path keeps its wake.
-      if (!isOnboardingFirstTask) {
+      // through the normal comment path. A task created already done or
+      // cancelled is a record, not work: like restoring an assignee on closed
+      // work, it must not wake the assignee. Every other create keeps its wake.
+      if (!isOnboardingFirstTask && !isClosedIssueStatus(issue.status)) {
         void queueIssueAssignmentWakeup({
           heartbeat,
           issue,
@@ -14753,6 +15046,7 @@ export function issueRoutes(
         actor,
         existing.executionState,
       );
+      const mayClearReview = await mayClearPersonReview(db, access, req, existing, overrideReason);
       // Owner, or a person granted reviews:override, decides a review that
       // waits on someone else. Only when asked for explicitly, with a reason.
       const reviewOverride = reviewOverrideRequested === true
@@ -14766,6 +15060,17 @@ export function issueRoutes(
             reason: overrideReason,
           })
         : null;
+      // The work owner takes the task back when the reviewer's message asks
+      // for changes (GRE-6542): the reviewer's change request, in their words.
+      const reviewerTakeBack = reviewOverride || (normalizedAssigneeAgentId !== undefined && normalizedAssigneeAgentId !== actor.agentId)
+        ? null
+        : await resolveReviewerTakeBack({
+            db,
+            issue: existing,
+            actor,
+            requestedStatus: typeof updateFields.status === "string" ? updateFields.status : undefined,
+            getComment: (commentId) => svc.getComment(commentId),
+          });
       const transition = withStageRefusalCommentNote(Boolean(commentBody), () => applyIssueExecutionPolicyTransition({
         issue: existing,
         policy: nextExecutionPolicy,
@@ -14781,13 +15086,20 @@ export function issueRoutes(
               ? undefined
               : (req.body.assigneeUserId as string | null),
         },
-        actor: {
-          agentId: actor.agentId ?? null,
-          userId: actor.actorType === "user" ? actor.actorId : null,
-        },
+        actor: reviewerTakeBack
+          ? { agentId: null, userId: reviewerTakeBack.reviewerUserId }
+          : {
+              agentId: actor.agentId ?? null,
+              userId: actor.actorType === "user" ? actor.actorId : null,
+            },
         allowBoardOverride: req.actor.type === "board",
-        commentBody: reviewOverride ? (commentBody || reviewOverride.reason) : commentBody,
-        actorUserIdAliases,
+        mayClearPersonReview: mayClearReview,
+        commentBody: reviewOverride
+          ? (commentBody || reviewOverride.reason)
+          : reviewerTakeBack
+            ? reviewerTakeBack.comment.body
+            : commentBody,
+        actorUserIdAliases: reviewerTakeBack ? undefined : actorUserIdAliases,
         reviewOverride: Boolean(reviewOverride),
         reviewRequest: reviewRequest === undefined ? undefined : reviewRequest,
         monitorExplicitlyUpdated:
@@ -14815,6 +15127,7 @@ export function issueRoutes(
       Object.assign(updateFields, transition.patch);
 
       const nextStatus = updateFields.status ?? existing.status;
+      if (!(await assertAgentMayLeaveBlocked(req, res, existing, nextStatus))) return;
       if (updateFields.unblockDescriptor && nextStatus !== "blocked") {
         throw unprocessable("unblockDescriptor requires blocked status");
       }
@@ -14956,6 +15269,29 @@ export function issueRoutes(
           });
           return;
         }
+        // GRE-6360: naming the assignee as its own unblock owner wakes no one
+        // else, so the block must also have a path that will move it.
+        const blockedAssigneeAgentId =
+          updateFields.assigneeAgentId === undefined
+            ? existing.assigneeAgentId
+            : (updateFields.assigneeAgentId as string | null);
+        const blockedMonitorNextCheckAt =
+          updateFields.monitorNextCheckAt === undefined
+            ? existing.monitorNextCheckAt
+            : (updateFields.monitorNextCheckAt as Date | null);
+        if (
+          !hasUnresolvedBlocker &&
+          !pendingInteraction &&
+          !pendingApproval &&
+          isSelfOwnedUnblock(descriptor, blockedAssigneeAgentId) &&
+          !hasDeferredUnblockWake(descriptor, blockedMonitorNextCheckAt, new Date())
+        ) {
+          res.status(400).json({
+            error: SELF_OWNED_BLOCK_WITHOUT_WAKE_MESSAGE,
+            code: "issue_blocked_self_owned_without_wake",
+          });
+          return;
+        }
       }
       if (
         reviewRequest !== undefined &&
@@ -15065,7 +15401,8 @@ export function issueRoutes(
           issueId: existing.id,
           agentId: existing.assigneeAgentId,
         });
-        const runToStopForReassignment = await resolveActiveIssueRun(existing);
+        const runToStopForReassignment = await resolveActiveIssueRun(existing) ??
+          await resolveQueuedOutgoingAssigneeRun(existing);
         const reassignmentStop = runToStopForReassignment
           ? decideReassignmentRunStop({
               runId: runToStopForReassignment.id,
@@ -15090,6 +15427,7 @@ export function issueRoutes(
               : "Cancelled before issue reassignment",
             {
               errorCode: "issue_reassigned",
+              suppressImmediateRecovery: true,
               resultJson: {
                 reassignmentStopConfirmed: true,
                 issueMutationStopId,
@@ -15396,8 +15734,11 @@ export function issueRoutes(
                 issueId: updated.id,
                 stageId: decision.stageId,
                 stageType: decision.stageType,
-                actorAgentId: actor.agentId ?? null,
-                actorUserId: actor.actorType === "user" ? actor.actorId : null,
+                // A take-back records the reviewer's own change request.
+                actorAgentId: reviewerTakeBack ? null : (actor.agentId ?? null),
+                actorUserId: reviewerTakeBack
+                  ? reviewerTakeBack.reviewerUserId
+                  : actor.actorType === "user" ? actor.actorId : null,
                 outcome: decision.outcome,
                 body: decision.body,
                 createdByRunId: actor.runId ?? null,
@@ -15504,6 +15845,18 @@ export function issueRoutes(
         publishActivity(publication);
       await flushIssuePostCommitActions(postCommitIssueActions);
 
+      if (transition.reviewKeptOnReassignment) {
+        // Say why the assignee did not move (GRE-3724).
+        const body = transition.reviewKeptOnReassignment.workOwner
+          ? "Review step kept: the task stays with its reviewer. The new assignee now owns the work and gets the task back if changes are requested. To take the task out of review, change its status too."
+          : "Review step kept: the task stays with its reviewer. To take the task out of review, change its status too.";
+        try {
+          await svc.addComment(issue.id, body, {}, { authorType: "system" });
+        } catch (err) {
+          logger.warn({ err, issueId: issue.id }, "failed to post the review-kept note");
+        }
+      }
+
       if (enteringBlocked) {
         const blockedIssue = issue;
         let ownerNotifiedAt: Date | null = null;
@@ -15579,6 +15932,42 @@ export function issueRoutes(
             issueId: existing.id,
             details: { source: "issue_status_cancelled", issueId: existing.id },
           });
+        }
+      }
+
+      // GRE-4023: a board user's move to backlog tabled the task (Not now).
+      // Log it like Not now and stop what is already running; the wake gates
+      // stop anything new.
+      if (issue.tabledAt && !existing.tabledAt) {
+        const tabledRunIds = await activeRunIdsForIssue(db, existing);
+        await logActivity(db, {
+          companyId: issue.companyId,
+          actorType: actor.actorType,
+          actorId: actor.actorId,
+          agentId: actor.agentId,
+          runId: actor.runId,
+          agentApiKeyId: actor.agentApiKeyId,
+          action: "issue.tabled",
+          entityType: "issue",
+          entityId: issue.id,
+          issueId: issue.id,
+          details: {
+            source: "status_backlog",
+            tabledUntil: null,
+            tabledFromStatus: issue.tabledFromStatus,
+            retabled: false,
+            interruptedRunIds: tabledRunIds,
+          },
+        });
+        for (const runId of tabledRunIds) {
+          if (runId === interruptedRunId || runId === cancelledStatusRunId) continue;
+          try {
+            await heartbeat.cancelRun(runId, "Cancelled because the task was moved to backlog (Not now)", {
+              resultJson: { cancelledByActorType: "user", cancelledByUserId: actor.actorId },
+            });
+          } catch (err) {
+            logger.warn({ err, runId, issueId: existing.id }, "failed to cancel run on tabled issue");
+          }
         }
       }
 
@@ -16535,6 +16924,46 @@ export function issueRoutes(
             });
           }
 
+          // The reviewer's message goes to the work owner (GRE-6542).
+          const reviewWorkOwnerAgentId = await reviewerCommentWakeTarget({
+            db,
+            issue,
+            actor,
+            listRecentComments: (issueId) =>
+              svc.listComments(issueId, { order: "desc", limit: REVIEWER_CHAT_AGENT_HOP_LIMIT + 4 }),
+          }).catch((err) => {
+            logger.warn({ err, issueId: id }, "failed to resolve the reviewer comment work owner");
+            return null;
+          });
+          if (
+            reviewWorkOwnerAgentId &&
+            reviewWorkOwnerAgentId !== assigneeId &&
+            !(interruptRequested && correctionTargetRun)
+          ) {
+            addWakeup(reviewWorkOwnerAgentId, {
+              source: "automation",
+              triggerDetail: "system",
+              reason: "issue_commented",
+              payload: {
+                issueId: id,
+                commentId: comment.id,
+                mutation: "comment",
+                reviewerComment: true,
+              },
+              requestedByActorType: actor.actorType,
+              requestedByActorId: actor.actorId,
+              contextSnapshot: {
+                issueId: id,
+                taskId: id,
+                commentId: comment.id,
+                wakeCommentId: comment.id,
+                source: "issue.comment",
+                wakeReason: "issue_commented",
+                reviewerComment: true,
+              },
+            });
+          }
+
           let mentionedIds: string[] = [];
           try {
             mentionedIds = await svc.findMentionedAgents(
@@ -16900,6 +17329,8 @@ export function issueRoutes(
       "Issue not found",
     );
     if (!existing) return;
+    // Hard delete is for the owner and admins; others cancel or archive.
+    assertOwnerOrAdminForPerson(req, existing.companyId);
     if (!(await assertAgentIssueMutationAllowed(req, res, existing))) return;
     const attachments = await svc.listAttachments(id);
     const dependentIssueIds = await listDependentIssueIds(existing.companyId, id);
@@ -16989,6 +17420,7 @@ export function issueRoutes(
 
       const checkoutRunId = requireAgentRunId(req, res);
       if (req.actor.type === "agent" && !checkoutRunId) return;
+      if (req.body.expectedStatuses.includes("blocked") && !(await assertAgentMayLeaveBlocked(req, res, issue, "in_progress"))) return;
 
       // Reopen the closed isolated workspace only after the run-id gate passes. A
       // rejected checkout must not rebuild and republish the workspace as active.
@@ -17134,10 +17566,7 @@ export function issueRoutes(
   });
 
   router.post("/issues/:id/admin/force-release", async (req, res) => {
-    if (req.actor.type !== "board") {
-      res.status(403).json({ error: "Board access required" });
-      return;
-    }
+    assertBoard(req);
     if (!req.actor.userId) {
       throw forbidden("Board user context required");
     }
@@ -17702,6 +18131,25 @@ export function issueRoutes(
     "/issues/:id/queued-comments/:commentId",
     validate(queuedCommentMutationTargetSchema),
     async (req, res) => {
+      if (req.actor.type === "agent") {
+        // Agents never use this board route. Check visibility first so a denial
+        // never confirms a task the agent cannot read.
+        const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+        if (!issue) return;
+        if (!(await assertIssueReadAllowed(req, res, issue))) return;
+        const comment = await svc.getComment(req.params.commentId as string);
+        if (!comment || comment.issueId !== issue.id) {
+          res.status(404).json({ error: "Comment not found" });
+          return;
+        }
+        if (comment.authorAgentId && comment.authorAgentId === req.actor.agentId) {
+          throw forbidden(
+            "Agents discard their own queued comments with "
+              + `DELETE /api/issues/${issue.id}/comments/${comment.id}?mode=cancel, not this board route.`,
+          );
+        }
+        throw forbidden(queuedCommentDiscardDenial(issue, comment));
+      }
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
@@ -17713,6 +18161,7 @@ export function issueRoutes(
         "Issue not found",
       );
       if (!issue) return;
+      if (!(await assertIssueReadAllowed(req, res, issue))) return;
       const actor = getActorInfo(req);
       const result = await runQueuedCommentMutation(() =>
         queuedCommentQueue.discardQueuedComment({
@@ -19245,8 +19694,9 @@ export function issueRoutes(
       : false;
     if (deleteMode === "cancel" || pendingQueueWake || isLegacyQueuedComment) {
       if (!actorOwnsComment) {
+        if (!(await assertIssueReadAllowed(req, res, issue))) return;
         res.status(403).json({
-          error: "Only the comment author can cancel queued comments",
+          error: queuedCommentDiscardDenial(issue, comment),
         });
         return;
       }
@@ -19505,6 +19955,104 @@ export function issueRoutes(
     res.json(bundle);
   });
 
+  // The reader's agent chats for the Messages list: newest message, preview
+  // and unread count per agent. Board question chats stay on the board.
+  router.get("/companies/:companyId/chats", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
+    const userId = req.actor.userId;
+    const rows = (await db
+      .select({ id: issueRows.id, agentId: issueRows.conversationAgentId, originKind: issueRows.originKind })
+      .from(issueRows)
+      .where(and(eq(issueRows.companyId, companyId), eq(issueRows.conversationUserId, userId), isNull(issueRows.hiddenAt))))
+      .filter((row) => row.agentId && !isBoardQuestionChat({ conversationAgentId: row.agentId, originKind: row.originKind }));
+    const stats = await chatStats(db, rows.map((row) => row.id), userId);
+    const summaries: AgentChatSummary[] = rows.map((row) => {
+      const stat = stats.get(row.id);
+      return {
+        agentId: row.agentId!,
+        issueId: row.id,
+        lastMessageAt: stat?.lastMessageAt ?? null,
+        lastMessagePreview: stat?.lastMessagePreview ?? null,
+        lastMessageFromMe: stat?.lastMessageFromMe ?? false,
+        unreadCount: stat?.unreadCount ?? 0,
+      };
+    });
+    res.json(summaries);
+  });
+
+  // "Escalate to owner" (Ben's access, Nov 2026). A review waiting on the
+  // caller moves to the owner (added to the stage so it stays with them);
+  // any other task is handed to the owner with a card on their Desk. Both
+  // leave a comment and an activity row.
+  router.post("/issues/:id/escalate", validate(escalateToOwnerSchema), async (req, res) => {
+    assertBoard(req);
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    const userId = req.actor.userId;
+    if (!userId) throw forbidden("A person escalates.");
+    if (issue.conversationAgentId) throw unprocessable("A chat cannot be escalated");
+    if (issue.status === "done" || issue.status === "cancelled") throw unprocessable("This task is closed");
+    const ownerId = await companyOwnerUserId(db, issue.companyId);
+    if (!ownerId) throw unprocessable("This company has no owner to escalate to");
+    if (ownerId === userId) throw unprocessable("You are the owner");
+    const note = String(req.body.note).trim();
+    const owner = { type: "user" as const, userId: ownerId };
+    const state = parseIssueExecutionState(issue.executionState);
+    const reviewer = state?.status === "pending" ? state.currentParticipant : null;
+    const policy = normalizeIssueExecutionPolicy(issue.executionPolicy ?? null);
+    let kind: "review" | "task";
+    if (reviewer && policy && state) {
+      // Only the person it waits on hands their review to the owner.
+      if (reviewer.type !== "user" || reviewer.userId !== userId) {
+        throw forbidden("Only the reviewer can hand this review to the owner.");
+      }
+      const stages = policy.stages.map((stage) =>
+        stage.id === state.currentStageId && !stage.participants.some((p) => p.type === "user" && p.userId === ownerId)
+          ? { ...stage, participants: [...stage.participants, owner] }
+          : stage);
+      await svc.update(issue.id, {
+        executionPolicy: { ...policy, stages },
+        executionState: { ...state, currentParticipant: owner },
+        assigneeUserId: ownerId,
+        assigneeAgentId: null,
+        actorUserId: userId,
+      });
+      kind = "review";
+    } else {
+      await svc.update(issue.id, { assigneeUserId: ownerId, assigneeAgentId: null, actorUserId: userId });
+      // The comment goes first: a later person comment would expire the card.
+      await svc.addComment(issue.id, `Escalated to ${await personName(db, ownerId)}: ${note}`, { userId });
+      await issueThreadInteractionsSvc.create(issue, {
+        kind: "request_confirmation",
+        title: "Escalated to you",
+        continuationPolicy: "none",
+        addresseeUserId: ownerId,
+        resolverUserIds: [ownerId],
+        payload: {
+          version: 1,
+          prompt: `Escalated to you by ${await personName(db, userId)}: ${note}`,
+          acceptLabel: "I'll take it",
+          rejectLabel: "Send it back",
+          allowDeclineReason: true,
+        },
+      } as never, { userId });
+      kind = "task";
+    }
+    if (kind === "review") await svc.addComment(issue.id, `Escalated to ${await personName(db, ownerId)}: ${note}`, { userId });
+    await logActivity(db, {
+      companyId: issue.companyId,
+      actorType: "user",
+      actorId: userId,
+      action: "issue.escalated",
+      entityType: "issue",
+      entityId: issue.id,
+      details: { kind, toUserId: ownerId, fromAssigneeUserId: issue.assigneeUserId, fromAssigneeAgentId: issue.assigneeAgentId, note },
+    });
+    res.json(await svc.getById(issue.id));
+  });
+
   // Resolving an unused chat is read-only. POST is used only by first send/upload.
   for (const method of ["get", "post"] as const) {
     router[method]("/companies/:companyId/chats/:agentRef", async (req, res) => {
@@ -19518,6 +20066,7 @@ export function issueRoutes(
       const existing = await svc.getConversation(companyId, agent.id, req.actor.userId);
       if (existing && !(await assertIssueReadAllowed(req, res, existing))) return;
       if (existing || method === "get") { res.json(existing); return; }
+      await assertMayChatWithAgent(req, companyId, agent.id);
       const issue = await svc.create(companyId, {
         title: `Chat with ${agent.name}`, assigneeAgentId: agent.id,
         conversationAgentId: agent.id, conversationUserId: req.actor.userId,
@@ -19554,6 +20103,7 @@ export function issueRoutes(
           throw forbidden("Only the conversation owner can start a new session");
         }
         if (!req.body.clientRequestId) throw unprocessable("Chat messages require a clientRequestId for safe retries");
+        await assertMayChatWithAgent(req, issue.companyId, issue.conversationAgentId);
         if (!(await assertAgentIssueCommentAllowed(req, res, issue))) return;
         if (req.body.body.trim() !== "/new" && !(await assertBoardCommentNotPaused(req, res, issue))) return;
         const actor = getActorInfo(req);
@@ -19742,6 +20292,12 @@ export function issueRoutes(
           .json({ error: "Issue follow-up blocked by unresolved blockers" });
         return;
       }
+      if (
+        effectiveMoveToTodoRequested &&
+        !hasUnresolvedFirstClassBlockers &&
+        !(await assertAgentMayLeaveBlocked(req, res, issue, "todo"))
+      )
+        return;
       if (
         !(await assertCrossIssueInfluenceWithinRunCap(
           req,
@@ -20500,6 +21056,43 @@ export function issueRoutes(
           }
         }
 
+        // The reviewer's message goes to the work owner, not back to the
+        // reviewer the task is assigned to (GRE-6542).
+        const reviewWorkOwnerAgentId = await reviewerCommentWakeTarget({
+          db,
+          issue: wakeIssueSnapshot,
+          actor,
+          listRecentComments: (issueId) =>
+            svc.listComments(issueId, { order: "desc", limit: REVIEWER_CHAT_AGENT_HOP_LIMIT + 4 }),
+        }).catch((err) => {
+          logger.warn({ err, issueId: currentIssue.id }, "failed to resolve the reviewer comment work owner");
+          return null;
+        });
+        if (reviewWorkOwnerAgentId && reviewWorkOwnerAgentId !== assigneeId && !(interruptRequested && correctionTargetRun)) {
+          addWakeup(reviewWorkOwnerAgentId, {
+            source: "automation",
+            triggerDetail: "system",
+            reason: "issue_commented",
+            payload: {
+              issueId: currentIssue.id,
+              commentId: comment.id,
+              mutation: "comment",
+              reviewerComment: true,
+            },
+            requestedByActorType: actor.actorType,
+            requestedByActorId: actor.actorId,
+            contextSnapshot: {
+              issueId: currentIssue.id,
+              taskId: currentIssue.id,
+              commentId: comment.id,
+              wakeCommentId: comment.id,
+              source: "issue.comment",
+              wakeReason: "issue_commented",
+              reviewerComment: true,
+            },
+          });
+        }
+
         let mentionedIds: string[] = [];
         try {
           // A team chat wakes only mentioned member agents, with the loop guard.
@@ -20961,6 +21554,589 @@ export function issueRoutes(
       });
     },
   );
+
+  /** An HTML attachment with GSAM's review tools inside: pins, drawing and text edits (John, 2 Nov). */
+  async function loadReviewableAttachment(req: Request, res: Response) {
+    const attachment = await getAccessibleResource(
+      req,
+      res,
+      svc.getAttachmentById(req.params.attachmentId as string),
+      "Attachment not found",
+    );
+    if (!attachment) return null;
+    const issue = await svc.getById(attachment.issueId);
+    if (!issue) {
+      res.status(404).json({ error: "Issue not found" });
+      return null;
+    }
+    if (!(await assertIssueReadAllowed(req, res, issue))) return null;
+    const contentType = resolveAttachmentResponseContentType({
+      storedContentType: attachment.contentType,
+      objectContentType: null,
+      originalFilename: attachment.originalFilename,
+    });
+    if (!HTML_CONTENT_TYPES.has(contentType) || attachment.byteSize > REVIEWABLE_HTML_LIMIT_BYTES) {
+      res.status(422).json({ error: "Only HTML pages up to 8 MB can be reviewed" });
+      return null;
+    }
+    return { attachment, issue };
+  }
+
+  async function readAttachmentHtml(attachment: { companyId: string; objectKey: string }) {
+    const object = await storage.getObject(attachment.companyId, attachment.objectKey);
+    return (await readStream(object.stream)).toString("utf8");
+  }
+
+  async function loadReviewableHtml(req: Request, res: Response) {
+    const found = await loadReviewableAttachment(req, res);
+    if (!found) return null;
+    const html = await readAttachmentHtml(found.attachment);
+    // A website page draft: each <gs-island> shows as the site's labelled placeholder (GRE-3786).
+    if (!hasIslands(html)) return html;
+    const islands = await loadCompanyIslandManifest(db, found.attachment.companyId);
+    return withIslandPlaceholders(html, islands.placeholderCss);
+  }
+
+  router.get("/attachments/:attachmentId/annotate", async (req, res) => {
+    const html = await loadReviewableHtml(req, res);
+    if (html === null) return;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    // The same opaque-origin sandbox as the plain attachment; the review
+    // script only talks to GSAM by postMessage.
+    // ?live=1: Impeccable's live tools instead of the review tools (live design editor). They ask
+    // "Apply 2 edits?" with confirm(), so the live page may open modals; nothing else changes.
+    const live = req.query.live === "1";
+    res.setHeader("Content-Security-Policy", live ? HTML_ATTACHMENT_CSP.replace(/^sandbox /, "sandbox allow-modals ") : HTML_ATTACHMENT_CSP);
+    // ?session=: the live editor's edits not saved yet show too, so the frame can reload after an Undo or Redo.
+    const shown = live ? previewEdits(html, liveDesignPreviewOps(req.query.session, req.params.attachmentId as string)) : html;
+    res.status(200).send(live ? injectImpeccableLive(shown) : injectReviewBridge(html));
+  });
+
+  router.post("/attachments/:attachmentId/annotate/render", validate(prototypeReviewMarkupSchema), async (req, res) => {
+    const html = await loadReviewableHtml(req, res);
+    if (html === null) return;
+    const image = await renderReviewImage(html, req.body as PrototypeReviewMarkup);
+    if (!image) {
+      res.status(204).end();
+      return;
+    }
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).end(image);
+  });
+
+  /** Live design (John, 2 Nov): John asks for a change, the agent answers with versions shown in place. */
+  /** The person behind a board request, for keeping their edits not saved yet. */
+  const boardUserId = (req: Request) => {
+    const actor = getActorInfo(req);
+    return actor.actorType === "user" ? actor.actorId : null;
+  };
+
+  function liveSessionForBoard(req: Request) {
+    assertBoard(req);
+    const session = getLiveDesign(req.params.sessionId as string);
+    if (!session || !hasCompanyAccess(req, session.companyId)) throw notFound("Live session not found");
+    return session;
+  }
+
+  function liveSessionForAgent(req: Request) {
+    const session = getLiveDesign(req.params.sessionId as string);
+    if (!session) throw notFound("Live session not found");
+    if (req.actor.type !== "agent" || req.actor.agentId !== session.agentId) {
+      throw forbidden("Only the agent working this live session can use it");
+    }
+    return session;
+  }
+
+  /** Wakes the session's agent again; on its own task only for a task file the agent owns. */
+  async function rewakeLiveAgent(req: Request, session: LiveDesignSession) {
+    let onTaskIssueId: string | null = null;
+    if (session.source?.kind !== "website-page") {
+      const issue = await svc.getById(session.issueId);
+      if (issue?.assigneeAgentId === session.agentId) onTaskIssueId = issue.id;
+    }
+    await wakeLiveDesignAgent(heartbeat, { session, onTaskIssueId, fileName: session.source?.label ?? "the page", actorId: getActorInfo(req).actorId });
+  }
+
+  const liveDeliverables = deliverableService(db, storage);
+
+  /** A task file as live design's page: shown in the sandbox, read for the agent, saved as a new file. */
+  function attachmentPageSource(issue: { id: string; companyId: string }, fileName: string, deliverableKind?: DeliverableKind): LivePageSource {
+    return {
+      kind: "attachment",
+      label: fileName,
+      guidance: deliverableKind ? LIVE_KIND_GUIDANCE[deliverableKind] : undefined,
+      frameSrc: (id) => `/api/attachments/${id}/annotate?live=1`,
+      read: async (id) => {
+        const file = await svc.getAttachmentById(id);
+        if (!file || file.issueId !== issue.id) throw notFound("Page not found");
+        const object = await storage.getObject(file.companyId, file.objectKey);
+        return (await readStream(object.stream)).toString("utf8");
+      },
+      save: async (html, agentId, userId = null) => {
+        const stored = await storage.putFile({
+          companyId: issue.companyId,
+          namespace: `issues/${issue.id}`,
+          originalFilename: fileName,
+          contentType: "text/html",
+          body: Buffer.from(html, "utf8"),
+        });
+        const saved = await svc.createAttachment({
+          issueId: issue.id,
+          issueCommentId: null,
+          provider: stored.provider,
+          objectKey: stored.objectKey,
+          contentType: stored.contentType,
+          byteSize: stored.byteSize,
+          sha256: stored.sha256,
+          originalFilename: stored.originalFilename,
+          createdByAgentId: userId ? null : agentId,
+          createdByUserId: userId,
+          createdByRunId: null,
+        });
+        return saved.id;
+      },
+    };
+  }
+
+
+
+  /** Files a page as the deliverable's newest version and points the session at it. */
+  async function fileLiveDeliverableVersion(
+    req: Request,
+    session: LiveDesignSession,
+    attachmentId: string,
+    restoredFrom: number | null,
+  ): Promise<boolean> {
+    if (!session.deliverableId) return false;
+    const [detail, issue, attachment] = await Promise.all([
+      liveDeliverables.getDetail(session.companyId, session.deliverableId),
+      svc.getById(session.issueId),
+      liveDeliverables.getAttachment(session.companyId, attachmentId),
+    ]);
+    if (!detail || !issue || !attachment) return false;
+    const next = await liveDeliverables.register({
+      issue: { id: issue.id, companyId: issue.companyId, projectId: issue.projectId ?? null },
+      attachment,
+      // Live changes are drafts until John marks the deliverable final.
+      fields: { key: detail.key, title: detail.title, status: "draft" },
+      // A restore is John's; a saved change is the agent's.
+      createdByAgentId: restoredFrom === null ? session.agentId : null,
+      attributeToAttachment: false,
+      createdByRunId: null,
+    });
+    setLiveDesignDeliverable(session, next.versions[0]?.id ?? next.id);
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId: session.companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId,
+      action: "issue.deliverable_registered",
+      entityType: "issue",
+      entityId: session.issueId,
+      details: { deliverableId: next.id, key: detail.key, version: next.version, source: restoredFrom === null ? "live_design" : "live_design_restore", restoredFrom },
+    });
+    return true;
+  }
+
+  function sendLiveConflict(res: Response, err: unknown) {
+    if (err instanceof LiveDesignConflict) {
+      res.status(409).json({ error: err.message });
+      return true;
+    }
+    return false;
+  }
+
+  router.post("/attachments/:attachmentId/live", validate(liveDesignStartSchema), async (req, res) => {
+    assertBoard(req);
+    const found = await loadReviewableAttachment(req, res);
+    if (!found) return;
+    const { attachment, issue } = found;
+    // Opened from Deliverables: the page must be one of that deliverable's versions on this task.
+    let deliverableId: string | null = null;
+    // A deliverable always opens at its newest version, whichever version the link named.
+    let pageAttachmentId = attachment.id;
+    let deliverableKind: DeliverableKind | undefined;
+    if (req.body?.deliverableId) {
+      const detail = await liveDeliverables.getDetail(issue.companyId, req.body.deliverableId as string);
+      if (!detail || detail.issue.id !== issue.id || !detail.versions.some((v) => v.attachmentId === attachment.id)) {
+        res.status(422).json({ error: "That file is not a version of this deliverable." });
+        return;
+      }
+      deliverableId = detail.versions[0]?.id ?? detail.id;
+      pageAttachmentId = detail.versions[0]?.attachmentId ?? attachment.id;
+      deliverableKind = detail.kind;
+    } else {
+      // Opened from the task's files: a file that is a deliverable's newest version still saves as that
+      // deliverable's next version (GRE-5369), never as a loose file the deliverable does not show.
+      const linked = (await latestDeliverableIdsByAttachment(db, issue.companyId, [attachment.id])).get(attachment.id);
+      const detail = linked ? await liveDeliverables.getDetail(issue.companyId, linked) : null;
+      if (detail && detail.issue.id === issue.id && detail.versions[0]?.attachmentId === attachment.id) {
+        deliverableId = detail.versions[0].id;
+        deliverableKind = detail.kind;
+      }
+    }
+    // A flagged live designer runs the session (John, 2 Nov: one UI agent for all live design);
+    // without one, the task's own agent does.
+    const joining = openLiveDesignFor(issue.id);
+    // A second device joins the open session. Switching it to another page of the task only
+    // while nothing is in flight, so a save never lands on the wrong page or deliverable.
+    if (joining && joining.attachmentId !== pageAttachmentId && !["idle", "waiting_agent"].includes(viewLiveDesign(joining).status)) {
+      res.status(409).json({ error: "Live design is busy on another page of this task. Finish or discard that first." });
+      return;
+    }
+    const agentId = joining?.agentId ?? (await pickLiveDesigner(db, issue.companyId)) ?? issue.assigneeAgentId;
+    if (!agentId) {
+      res.status(422).json({ error: "No agent can design this page: mark an agent as the live designer, or assign the task to an agent." });
+      return;
+    }
+    const onTask = agentId === issue.assigneeAgentId;
+    const html = await readAttachmentHtml(attachment);
+    const islands = hasIslands(html) ? islandsForAgents(await loadCompanyIslandManifest(db, issue.companyId)) : null;
+    const { session, needsWake } = startLiveDesign({
+      companyId: issue.companyId,
+      issueId: issue.id,
+      attachmentId: pageAttachmentId,
+      agentId,
+      islands,
+      source: attachmentPageSource(issue, attachment.originalFilename ?? "page.html", deliverableKind),
+      userId: boardUserId(req),
+    });
+    setLiveDesignDeliverable(session, deliverableId);
+    if (needsWake) await wakeLiveDesignAgent(heartbeat, { session, onTaskIssueId: onTask ? issue.id : null, fileName: attachment.originalFilename ?? "the page", actorId: getActorInfo(req).actorId });
+    await logActivity(db, {
+      companyId: issue.companyId,
+      actorType: "user",
+      actorId: getActorInfo(req).actorId,
+      action: "issue.live_design_started",
+      entityType: "issue",
+      entityId: issue.id,
+      issueId: issue.id,
+      details: { attachmentId: attachment.id, sessionId: session.id, agentId, designer: !onTask, woke: needsWake },
+    });
+    res.json(viewLiveDesign(session));
+  });
+
+  router.get("/live-design/:sessionId", (req, res) => {
+    const session = liveSessionForBoard(req);
+    touchLiveDesign(session);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(viewLiveDesign(session));
+  });
+
+  // The page's Impeccable scripts call their helper; the editor relays each call here.
+  router.post("/live-design/:sessionId/helper", validate(liveDesignHelperRequestSchema), async (req, res) => {
+    const session = liveSessionForBoard(req);
+    const body = req.body as LiveDesignHelperRequest;
+    let screenshotAttachmentId: string | undefined;
+    // John drew or commented before Go: keep Impeccable's screenshot as an image on the task for the agent.
+    // Markup screenshots are kept as task images; a website page has no task, so its comments go as notes only.
+    if (body.path.startsWith("/annotation") && body.bodyBase64 && session.source?.kind !== "website-page") {
+      // One screenshot per Go (Impeccable's eventId), a few per session: the page cannot fill storage.
+      const eventId = new URLSearchParams(body.path.split("?")[1] ?? "").get("eventId")?.slice(0, 64) ?? "";
+      if (!eventId || !canStoreLiveDesignMarkup(session, eventId)) {
+        res.json({ status: 429, body: JSON.stringify({ error: "No more markup screenshots for this session" }) });
+        return;
+      }
+      const png = Buffer.from(body.bodyBase64, "base64");
+      const isPng = png.length > 8 && png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      // 7 MB: the base64 form must fit the 10 MB JSON body limit.
+      if (!isPng || png.length > LIVE_MARKUP_LIMIT_BYTES) {
+        res.json({ status: 422, body: JSON.stringify({ error: "The screenshot must be a PNG up to 7 MB" }) });
+        return;
+      }
+      const actor = getActorInfo(req);
+      const stored = await storage.putFile({
+        companyId: session.companyId,
+        namespace: `issues/${session.issueId}`,
+        originalFilename: "live-design-markup.png",
+        contentType: "image/png",
+        body: png,
+      });
+      const attachment = await svc.createAttachment({
+        issueId: session.issueId,
+        issueCommentId: null,
+        provider: stored.provider,
+        objectKey: stored.objectKey,
+        contentType: stored.contentType,
+        byteSize: stored.byteSize,
+        sha256: stored.sha256,
+        originalFilename: stored.originalFilename,
+        createdByAgentId: null,
+        createdByUserId: actor.actorType === "user" ? actor.actorId : null,
+        createdByRunId: null,
+      });
+      await logActivity(db, {
+        companyId: session.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: "issue.attachment_added",
+        entityType: "issue",
+        entityId: session.issueId,
+        details: { attachmentId: attachment.id, originalFilename: attachment.originalFilename, contentType: "image/png", byteSize: attachment.byteSize, source: "live_design_markup" },
+      });
+      screenshotAttachmentId = attachment.id;
+      recordLiveDesignMarkup(session, eventId, attachment.id);
+    }
+    // Save to draft: GSAM writes John's own edits into the page itself when it can place every one,
+    // so the save does not wait for an agent. Anything it cannot place goes to the agent, as before.
+    if (body.path.startsWith("/manual-edit-commit")) {
+      const actor = getActorInfo(req);
+      const direct = await saveLiveDesignEditsDirect(session, actor.actorType === "user" ? actor.actorId : null);
+      if (direct?.saved) {
+        if (session.deliverableId) await fileLiveDeliverableVersion(req, session, direct.attachmentId, null);
+        await logActivity(db, {
+          companyId: session.companyId,
+          actorType: actor.actorType,
+          actorId: actor.actorId,
+          action: "issue.live_design_edits_saved",
+          entityType: "issue",
+          entityId: session.issueId,
+          issueId: session.issueId,
+          details: { sessionId: session.id, attachmentId: direct.attachmentId, version: direct.version, edits: direct.applied, ms: direct.ms },
+        });
+        res.json({ status: 200, body: JSON.stringify({ cleared: direct.applied, remainingCount: 0 }) });
+        return;
+      }
+      if (direct) {
+        res.json({ status: 409, body: JSON.stringify({ error: direct.reason }) });
+        return;
+      }
+    }
+    // Accept: GSAM saves the kept version itself and answers only once it is saved (GRE-5369). Before,
+    // Accept only queued work for the agent, and the page showed it as kept even when no agent was there.
+    const accept = body.path.startsWith("/events") ? acceptOf(body.body) : null;
+    if (accept) {
+      const actor = getActorInfo(req);
+      let direct: Awaited<ReturnType<typeof acceptLiveDesignDirect>>;
+      try {
+        direct = await acceptLiveDesignDirect(session, accept.id, accept.variant, accept.paramValues, boardUserId(req));
+      } catch (err) {
+        if (!(err instanceof LiveDesignConflict)) throw err;
+        res.json({ status: 409, body: JSON.stringify({ error: err.message }) });
+        return;
+      }
+      if (direct && !direct.saved) {
+        logger.warn({ err: direct.error, sessionId: session.id, issueId: session.issueId }, "live design accept was not saved");
+        res.json({ status: 500, body: JSON.stringify({ error: `Not saved: ${direct.reason}` }) });
+        return;
+      }
+      if (direct?.saved) {
+        let filed = false;
+        try {
+          filed = await fileLiveDeliverableVersion(req, session, direct.attachmentId, null);
+        } catch (err) {
+          logger.warn({ err, sessionId: session.id, deliverableId: session.deliverableId }, "live design accept saved but not filed as a deliverable version");
+        }
+        if (session.deliverableId && !filed) {
+          liveDesignNote(session, "Saved as a file on the task, but it could not be added to the deliverable's versions. Open Deliverables and add it, or tell the agent.");
+        }
+        await logActivity(db, {
+          companyId: session.companyId,
+          actorType: actor.actorType,
+          actorId: actor.actorId,
+          agentId: actor.agentId,
+          action: "issue.live_design_accepted",
+          entityType: "issue",
+          entityId: session.issueId,
+          issueId: session.issueId,
+          details: { sessionId: session.id, attachmentId: direct.attachmentId, version: direct.version, variant: accept.variant + 1, deliverableFiled: filed, ms: direct.ms },
+        });
+        res.json({ status: 200, body: JSON.stringify({ ok: true, saved: true, attachmentId: direct.attachmentId }) });
+        return;
+      }
+    }
+    const answer = handleImpeccableRequest(session, { ...body, screenshotAttachmentId, userId: boardUserId(req) });
+    // A request with no agent listening (it stopped, or never joined): wake one again.
+    if (body.path.startsWith("/events") || body.path.startsWith("/manual-edit-commit")) {
+      const asked = body.path.startsWith("/manual-edit-commit") || /"type"\s*:\s*"(generate|steer|accept)"/.test(body.body ?? "");
+      if (asked && answer.status < 300 && !isLiveDesignAgentConnected(session) && !(await agentHasActiveRun(db, session.agentId))) {
+        await rewakeLiveAgent(req, session);
+      }
+    }
+    res.json(answer);
+  });
+
+  // The helper's event stream for the page, as a long-poll the editor forwards into the frame.
+  router.get("/live-design/:sessionId/stream", async (req, res) => {
+    const session = liveSessionForBoard(req);
+    touchLiveDesign(session);
+    res.setHeader("Cache-Control", "no-store");
+    if (isLiveDesignEnded(session)) {
+      res.json({ cursor: Number(req.query.after ?? 0) || 0, frames: [], ended: true });
+      return;
+    }
+    if (req.query.start === "1") {
+      // Impeccable expects "connected" first; history before this page load does not replay.
+      const last = session.frames[session.frames.length - 1]?.seq ?? 0;
+      res.json({
+        cursor: last,
+        frames: [{ seq: last, data: { type: "connected", hideLiveBar: false, hasProjectContext: true, agentPolling: isLiveDesignAgentConnected(session), activeSessions: [] } }],
+      });
+      return;
+    }
+    const after = Number(req.query.after ?? 0);
+    const frames = await pollLiveDesignFrames(session, Number.isFinite(after) ? after : 0, 25_000);
+    res.json({ cursor: frames[frames.length - 1]?.seq ?? after, frames, ended: isLiveDesignEnded(session) });
+  });
+
+  router.post("/live-design/:sessionId/steer", validate(liveDesignSteerSchema), async (req, res) => {
+    const session = liveSessionForBoard(req);
+    // Deploy is the Website module's button now (11 Nov); the chat never deploys.
+    if (req.body.deploy === true) {
+      res.status(410).json({ error: "Deploy has moved: it is John's button on the Website module (Releases). Nothing was deployed." });
+      return;
+    }
+    try {
+      steerLiveDesign(session, req.body.message, null);
+    } catch (err) {
+      if (!sendLiveConflict(res, err)) throw err;
+      return;
+    }
+    if (!isLiveDesignAgentConnected(session) && !(await agentHasActiveRun(db, session.agentId))) {
+      await rewakeLiveAgent(req, session);
+    }
+    res.json(viewLiveDesign(session));
+  });
+
+  // The chat's fast path: a simple change of words is made at once as an edit not saved yet.
+  // `quick.done: false` tells the editor to send the request to the agent instead (the steer route).
+  router.post("/live-design/:sessionId/quick", validate(liveDesignSteerSchema), async (req, res) => {
+    const session = liveSessionForBoard(req);
+    try {
+      const quick = await quickLiveDesignEdit(session, req.body.message, boardUserId(req));
+      res.json({ ...viewLiveDesign(session), quick });
+    } catch (err) {
+      if (!sendLiveConflict(res, err)) throw err;
+    }
+  });
+
+  // Undo and Redo of the person's own edits not saved yet, one edit at a time (Cmd or Ctrl Z in the editor).
+  const editStep = (fn: typeof undoLiveDesignEdit) => (req: Request, res: Response) => {
+    try {
+      res.json(viewLiveDesign(fn(liveSessionForBoard(req))));
+    } catch (err) {
+      if (!sendLiveConflict(res, err)) throw err;
+    }
+  };
+  router.post("/live-design/:sessionId/undo", editStep(undoLiveDesignEdit));
+  router.post("/live-design/:sessionId/redo", editStep(redoLiveDesignEdit));
+
+  router.post("/live-design/:sessionId/end", (req, res) => {
+    res.json(viewLiveDesign(endLiveDesign(liveSessionForBoard(req))));
+  });
+
+  router.get("/live-design/:sessionId/poll", async (req, res) => {
+    const session = liveSessionForAgent(req);
+    const wait = Number(req.query.waitSeconds ?? 25);
+    res.setHeader("Cache-Control", "no-store");
+    let gone = false;
+    res.on("close", () => {
+      if (!res.writableFinished) gone = true;
+    });
+    res.json(await pollLiveDesign(session, (Number.isFinite(wait) ? wait : 25) * 1000, () => gone));
+  });
+
+  // The current page, for the session's agent (or a person on the session): the same for task files and website pages.
+  router.get("/live-design/:sessionId/page", async (req, res) => {
+    const session = req.actor.type === "agent" ? liveSessionForAgent(req) : liveSessionForBoard(req);
+    try {
+      const html = await readLiveDesignPage(session);
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", HTML_ATTACHMENT_CSP);
+      res.status(200).send(html);
+    } catch (err) {
+      if (!sendLiveConflict(res, err)) throw err;
+    }
+  });
+
+  router.post("/live-design/:sessionId/reply", validate(liveDesignReplySchema), async (req, res) => {
+    const session = liveSessionForAgent(req);
+    const reply = req.body as LiveDesignReply;
+    // A saved page that names an attachment must be one on this task.
+    if (reply.appliedAttachmentId) {
+      if (session.source?.kind !== "attachment") {
+        res.status(422).json({ error: "Send the page as pageHtml." });
+        return;
+      }
+      const saved = await svc.getAttachmentById(reply.appliedAttachmentId);
+      if (!saved || saved.issueId !== session.issueId) {
+        res.status(422).json({ error: "appliedAttachmentId must be an attachment on this task" });
+        return;
+      }
+    }
+    // The agent sent the finished page: check it is still wanted, then save it through the page's source.
+    let savedVersion: number | null = null;
+    if (reply.pageHtml && !reply.appliedAttachmentId) {
+      if (!liveDesignAcceptsPage(session, reply.requestId) || !session.source) {
+        res.json({ ok: false, reason: "not_expected" });
+        return;
+      }
+      try {
+        reply.appliedAttachmentId = await session.source.save(reply.pageHtml, session.agentId);
+      } catch (err) {
+        if (!(err instanceof LiveDesignConflict)) throw err;
+        // John sees the refusal too (the home page's landing guard), not only the agent.
+        refuseLiveDesignSave(session, reply.requestId, err.message);
+        res.json({ ok: false, reason: "save_failed", message: err.message });
+        return;
+      }
+      savedVersion = (await session.source.version?.(reply.appliedAttachmentId).catch(() => null)) ?? null;
+    }
+    const result = replyLiveDesign(session, reply, savedVersion);
+    // A saved change to a deliverable becomes its next version, as a draft (John, 2 Nov).
+    if (result.ok && reply.appliedAttachmentId && session.deliverableId) {
+      await fileLiveDeliverableVersion(req, session, reply.appliedAttachmentId, null);
+    }
+    res.json(result);
+  });
+
+  router.post("/live-design/:sessionId/restore", validate(liveDesignRestoreSchema), async (req, res) => {
+    const session = liveSessionForBoard(req);
+    if (session.source?.kind !== "attachment") {
+      res.status(422).json({ error: "Restore a website page from its versions." });
+      return;
+    }
+    const attachmentId = req.body.attachmentId as string;
+    const attachment = await svc.getAttachmentById(attachmentId);
+    if (!attachment || attachment.issueId !== session.issueId || !HTML_CONTENT_TYPES.has(attachment.contentType.split(";")[0]!.trim().toLowerCase())) {
+      res.status(422).json({ error: "That version is not a page on this task." });
+      return;
+    }
+    let version: number | null = null;
+    if (session.deliverableId) {
+      const detail = await liveDeliverables.getDetail(session.companyId, session.deliverableId);
+      const old = detail?.versions.find((v) => v.attachmentId === attachmentId);
+      if (!detail || !old) {
+        res.status(422).json({ error: "That file is not a version of this deliverable." });
+        return;
+      }
+      version = old.version;
+    }
+    if (!["idle", "waiting_agent"].includes(viewLiveDesign(session).status) || session.staged.length) {
+      res.status(409).json({ error: "Keep or discard the open versions and edits first, then restore." });
+      return;
+    }
+    // Record the version first, so the page never shows something that is not the newest version.
+    if (session.deliverableId) await fileLiveDeliverableVersion(req, session, attachmentId, version);
+    restoreLiveDesign(session, attachmentId, version);
+    await logActivity(db, {
+      companyId: session.companyId,
+      actorType: "user",
+      actorId: getActorInfo(req).actorId,
+      action: "issue.live_design_restored",
+      entityType: "issue",
+      entityId: session.issueId,
+      issueId: session.issueId,
+      details: { sessionId: session.id, attachmentId, version },
+    });
+    res.json(viewLiveDesign(session));
+  });
 
   router.get("/attachments/:attachmentId/content", async (req, res, next) => {
     const attachmentId = req.params.attachmentId as string;

@@ -531,6 +531,23 @@ describe("environment routes", () => {
       expect(JSON.stringify(res.body)).not.toContain("config-credential-must-never-echo");
     });
 
+    it("redacts credential-shaped keys inside arrays nested in arrays", async () => {
+      mockEnvironmentService.getById.mockResolvedValue({
+        ...createPlatformSandboxEnvironment(),
+        config: {
+          provider: "daytona",
+          groups: [[{ name: "a", apiToken: "nested-credential-must-never-echo" }], ["plain"]],
+        },
+      });
+      const app = createApp(ownerAdminActor);
+
+      const res = await request(app).get("/api/environments/env-managed-1");
+
+      expect(res.status).toBe(200);
+      expect(res.body.config).toEqual({ provider: "daytona", groups: [[{ name: "a" }], ["plain"]] });
+      expect(JSON.stringify(res.body)).not.toContain("nested-credential-must-never-echo");
+    });
+
     it("keeps blanking env vars on legacy kubernetes-marker rows", async () => {
       // Pre-generalization builds may have written platform values into
       // these rows' env vars, so the legacy floor stays absolute there.
@@ -1519,9 +1536,28 @@ describe("environment routes", () => {
       });
 
     expect(res.status).toBe(403);
-    expect(res.body.error).toContain("board operators");
+    expect(res.body.error).toBe("Board access required");
     expect(mockEnvironmentService.create).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["get", "/api/companies/company-1/environments/capabilities"],
+    ["post", "/api/companies/company-1/environments"],
+    ["post", "/api/environments/env-1/probe"],
+    ["patch", "/api/environments/env-1"],
+    ["delete", "/api/environments/env-1"],
+    ["get", "/api/environments/env-1/leases"],
+  ] as const)("gives an agent denied %s %s the final environment settings guidance", async (method, path) => {
+    const app = createApp({ type: "agent", agentId: "agent-1", companyId: "company-1", source: "agent_key", runId: "run-1" });
+    const res = await request(app)[method](path).send(method === "post" && path.endsWith("/environments") ? { name: "Agent computer", driver: "local", config: {} } : {});
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe("Board access required");
+    expect(res.body.remediation).toContain("This denial is final");
+    expect(res.body.remediation).toContain("Execution environments are board-only throughout");
+    expect(res.body.remediation).toContain("[Open environment settings](/<prefix>/company/settings/instance/environments)");
+    expect(mockEnvironmentService.create).not.toHaveBeenCalled();
+  });
+
 
   it("rejects deleting the managed local environment", async () => {
     const environment = createEnvironment();
@@ -2578,7 +2614,7 @@ describe("environment routes", () => {
     });
 
     expect(res.status).toBe(403);
-    expect(res.body.error).toContain("board operators");
+    expect(res.body.error).toBe("Board access required");
     expect(mockEnvironmentService.create).not.toHaveBeenCalled();
   });
 

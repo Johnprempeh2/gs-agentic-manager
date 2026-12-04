@@ -1126,11 +1126,11 @@ function PipelinesIndex() {
 
   return (
     <div className="w-full max-w-6xl px-6 py-8">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div data-tour="pipelines-title">
-          <p className="text-xs font-semibold uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Work</p>
-          <h1 className="text-2xl font-semibold text-foreground">Pipelines</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+      {/* Wraps by the space there is: at tablet width beside the sidebar a row
+          squeezed the title's sentence to two words a line (15 Nov). */}
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div data-tour="pipelines-title" className="min-w-0 flex-1 basis-72">
+          <p className="text-sm text-muted-foreground">
             {formatNumber(pipelines.length)} pipeline{pipelines.length === 1 ? "" : "s"}. Connected ones are grouped from upstream work into downstream work.
           </p>
         </div>
@@ -1204,6 +1204,7 @@ type BoardCase = PipelineCase & {
   stageEnteredAt?: Date | string | null;
   descendantActiveWorkCount?: number | null;
   parentCase?: PipelineCaseParentSummary | null;
+  isTestClient?: boolean;
 };
 
 type PipelineTransitionEdge = { fromStageId: string; toStageId: string; label?: string | null };
@@ -1774,6 +1775,7 @@ function PipelineBoard({ pipelineId }: { pipelineId: string }) {
       activeWork: row.activeWork ?? null,
       descendantActiveWorkCount: row.descendantActiveWorkCount ?? 0,
       stageEnteredAt: row.stageEnteredAt ?? null,
+      isTestClient: row.isTestClient ?? false,
     })),
     [casesQuery.data],
   );

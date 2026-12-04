@@ -2,6 +2,22 @@
 # Read by scripts/upstream-pending.sh. Add a line when the daily check or a
 # sync skips a commit; the reason must say why (see the Upstream log on GRE-82).
 # Format: <upstream sha> <reason>
+# Put "revisit" in the reason when the skip holds only until something happens;
+# `scripts/upstream-pending.sh --revisit` lists those lines with the pending
+# commits that touch the same files, and --clash names a skipped commit that
+# touched a conflicting file.
+7751fc310 #18543 volume-free controller admission and file recovery is scoped entirely to upstream's remote warm controller contract (Daytona/Codex, gated on `target.kind === "remote"`); our fork is volume-backed with no such contract and no separable part. Revisit only if we adopt remote warm controllers (GRE-3620).
+c0550e701 #18552 session preservation and deferred busy-overlap recovery builds on the same remote warm controller contract as #18543; no narrow part applies to our volume-backed deployment (GRE-3620).
+1a6017d64 #18554 resume-after-controller-replacement is gated on `target?.kind !== "remote"` throughout; depends on the same remote warm controller contract we do not have (GRE-3620).
+8ea240218 #18378 Refine-v2 agent-page redesign rewrites `ui/src/pages/AgentDetail.tsx` wholesale (2,658 added lines across 40 files); our AgentDetail.tsx has diverged and this would replace our layout and design tokens rather than apply a narrow fix (GRE-3620).
+5bad074ba #20411 individual agent interaction permissions is a new feature, not a fix; no current need for per-agent interaction scoping. Revisit if a client asks (GRE-5716)
+b6f4008f9 #20422 second half of the individual agent interaction permissions feature skipped with #20411 (GRE-5716)
+ce1ee9e89 #20362 prompts stop encouraging subtasks; this fights our working rule to use child issues for long or parallel work (GRE-5716)
+ff91bfe2d #21276 self-scheduling tool limits govern a feature we have not built; no gap to close (GRE-5716)
+0b9a9593d #19279 MCP capability advertisement belongs to gateway governance we have not built; no gap to close (GRE-5716)
+444dc18d9 #21221 webhook guidance wording for governance features we have not built; no gap to close (GRE-5716)
+875e4d375 connection-request handoff identity; no exposure (upstream also kept the source identity before), our run-identity.ts diverged too far for a clean port, and no product need for handoffs yet (GRE-5716)
+d4b7ae553 #22244 native completion gate on merged PR deliverables; our deliverables and work-product completion flow diverged and the gate risks breaking it. Revisit with a dedicated review if a real completion race appears (GRE-5716)
 1d23cb696 #14394 their CI Rust cache paths; our CI is fork-owned
 3166e93a7 #14461 lockfile refresh; we regenerate our own lockfile at sync
 d1f3e7bb0 #14741 upstream README and roadmap; ours is rebranded
@@ -20,3 +36,4 @@ c9669a6c2 #16722 Grok-only documentation; Grok is outside our beta
 ad9f5edd4 #16798 upstream Honeycomb trace-design guidance; our observability guidance is local
 8de28c12e #16712 upstream test-only evidence; take with its selected execution port if needed
 b85a69b33 #16800 upstream test-only evidence; take with its selected native port if needed
+377bc87df #19845 AI account defaults is a feature, not a fix (crown icon, per-provider set-default menu, canSetDefault, AiConnectionDefault.tsx/useAiConnectionDefaults.ts); server side depends on connectionManagementService/account.routing we do not have; we already cover default accounts via ownership personal|shared, isDefault, PUT /companies/:id/ai-connections/default (GRE-6996)

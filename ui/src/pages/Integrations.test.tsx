@@ -135,6 +135,16 @@ describe("Integrations", () => {
     expect(card("mailboxes").querySelector("a[href='/apps/mailboxes']")?.textContent).toBe("Manage");
   });
 
+  it("puts adding a company AI key on this page, opening the API key setup", async () => {
+    await render();
+    const panel = container.querySelector("[data-testid=integrations-ai-keys]");
+    expect(panel?.textContent).toContain("AI keys for agents");
+    const hrefs = [...(panel?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("/apps/connect?source=anthropic&method=ai-api_key");
+    expect(hrefs).toContain("/apps/connect?source=openai&method=ai-api_key");
+    expect(hrefs).toContain("/company/settings/members?tab=ai-access");
+  });
+
   it("shows a HubSpot file import as imported, with what came in", async () => {
     mocks.listConnections.mockResolvedValue({ connections: [] });
     mocks.listMailboxes.mockResolvedValue([]);

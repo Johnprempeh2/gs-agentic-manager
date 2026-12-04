@@ -2,17 +2,25 @@ import { Router, type Request, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@greatstone/db";
-import { issueComments, issues } from "@greatstone/db";
+import { companyMemberships, issueComments, issues } from "@greatstone/db";
 import type { DecisionClarityResponse, DecisionsFeedCount } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { issueService } from "../services/issues.js";
+import { parseIssueExecutionState } from "../services/issue-execution-policy.js";
 import { DECISIONS_CLARITY_SOURCE, decisionsFeedService } from "../services/decisions-feed.js";
 import { needsMeService } from "../services/needs-me.js";
 import type { AttentionServiceOptions } from "../services/attention.js";
-import { assertBoard, assertCompanyAccess } from "./authz.js";
+import {
+  assertBoard,
+  assertCompanyAccess,
+  hasCompanyOwnerOrAdminRole,
+  OWNER_OR_ADMIN_REQUIRED_CODE,
+  OWNER_OR_ADMIN_REQUIRED_MESSAGE,
+} from "./authz.js";
+import { forbidden, notFound } from "../errors.js";
 
 type Heartbeat = ReturnType<typeof heartbeatService>;
 
@@ -31,8 +39,37 @@ function boardUserId(req: Request, res: Response, companyId: string) {
   return req.actor.userId;
 }
 
+/**
+ * "View Ben That's Desk": an owner or admin may read a member's Desk as that
+ * member sees it (`?member=<userId>`). Returns whose Desk to build.
+ */
+async function deskSubject(db: Db, req: Request, companyId: string, viewerUserId: string) {
+  const member = typeof req.query.member === "string" ? req.query.member.trim() : "";
+  if (!member || member === viewerUserId) return { userId: viewerUserId, asMember: false };
+  if (!hasCompanyOwnerOrAdminRole(req, companyId)) throw forbidden(OWNER_OR_ADMIN_REQUIRED_MESSAGE, { code: OWNER_OR_ADMIN_REQUIRED_CODE });
+  const [row] = await db
+    .select({ id: companyMemberships.id })
+    .from(companyMemberships)
+    .where(and(
+      eq(companyMemberships.companyId, companyId),
+      eq(companyMemberships.principalType, "user"),
+      eq(companyMemberships.principalId, member),
+      eq(companyMemberships.status, "active"),
+    ));
+  if (!row) throw notFound("Member not found");
+  return { userId: member, asMember: true };
+}
+
+function reviewReturnAgentId(status: string, executionState: unknown): string | null {
+  if (status !== "in_review") return null;
+  const state = parseIssueExecutionState(executionState);
+  if (state?.status !== "pending") return null;
+  const owner = state.returnAssignee;
+  return owner?.type === "agent" && owner.agentId ? owner.agentId : null;
+}
+
 function clarityCommentBody(question: string) {
-  return `**Question from the board** (asked from Decisions)\n\n${question}\n\nPlease answer in a short comment on this task.`;
+  return `**Question from the board** (asked from Decisions)\n\n${question}\n\nPlease answer in a short comment on this task. This is a question only: do not change the task's status or take it back from review.`;
 }
 
 export function decisionsFeedRoutes(
@@ -49,7 +86,7 @@ export function decisionsFeedRoutes(
     const companyId = req.params.companyId as string;
     const userId = boardUserId(req, res, companyId);
     if (!userId) return;
-    res.json(await feeds.build(companyId, { userId }));
+    res.json(await feeds.build(companyId, await deskSubject(db, req, companyId, userId)));
   });
 
   router.get("/companies/:companyId/decisions-feed/count", async (req, res) => {
@@ -67,7 +104,7 @@ export function decisionsFeedRoutes(
     const companyId = req.params.companyId as string;
     const userId = boardUserId(req, res, companyId);
     if (!userId) return;
-    res.json(await needsMe.build(companyId, { userId }));
+    res.json(await needsMe.build(companyId, await deskSubject(db, req, companyId, userId)));
   });
 
   // Ask for clarity: post the board's short question on the task and wake the
@@ -90,14 +127,22 @@ export function decisionsFeedRoutes(
         return;
       }
       const [issue] = await db
-        .select({ id: issues.id, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId })
+        .select({
+          id: issues.id,
+          identifier: issues.identifier,
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+          executionState: issues.executionState,
+        })
         .from(issues)
         .where(and(eq(issues.id, card.task.id), eq(issues.companyId, companyId)));
       if (!issue) {
         res.status(404).json({ error: "Decision card not found" });
         return;
       }
-      const agentId = issue.assigneeAgentId;
+      // A task in review is assigned to its reviewer: the question goes to the
+      // agent that sent it for review, and the review stays open (GRE-6542).
+      const agentId = issue.assigneeAgentId ?? reviewReturnAgentId(issue.status, issue.executionState);
       if (!agentId) {
         res.status(409).json({ error: "No agent owns this task. Reassign it first." });
         return;

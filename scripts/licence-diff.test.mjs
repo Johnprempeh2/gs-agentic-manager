@@ -65,3 +65,26 @@ test("CLI prints the report and exits 0", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// GRE-7023: Fork CI runs the diff with --fail-on-check, so a `check` line fails the step.
+test("--fail-on-check exits 3 on a check line and 0 when every line is ok", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gs-licence-diff-"));
+  try {
+    writeFileSync(join(dir, "base.json"), JSON.stringify(BASE));
+    writeFileSync(join(dir, "head.json"), JSON.stringify(HEAD));
+    writeFileSync(join(dir, "ok.json"), JSON.stringify({ ...BASE, MIT: [...BASE.MIT, pkg("brand-new", ["2.1.0"], "MIT")] }));
+    const run = (head) =>
+      spawnSync("node", [SCRIPT, join(dir, "base.json"), join(dir, head), "a", "b", "--fail-on-check"], { encoding: "utf8" });
+
+    const failing = run("head.json");
+    assert.equal(failing.status, 3, failing.stderr);
+    assert.match(failing.stdout, /^Licence diff a -> b: 3 new or changed, 2 to check\.$/m);
+    assert.match(failing.stdout, /^check  relicensed@2\.0\.0  GPL-3\.0/m);
+
+    const passing = run("ok.json");
+    assert.equal(passing.status, 0, passing.stderr);
+    assert.equal(passing.stdout, "Licence diff a -> b: 1 new or changed, 0 to check.\nok     brand-new@2.1.0  MIT  (new)\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

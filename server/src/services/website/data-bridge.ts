@@ -11,6 +11,7 @@ import type {
   WebsiteCommerceListQuery,
   WebsiteDataListQuery,
   WebsiteCommerceRefundRequestInput,
+  WebsiteVendorActivationStepsInput,
   WebsiteCommerceWriteMethod,
   WebsiteCommerceResource,
   WebsiteDataBridgeCapability,
@@ -187,13 +188,71 @@ export function websiteDataBridgeService(db: Db, options: WebsiteDataBridgeOptio
     return { ...value, ...writeSide };
   }
 
+  /**
+   * What was bought, by name (John, 8 Nov). Lines snapshot offering_name/variant_name; a line that kept only its ids
+   * gets the name from the catalogue, read once per call (24 products, one page), never once per line.
+   */
+  async function namedLines(site: BridgeSite, rows: Record<string, unknown>[], actor: WebsiteBridgeActor) {
+    const lines = rows.flatMap((row) => (Array.isArray(row.items) ? row.items as Record<string, unknown>[] : []));
+    if (!lines.some((line) => !line.offering_name && line.offering_id)) return rows;
+    let offerings: Record<string, unknown>[];
+    try {
+      offerings = (await (await client(site)).list("offerings", { limit: 100 }, actor)).items;
+    } catch {
+      return rows; // the screen falls back to the line's code
+    }
+    const names = new Map<string, unknown>();
+    for (const offering of offerings) {
+      names.set(String(offering.id), offering.name);
+      for (const variant of Array.isArray(offering.variants) ? offering.variants as Record<string, unknown>[] : []) {
+        names.set(`v:${String(variant.id)}`, variant.name);
+        names.set(`sku:${String(variant.id)}`, variant.sku);
+      }
+    }
+    for (const line of lines) {
+      if (!line.offering_name && line.offering_id) line.offering_name = names.get(String(line.offering_id)) ?? null;
+      if (!line.variant_name && line.variant_id) line.variant_name = names.get(`v:${String(line.variant_id)}`) ?? null;
+      if (!line.sku && line.variant_id) line.sku = names.get(`sku:${String(line.variant_id)}`) ?? null;
+    }
+    return rows;
+  }
+
   async function list(site: BridgeSite, resource: WebsiteDataResource,
     filters: { customer?: string; updatedSince?: string; cursor?: string; limit?: number }, actor: WebsiteBridgeActor) {
-    return (await client(site)).list(resource, filters, actor);
+    const page = await (await client(site)).list(resource, filters, actor);
+    if (resource === "quotes" || resource === "orders" || resource === "invoices") await namedLines(site, page.items, actor);
+    return page;
+  }
+
+  async function releaseHealth(site: BridgeSite, actor: WebsiteBridgeActor) {
+    return (await client(site)).releaseHealth(actor);
+  }
+
+  async function activityEvents(site: BridgeSite, cursor: string, limit: number, actor: WebsiteBridgeActor) {
+    return (await client(site)).activityEvents(cursor, limit, actor);
+  }
+
+  async function schemaProbe(site: BridgeSite, actor: WebsiteBridgeActor) {
+    return (await client(site)).schemaProbe(actor);
   }
 
   async function get(site: BridgeSite, resource: WebsiteDataResource, id: string, actor: WebsiteBridgeActor) {
-    return (await client(site)).get(resource, id, actor);
+    const result = await (await client(site)).get(resource, id, actor);
+    // an invoice is its order with a number, so its lines are the order's (same id)
+    if (resource === "invoices" && !Array.isArray(result.item.items)) {
+      try {
+        result.item.items = (await (await client(site)).get("orders", id, actor)).item.items ?? [];
+      } catch {
+        // no lines is still a readable invoice
+      }
+    }
+    if (resource === "quotes" || resource === "orders" || resource === "invoices") await namedLines(site, [result.item], actor);
+    return result;
+  }
+
+  /** A file the site streams for one record (admin parity round 2), on the read key. */
+  async function file(site: BridgeSite, resource: string, id: string, kind: string, actor: WebsiteBridgeActor) {
+    return (await client(site)).file(`${resource}/${encodeURIComponent(id)}/${kind}`, actor);
   }
 
   /** Commerce reads (GRE-2354 2c(a)): the same read key and the same audit on the site. */
@@ -216,6 +275,16 @@ export function websiteDataBridgeService(db: Db, options: WebsiteDataBridgeOptio
       actor: WebsiteBridgeActor, idempotencyKey?: string) {
       return (await commerceClient(site, "write")).write(method, path, body, actor, idempotencyKey);
     },
+    /** A commerce settings change (GRE-4782) on the write key. The route has already checked the operation and the actor. */
+    async settingsWrite(site: BridgeSite, method: WebsiteCommerceWriteMethod, path: string, body: Record<string, unknown> | undefined,
+      actor: WebsiteBridgeActor, idempotencyKey?: string) {
+      return (await commerceClient(site, "write")).settingsWrite(method, path, body, actor, idempotencyKey);
+    },
+    /** One vendor's licence activation steps (GRE-3982), on the write key. */
+    async putActivationSteps(site: BridgeSite, vendorId: string, input: WebsiteVendorActivationStepsInput, actor: WebsiteBridgeActor,
+      idempotencyKey?: string) {
+      return (await commerceClient(site, "write")).putActivationSteps(vendorId, input, actor, idempotencyKey);
+    },
     /** Records a refund request on the refund_request key. Moves no money. */
     async requestRefund(site: BridgeSite, input: WebsiteCommerceRefundRequestInput, actor: WebsiteBridgeActor, idempotencyKey?: string) {
       return (await commerceClient(site, "refund_request")).requestRefund(input, actor, idempotencyKey);
@@ -226,6 +295,19 @@ export function websiteDataBridgeService(db: Db, options: WebsiteDataBridgeOptio
       return (await commerceClient(site, "refund_request")).decideRefund(requestId, input, actor, idempotencyKey);
     },
   };
+
+  /**
+   * Portal document writes (GRE-4083), on the write key. The route has already checked the actor. No write key is 409
+   * capability_not_configured, before any vault read or call to the site.
+   */
+  async function portalDocumentWrite(site: BridgeSite, method: "POST" | "PATCH", path: string, body: Record<string, unknown>,
+    actor: WebsiteBridgeActor, idempotencyKey?: string) {
+    if (!site.dataBridgeWriteSecretId) {
+      throw new HttpError(409, "Portal document changes are off for this site: no write key is set up",
+        { code: "capability_not_configured", capability: "write" });
+    }
+    return (await client(site, "write")).portalDocumentWrite(method, path, body, actor, idempotencyKey);
+  }
 
   /** Facet's reader (GRE-2324): the site's enquiries, page by page, as the scheduled pull. */
   const enquiryReader: WebsiteEnquiryReader = {
@@ -242,6 +324,7 @@ export function websiteDataBridgeService(db: Db, options: WebsiteDataBridgeOptio
     },
   };
 
-  return { client, commerceClient, createKey, status, list, get, commerce, enquiryReader };
+  return { client, commerceClient, createKey, status, releaseHealth, activityEvents, schemaProbe, list, get, file, commerce, portalDocumentWrite,
+    enquiryReader };
 }
 export type WebsiteDataBridgeService = ReturnType<typeof websiteDataBridgeService>;

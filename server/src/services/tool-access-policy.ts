@@ -22,6 +22,7 @@ import {
   toolProfiles,
   toolRateLimitCounters,
 } from "@greatstone/db";
+import { readConnectionAccessBoundary } from "./tool-access-connection-boundary.js";
 import type {
   ToolAccessDecision,
   ToolAccessDecisionInput,
@@ -45,6 +46,7 @@ import { toolPolicyConditionsSchema } from "@greatstone/shared";
 import { badRequest, conflict, notFound, unprocessable } from "../errors.js";
 import {
   effectiveToolProfileBindings,
+  isConnectionAccessProfile,
   profileIdsInBindingOrder,
 } from "./tool-profile-binding-precedence.js";
 import { recordToolRuntimeAuditWriteFailure } from "./tool-runtime-metrics.js";
@@ -227,6 +229,12 @@ function trustRuleIsActive(policy: typeof toolPolicies.$inferSelect, now = new D
     if (!Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= now.getTime()) return false;
   }
   return true;
+}
+
+function invocationOpener(row: { actorType: string; actorId: string | null; policyExplanation: Record<string, unknown> | null }) {
+  const recorded = row.policyExplanation?.sessionOpenedByUserId;
+  if (typeof recorded === "string" && recorded) return recorded;
+  return row.actorType === "user" && row.actorId ? row.actorId : null;
 }
 
 function sideEffectIdempotencyKey(ctx: ToolAccessContext, argumentsHash: string): string {
@@ -670,6 +678,23 @@ function rateBucket(rule: ToolRateLimitRule, ctx: ToolAccessContext): string {
   }).join("|");
 }
 
+// Grant scope keys that name which tools the grant covers: an action, a
+// connection or an application. Context keys such as agentId or projectId only
+// narrow when the grant applies, so a grant with only those still covers every
+// tool and does not count as a choice about one connection's actions.
+const TOOL_GRANT_TARGET_SCOPE_KEYS = new Set([
+  "allow",
+  "toolName", "toolNames",
+  "catalogEntryId", "catalogEntryIds",
+  "connectionId", "connectionIds",
+  "applicationId", "applicationIds",
+  "applicationKey", "applicationKeys",
+]);
+
+function isToolTargetedGrant(scope: unknown) {
+  return isRecord(scope) && Object.keys(scope).some((key) => TOOL_GRANT_TARGET_SCOPE_KEYS.has(key));
+}
+
 function scopeAllowsTool(scope: Record<string, unknown> | null, ctx: ToolAccessContext) {
   if (scope === null || scope === undefined) return true;
   if (!isRecord(scope)) return false;
@@ -1064,7 +1089,7 @@ export function toolAccessPolicyService(db: Db) {
     return { profiles: activeProfiles, entries };
   }
 
-  async function explicitGrant(ctx: ToolAccessContext): Promise<boolean> {
+  async function explicitGrant(ctx: ToolAccessContext, options: { toolTargetedOnly?: boolean } = {}): Promise<boolean> {
     const principalType = ctx.actorType === "agent" ? "agent" : ctx.actorType === "user" ? "user" : null;
     const principalId = ctx.actorType === "agent" ? ctx.agentId : ctx.actorId;
     if (!principalType || !principalId) return false;
@@ -1077,7 +1102,7 @@ export function toolAccessPolicyService(db: Db) {
         eq(principalPermissionGrants.principalId, principalId),
         eq(principalPermissionGrants.permissionKey, "tools:use"),
       ));
-    return grants.some((grant) => scopeAllowsTool(grant.scope, ctx));
+    return grants.some((grant) => (!options.toolTargetedOnly || isToolTargetedGrant(grant.scope)) && scopeAllowsTool(grant.scope, ctx));
   }
 
   async function enforceRateLimit(policy: typeof toolPolicies.$inferSelect, ctx: ToolAccessContext, consume: boolean) {
@@ -1204,9 +1229,15 @@ export function toolAccessPolicyService(db: Db) {
     const loaded = await loadContext(input);
     if (!loaded.ok) return loaded.decision;
     const { ctx, redaction } = loaded;
+    const connectionBoundary = ctx.actorType === "agent" && ctx.connectionId
+      ? await readConnectionAccessBoundary(db, { companyId: ctx.companyId, agentId: ctx.agentId, connectionId: ctx.connectionId })
+      : null;
+    // Only explicit block/allow policies and tool-targeted grants may reach an
+    // install-governed connection from an agent it is not installed for.
+    const blockedByConnectionInstall = Boolean(connectionBoundary?.requiresInstall && !connectionBoundary.installedForAgent);
     const profileState = await effectiveProfiles(ctx);
     const effectiveProfileIds = profileState.profiles.map((profile) => profile.id);
-    const permittedByProfile = profileState.profiles.some((profile) => {
+    const permittedByProfile = !blockedByConnectionInstall && profileState.profiles.some((profile) => {
       const matchingEntries = profileState.entries.filter((entry) => entry.profileId === profile.id && profileEntryMatches(entry, ctx));
       return !matchingEntries.some((entry) => entry.effect === "exclude")
         && (profile.defaultAction === "allow" || matchingEntries.some((entry) => entry.effect === "include"));
@@ -1281,6 +1312,7 @@ export function toolAccessPolicyService(db: Db) {
         continue;
       }
       if (policy.policyType === "trust_rule") {
+        if (blockedByConnectionInstall) continue;
         const rule = trustRuleConfig(policy);
         if (!rule || !trustRuleIsActive(policy)) continue;
         if (!argumentFiltersMatch(rule.argumentFilters, ctx)) continue;
@@ -1307,14 +1339,38 @@ export function toolAccessPolicyService(db: Db) {
         // The connection's Ask first control restricts an existing action grant;
         // it must never grant access to agents outside that connection's profile.
         if (policy.config?.source === "app_gallery_finish" && !permittedByProfile) continue;
+        if (blockedByConnectionInstall) {
+          if (explicitBlock) {
+            return decision("deny", "deny_policy_block", explicitBlock.policy.description ?? "Tool access is blocked by policy.", effectiveProfileIds, [explicitBlock.policy.id], { redactionPlan: redaction.redactionPlan });
+          }
+          return decision("deny", "deny_connection_not_installed",
+            "This connection is not installed for this agent.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
+        }
         return decision("require_approval", "requires_approval_policy", policy.description ?? "Tool access requires approval.", effectiveProfileIds, [policy.id], { redactionPlan: redaction.redactionPlan, policyExplanation });
       }
       if (policy.policyType === "allow") {
         return decision("allow", "allow_policy", "Tool access allowed by policy.", effectiveProfileIds, [policy.id], { redactionPlan: redaction.redactionPlan, policyExplanation });
       }
     }
-    if (await explicitGrant(ctx)) {
+    // A connection's profile decides which of its actions agents may call. An
+    // unscoped tools:use grant, which every new standard agent receives, is
+    // permission to use tools at all; it must not turn on an action that a
+    // profile governing this connection leaves off. The connection's own
+    // access profile governs it even with no entries (every action turned
+    // off), and so does any entry that selects this action, connection or
+    // application. A grant that names the action, connection or application
+    // still applies. Board users keep their operator grants.
+    const governedByConnectionProfile = ctx.actorType === "agent" && !!ctx.connectionId && (
+      Boolean(connectionBoundary?.requiresInstall || connectionBoundary?.hasManagedProfile)
+      || profileState.profiles.some((profile) => isConnectionAccessProfile(profile, ctx.connectionId))
+      || profileState.entries.some((entry) => entry.connectionId === ctx.connectionId || profileEntryMatches(entry, ctx))
+    );
+    if (await explicitGrant(ctx, { toolTargetedOnly: governedByConnectionProfile })) {
       return decision("allow", "allow_explicit_grant", "Tool access allowed by explicit grant.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
+    }
+    if (blockedByConnectionInstall) {
+      return decision("deny", "deny_connection_not_installed",
+        "This connection is not installed for this agent.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
     }
 
     const entriesByProfile = new Map<string, Array<typeof toolProfileEntries.$inferSelect>>();
@@ -1433,14 +1489,35 @@ export function toolAccessPolicyService(db: Db) {
     if (!loaded.ok) throw new Error("Cannot record invocation for invalid tool access context");
     const { ctx, redaction } = loaded;
     const argumentsHash = redaction.summary.sha256 ?? sha256(input.request.arguments ?? {});
-    const idempotencyKey = input.request.idempotencyKey
+    // A person-opened session saves and replays calls only for that person.
+    const sessionOpener = input.runContext?.sessionOpenedByUserId ?? null;
+    const unscopedIdempotencyKey = input.request.idempotencyKey
       ?? (input.request.sideEffecting ? sideEffectIdempotencyKey(ctx, argumentsHash) : null);
+    const idempotencyKey = unscopedIdempotencyKey && sessionOpener
+      ? `${unscopedIdempotencyKey}:opened_by:${sha256(sessionOpener)}`
+      : unscopedIdempotencyKey;
     if (idempotencyKey) {
       const [existing] = await db.select().from(toolInvocations).where(and(
         eq(toolInvocations.companyId, input.companyId),
         eq(toolInvocations.idempotencyKey, idempotencyKey),
       ));
       if (existing) return { invocation: existing, replayed: true, actionRequest: null };
+    }
+    if (sessionOpener && unscopedIdempotencyKey) {
+      const [unscoped] = await db.select().from(toolInvocations).where(and(
+        eq(toolInvocations.companyId, input.companyId),
+        eq(toolInvocations.idempotencyKey, unscopedIdempotencyKey),
+      ));
+      if (unscoped) {
+        const opener = invocationOpener(unscoped);
+        if (opener === sessionOpener) return { invocation: unscoped, replayed: true, actionRequest: null };
+        if (opener === null) {
+          throw conflict(
+            "An earlier operation with this request cannot be attributed to the person who opened this session. Reconcile it before retrying; use a new explicit idempotency key only for an intentional new operation.",
+            { reasonCode: "legacy_tool_idempotency_unverifiable" },
+          );
+        }
+      }
     }
     const status = accessDecision.decision === "allow"
       ? "authorized"
@@ -1476,6 +1553,7 @@ export function toolAccessPolicyService(db: Db) {
       errorCode: accessDecision.allowed || accessDecision.decision === "require_approval" ? null : accessDecision.reasonCode,
       errorMessage: accessDecision.allowed || accessDecision.decision === "require_approval" ? null : accessDecision.explanation,
       completedAt: accessDecision.allowed || accessDecision.decision === "require_approval" ? null : new Date(),
+      ...(sessionOpener ? { policyExplanation: { sessionOpenedByUserId: sessionOpener } } : {}),
     }).returning();
     let actionRequest = null;
     if (accessDecision.decision === "require_approval") {

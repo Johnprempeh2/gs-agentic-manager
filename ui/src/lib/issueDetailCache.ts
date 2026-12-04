@@ -1,8 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Issue, IssueComment } from "@greatstone/shared";
+import { activityApi } from "@/api/activity";
+import { heartbeatsApi } from "@/api/heartbeats";
 import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
-import { preloadIssueDetailPage } from "@/lib/issue-detail-page";
+import { issueRefFromPath, preloadIssueDetailPage } from "@/lib/issue-detail-page";
 import { getNextIssueCommentPageParam, ISSUE_COMMENT_PAGE_SIZE } from "@/lib/optimistic-issue-comments";
 
 const ISSUE_DETAIL_QUERY_PREFIX = ["issues", "detail"] as const;
@@ -224,4 +226,70 @@ export function prefetchIssueDetailForNavigation(
       retry: false,
     }),
   ]);
+}
+
+/**
+ * A cold task URL asks for its task, first comments and tree check while the
+ * app boots. Left to the page, they start only after its code arrives and
+ * renders, then queue behind the app's other startup calls (GRE-3611). Same
+ * keys as the page, so it renders from cache; a failed fetch is retried there.
+ */
+export function prefetchColdIssueDetail(
+  queryClient: QueryClient,
+  location: Pick<Location, "pathname" | "search" | "hash">,
+): boolean {
+  const issueRef = issueRefFromPath(location.pathname);
+  if (!issueRef) return false;
+  void prefetchIssueDetail(queryClient, issueRef).then(() => {
+    const issue = queryClient.getQueryData<Issue>(queryKeys.issues.detail(issueRef));
+    if (issue?.id) prefetchIssueRunHistory(queryClient, issue.id);
+  });
+  void prefetchIssueComments(queryClient, issueRef);
+  prefetchIssueThreadRecords(queryClient, issueRef);
+  // TaskDefaultView asks the tree only for a plain link.
+  if (!location.search && !location.hash) {
+    void queryClient.prefetchQuery({
+      queryKey: queryKeys.issueTree(issueRef),
+      queryFn: () => issuesApi.getTree(issueRef),
+      staleTime: 30_000,
+      retry: false,
+    });
+  }
+  return true;
+}
+
+// The thread keeps its skeleton until its history is in: interactions and
+// attachments (keyed by the route ref) and activity, runs and live runs (keyed by
+// the task id). Left to the page they start only once the thread mounts, and the
+// thread then renders twice (GRE-5821). Same keys and fetchers as the page.
+// Work products are left out: the page always refetches them on mount.
+function prefetchIssueThreadRecords(queryClient: QueryClient, issueRef: string) {
+  void queryClient.prefetchQuery({
+    queryKey: queryKeys.issues.interactions(issueRef),
+    queryFn: () => issuesApi.listInteractions(issueRef),
+    retry: false,
+  });
+  void queryClient.prefetchQuery({
+    queryKey: queryKeys.issues.attachments(issueRef),
+    queryFn: () => issuesApi.listAttachments(issueRef),
+    retry: false,
+  });
+}
+
+function prefetchIssueRunHistory(queryClient: QueryClient, issueId: string) {
+  void queryClient.prefetchQuery({
+    queryKey: queryKeys.issues.activity(issueId),
+    queryFn: () => activityApi.forIssue(issueId),
+    retry: false,
+  });
+  void queryClient.prefetchQuery({
+    queryKey: queryKeys.issues.runs(issueId),
+    queryFn: () => activityApi.runsForIssue(issueId),
+    retry: false,
+  });
+  void queryClient.prefetchQuery({
+    queryKey: queryKeys.issues.liveRuns(issueId),
+    queryFn: () => heartbeatsApi.liveRunsForIssue(issueId),
+    retry: false,
+  });
 }

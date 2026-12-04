@@ -279,6 +279,16 @@ describe("DecisionFeedCard rendering per kind", () => {
     expect(container.querySelector("[data-card-options]")?.getAttribute("aria-label")).toBe("Your options");
   });
 
+  it("marks a card routed to someone else and hides its options until Take over", async () => {
+    render({ ...blockedCard(), routedTo: { userId: "user-ben", name: "Ben That" } });
+    expect(container.querySelector("[data-decision-routed-bar]")?.textContent).toContain("Ben That to decide");
+    expect(container.querySelector("[data-decision-card]")?.getAttribute("data-decision-routed")).toBe("user-ben");
+    expect(hasButton("Reassign")).toBe(false);
+    await click(button("Take over"));
+    expect(container.querySelector("[data-decision-routed-bar]")?.textContent).toContain("Deciding on behalf of Ben That");
+    expect(hasButton("Reassign")).toBe(true);
+  });
+
   it("a company-level card has no Not now or Ask for clarity", () => {
     render(connectionAlertCard());
     expect(container.textContent).toContain("No agent owns this yet.");
@@ -533,12 +543,19 @@ describe("Ask for clarity", () => {
 });
 
 describe("Not now", () => {
+  it("says plainly that it pauses agent work, not only the card (GRE-3727)", async () => {
+    render(blockedCard());
+    await click(button("Not now"));
+    expect(document.body.textContent).toContain("Pause this task?");
+    expect(document.body.textContent).toContain("This pauses the work, not only this card. No agent works on it until it comes back.");
+  });
+
   it("tables the task until brought back when no date is set", async () => {
     render(blockedCard());
     await click(button("Not now"));
-    await click(button("Set aside until I bring it back"));
+    await click(button("Pause until I bring it back"));
     expect(api.post).toHaveBeenCalledWith("/issues/issue-201/table", { returnAt: null });
-    expect(api.pushToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Set aside" }));
+    expect(api.pushToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Task paused" }));
     expect(onActed).toHaveBeenCalled();
   });
 
@@ -547,7 +564,7 @@ describe("Not now", () => {
     await click(button("Not now"));
     const dateInput = document.querySelector("input[type='date']") as HTMLInputElement;
     typeInto(dateInput, "2026-10-12");
-    await click(button("Set aside"));
+    await click(button("Pause until then"));
     expect(api.post).toHaveBeenCalledWith("/issues/issue-201/table", {
       returnAt: new Date(2026, 9, 12, 9, 0, 0, 0).toISOString(),
     });
@@ -662,7 +679,8 @@ describe("review card (GRE-870)", () => {
     render(humanReviewCard());
     await click(button("Request changes"));
     expect(api.patch).not.toHaveBeenCalled();
-    const field = container.querySelector("textarea, input[aria-label='What must change']") as HTMLTextAreaElement;
+    // The review's mini chat has its own box above; the note box is the last one.
+    const field = [...container.querySelectorAll("textarea, input[aria-label='What must change']")].at(-1) as HTMLTextAreaElement;
     expect(field).not.toBeNull();
     const submits = buttons().filter((entry) => entry.textContent?.trim() === "Request changes");
     expect(submits.at(-1)!.disabled).toBe(true);
@@ -747,11 +765,39 @@ describe("review card with no reviewer (GRE-1421)", () => {
     expect(api.post).toHaveBeenCalledWith("/issues/issue-844/stalled-review-decision", { action: "send_back" });
   });
 
+  // GRE-6542: John asks a question on the review card, reads the answer
+  // there, and keeps Approve and Request changes.
+  it("keeps a mini chat with the agent on a review card", async () => {
+    const card = stalledReviewCard();
+    card.clarity = {
+      questionCommentId: "c-2",
+      question: "Is that list current?",
+      askedAt: new Date().toISOString(),
+      agent: { id: "agent-ridge", name: "Ridge" },
+      answer: null,
+      thread: [
+        { commentId: "c-1", from: "you", body: "Which source did you use?", at: new Date(Date.now() - 60_000).toISOString() },
+        { commentId: "a-1", from: "agent", body: "The 2026 supplier list.", at: new Date(Date.now() - 30_000).toISOString() },
+        { commentId: "c-2", from: "you", body: "Is that list current?", at: new Date().toISOString() },
+      ],
+    };
+    render(card);
+    const chat = container.querySelector("[data-review-mini-chat]")!;
+    expect([...chat.querySelectorAll("[data-review-chat-message]")].map((node) => node.getAttribute("data-review-chat-message")))
+      .toEqual(["you", "agent", "you"]);
+    expect(chat.textContent).toContain("The 2026 supplier list.");
+    expect(chat.textContent).toContain("is answering");
+    expect(hasButton("Ask for clarity")).toBe(false);
+    expect(hasButton("Approve")).toBe(true);
+    expect(hasButton("Request changes")).toBe(true);
+  });
+
   it("asks for a note before it requests changes", async () => {
     render(stalledReviewCard());
     await click(button("Request changes"));
     expect(api.post).not.toHaveBeenCalled();
-    const field = container.querySelector("textarea") as HTMLTextAreaElement;
+    // The review's mini chat has its own box above; the note box is the last one.
+    const field = [...container.querySelectorAll("textarea")].at(-1) as HTMLTextAreaElement;
     typeInto(field, "Show the allowance in the header too.");
     await click(buttons().filter((entry) => entry.textContent?.trim() === "Request changes").at(-1)!);
     expect(api.post).toHaveBeenCalledWith("/issues/issue-844/stalled-review-decision", {

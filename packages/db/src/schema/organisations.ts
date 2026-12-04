@@ -77,6 +77,9 @@ export const organisations = pgTable(
     // The website organisation (website customers.id, GRE-2682). Set only by a person who picks it from the
     // website's customers; never matched by name, domain or email.
     websiteOrganisationId: text("website_organisation_id"),
+    // The Greatstone Test Client (GRE-2646): QA data that mirrors the website's test customer. Left out of
+    // every CRM pipeline, report and digest total. Set only by the test-client mirror, never by a person.
+    isTestClient: boolean("is_test_client").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdByUserId: text("created_by_user_id"),
     createdByAgentId: uuid("created_by_agent_id").references(() => agents.id, { onDelete: "set null" }),

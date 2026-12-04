@@ -1,6 +1,5 @@
 import {
   Inbox,
-  HandHelping,
   ListChecks,
   CircleCheck,
   Target,
@@ -17,7 +16,6 @@ import {
   ShoppingBag,
   GitBranch,
   Package,
-  Settings,
   FolderOpen,
   Unplug,
   MessagesSquare,
@@ -25,9 +23,10 @@ import {
   LayoutGrid,
   UserCheck,
   Users,
-  Rocket,
   CreditCard,
   FileCheck2,
+  FlaskConical,
+  Link2,
   ImageIcon,
   Brain,
   Workflow,
@@ -49,8 +48,9 @@ import {
   CalendarDays,
   Trophy,
   Newspaper,
-  GraduationCap,
-  Sparkles,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import {
   DndContext,
@@ -70,16 +70,15 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarSection, type SidebarSectionMenuAction } from "./SidebarSection";
 import { useSidebarSectionOrder } from "../hooks/useSidebarSectionOrder";
 import { useSidebarLayout } from "../hooks/useSidebarLayout";
-import { SidebarNavItem } from "./SidebarNavItem";
+import { SidebarNavExpandedProvider, SidebarNavItem } from "./SidebarNavItem";
 import { SidebarStarredProjects } from "./SidebarStarredProjects";
 import { SidebarStarredPipelines } from "./SidebarStarredPipelines";
-import { SidebarAgentChats } from "./SidebarAgentChats";
-import { SidebarTeamChats } from "./SidebarTeamChats";
+import { SidebarChats } from "./SidebarChats";
 import { useTeamChatEnabled } from "@/hooks/useTeamChatEnabled";
 import { useAgentChatEnabled } from "@/hooks/useAgentChatEnabled";
 import { SidebarFollowing } from "./SidebarFollowing";
@@ -98,6 +97,7 @@ import { useMemoryEnabled } from "../hooks/useMemoryEnabled";
 import { useCommerceSite } from "../hooks/useCommerceSite";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -116,18 +116,15 @@ import {
   setSidebarItemHidden,
   setSidebarItemPinned,
   setSidebarSectionOpen,
+  CUSTOMISE_SIDEBAR_EVENT,
 } from "../lib/sidebar-layout";
-import { useLocation } from "@/lib/router";
+import { Link, useLocation } from "@/lib/router";
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { PluginLauncherOutlet } from "@/plugins/launchers";
-import { SidebarBrandSignature } from "./SidebarBrandSignature";
+import { GreatstoneLogo } from "./GreatstoneLogo";
 import { SidebarReleaseFooter } from "./SidebarReleaseFooter";
-import { useCanRelease } from "../hooks/useReleases";
 import { useHasBillingAccount } from "../hooks/useBillingAccount";
-import { SidebarCompanyMenu } from "./SidebarCompanyMenu";
-import { SidebarAskEverest } from "./MobileEverestButton";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
-import { useWhatsNewUnseen } from "../lib/whats-new";
 
 /** One sidebar destination. `node` is null while its feature switch is off: it then shows nowhere. */
 interface SidebarItemDef {
@@ -137,6 +134,144 @@ interface SidebarItemDef {
   /** The route it opens, so a folded section can open while you are on one of its pages. */
   to?: string;
 }
+
+interface SidebarGroupEntry {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  to: string;
+  badge?: number;
+}
+
+function SidebarNavGroup({
+  active,
+  entries,
+  icon: Icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  entries: SidebarGroupEntry[];
+  icon: LucideIcon;
+  label: string;
+  badge?: number;
+}) {
+  const { collapsed, peeking, openFlyout, setFlyoutOpen } = useSidebar();
+  const rail = collapsed && !peeking;
+  const [open, setOpenState] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const closedByKey = useRef(false);
+  const hasBadge = badge != null && badge > 0;
+  // The layout holds the peek still while a flyout is open (see Layout.tsx), so
+  // the sidebar never opens or folds under the menu and drags it away.
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState(next);
+    setFlyoutOpen(label, next);
+  }, [label, setFlyoutOpen]);
+  useEffect(() => () => setFlyoutOpen(label, false), [label, setFlyoutOpen]);
+  // One flyout at a time: hovering down the rail opens the next group's and
+  // closes this one.
+  useEffect(() => {
+    if (openFlyout != null && openFlyout !== label) setOpenState(false);
+  }, [openFlyout, label]);
+  if (entries.length === 0) return null;
+
+  // In the rail, hovering opens the flyout, so a click on the icon must only ever
+  // open it. A modal menu would read that click as outside and shut it
+  // (GRE-5326), and would swallow the first click on the page after it, so the
+  // menu is never modal: a click outside closes it and still lands.
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label={rail ? `${label}${hasBadge ? `, ${badge} decisions` : ""}` : undefined}
+          aria-expanded={open}
+          data-tour={label === "Desk" ? "nav-decisions" : undefined}
+          onPointerEnter={() => { if (rail) setOpen(true); }}
+          onPointerDown={(event) => {
+            if (!rail || event.button !== 0 || event.ctrlKey) return;
+            event.preventDefault();
+            setOpen(true);
+          }}
+          onMouseEnter={(event) => { if (rail) event.stopPropagation(); }}
+          className={cn(
+            "gs-nav-item mx-2 flex min-h-8 items-center gap-2.5 rounded-lg px-2 py-1.5 text-(length:--text-compact) font-medium outline-none transition-colors pointer-coarse:py-1",
+            active
+              ? "gs-nav-item-active bg-sidebar-accent text-sidebar-accent-foreground"
+              : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+          )}
+        >
+          <span className="relative shrink-0">
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            {rail && hasBadge ? (
+              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary shadow-(--shadow-sidebar-icon-badge)" aria-hidden="true" />
+            ) : null}
+          </span>
+          <span className={rail ? SIDEBAR_RAIL_HIDDEN_LABEL : "gs-side-reveal min-w-0 flex-1 truncate text-left"}>{label}</span>
+          {!rail && hasBadge ? (
+            <Badge variant="ghost" className="gs-side-reveal ml-auto px-1.5 leading-none bg-primary text-primary-foreground">
+              {badge}
+            </Badge>
+          ) : null}
+          {rail ? null : <ChevronRight className="gs-side-reveal h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        </button>
+      </DropdownMenuTrigger>
+      {/* The flyout's first item lines up with the hovered row (alignOffset cancels
+          the menu's own 4px padding) and it clears the glass by the 8px inset. */}
+      <DropdownMenuContent
+        side="right"
+        align="start"
+        sideOffset={RAIL_FLYOUT_OFFSET}
+        alignOffset={-4}
+        className="w-56"
+        onPointerDownOutside={(event) => {
+          if (rail && triggerRef.current?.contains(event.target as Node)) event.preventDefault();
+        }}
+        // Only the person closes it (a click outside, Escape, or an item). A page
+        // that moves focus on its own, such as a chat focusing its composer as it
+        // loads, must not shut it under the pointer.
+        onFocusOutside={(event) => event.preventDefault()}
+        // Focus goes back to the group row only when the menu was closed from
+        // the keyboard. After a click the row would take focus as if tabbed
+        // to, and in the rail that opens the hover peek under the pointer.
+        onKeyDown={(event) => {
+          closedByKey.current = event.key === "Escape" || event.key === "Enter" || event.key === " ";
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!closedByKey.current) event.preventDefault();
+          closedByKey.current = false;
+        }}
+      >
+        <SidebarNavExpandedProvider>
+          {entries.map((entry) => {
+            const EntryIcon = entry.icon;
+            return (
+              <DropdownMenuItem key={entry.id} asChild>
+                <Link to={entry.to} className="flex items-center gap-2">
+                  <EntryIcon className="size-4" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">{entry.label}</span>
+                  {entry.badge != null && entry.badge > 0 ? (
+                    <Badge variant="ghost" className="ml-auto px-1.5 leading-none bg-primary text-primary-foreground">
+                      {entry.badge}
+                    </Badge>
+                  ) : null}
+                </Link>
+              </DropdownMenuItem>
+            );
+          })}
+        </SidebarNavExpandedProvider>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * A row's pill ends 20px inside the glass (nav px-3 + row mx-2), then the 1px
+ * edge and the 8px float inset: a flyout opens just clear of the glass.
+ */
+const RAIL_FLYOUT_OFFSET = 12 + 8 + 1 + 8;
 
 const ICON_BUTTON =
   "flex size-7 pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
@@ -335,14 +470,21 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const { enabled: agentChatEnabled } = useAgentChatEnabled();
   const { enabled: teamChatEnabled } = useTeamChatEnabled();
   const { selectedCompanyId, selectedCompany } = useCompany();
-  const { collapsed, peeking } = useSidebar();
+  const { collapsed, peeking, collapseLocked, toggleCollapsed, setCollapsed, isMobile } = useSidebar();
   const rail = collapsed && !peeking;
   const [customising, setCustomising] = useState(false);
   // The icon rail has no room to rearrange; customising needs the full width.
   const customise = customising && !rail;
+  // "Customise menu" in the account menu: open the full sidebar and start.
+  useEffect(() => {
+    const start = () => {
+      if (collapsed && !collapseLocked) setCollapsed(false);
+      setCustomising(true);
+    };
+    window.addEventListener(CUSTOMISE_SIDEBAR_EVENT, start);
+    return () => window.removeEventListener(CUSTOMISE_SIDEBAR_EVENT, start);
+  }, [collapsed, collapseLocked, setCollapsed]);
   const inboxBadge = useInboxBadge(selectedCompanyId);
-  // Releasing is the board's decision (GRE-119): agents never see the page.
-  const { canRelease } = useCanRelease(selectedCompanyId);
   // Client instances only (GRE-1370): the link shows when the instance has a billing account.
   const hasBillingAccount = useHasBillingAccount();
   // Organisation memory is per company: the link shows only once it is switched on.
@@ -352,7 +494,6 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
   const { liveAgents } = useLiveAgents(selectedCompanyId);
-  const whatsNewUnseen = useWhatsNewUnseen();
   const liveRunCount = liveAgents.length;
   const liveIssueIds = new Set(
     liveAgents.flatMap((agent) => agent.runs.flatMap((run) => run.issueId ? [run.issueId] : [])),
@@ -406,11 +547,9 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   // Every destination, keyed by its layout id (lib/sidebar-layout.ts holds the default places).
   const items: Record<string, SidebarItemDef> = {
     // Decisions (attention home, PAP-13481) graduated out of Experimental (GRE-66): always shown.
-    // The executive's one page: everything waiting on you, grouped by what to do.
-    needed: link("/needed", "Needed from you", HandHelping),
     // Decisions live in the Desk's Decisions section: one list, one count.
     // Both rows point at /desk, so the hash decides which one is lit: never both (lib/sidebar-active).
-    decisions: link("/desk#desk-needs-me", "Decisions", ListChecks, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:decisions" }),
+    decisions: link("/desk#desk-needs-me", "Decisions", ListChecks, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:decisions", tourId: "nav-decisions" }),
     // The Desk (was My tasks); the layout id stays "my-tasks" so saved sidebars keep it in place.
     "my-tasks": link("/desk", "Desk", UserCheck, { badge: attentionCount, badgeLabel: "decisions", activeKey: "item:my-tasks" }),
     // Unread task updates only: messages, not decisions. Approvals, failed
@@ -423,18 +562,14 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     chats: {
       label: "Chats",
       icon: MessageCircle,
-      node: showTeamChats || showAgentChats ? (
-        <>
-          {showTeamChats ? <SidebarTeamChats agentChatsFollow={showAgentChats} /> : null}
-          {showAgentChats ? <SidebarAgentChats inline /> : null}
-        </>
-      ) : null,
+      // Everest and pinned chats; everything else is in Messages (All messages).
+      node: showTeamChats || showAgentChats ? <SidebarChats /> : null,
     },
     calendar: link("/calendar", "Calendar", CalendarDays),
     // GRE-1477: CRM organisations, part of the pipelines module.
     organisations: gated(showPipelines, link("/organisations", "Organisations", Building2)),
     // GRE-2383: the website's quotes, orders, invoices and licences. Greatstone only, while its Shop feature is on.
-    commerce: gated(showCommerce, link("/commerce", "Commerce", ShoppingBag)),
+    commerce: gated(showCommerce, link("/commerce", "Commerce", ShoppingBag, { tourId: "nav-commerce" })),
     pipelines: gated(showPipelines, {
       label: "Pipelines",
       icon: GitBranch,
@@ -449,9 +584,13 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     "deep-dive": gated(showDeepDive, link("/deep-dive", "Deep Dive", Microscope, { textBadge: "beta" })),
     // GRE-585: finished documents, now with the client work.
     deliverables: link("/deliverables", "Deliverables", FileCheck2),
+    // Prototypes (14 Nov): every prototype site, by client; shown in a portal only when a person says so.
+    prototypes: link("/prototypes", "Prototypes", FlaskConical),
+    // GRE-4252: every shared link, by client and project.
+    links: link("/links", "Links", Link2),
     images: link("/images", "GS Studio", ImageIcon),
     dashboard: link("/dashboard", "Dashboard", LayoutDashboard, { liveCount: liveRunCount }),
-    tasks: link("/issues", "Tasks", CircleCheck, { activeKey: "item:tasks" }),
+    tasks: link("/issues", "Tasks", CircleCheck, { activeKey: "item:tasks", tourId: "nav-tasks" }),
     projects: {
       label: "Projects",
       icon: FolderOpen,
@@ -484,13 +623,11 @@ export function Sidebar({ children }: { children?: ReactNode }) {
     workspaces: gated(showWorkspacesLink, link("/workspaces", "Workspaces", GitBranch)),
     artifacts: link("/artifacts", "Artifacts", Package),
     cases: gated(showCases, link("/cases", "Cases", Layers)),
-    website: gated(showWebsite, link("/website", "Website", Globe)),
+    website: gated(showWebsite, link("/website", "Website", Globe, { tourId: "nav-website" })),
     activity: link("/activity", "Audit", History),
-    releases: gated(canRelease, link("/releases", "Releases", Rocket)),
     billing: gated(hasBillingAccount, link("/billing", "Billing", CreditCard)),
-    settings: link("/company/settings", "Settings", Settings),
-    "whats-new": link("/whats-new", "What's new", Sparkles, whatsNewUnseen ? { textBadge: "New", textBadgeTone: "amber" } : undefined),
-    tutorials: link("/tutorials", "Tutorials", GraduationCap),
+    // Settings, Releases, Tutorials and What's new live in the account menu
+    // (bottom left, sidebar v2), so they are not repeated here.
     "design-guide": link("/design-guide", "Design guide", Palette),
   };
   const available = (id: string) => Boolean(items[id]?.node);
@@ -504,6 +641,43 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const pinned = layout.resolved.pinned.filter(available);
   const pinnedSet = new Set(pinned);
   const shown = (id: string) => available(id) && !hidden.has(id) && !pinnedSet.has(id);
+  const groups = {
+    "my-tasks": { label: "Desk", icon: UserCheck, items: ["my-tasks", "decisions", "inbox", "dashboard"] },
+    organisations: { label: "Clients", icon: Building2, items: ["organisations", "pipelines"] },
+    deliverables: { label: "Deliverables", icon: FileCheck2, items: ["deliverables", "prototypes", "links", "artifacts"] },
+    agents: { label: "Team", icon: Users, items: ["agents", "scorecard", "weekly-report", "status", "conference-room"] },
+    skills: { label: "Build", icon: Boxes, items: ["skills", "connectors", "routines", "workflows", "releases", "activity"] },
+  } as const;
+  const absorbed = new Set<string>(Object.values(groups).flatMap((group) => group.items.slice(1)));
+  const shownTopLevel = (id: string) => {
+    const group = groups[id as keyof typeof groups];
+    return group ? group.items.some(shown) : shown(id) && !absorbed.has(id);
+  };
+  const renderItem = (id: string) => {
+    const group = groups[id as keyof typeof groups];
+    if (!group) return items[id]!.node;
+    const entries = group.items.flatMap((entryId) => {
+      const entry = items[entryId];
+      if (!available(entryId) || !entry?.to || hidden.has(entryId) || pinnedSet.has(entryId)) return [];
+      return [{
+        id: entryId,
+        label: entry.label,
+        icon: entry.icon,
+        to: entry.to,
+        badge: entryId === "decisions" ? attentionCount : undefined,
+      }];
+    });
+    const active = entries.some((entry) => currentPath === entry.to || currentPath.startsWith(`${entry.to}/`));
+    return (
+      <SidebarNavGroup
+        active={active}
+        badge={id === "my-tasks" ? attentionCount : undefined}
+        entries={entries}
+        icon={group.icon}
+        label={group.label}
+      />
+    );
+  };
   const sectionOrder = useSidebarSectionOrder(SIDEBAR_SECTION_IDS);
   const sectionsById = new Map(layout.resolved.sections.map((section) => [section.id, section]));
   const orderedSections = sectionOrder.order.flatMap((id) => sectionsById.get(id) ?? []);
@@ -511,7 +685,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   // Outside customise mode a section with nothing to show is left out entirely.
   const renderedSections = customise
     ? orderedSections
-    : orderedSections.filter((section) => section.items.some(shown));
+    : orderedSections.filter((section) => section.items.some(shownTopLevel));
 
   // Drag starts only from a grip. Touch waits a moment so a swipe still
   // scrolls the sidebar; the keyboard sensor lets a grip move with arrows.
@@ -561,7 +735,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   };
 
   const renderSectionBody = (sectionId: string, ids: string[]) => {
-    if (!customise) return ids.map((id) => <Fragment key={id}>{items[id]!.node}</Fragment>);
+    if (!customise) return ids.map((id) => <Fragment key={id}>{renderItem(id)}</Fragment>);
     if (ids.length === 0) return <EmptySectionDropZone sectionId={sectionId} />;
     return (
       <SortableContext items={ids.map((id) => `item:${id}`)} strategy={verticalListSortingStrategy}>
@@ -594,18 +768,44 @@ export function Sidebar({ children }: { children?: ReactNode }) {
         primarySidebarStyles.surface,
       )}
     >
-      {/* Top bar: company name, aligned with top sections and borderless.
-          Search lives in the nav list so the workspace name keeps the width. */}
-      <div className="flex h-(--sz-60px) shrink-0 items-center gap-1 px-3">
-        <SidebarCompanyMenu />
+      {/* Top bar, one 56px row in both states so nothing below it moves: the
+          logo stone sits on the rail axis (pl-6 + a 24px box = 36px), the
+          wordmark beside it, the toggle at the row's end ([ on the keyboard).
+          On the rail the toggle sits over the stone on the same axis and shows
+          on hover or focus; tapping the stone expands. */}
+      <div
+        className="group/brand relative flex h-14 shrink-0 items-center gap-2 pl-6 pr-5"
+        data-slot="sidebar-brand-header"
+      >
+        <GreatstoneLogo variant={rail ? "stone" : "full"} className={cn(rail && "transition-opacity group-hover/brand:opacity-0 group-has-[:focus-visible]/brand:opacity-0")} />
+        {collapseLocked || isMobile ? null : (
+          <button
+            type="button"
+            data-slot="icon-button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-keyshortcuts="["
+            title={collapsed ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
+            className={cn(
+              "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              rail
+                ? "absolute left-5 top-1/2 -translate-y-1/2 text-transparent group-hover/brand:text-foreground focus-visible:text-foreground"
+                : "gs-side-reveal ml-auto",
+            )}
+          >
+            {collapsed ? <PanelLeftOpen className="size-4" aria-hidden="true" /> : <PanelLeftClose className="size-4" aria-hidden="true" />}
+          </button>
+        )}
       </div>
 
-      <nav className={primarySidebarStyles.nav} aria-label="Main">
+      <nav
+        // The icon rail hides the scrollbar gutter: the reserved strip pushed
+        // the dividers and the lit row 5px left of the icons (the rail still
+        // scrolls by wheel and touch).
+        className={cn(primarySidebarStyles.nav, rail && "gs-sidebar-rail-nav")}
+        aria-label="Main"
+      >
         <div className={primarySidebarStyles.group}>
-          {/* Ben, 13 Oct: the first thing in the sidebar is asking Everest, in words. */}
-          <div className="mb-1">
-            <SidebarAskEverest rail={rail} />
-          </div>
           {(() => {
             const newTaskButton = (
               <button
@@ -614,11 +814,11 @@ export function Sidebar({ children }: { children?: ReactNode }) {
                 data-tour="new-task"
                 aria-label={rail ? "New Task" : undefined}
                 className={cn(
-                  "flex items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-(length:--rad-3) focus-visible:ring-ring",
+                  "flex min-h-8 items-center gap-2.5 mx-2 rounded-lg px-2 py-1.5 pointer-coarse:py-1 text-(length:--text-compact) font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-(length:--rad-3) focus-visible:ring-ring",
                 )}
               >
                 <SquarePen className="h-4 w-4 shrink-0" />
-                <span className={rail ? SIDEBAR_RAIL_HIDDEN_LABEL : "truncate"}>New Task</span>
+                <span className={rail ? SIDEBAR_RAIL_HIDDEN_LABEL : "gs-side-reveal truncate"}>New Task</span>
               </button>
             );
             return rail ? (
@@ -688,7 +888,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
                     }}
                     menu={sectionMenu(section.id, section.label)}
                   >
-                    {renderSectionBody(section.id, section.items.filter(shown))}
+                    {renderSectionBody(section.id, section.items.filter(customise ? shown : shownTopLevel))}
                   </SidebarSection>
                 )}
               </SortableSidebarSection>
@@ -745,19 +945,12 @@ export function Sidebar({ children }: { children?: ReactNode }) {
           itemClassName="rounded-lg border border-border p-3"
           missingBehavior="placeholder"
         />
-        {rail || customise ? null : (
-          <button
-            type="button"
-            onClick={() => setCustomising(true)}
-            className="mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-(length:--text-compact) font-medium text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-(length:--rad-3) focus-visible:ring-ring"
-          >
-            <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Customise sidebar</span>
-          </button>
-        )}
-        <SidebarBrandSignature rail={rail} />
-        <SidebarReleaseFooter companyId={selectedCompanyId} rail={rail} />
       </nav>
+      {/* Pinned below the scrolling nav, above the account box: inside the
+          nav a long Start section pushed it off a 900px screen (GRE-5831). */}
+      <div className="shrink-0 px-3 pb-1" data-slot="sidebar-footer">
+        <SidebarReleaseFooter companyId={selectedCompanyId} rail={rail} />
+      </div>
     </aside>
     </SidebarActiveProvider>
   );

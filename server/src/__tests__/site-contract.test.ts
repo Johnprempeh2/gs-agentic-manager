@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   DEEP_DIVE_SYNC_SCHEMA,
+  DEEP_DIVE_SYNC_V2_SCHEMA,
   SITE_CONTRACT_MIN_SITE_VERSION,
   SITE_CONTRACT_NAME,
   SITE_CONTRACT_VERSION,
@@ -21,7 +22,7 @@ import {
   websiteEditorHasCopyMode,
   websiteFrameHelloAckSchema,
 } from "@greatstone/shared";
-import { BRIDGE_SCHEME, BRIDGE_SCHEME_V2, bridgeHealthSchema, bridgeSyncAckSchema } from "../services/website/data-bridge-client.js";
+import { BRIDGE_SCHEME, BRIDGE_SCHEME_V2, bridgeHealthSchema, bridgeSyncAckSchema, bridgeSyncV2AckSchema } from "../services/website/data-bridge-client.js";
 import { WEBSITE_MIN_ENGINE_VERSION, checkWebsiteConnection } from "../services/website/connect-check.js";
 import { WEBSITE_RELEASE_SCHEMA } from "../services/website/publish.js";
 import { fakeNetlifyConnect } from "./helpers/fake-netlify-connect.js";
@@ -42,6 +43,7 @@ describe("GSAM and website contract (GRE-2633)", () => {
     });
     expect(manifest.surfaces.release).toMatchObject({ releaseSchemas: [WEBSITE_RELEASE_SCHEMA], minEngineVersion: WEBSITE_MIN_ENGINE_VERSION });
     expect(manifest.surfaces.deepDiveSync!.syncSchema).toBe(DEEP_DIVE_SYNC_SCHEMA);
+    expect(manifest.surfaces.deepDiveSyncV2!.syncSchema).toBe(DEEP_DIVE_SYNC_V2_SCHEMA);
   });
 
   it("every fixture passes its own schema", () => {
@@ -62,6 +64,28 @@ describe("GSAM and website contract (GRE-2633)", () => {
       expect(contractErrors("deepDiveSync", incomplete), field).toMatch(new RegExp(field));
     }
     expect(contractErrors("deepDiveSync", snapshot)).toBeNull();
+  });
+
+  it("v2 Deep Dive: a stage exactly when no reason, no tenant without a case, and only GSAM's stage kinds (GRE-2896)", () => {
+    const snapshot = contractFixture("deepDiveSyncV2");
+    expect(contractErrors("deepDiveSyncV2", snapshot)).toBeNull();
+    const stage = snapshot.engagementStage as Record<string, unknown>;
+    for (const kind of ["working", "review", "done", "cancelled"]) {
+      expect(contractErrors("deepDiveSyncV2", { ...snapshot, engagementStage: { ...stage, kind } }), kind).toBeNull();
+    }
+    expect(contractErrors("deepDiveSyncV2", { ...snapshot, engagementStage: { ...stage, kind: "open" } })).not.toBeNull();
+    const empty = { items: [], files: [], documentRequests: [], deliverables: [], findings: [], opportunities: [], kpis: [] };
+    const noCase = { ...snapshot, ...empty, tenantId: null, tenantName: null, engagementStage: null, engagementStageMissing: "no_case" };
+    expect(contractErrors("deepDiveSyncV2", noCase)).toBeNull();
+    // A stage with a reason, no stage with no reason, a reason with a tenant, and a missing field are all refused.
+    expect(contractErrors("deepDiveSyncV2", { ...snapshot, engagementStageMissing: "no_case" })).not.toBeNull();
+    expect(contractErrors("deepDiveSyncV2", { ...noCase, engagementStageMissing: null })).not.toBeNull();
+    expect(contractErrors("deepDiveSyncV2", { ...noCase, tenantId: snapshot.tenantId })).not.toBeNull();
+    const { engagementStage: _dropped, ...old } = snapshot;
+    expect(contractErrors("deepDiveSyncV2", old)).toMatch(/engagementStage/);
+    // v1 is unchanged: a v2 field there is refused.
+    expect(contractErrors("deepDiveSync", { ...contractFixture("deepDiveSync"), engagementStage: null })).not.toBeNull();
+    expect(bridgeSyncV2AckSchema.parse(contractFixture("deepDiveSyncV2Ack")).organisationId).toBe(snapshot.organisationId);
   });
 
   it("each schema refuses a site answer with no siteContract", () => {
@@ -111,9 +135,14 @@ describe("GSAM and website contract (GRE-2633)", () => {
     it("asks each site's live address and editor host once", async () => {
       const { siteOrigins } = await gate();
       expect(siteOrigins([
-        { domain: "WWW.Site.test", editorFrameOrigin: "https://editor.site.test/" },
-        { domain: "www.site.test", editorFrameOrigin: null },
+        { domain: "WWW.Site.test", editorFrameOrigin: "https://editor.site.test/", liveReleaseId: "r1" },
+        { domain: "www.site.test", editorFrameOrigin: null, liveReleaseId: "r1" },
       ])).toEqual(["https://editor.site.test", "https://www.site.test"]);
+    });
+
+    it("skips a site's public domain until GSAM has a release live there (before cutover the old build serves it)", async () => {
+      const { siteOrigins } = await gate();
+      expect(siteOrigins([{ domain: "www.site.test", editorFrameOrigin: "https://editor.site.test/", liveReleaseId: null }])).toEqual(["https://editor.site.test"]);
     });
 
     it("passes when every site speaks the release's minimum, and refuses an old or silent one", async () => {

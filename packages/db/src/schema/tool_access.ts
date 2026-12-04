@@ -260,10 +260,13 @@ export const connectionGrantMembers = pgTable(
     grantId: uuid("grant_id").notNull(),
     subjectType: text("subject_type").$type<ConnectionGrantMemberSubjectType>().notNull(),
     subjectId: text("subject_id").notNull(),
+    // "direct": named on the account. "team": present only through a shared team.
+    source: text("source").$type<"direct" | "team">().notNull().default("direct"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check("connection_grant_members_subject_type_check", sql`${table.subjectType} in ('user')`),
+    check("connection_grant_members_source_check", sql`${table.source} in ('direct', 'team')`),
     foreignKey({
       columns: [table.companyId, table.grantId],
       foreignColumns: [connectionGrants.companyId, connectionGrants.id],
@@ -683,6 +686,7 @@ export const toolGatewaySessions = pgTable(
     clientName: text("client_name"),
     mcpSessionId: text("mcp_session_id"),
     correlationId: text("correlation_id"),
+    createdByUserId: text("created_by_user_id"),
     tokenHash: text("token_hash").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),

@@ -86,6 +86,8 @@ import { connectionIntentDeliveryService } from "../services/connection-intent-d
 import { connectionAgentCheckService } from "../services/connection-agent-check.js";
 import { logger } from "../middleware/logger.js";
 import type { heartbeatService } from "../services/heartbeat.js";
+import { delegatedToolConnectionRoutes } from "./delegated-tool-connections.js";
+import { memberTeamService } from "../services/member-teams.js";
 
 const COMPANY_INSTALL_DENIAL_REASON =
   "Only someone who can configure this connection can choose this.";
@@ -250,6 +252,7 @@ export function toolAccessRoutes(
   const svc = toolAccessService(db, options);
   const policySvc = toolAccessPolicyService(db);
   const connectionIntents = connectionIntentService(db);
+  router.use(delegatedToolConnectionRoutes(db, svc));
 
   async function isConnectionIntent(interactionId: string | null | undefined) {
     if (!interactionId) return false;
@@ -940,9 +943,14 @@ function connectorEnrollmentPrincipal(req: Request): string {
           // client they registered themselves. Report that instead of a 4xx so
           // the wizard can ask for it rather than losing the draft.
           const code = error instanceof HttpError ? String((error.details as { code?: unknown })?.code ?? "") : "";
-          if (code !== "oauth_manual_client_required" && code !== "oauth_manual_client_rebinding_required") throw error;
+          if (code !== "oauth_manual_client_required" && code !== "oauth_manual_client_rebinding_required"
+            && code !== "oauth_instance_client_endpoint_mismatch") throw error;
+          const reason = (error as HttpError).details as { reason?: unknown } | undefined;
           result.auth.startUrl = null;
           result.auth.manualClientRequired = true;
+          result.auth.manualClientReason = typeof reason?.reason === "string"
+            ? reason.reason
+            : code === "oauth_instance_client_endpoint_mismatch" ? (error as HttpError).message : null;
         }
       }
       await logActivity(db, {
@@ -1747,6 +1755,9 @@ function connectorEnrollmentPrincipal(req: Request): string {
       members: capabilities.canConfigure
         ? await svc.listConnectionAudienceMembers(connection.companyId)
         : [],
+      teams: capabilities.canConfigure
+        ? (await memberTeamService(db).list(connection.companyId)).map(({ id, name, memberUserIds }) => ({ id, name, memberUserIds }))
+        : [],
     });
   });
 
@@ -1766,11 +1777,13 @@ function connectorEnrollmentPrincipal(req: Request): string {
       const isGrantCreator = Boolean(req.actor.userId && target.createdByUserId === req.actor.userId);
       if (!isGrantCreator) await assertToolConnectionConfigureAccess(req, connection);
       const memberUserIds = req.body.memberUserIds as string[];
+      const teamIds = req.body.teamIds as string[] | undefined;
       const grant = await svc.replaceConnectionGrantMembers(
         connection.id,
         target.id,
         memberUserIds,
         getActorInfo(req),
+        teamIds,
       );
       await logActivity(db, {
         companyId: connection.companyId,
@@ -1779,7 +1792,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         action: "tool_connection.grant_audience_replaced",
         entityType: "connection_grant",
         entityId: grant.id,
-        details: { connectionId: connection.id, memberCount: memberUserIds.length },
+        details: { connectionId: connection.id, memberCount: memberUserIds.length, ...(teamIds ? { teamCount: teamIds.length } : {}) },
       });
       res.json(grant);
     },

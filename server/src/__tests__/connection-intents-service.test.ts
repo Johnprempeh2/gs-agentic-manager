@@ -355,6 +355,61 @@ describeEmbeddedPostgres("connectionIntentService", () => {
     });
   });
 
+  // Upstream #19352 and #19327 (GRE-5527): we keep our own design, so prove a
+  // company connection still reaches only the requesting agent, and only with
+  // authority and permitted tools.
+  it("keeps a company connection's audience to the requesting agent and never widens it", async () => {
+    // The fixture company is shared, so use a fresh agent, task and run.
+    const [agent] = await db.insert(agents).values({
+      companyId: claims.company_id, name: `Notion requester ${randomUUID()}`, role: "researcher", status: "active",
+      adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {},
+    }).returning();
+    const [issue] = await db.insert(issues).values({
+      companyId: claims.company_id, title: "Read company Notion", status: "in_progress", priority: "medium", assigneeAgentId: agent!.id,
+    }).returning();
+    const requestRunId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: requestRunId, companyId: claims.company_id, agentId: agent!.id, status: "running",
+      responsibleUserId: claims.responsible_user_id, contextSnapshot: { issueId: issue!.id },
+    });
+    const requester: RuntimeToolsTokenClaims = { ...claims, sub: agent!.id, run_id: requestRunId };
+    const service = connectionIntentService(db);
+    const first = await service.request(requester, "notion");
+    expect(first.interactionId).toBeTruthy();
+    const [application] = await db.insert(toolApplications).values({
+      companyId: claims.company_id, applicationKey: `notion-${randomUUID()}`, name: `Notion ${randomUUID()}`,
+      type: "mcp_http", status: "active", metadata: { sourceTemplateKey: "notion" },
+    }).returning();
+    const [connection] = await db.insert(toolConnections).values({
+      companyId: claims.company_id, applicationId: application!.id, name: "Company Notion",
+      uid: `notion/${randomUUID()}`, transport: "mcp_remote", authKind: "api_key", credentialPolicy: "shared",
+      status: "active", enabled: true, healthStatus: "ok",
+      config: { sourceTemplateKey: "notion" }, transportConfig: { sourceTemplateKey: "notion" },
+    }).returning();
+    await db.insert(connectionGrants).values({
+      companyId: claims.company_id, connectionId: connection!.id, kind: "organization", status: "active", isDefault: true,
+    });
+    await db.insert(toolCatalogEntries).values({ companyId: claims.company_id, connectionId: connection!.id, toolName: "notion-read", name: "notion-read", versionHash: "fixture-v1", status: "active", entryKind: "tool" });
+    const installs = () => db.select().from(toolConnectionInstalls).where(eq(toolConnectionInstalls.connectionId, connection!.id));
+
+    // Sharing a company identity needs connection-management authority.
+    await expect(service.complete(first.interactionId!, connection!.id, claims.responsible_user_id))
+      .rejects.toThrow("Sharing a company connection requires connection-management authority");
+    expect(await installs()).toEqual([]);
+
+    // Authority alone grants nothing when no tool is permitted for this agent.
+    await expect(service.complete(first.interactionId!, connection!.id, claims.responsible_user_id, { canManageOrganizationGrant: true }))
+      .rejects.toThrow("This connection has no permitted tools");
+    expect(await installs()).toEqual([]);
+
+    const [profile] = await db.insert(toolProfiles).values({ companyId: claims.company_id, name: `Notion reads ${randomUUID()}`, profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
+    await db.insert(toolProfileBindings).values({ companyId: claims.company_id, profileId: profile!.id, targetType: "agent", targetId: agent!.id });
+    await expect(service.complete(first.interactionId!, connection!.id, claims.responsible_user_id, { canManageOrganizationGrant: true }))
+      .resolves.toMatchObject({ status: "accepted", result: { outcome: "connected", connectionId: connection!.id } });
+    expect(await installs()).toEqual([expect.objectContaining({ targetType: "agent", targetId: agent!.id })]);
+    expect(await db.select().from(connectionGrantDelegations).where(eq(connectionGrantDelegations.agentId, agent!.id))).toHaveLength(0);
+  });
+
   it("only advertises GitHub tool methods in search and setup options", async () => {
     const service = connectionIntentService(db);
     const search = await service.search(claims, "github");
@@ -708,6 +763,24 @@ describeEmbeddedPostgres("connectionIntentService", () => {
     expect((await service.search(claims, "heliotrope")).results[0]).toMatchObject({ state: "unavailable" });
   });
 
+  it("names a connection in the caller's audience whose sign-in must be renewed, and no one else's", async () => {
+    const [application] = await db.insert(toolApplications).values({ companyId: claims.company_id, applicationKey: randomUUID(), name: "sentry", type: "mcp_http", metadata: { sourceTemplateKey: "sentry" } }).returning();
+    const [connection] = await db.insert(toolConnections).values({ companyId: claims.company_id, applicationId: application!.id, uid: randomUUID(), name: "Saved sentry", transport: "mcp_remote", authKind: "oauth", credentialPolicy: "shared", enabled: false, status: "draft", healthStatus: "ok", config: { sourceTemplateKey: "sentry" } }).returning();
+    // The rows a rejected refresh writes for an organization grant: the grant
+    // needs reauthorization and the connection is disabled.
+    const [grant] = await db.insert(connectionGrants).values({ companyId: claims.company_id, connectionId: connection!.id, kind: "organization", status: "needs_reauthorization" }).returning();
+    const service = connectionIntentService(db);
+    const sentry = async () => (await service.search(claims, "sentry")).results.find(item => item.service === "sentry");
+    const result = await sentry();
+    expect(result).toMatchObject({ state: "needs_user_action", connectionId: null });
+    expect(result?.reason).toContain("Saved sentry");
+    expect(result?.reason).toMatch(/signed in again/i);
+    expect(result?.reason).toMatch(/reconnect/i);
+    await db.update(connectionGrants).set({ kind: "user", subjectUserId: "other-user" }).where(eq(connectionGrants.id, grant!.id));
+    await db.update(toolConnections).set({ name: "Private Sentry of another person", credentialPolicy: "per_user" }).where(eq(toolConnections.id, connection!.id));
+    expect((await sentry())?.reason ?? "").not.toContain("Private Sentry of another person");
+  });
+
   it("returns only selection metadata for an agent-authorized custom connection", async () => {
     const [application] = await db.insert(toolApplications).values({ companyId: claims.company_id, applicationKey: randomUUID(), name: "Private archive", type: "mcp_http", status: "active" }).returning();
     const [connection] = await db.insert(toolConnections).values({
@@ -960,7 +1033,7 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       const [application] = await db.insert(toolApplications).values({ companyId, applicationKey: `notion-${randomUUID()}`, name: "Notion", type: "mcp_http", status: "active", metadata: { sourceTemplateKey: "notion" } }).returning();
       const [connection] = await db.insert(toolConnections).values({ companyId, applicationId: application!.id, name: "Notion", uid: `notion/${randomUUID()}`, transport: "mcp_remote", authKind: "api_key", credentialPolicy: "per_user", status: "active", enabled: true, healthStatus: "ok", config: { sourceTemplateKey: "notion" }, transportConfig: { sourceTemplateKey: "notion" } }).returning();
       await db.insert(connectionGrants).values({ companyId, connectionId: connection!.id, kind: "user", subjectUserId: userId, status: "active", isDefault: false });
-      const [profile] = await db.insert(toolProfiles).values({ companyId, name: "Notion reads", profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
+      const [profile] = await db.insert(toolProfiles).values({ companyId, name: `Notion reads ${randomUUID()}`, profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
       await db.insert(toolProfileBindings).values({ companyId, profileId: profile!.id, targetType: "agent", targetId: agentId });
       await db.insert(toolCatalogEntries).values({ companyId, connectionId: connection!.id, toolName: "notion-read", name: "notion-read", versionHash: "fixture-v1", status: "active", entryKind: "tool" });
 
@@ -1001,7 +1074,7 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       const [application] = await db.insert(toolApplications).values({ companyId, applicationKey: `notion-${randomUUID()}`, name: "Notion", type: "mcp_http", status: "active", metadata: { sourceTemplateKey: "notion" } }).returning();
       const [connection] = await db.insert(toolConnections).values({ companyId, applicationId: application!.id, name: "Notion", uid: `notion/${randomUUID()}`, transport: "mcp_remote", authKind: "api_key", credentialPolicy: "per_user", status: "active", enabled: true, healthStatus: "error", lastError: "OAuth authorization has expired.", config: { sourceTemplateKey: "notion" }, transportConfig: { sourceTemplateKey: "notion" } }).returning();
       await db.insert(connectionGrants).values({ companyId, connectionId: connection!.id, kind: "user", subjectUserId: userId, status: "active", isDefault: false });
-      const [profile] = await db.insert(toolProfiles).values({ companyId, name: "Notion reads", profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
+      const [profile] = await db.insert(toolProfiles).values({ companyId, name: `Notion reads ${randomUUID()}`, profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
       await db.insert(toolProfileBindings).values({ companyId, profileId: profile!.id, targetType: "agent", targetId: agentId });
       await db.insert(toolConnectionInstalls).values({ companyId, connectionId: connection!.id, targetType: "agent", targetId: agentId });
       await db.insert(toolCatalogEntries).values({ companyId, connectionId: connection!.id, toolName: "notion-read", name: "notion-read", versionHash: "fixture-v1", status: "active", entryKind: "tool" });

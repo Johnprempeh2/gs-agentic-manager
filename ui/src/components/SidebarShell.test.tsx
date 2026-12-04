@@ -201,22 +201,65 @@ describe("SidebarShell", () => {
     expect(spacer().style.width).toBe(`${SIDEBAR_RAIL_WIDTH}px`);
     expect(panel().style.width).toBe("300px");
     expect(panel().getAttribute("data-sidebar-overlay")).toBe("");
-    expect(panel().className).toContain("shadow-lg");
     expect(panel().className).toContain("z-chrome");
   });
 
-  it("opens and closes instantly with no width transition (PAP-10676)", () => {
+  it("lets clicks through while a closing peek eases back to the rail", async () => {
+    window.localStorage.setItem("test.sidebar.width", "300");
+    const render = (peeking: boolean) => act(() => {
+      root.render(
+        <SidebarShell open collapsed peeking={peeking} storageKey="test.sidebar.width">
+          <div>Sidebar</div>
+        </SidebarShell>,
+      );
+    });
+    render(true);
+    expect(panel().className).not.toContain("pointer-events-none");
+    render(false);
+    // Still sliding back over the page: a quick click must reach the page.
+    expect(panel().className).toContain("pointer-events-none");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    // Back to a rail: its icons take clicks again.
+    expect(panel().className).not.toContain("pointer-events-none");
+  });
+
+  it("floats the sidebar in one liquid-glass panel inside an inset", () => {
     act(() => {
       root.render(
-        <SidebarShell open>
+        <SidebarShell open collapsed>
           <div>Sidebar</div>
         </SidebarShell>,
       );
     });
 
-    // Open/close must be instant: the panel never animates its width, so neither
-    // the transition nor its reduced-motion fallback should be present.
-    expect(panel().className).not.toContain("transition-(--tp-width)");
-    expect(panel().className).not.toContain("motion-reduce:transition-none");
+    const glass = panel().querySelector('[data-slot="sidebar-glass"]');
+    expect(glass?.className).toContain("gs-sidebar-glass");
+    expect(glass?.textContent).toBe("Sidebar");
+    expect(panel().className).toContain("pl-2");
+    expect(panel().className).toContain("py-2");
+  });
+
+  it("eases its width on expand and collapse, but not while dragging the handle", () => {
+    act(() => {
+      root.render(
+        <SidebarShell open resizable>
+          <div>Sidebar</div>
+        </SidebarShell>,
+      );
+    });
+
+    // The spacer and the panel share one clock, so the page eases with the sidebar.
+    expect(spacer().className).toContain("gs-sidebar-motion");
+    expect(panel().className).toContain("gs-sidebar-motion");
+
+    const separator = handle()!;
+    separator.setPointerCapture = vi.fn();
+    act(() => {
+      separator.dispatchEvent(pointerEvent("pointerdown", 240));
+    });
+    expect(spacer().className).not.toContain("gs-sidebar-motion");
+    expect(panel().className).not.toContain("gs-sidebar-motion");
   });
 });

@@ -29,6 +29,7 @@ import type { ToolGatewayService } from "../services/tool-gateway.js";
 import { ensureHumanRoleDefaultGrants } from "../services/principal-access-compatibility.js";
 import { createLocalDiskStorageProvider } from "../storage/local-disk-provider.js";
 import { createStorageService } from "../storage/service.js";
+import { startLiveDesign } from "../services/live-design.js";
 import { describeEmbeddedPostgres, useEmbeddedPostgres } from "./helpers/route-test-harness.js";
 
 /**
@@ -116,9 +117,12 @@ const ID_ROUTES_NOT_SWEPT: Record<string, string> = {
   "/api/announcements/:id": "Product announcements are instance-wide, not company records.",
   "/api/chat-webhooks/:publicId": "Inbound provider webhook; authenticated by provider signature, not a session.",
   "/api/chat-webhooks/agentmail/:publicId": "Inbound provider webhook; authenticated by provider signature, not a session.",
+  "/api/private-chat/whatsapp-web/:publicId": "Private relay endpoint with its own credential and fixed owner binding, covered by the WhatsApp chat integration test.",
   "/api/website-bridge/v1/tenants/:tenantId": "Website Deep Dive call back (GRE-2439); no GSAM sign-in, the gs-bridge-v1 "
     + "signature with the site's own key is the credential. That key names one site, so one company, and the tenant and "
     + "request are checked against that company (website-deep-dive-sync.test.ts covers wrong tenant and bad signature).",
+  "/api/website-ping/:siteId": "Public website ping; no sign-in and no data in or out (always 202). It only asks GSAM "
+    + "to pull that site over its own signed bridge, rate limited per site (website-ping.test.ts).",
   "/api/routine-triggers/public/:publicId": "Public routine webhook; authenticated by the trigger secret, not a session.",
   "/api/inbound/tasks/:publicId": "Inbound task webhook; authenticated by the hook's own token, not a session.",
   "/api/calendar-feeds/:file": "Subscribed calendar feed; the secret token in the URL is the credential, not a session.",
@@ -132,6 +136,8 @@ const ID_ROUTES_NOT_SWEPT: Record<string, string> = {
     + "/plugins/:pluginId/companies/:companyId, which is swept, or in the request body, which this sweep does not fill.",
   "/api/fleet/instances/:id": "Fleet hub only: the /fleet router answers 404 unless the hub is enabled, then calls "
     + "assertInstanceAdmin. Fleet instances are client installs registered with the hub, not company records.",
+  "/api/fleet/catalogue/:id": "Fleet hub only, instance admins (same /fleet guard). Catalogue items are what the hub sells, "
+    + "instance-wide with no company column.",
   "/api/instance/client-support/attachments/:attachmentId": "Instance-admin only: the handler calls assertInstanceAdmin "
     + "before reading the attachment, so a company owner is refused before any lookup. The operator relays every company's outbox.",
 };
@@ -541,6 +547,8 @@ describeEmbeddedPostgres("company routes refuse another company's caller (GRE-50
       "/api/secrets/:id": secretId, "/api/secret-provider-configs/:id": providerConfigId,
       "/api/labels/:labelId": labelId, "/api/assets/:assetId": assetId,
       "/api/attachments/:attachmentId": attachmentId, "/api/work-products/:id": workProductId,
+      // Live design sessions are in memory: one for company A's task is enough.
+      "/api/live-design/:sessionId": startLiveDesign({ companyId: companyAId, issueId, attachmentId, agentId }).session.id,
       "/api/workspace-operations/:operationId": operationId, "/api/environment-leases/:leaseId": leaseId,
       "/api/tool-profile-entries/:entryId": profileEntryId, "/api/connection-intents/:interactionId": intentId,
       "/api/feedback-traces/:traceId": traceId, "/api/decision-training/:id": trainingId,

@@ -19,6 +19,8 @@ export const DISK_MIN_FREE_BYTES = 20 * 1024 ** 3;
 export const MEMORY_MIN_AVAILABLE_BYTES = 2048 * 1024 ** 2;
 /** Alert this long before a known AI token expiry (doc "Client hosting options", section 7). */
 export const AI_EXPIRY_ALERT_MS = 7 * 24 * 60 * 60 * 1000;
+/** Alert this long before the public URL's TLS certificate expires: Caddy renews at 30 days left, so 14 means renewal failed (GRE-7010). */
+export const CERT_EXPIRY_ALERT_MS = 14 * 24 * 60 * 60 * 1000;
 /** A failed-auth run this recent is still news. The alert itself is sent once per change (below). */
 export const AI_FAILED_AUTH_WINDOW_MS = 60 * 60 * 1000;
 /** A failure that does not change is mailed again after this long. */
@@ -145,14 +147,25 @@ export function publicHealthUrl(base: string): string | { error: string } {
 /**
  * The app as a person outside reaches it: DNS, Caddy, the certificate, then
  * the app. The loopback health check stays green when any of the first three
- * fails. `result` is the HTTP answer, or the fetch error.
+ * fails. `result` is the HTTP answer, or the fetch error. `certValidTo` is the
+ * certificate's `validTo` (tls `getPeerCertificate()`); null on http or when it
+ * could not be read, and then the expiry check is skipped.
  */
-export function publicUrlSignal(url: string, result: { status: number; body: unknown } | { error: string }): WatchSignal {
+export function publicUrlSignal(
+  url: string,
+  result: { status: number; body: unknown } | { error: string },
+  certValidTo: string | null = null,
+  now = Date.now(),
+): WatchSignal {
   const key = "public-url";
   if ("error" in result) return { key, ok: false, detail: `${url}: no answer (${result.error})` };
   const status = (result.body as { status?: unknown } | null)?.status;
   if (result.status !== 200) return { key, ok: false, detail: `${url}: HTTP ${result.status}` };
   if (status !== "ok") return { key, ok: false, detail: `${url}: health ${String(status ?? "not JSON")}` };
+  const expiresAt = certValidTo ? Date.parse(certValidTo) : Number.NaN;
+  if (Number.isFinite(expiresAt) && expiresAt - now < CERT_EXPIRY_ALERT_MS) {
+    return { key, ok: false, detail: `${url}: certificate expires ${new Date(expiresAt).toISOString()} (under 14 days)` };
+  }
   return { key, ok: true, detail: `${url}: health ok` };
 }
 

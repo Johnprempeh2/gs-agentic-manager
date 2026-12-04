@@ -189,7 +189,8 @@ export const createToolConnectionSchema = z.object({
   status: toolConnectionStatusSchema.optional(),
   connectionKind: toolConnectionKindSchema.default("managed"),
   config: toolTransportConfigSchema.optional(),
-  transportConfig: toolTransportConfigSchema.default({}),
+  // No default: when the caller omits it, the service stores `config` here.
+  transportConfig: toolTransportConfigSchema.optional(),
   credentialRefs: z.array(mcpConnectionCredentialRefSchema).optional(),
   credentialSecretRefs: z.array(toolCredentialSecretRefSchema).default([]),
   enabled: z.boolean().optional(),
@@ -280,6 +281,8 @@ export type PutToolConnectionInstalls = z.infer<typeof putToolConnectionInstalls
  */
 export const replaceConnectionGrantMembersSchema = z.object({
   memberUserIds: z.array(z.string().trim().min(1).max(500)).max(1000),
+  // Teams whose people may also use this account. Omitted keeps the current teams.
+  teamIds: z.array(z.string().uuid()).max(200).optional(),
 }).strict();
 
 export type ReplaceConnectionGrantMembersInput = z.infer<typeof replaceConnectionGrantMembersSchema>;
@@ -480,6 +483,20 @@ export const connectToolAppSchema = z.object({
 );
 
 export type ConnectToolApp = z.infer<typeof connectToolAppSchema>;
+
+/** Agent setup accepts only credential-free remote MCP drafts. */
+export const delegatedToolConnectionCreateSchema = z.object({
+  galleryKey: z.string().trim().min(1).max(120),
+  connectionMethodKey: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(160).optional(),
+  link: z.url().max(2000),
+}).strict();
+export type DelegatedToolConnectionCreate = z.infer<typeof delegatedToolConnectionCreateSchema>;
+
+export const delegatedToolConnectionConfigureSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+}).strict();
+export type DelegatedToolConnectionConfigure = z.infer<typeof delegatedToolConnectionConfigureSchema>;
 
 export const reconnectToolAppSchema = z.object({
   credentialValues: z.record(z.string().trim().min(1).max(200), z.string().min(1)),

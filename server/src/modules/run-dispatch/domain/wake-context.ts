@@ -89,6 +89,36 @@ export function allowsIssueInteractionWake(
   return Boolean(deriveCommentId(contextSnapshot));
 }
 
+export const AGENT_QUESTION_WAKE_REASON = "agent_question";
+export const AGENT_QUESTION_ANSWERED_WAKE_REASON = "agent_question_answered";
+// GRE-7019: a question left unanswered wakes its asker once, then the asker's
+// manager once.
+export const AGENT_QUESTION_STALE_WAKE_REASON = "agent_question_stale";
+export const AGENT_QUESTION_STALE_MANAGER_WAKE_REASON = "agent_question_stale_manager";
+
+export type AgentQuestionWakeRole = "addressee" | "asker" | "stale_asker" | "stale_manager";
+
+/**
+ * Reads the ask_agent interaction an `agent_question` (addressee),
+ * `agent_question_answered` (asker) or unanswered-question wake names. The
+ * caller must still check the interaction row: the snapshot only says which
+ * row to read and which role the woken agent must hold on it.
+ */
+export function readAgentQuestionWake(
+  contextSnapshot: Record<string, unknown> | null | undefined,
+): { interactionId: string; role: AgentQuestionWakeRole } | null {
+  const wakeReason = readNonEmptyString(contextSnapshot?.wakeReason);
+  const interactionId = readNonEmptyString(contextSnapshot?.interactionId);
+  if (!interactionId) return null;
+  if (wakeReason === AGENT_QUESTION_WAKE_REASON) return { interactionId, role: "addressee" };
+  if (wakeReason === AGENT_QUESTION_ANSWERED_WAKE_REASON) return { interactionId, role: "asker" };
+  if (wakeReason === AGENT_QUESTION_STALE_WAKE_REASON) return { interactionId, role: "stale_asker" };
+  if (wakeReason === AGENT_QUESTION_STALE_MANAGER_WAKE_REASON) {
+    return { interactionId, role: "stale_manager" };
+  }
+  return null;
+}
+
 export function isResolvedInteractionContinuationWakeContext(contextSnapshot: unknown): boolean {
   const context = parseObject(contextSnapshot);
   const interactionId = readNonEmptyString(context.interactionId);

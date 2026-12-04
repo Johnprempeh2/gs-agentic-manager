@@ -12,6 +12,7 @@ import {
   agentWakeupRequests,
   activityLog,
   costEvents,
+  financeEvents,
   heartbeatRunEvents,
   heartbeatRuns,
   issueExecutionDecisions,
@@ -32,7 +33,7 @@ import {
 import {
   normalizePaperclipRunnerAdapterConfig,
 } from "@greatstone/adapter-utils/server-utils";
-import { conflict, notFound, unprocessable } from "../errors.js";
+import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import {
   collectSecretRefs,
   collectUserSecretRefs,
@@ -41,7 +42,7 @@ import {
 import { logActivity } from "./activity-log.js";
 import { budgetService } from "./budgets.js";
 import { applyInstallLimitsToNewAgent, getInstallLimits } from "./install-limits.js";
-import { normalizeAgentPermissions } from "./agent-permissions.js";
+import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial, normalizeAgentPermissions, withoutCeoHiringDenial } from "./agent-permissions.js";
 import { REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
 import {
   assertClaudeOAuthBindingInvariant,
@@ -363,7 +364,7 @@ export function agentService(db: Db) {
   function normalizeAgentBaseRow(row: typeof agents.$inferSelect) {
     return withUrlKey({
       ...row,
-      permissions: normalizeAgentPermissions(row.permissions),
+      permissions: normalizeAgentPermissions(row.permissions, { role: row.role }),
     });
   }
 
@@ -713,6 +714,16 @@ export function agentService(db: Db) {
     const existing = await getById(id);
     if (!existing) return null;
 
+    // Defense in depth for the route checks: an agent never changes a budget
+    // (upstream paperclipai/paperclip#20213).
+    if (
+      options?.recordRevision?.createdByAgentId &&
+      data.budgetMonthlyCents !== undefined &&
+      data.budgetMonthlyCents !== existing.budgetMonthlyCents
+    ) {
+      throw forbidden("Only board operators can change agent budgets");
+    }
+
     if (existing.status === "terminated" && data.status && data.status !== "terminated") {
       throw conflict("Terminated agents cannot be resumed");
     }
@@ -756,7 +767,13 @@ export function agentService(db: Db) {
 
     const normalizedPatch = { ...data } as Partial<typeof agents.$inferInsert>;
     if (data.permissions !== undefined) {
-      normalizedPatch.permissions = normalizeAgentPermissions(data.permissions);
+      // Only the permissions control records a CEO hiring restriction. Keep an
+      // existing one unless this write turns hiring on, and never take one from input.
+      const incoming = withoutCeoHiringDenial(data.permissions) as Record<string, unknown> | null;
+      const denial = ceoHiringDenial(existing.permissions);
+      normalizedPatch.permissions = normalizeAgentPermissions(
+        denial && incoming?.canCreateAgents !== true ? { ...incoming, [CEO_HIRING_DENIAL_KEY]: denial } : incoming,
+      );
     }
     if (
       Object.prototype.hasOwnProperty.call(normalizedPatch, "adapterConfig") &&
@@ -900,7 +917,7 @@ export function agentService(db: Db) {
       const uniqueName = deduplicateAgentName(data.name, existingAgents);
 
       const role = data.role ?? "general";
-      const normalizedPermissions = normalizeAgentPermissions(data.permissions, { context: "create" });
+      const normalizedPermissions = normalizeAgentPermissions(withoutCeoHiringDenial(data.permissions), { context: "create" });
       const runtimeConfig = normalizeRuntimeConfigForNewAgent(data.runtimeConfig);
       const adapterType = data.adapterType ?? "process";
       const rawAdapterConfig = isPlainRecord(data.adapterConfig)
@@ -1088,6 +1105,22 @@ export function agentService(db: Db) {
           .from(agents)
           .where(eq(agents.id, id))
           .for("update");
+        // Cost and finance rows keep their agent and run links, so refuse before
+        // any cleanup instead of failing on a foreign key (upstream #19022).
+        const agentRuns = sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.agentId} = ${id}`;
+        const [retainedCost] = await tx.select({ id: costEvents.id }).from(costEvents).where(and(
+          eq(costEvents.companyId, existing.companyId),
+          or(eq(costEvents.agentId, id), sql`${costEvents.heartbeatRunId} in (${agentRuns})`),
+        )).limit(1);
+        const [retainedFinance] = await tx.select({ id: financeEvents.id }).from(financeEvents).where(and(
+          eq(financeEvents.companyId, existing.companyId),
+          or(eq(financeEvents.agentId, id), sql`${financeEvents.heartbeatRunId} in (${agentRuns})`),
+        )).limit(1);
+        if (retainedCost || retainedFinance) {
+          throw conflict("Cost history requires this agent record. Keep the agent terminated instead of permanently deleting it", {
+            code: "agent_cost_history_retained",
+          });
+        }
         await issueThreadInteractionService(tx as unknown as Db)
           .cancelPendingForDeletedAddressee(existing.companyId, id);
         await tx.update(agents).set({ reportsTo: null }).where(eq(agents.reportsTo, id));
@@ -1101,7 +1134,7 @@ export function agentService(db: Db) {
         await tx.delete(activityLog).where(
           or(
             eq(activityLog.agentId, id),
-            sql`${activityLog.runId} in (select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.agentId} = ${id})`,
+            sql`${activityLog.runId} in (${agentRuns})`,
           ),
         );
         await tx.delete(issueExecutionDecisions).where(eq(issueExecutionDecisions.actorAgentId, id));
@@ -1159,7 +1192,7 @@ export function agentService(db: Db) {
         if (patch.permissions !== undefined) {
           // The pending-approval activation replays the original hire
           // request, so the new-agent creation default applies.
-          patch.permissions = normalizeAgentPermissions(patch.permissions, { context: "create" });
+          patch.permissions = normalizeAgentPermissions(withoutCeoHiringDenial(patch.permissions), { context: "create" });
         }
         const updated = await tx
           .update(agents)
@@ -1206,7 +1239,7 @@ export function agentService(db: Db) {
       const updated = await db
         .update(agents)
         .set({
-          permissions: normalizeAgentPermissions({ ...existing.permissions, ...permissions }),
+          permissions: normalizeAgentPermissions({ ...existing.permissions, ...permissions }, { role: existing.role }),
           updatedAt: new Date(),
         })
         .where(eq(agents.id, id))

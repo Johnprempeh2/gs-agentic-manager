@@ -1,12 +1,15 @@
 import { Router, type Request, type Response } from "express";
+import multer from "multer";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import publicImport from "../services/website/public-import-v1.json" with { type: "json" };
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@greatstone/db";
-import { assets, websiteProperties } from "@greatstone/db";
+import { assets, companyMemberships, principalPermissionGrants, websiteEntry, websitePage, websiteProperties } from "@greatstone/db";
 import {
   WEBSITE_MODULE_API_ROUTES,
+  PUBLIC_NETLIFY_SITE_ID,
+  type WebsiteProductionStatus,
   websiteCollectionDefinition,
   websiteCollectionFieldSchema,
   WEBSITE_SITEMAP_API_ROUTES,
@@ -24,12 +27,20 @@ import {
   restoreWebsiteRevisionSchema,
   saveWebsiteContentSchema,
   sendBackWebsiteContentSchema,
+  approveWebsiteReviewSchema,
   updateWebsiteEntrySchema,
   updateWebsitePageSchema,
   updateWebsiteSiteSchema,
   websiteReleaseActionSchema,
+  websiteRedirectInputSchema,
+  saveWebsiteRedirectSchema,
+  renameWebsiteMediaSchema,
+  WEBSITE_CHANGE_IMAGE_MAX_BYTES,
+  WEBSITE_CHANGE_MAX_ATTACHMENTS,
   type PermissionKey,
   type WebsiteAccess,
+  type WebsiteChangeImage,
+  type WebsiteReviewApproveResult,
   type WebsiteSaveResult,
 } from "@greatstone/shared";
 import { HttpError, conflict, unprocessable } from "../errors.js";
@@ -51,7 +62,13 @@ import {
   type WebsitePerson,
   type WebsitePublishOptions,
 } from "../services/website/publish.js";
-import { websiteChangeRequestService } from "../services/website/change-request.js";
+import {
+  isWebsiteChangeRequestFor,
+  sniffWebsiteChangeImage,
+  websiteChangeRequestService,
+} from "../services/website/change-request.js";
+import { issueService } from "../services/issues.js";
+import type { StorageService } from "../storage/types.js";
 import type { WebsiteConnectionChecker } from "../services/website/connect-check.js";
 import type { IssueAssignmentWakeupDeps } from "../services/issue-assignment-wakeup.js";
 import { WEBSITE_MESSAGES, type WebsiteMessageKey } from "../services/website/messages.js";
@@ -62,6 +79,31 @@ import { websiteEnquiryService, type WebsiteEnquiryCopy, type WebsiteEnquiryRead
 import { websiteEnquiryPipedriveCopy } from "../services/website/enquiry-pipedrive.js";
 import { toWebsiteSitemapOption, websiteSitemapService } from "../services/website/sitemap.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
+import { HTML_ATTACHMENT_CSP, WEBSITE_CHROME_COLLECTION, type LiveDesignView } from "@greatstone/shared";
+import {
+  LiveDesignConflict,
+  liveDesignPreviewOps,
+  openLiveDesignFor,
+  restoreLiveDesign,
+  startLiveDesign,
+  viewLiveDesign,
+} from "../services/live-design.js";
+import { pickLiveDesigner, wakeLiveDesignAgent } from "../services/live-design-agents.js";
+import { injectImpeccableLive } from "../services/impeccable-helper.js";
+import { islandsForAgents, loadCompanyIslandManifest, withIslandPlaceholders } from "../services/website/islands.js";
+import { siteAssetOrigin, websitePageDraft, websitePageFrame, websitePageSource } from "../services/website/live-page.js";
+import { parseWebsiteMediaFileName, signWebsiteMediaLink, verifyWebsiteMediaLink } from "../services/website/media-file.js";
+import { resolveAgentJwtSecret } from "../agent-jwt-secret.js";
+import { importHtmlRelease, loadWebsiteChrome, type HtmlReleaseImport } from "../services/website/chrome.js";
+import { websiteTeamAgent } from "../services/website/pending-alert.js";
+import { websiteRedirectService } from "../services/website/redirects.js";
+import { websiteMediaUses } from "../services/website/media-manage.js";
+import { cachedDeployChanges, loadDeployChanges, WEBSITE_PROJECT_ID, WEBSITE_REPO } from "../services/website/deploy-changes.js";
+import { deploySigningKey, productionClient, rawPublicKey, signDeployTicket } from "../services/website/production-deploy.js";
+import { deployRefusal } from "../services/website/deploy-readiness.js";
+import { createGitRemoteAuthProvider, GIT_CREDENTIAL_TOKEN_ENV_KEY } from "../services/git-credentials.js";
+import { secretService } from "../services/secrets.js";
+import { logger } from "../middleware/logger.js";
 
 type WebsitePermission = Extract<PermissionKey, "website:view" | "website:edit" | "website:publish">;
 
@@ -77,6 +119,27 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const unitInterval = z.number().min(0).max(1);
 /** A website `media` entry's content. `width` and `height` are kept when an import stored them. */
+const htmlDocSchema = z.object({ html: z.string().max(500_000).default(""), css: z.string().max(500_000).default("") });
+/** A schema 2 release file from greatstone-website's export (GRE-3778); only what the import uses. */
+const htmlReleaseImportSchema = z.object({
+  schema: z.literal(2),
+  stylesheet: z.string().max(1_500_000),
+  chrome: z.object({ header: htmlDocSchema.optional(), nav: htmlDocSchema.optional(), footer: htmlDocSchema.optional() }),
+  pages: z.array(z.object({
+    slug: z.string().regex(/^\/[a-z0-9\-/]*$/),
+    title: z.string().min(1).max(300),
+    html: z.string().min(1).max(1_500_000),
+    css: z.string().max(500_000).default(""),
+    seo: z.record(z.string(), z.unknown()).optional(),
+    /** The export writes null for a page in no menu; the import stores it as "none". */
+    menu: z.enum(["header", "footer", "none"]).nullable().optional(),
+    menuOrder: z.number().int().nullable().optional(),
+    navOrder: z.number().int().nullable().optional(),
+  })).min(1).max(500),
+  /** Live path to sitemap path for pages the approved sitemap moves; each gets a draft 301 redirect. */
+  paths: z.record(z.string().regex(/^\/[a-z0-9\-/]*$/), z.string().regex(/^\/[a-z0-9\-/]*$/)).default({}),
+});
+
 const mediaContentSchema = z
   .object({
     assetId: z.string().regex(UUID_RE, "must be an asset id"),
@@ -102,6 +165,12 @@ export interface WebsiteModuleRouteOptions {
   enquiryReader?: WebsiteEnquiryReader;
   /** Test seam for the Pipedrive copy; production uses the connected Pipedrive writer. */
   enquiryCopy?: WebsiteEnquiryCopy;
+  /** Where images attached to Ask an agent go (GRE-2527). Without it the upload route answers 503. */
+  storage?: StorageService;
+  /** The key that signs the live frame's media links (GRE-4265). Default: the instance's run-token key. */
+  mediaLinkSecret?: () => string | null;
+  /** Test seam for Deploy: GitHub and Netlify for the public site. Default: the real ones with the site's tokens. */
+  production?: (site: { companyId: string; netlifySiteId: string; netlifyTokenSecretId: string | null; blobsStoreName: string; id: string }) => Promise<ReturnType<typeof productionClient>>;
 }
 
 /** Every origin GSAM may be served from: its public URL, and each allowed hostname over https and http. */
@@ -137,9 +206,12 @@ const EDITOR_ORIGIN_PROBLEMS = {
 export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions = {}) {
   const router = Router();
   const service = websiteModuleService(db, { checkConnection: options.checkConnection });
+  const mediaLinkSecret = options.mediaLinkSecret ?? resolveAgentJwtSecret;
   const publish = websitePublishService(db, options.publish);
   const sitemap = websiteSitemapService(db);
+  const redirects = websiteRedirectService(db, service);
   const changeRequests = websiteChangeRequestService(db, { heartbeat: options.heartbeat });
+  const issues = issueService(db);
   const access = accessService(db);
   const collectionValidator = new Ajv2020({ allErrors: true });
   const fieldValidators = new Map<string, ReturnType<typeof collectionValidator.compile>>();
@@ -166,6 +238,13 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
   /** The entry's fields: `media` by its own check, every other collection by the release schema. */
   async function assertEntryFields(companyId: string, collection: string, content: unknown) {
     if (collection === "media") return assertMediaFields(companyId, content);
+    // The shared header, nav, footer and stylesheet of HTML pages (release schema 2): html and css strings only.
+    if (collection === WEBSITE_CHROME_COLLECTION) {
+      if (!htmlDocSchema.strict().safeParse(content).success) {
+        throw unprocessable("A shared part holds only html and css text", { code: "website_collection_fields_invalid" });
+      }
+      return;
+    }
     assertCollectionFields(collection, content);
   }
 
@@ -259,6 +338,17 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
       return null;
     }
     return site;
+  }
+
+  /** The site a signed media link names, when its signature is good and unexpired; else null. */
+  async function signedMediaSite(req: Request): Promise<SiteRow | null> {
+    const companyId = req.params.companyId as string;
+    const siteId = req.params.siteId as string;
+    const sig = req.query.sig;
+    const secret = mediaLinkSecret();
+    if (!secret || typeof sig !== "string" || !UUID_RE.test(companyId) || !UUID_RE.test(siteId)) return null;
+    if (!verifyWebsiteMediaLink(secret, { companyId, siteId, file: req.params.file as string }, sig)) return null;
+    return service.getSite(companyId, siteId);
   }
 
   /** Writes to pages and entries need a connected site: a disconnected (archived) site answers 409. */
@@ -641,6 +731,327 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     res.json(load);
   });
 
+  // Live design on a website page (plan revision 8 on GRE-1831): Impeccable's tools on the page,
+  // the agent's versions in place, every kept change a new page revision.
+  const liveKey = (pageId: string) => `website-page:${pageId}`;
+
+  router.post(WEBSITE_MODULE_API_ROUTES.pageLive, async (req, res) => {
+    assertBoard(req);
+    const found = await sitePageFor(req, res, "website:edit");
+    if (!found) return;
+    const { site, page } = found;
+    if (page.archivedAt) {
+      res.status(422).json({ error: "This page is archived. Restore it before editing." });
+      return;
+    }
+    const doc = await service.store.readDocument(page.companyId, page.documentId);
+    if (!doc?.latestRevisionId) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const joining = openLiveDesignFor(liveKey(page.id));
+    const agentId =
+      joining?.agentId ??
+      (await pickLiveDesigner(db, page.companyId)) ??
+      (await websiteTeamAgent(db, page.companyId, site.propertyId ?? null)).id;
+    if (!agentId) {
+      res.status(422).json({ error: "No agent can design this page: mark an agent as the live designer first." });
+      return;
+    }
+    const { session, needsWake } = startLiveDesign({
+      companyId: page.companyId,
+      issueId: liveKey(page.id),
+      attachmentId: joining?.attachmentId ?? doc.latestRevisionId,
+      agentId,
+      // The real engine draws the page on the site's editor host when it has one (it runs every island).
+      source: websitePageSource(service.store, page, () => loadWebsiteChrome(db, service, page.companyId, page.siteId), siteAssetOrigin(site.editorFrameOrigin)),
+      // Website pages may place the site's islands (GRE-3786), so the agent always gets the list.
+      islands: islandsForAgents(await loadCompanyIslandManifest(db, page.companyId)),
+      userId: getActorInfo(req).actorType === "user" ? getActorInfo(req).actorId : null,
+    });
+    if (needsWake && options.heartbeat) {
+      await wakeLiveDesignAgent(options.heartbeat, { session, onTaskIssueId: null, fileName: `${page.title} (${page.slug})`, actorId: getActorInfo(req).actorId });
+    }
+    await log(req, page.companyId, "website.live_design_started", "website_page", page.id, { siteId: site.id, sessionId: session.id, agentId, woke: needsWake });
+    res.json(viewLiveDesign(session) satisfies LiveDesignView);
+  });
+
+  router.get(WEBSITE_MODULE_API_ROUTES.pageLiveFrame, async (req, res) => {
+    const found = await sitePageFor(req, res, "website:view");
+    if (!found) return;
+    const { site, page } = found;
+    const revisionId = typeof req.query.revision === "string" ? req.query.revision : "";
+    // The page as the build shows it: shared header and footer, the site stylesheet, the site's images and fonts.
+    const assetOrigin = siteAssetOrigin(site.devPreviewUrl ?? site.livePreviewUrl);
+    let html: string;
+    try {
+      const mediaSecret = mediaLinkSecret();
+      const signMedia = mediaSecret ? (file: string) => signWebsiteMediaLink(mediaSecret, { companyId: page.companyId, siteId: page.siteId, file }) : undefined;
+      // ?session=: the editor's edits not saved yet show too, so the frame can reload after an Undo or Redo.
+      html = await websitePageFrame(service.store, page, () => loadWebsiteChrome(db, service, page.companyId, page.siteId), revisionId, assetOrigin, signMedia, liveDesignPreviewOps(req.query.session, revisionId, page.companyId));
+      html = withIslandPlaceholders(html, (await loadCompanyIslandManifest(db, page.companyId)).placeholderCss);
+    } catch (err) {
+      if (err instanceof LiveDesignConflict) {
+        res.status(404).json({ error: NOT_FOUND });
+        return;
+      }
+      throw err;
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    // The attachment sandbox, plus modals for Impeccable's confirm prompts.
+    // The site's media entries load from GSAM itself (GRE-4265), so they show before a release.
+    let csp = HTML_ATTACHMENT_CSP.replace(/^sandbox /, "sandbox allow-modals ").replace("img-src data: blob:", "img-src data: blob: 'self'").replace("media-src data: blob:", "media-src data: blob: 'self'");
+    if (assetOrigin) csp = csp.replace("font-src data:", `font-src data: ${assetOrigin}`).replace("img-src data: blob:", `img-src data: blob: ${assetOrigin}`).replace("media-src data: blob:", `media-src data: blob: ${assetOrigin}`);
+    res.setHeader("Content-Security-Policy", csp);
+    res.status(200).send(injectImpeccableLive(html));
+  });
+
+  // The draft for the site's /live-design route, sent into that frame by GSAM's page (frame protocol).
+  router.get(WEBSITE_MODULE_API_ROUTES.pageLiveDraft, async (req, res) => {
+    const found = await sitePageFor(req, res, "website:view");
+    if (!found) return;
+    const { page } = found;
+    const revisionId = typeof req.query.revision === "string" ? req.query.revision : "";
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await websitePageDraft(service.store, page, () => loadWebsiteChrome(db, service, page.companyId, page.siteId), revisionId, liveDesignPreviewOps(req.query.session, revisionId, page.companyId)));
+    } catch (err) {
+      if (err instanceof LiveDesignConflict) {
+        res.status(404).json({ error: NOT_FOUND });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  // The site stylesheet as plain CSS, so an agent can read the classes and tokens a page may use.
+  // What the editor's deploy button would put live. Read only, cached a minute, and a 503 (never a
+  // broken editor) when GitHub or Netlify cannot say. Tokens stay server-side.
+  router.get(WEBSITE_MODULE_API_ROUTES.siteDeployChanges, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    try {
+      res.json(await cachedDeployChanges(site.id, async () => {
+        if (!site.netlifyTokenSecretId) throw new Error("no Netlify token");
+        const netlifyToken = await secretService(db).resolveSecretValue(site.companyId, site.netlifyTokenSecretId, "latest", {
+          accessContext: { consumerType: "system", consumerId: `website-deploy-changes:${site.id}`, configPath: "netlify.token", actorType: "system" },
+        });
+        // The Website project's GitHub grant, the one its agents work in the website repo with.
+        const auth = await createGitRemoteAuthProvider(db, site.companyId, { projectId: WEBSITE_PROJECT_ID, operation: "inspect" })(`https://github.com/${WEBSITE_REPO}.git`);
+        const githubToken = auth?.env[GIT_CREDENTIAL_TOKEN_ENV_KEY];
+        if (!githubToken) throw new Error("no GitHub token");
+        return loadDeployChanges({ netlifySiteId: site.netlifySiteId, netlifyToken, githubToken, storeName: site.blobsStoreName });
+      }));
+    } catch (err) {
+      logger.warn({ siteId: site.id, err: err instanceof Error ? err.message : String(err) }, "Website deploy changes unavailable");
+      res.status(503).json({ error: "The change list is not available right now." });
+    }
+  });
+
+  // ---- Deploy and Roll back of the public site (John, 11 Nov 2026) ----
+
+  /** The real GitHub and Netlify, with the site's Netlify token (read) and the Website project's GitHub grant. */
+  async function productionFor(site: SiteRow) {
+    if (options.production) return options.production(site);
+    if (!site.netlifyTokenSecretId) throw new Error("no Netlify token");
+    const netlifyToken = await secretService(db).resolveSecretValue(site.companyId, site.netlifyTokenSecretId, "latest", {
+      accessContext: { consumerType: "system", consumerId: `website-production:${site.id}`, configPath: "netlify.token", actorType: "system" },
+    });
+    const auth = await createGitRemoteAuthProvider(db, site.companyId, { projectId: WEBSITE_PROJECT_ID, operation: "inspect" })(`https://github.com/${WEBSITE_REPO}.git`);
+    const githubToken = auth?.env[GIT_CREDENTIAL_TOKEN_ENV_KEY];
+    if (!githubToken) throw new Error("no GitHub token");
+    return productionClient({ netlifySiteId: site.netlifySiteId, netlifyToken, githubToken, storeName: site.blobsStoreName });
+  }
+
+  /**
+   * Deploy and Roll back: a person signed in to GSAM in a browser (not an API key, not an agent, not the local
+   * board), active in the company, with an explicit website:deploy grant. Role defaults and instance admin do not
+   * count: it is John's alone until he grants it to someone.
+   */
+  async function deployerOf(req: Request, companyId: string): Promise<string | null> {
+    const actor = req.actor;
+    if (actor.type !== "board" || actor.source !== "session" || !actor.userId) return null;
+    const [row] = await db
+      .select({ id: principalPermissionGrants.id })
+      .from(principalPermissionGrants)
+      .innerJoin(companyMemberships, and(
+        eq(companyMemberships.companyId, principalPermissionGrants.companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.principalId, principalPermissionGrants.principalId),
+        eq(companyMemberships.status, "active"),
+      ))
+      .where(and(
+        eq(principalPermissionGrants.companyId, companyId),
+        eq(principalPermissionGrants.principalType, "user"),
+        eq(principalPermissionGrants.principalId, actor.userId),
+        eq(principalPermissionGrants.permissionKey, "website:deploy"),
+      ));
+    return row ? actor.userId : null;
+  }
+
+  async function requireDeployer(req: Request, site: SiteRow) {
+    const userId = await deployerOf(req, site.companyId);
+    if (!userId) throw new HttpError(403, "Only John can Deploy or Roll back the public site.", { code: "website_deploy_refused" });
+    if (site.netlifySiteId !== PUBLIC_NETLIFY_SITE_ID) throw conflict("Deploy is only for greatstoneint.com.", { code: "website_deploy_wrong_site" });
+    return userId;
+  }
+
+  /** Approved pages and entries not yet on a release: what Deploy straight to live sends with main's head. */
+  async function approvedContent(site: SiteRow) {
+    const pages = await db.select({ title: websitePage.title, slug: websitePage.slug }).from(websitePage)
+      .where(and(eq(websitePage.companyId, site.companyId), eq(websitePage.siteId, site.id), eq(websitePage.status, "approved"), isNull(websitePage.archivedAt)))
+      .orderBy(asc(websitePage.slug));
+    const entries = await db.select({ collection: websiteEntry.collection, key: websiteEntry.entryKey }).from(websiteEntry)
+      .where(and(eq(websiteEntry.companyId, site.companyId), eq(websiteEntry.siteId, site.id), eq(websiteEntry.status, "approved"), isNull(websiteEntry.archivedAt)))
+      .orderBy(asc(websiteEntry.collection), asc(websiteEntry.entryKey));
+    return { pages: pages.map((p) => `${p.title} (/${p.slug.replace(/^\//, "")})`), entries: entries.map((e) => `${e.collection}: ${e.key}`) };
+  }
+
+  const runningRefusal = () => conflict("A Deploy or Roll back is already running. Wait for it to finish.", { code: "website_deploy_running" });
+
+  router.get(WEBSITE_MODULE_API_ROUTES.production, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    if (site.netlifySiteId !== PUBLIC_NETLIFY_SITE_ID) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const userId = await deployerOf(req, site.companyId);
+    try {
+      const status = await (await productionFor(site)).status();
+      // The public half is not a secret, but only the person who sets up the GitHub side needs it.
+      const publicKey = userId ? rawPublicKey(await deploySigningKey(secretService(db), site.companyId, userId)) : null;
+      const body: WebsiteProductionStatus = { ...status, direct: { ...status.direct, approved: await approvedContent(site) }, canDeploy: Boolean(userId), publicKey };
+      res.json(body);
+    } catch (err) {
+      logger.warn({ siteId: site.id, err: err instanceof Error ? err.message : String(err) }, "Website production status unavailable");
+      res.status(503).json({ error: "GSAM cannot read Live and Staging right now, so Deploy is off. Try again in a minute." });
+    }
+  });
+
+  router.post(WEBSITE_MODULE_API_ROUTES.productionDeploy, validate(z.object({ stagingCommit: z.string().regex(/^[0-9a-f]{40}$/), stagingRelease: z.number().int().positive() })), async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    const userId = await requireDeployer(req, site);
+    const client = await productionFor(site);
+    const status = await client.status();
+    if (status.runs.some((run) => run.status !== "completed")) throw runningRefusal();
+    if (!status.workflowReady) throw conflict("The production workflow is not set up in GitHub yet, so nothing was deployed.", { code: "website_deploy_not_set_up" });
+    if (status.staging.commit !== req.body.stagingCommit || status.staging.release !== req.body.stagingRelease) {
+      throw conflict("Staging changed since you opened this. Look at the new list, then Deploy again.", { code: "website_deploy_staging_moved" });
+    }
+    if (status.blockers.length) throw conflict(deployRefusal(status.blockers), { code: "website_deploy_blocked" });
+    const pointer = await client.stagingPointer();
+    if (!pointer || pointer.release !== req.body.stagingRelease) throw conflict("Staging changed since you opened this. Look at the new list, then Deploy again.", { code: "website_deploy_staging_moved" });
+    const key = await deploySigningKey(secretService(db), site.companyId, userId);
+    const { id, ticket } = signDeployTicket(key, { action: "deploy", mode: "staging", sha: req.body.stagingCommit, release: pointer.release, sha256: pointer.sha256 }, userId);
+    await client.dispatch("deploy", id, ticket);
+    await log(req, site.companyId, "website.production_deploy_started", "website_site", site.id, { request: id, commit: req.body.stagingCommit, release: pointer.release });
+    res.status(202).json({ request: id });
+  });
+
+  // Deploy straight to live (John, 13 Nov): main's head and the approved content, skipping staging. Same person-only
+  // gate as Deploy; the live check and the automatic put-back still run in the workflow. Staging stays the default.
+  router.post(WEBSITE_MODULE_API_ROUTES.productionDeployDirect, validate(z.object({ mainCommit: z.string().regex(/^[0-9a-f]{40}$/), confirm: z.literal("live") })), async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    const userId = await requireDeployer(req, site);
+    const client = await productionFor(site);
+    const status = await client.status();
+    if (status.runs.some((run) => run.status !== "completed")) throw runningRefusal();
+    if (!status.workflowReady) throw conflict("The production workflow is not set up in GitHub yet, so nothing was deployed.", { code: "website_deploy_not_set_up" });
+    if (!status.direct.supported) throw conflict("The website does not take Deploy straight to live yet (its update is waiting for John's review), so nothing was deployed.", { code: "website_direct_not_supported" });
+    const main = await client.mainHead();
+    if (main.sha !== req.body.mainCommit) throw conflict("main changed since you opened this. Look at the new list, then deploy again.", { code: "website_deploy_main_moved" });
+    const release = await publish.stageForLive(site, { userId });
+    const key = await deploySigningKey(secretService(db), site.companyId, userId);
+    const { id, ticket } = signDeployTicket(key, { action: "deploy", mode: "direct", sha: main.sha, release: release.number, sha256: release.sha256 }, userId);
+    await client.dispatch("direct", id, ticket);
+    await log(req, site.companyId, "website.production_direct_deploy_started", "website_site", site.id, { request: id, commit: main.sha, release: release.number });
+    res.status(202).json({ request: id, release: release.number });
+  });
+
+  router.post(WEBSITE_MODULE_API_ROUTES.productionRollback, validate(z.object({ deployId: z.string().regex(/^[0-9a-f]{24}$/) })), async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    const userId = await requireDeployer(req, site);
+    const client = await productionFor(site);
+    const status = await client.status();
+    if (status.runs.some((run) => run.status !== "completed")) throw runningRefusal();
+    if (!status.workflowReady) throw conflict("The production workflow is not set up in GitHub yet, so nothing was rolled back.", { code: "website_deploy_not_set_up" });
+    if (status.rollback?.deployId !== req.body.deployId) {
+      throw conflict("The live site changed since you opened this. Look again, then Roll back.", { code: "website_rollback_moved" });
+    }
+    const key = await deploySigningKey(secretService(db), site.companyId, userId);
+    const { id, ticket } = signDeployTicket(key, { action: "rollback", deployId: req.body.deployId }, userId);
+    await client.dispatch("rollback", id, ticket);
+    await log(req, site.companyId, "website.production_rollback_started", "website_site", site.id, { request: id, deployId: req.body.deployId });
+    res.status(202).json({ request: id });
+  });
+
+  router.get(WEBSITE_MODULE_API_ROUTES.siteStylesheet, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    const chrome = await loadWebsiteChrome(db, service, site.companyId, site.id);
+    if (!chrome) {
+      res.status(404).json({ error: "This site has no stylesheet yet. Import its HTML pages first." });
+      return;
+    }
+    res.setHeader("Content-Type", "text/css; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).send(chrome.stylesheet);
+  });
+
+  // One-time import of the site's pages as HTML (GRE-3778 export): new draft revisions, nothing published. People only.
+  router.post(WEBSITE_MODULE_API_ROUTES.importHtml, validate(htmlReleaseImportSchema), async (req, res) => {
+    assertBoard(req);
+    const site = await writableSiteFor(req, res);
+    if (!site) return;
+    const actor = getActorInfo(req);
+    const body = req.body as HtmlReleaseImport & { paths: Record<string, string> };
+    const result = await importHtmlRelease(db, service, site, body, { agentId: null, userId: actor.actorType === "user" ? actor.actorId : null }, body.paths);
+    await log(req, site.companyId, "website.html_imported", "website_site", site.id, { ...result });
+    res.json(result);
+  });
+
+  router.post(WEBSITE_MODULE_API_ROUTES.pageLiveRestore, validate(z.object({ revisionId: z.string().uuid() })), async (req, res) => {
+    assertBoard(req);
+    const found = await sitePageFor(req, res, "website:edit");
+    if (!found) return;
+    const { site, page } = found;
+    const session = openLiveDesignFor(liveKey(page.id));
+    if (!session || session.companyId !== page.companyId) {
+      res.status(409).json({ error: "Open the page in live design first." });
+      return;
+    }
+    const status = viewLiveDesign(session).status;
+    if ((status !== "idle" && status !== "waiting_agent") || session.staged.length) {
+      res.status(409).json({ error: "Keep or discard the open versions and edits first, then restore." });
+      return;
+    }
+    const doc = await service.store.readDocument(page.companyId, page.documentId);
+    const old = await service.pageRevision(page, req.body.revisionId as string);
+    if (!doc?.latestRevisionId || !old) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const result = await service.restorePageRevision(page, req.body.revisionId as string, doc.latestRevisionId, actorOf(req));
+    if (!result || result.state !== "saved") {
+      res.status(409).json({ error: result && "message" in result ? result.message : "The restore did not complete." });
+      return;
+    }
+    restoreLiveDesign(session, result.revisionId, old.revision.revisionNumber);
+    await log(req, page.companyId, "website.page_restored", "website_page", page.id, {
+      siteId: site.id,
+      restoredRevisionId: req.body.revisionId,
+      revisionNumber: result.revisionNumber,
+      via: "live_design",
+    });
+    res.json(viewLiveDesign(session));
+  });
+
   // Ask an agent (GRE-2350): the page's open comments, for anyone who can see the page.
   router.get(WEBSITE_MODULE_API_ROUTES.pageChangeRequests, async (req, res) => {
     const page = await pageFor(req, res, "website:view");
@@ -673,10 +1084,219 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     res.status(created ? 201 : 200).json(result);
   });
 
+  // GRE-2527: an image the person attached to Ask an agent, stored on that
+  // page's change request task. website:edit, the task in this company and on
+  // this page. The bytes must be PNG, JPEG, WebP or GIF, whatever the name or
+  // the browser says: no SVG, nothing a browser could run. At most 8 MB.
+  const changeImageUpload = multer({
+    storage: multer.memoryStorage(),
+    defParamCharset: "utf8",
+    limits: { fileSize: WEBSITE_CHANGE_IMAGE_MAX_BYTES, files: 1 },
+  });
+  router.post(WEBSITE_MODULE_API_ROUTES.pageChangeRequestImages, async (req, res) => {
+    const found = await sitePageFor(req, res, "website:edit");
+    if (!found) return;
+    const { page } = found;
+    const issueId = req.params.issueId as string;
+    const issue = UUID_RE.test(issueId) ? await issues.getById(issueId) : null;
+    if (!issue || !isWebsiteChangeRequestFor(issue, page)) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    if (!options.storage) {
+      res.status(503).json({ error: "Image upload is not set up on this server." });
+      return;
+    }
+    // The request takes at most 10 attachments, plus the screenshot and the drawing's two files.
+    if ((await issues.listAttachments(issue.id)).length >= WEBSITE_CHANGE_MAX_ATTACHMENTS + 3) {
+      res.status(422).json({ error: "This task already has all the images one request takes.", code: "website_change_image_limit" });
+      return;
+    }
+    try {
+      await new Promise<void>((resolve, reject) => changeImageUpload.single("file")(req, res, (err: unknown) => (err ? reject(err) : resolve())));
+    } catch (err) {
+      if (err instanceof multer.MulterError) {
+        res.status(422).json({
+          error: err.code === "LIMIT_FILE_SIZE" ? "The image is larger than 8 MB. Make it smaller and try again." : err.message,
+          code: err.code === "LIMIT_FILE_SIZE" ? "website_change_image_too_large" : "website_change_image_invalid",
+        });
+        return;
+      }
+      throw err;
+    }
+    const file = (req as Request & { file?: { buffer: Buffer; originalname: string } }).file;
+    if (!file || file.buffer.length === 0) {
+      res.status(422).json({ error: "Choose an image to attach.", code: "website_change_image_missing" });
+      return;
+    }
+    const contentType = sniffWebsiteChangeImage(file.buffer);
+    if (!contentType) {
+      res.status(422).json({ error: "Attach a PNG, JPEG, WebP or GIF image. Other files, SVG included, are not taken.", code: "website_change_image_type" });
+      return;
+    }
+    const actor = getActorInfo(req);
+    const stored = await options.storage.putFile({
+      companyId: page.companyId,
+      namespace: `issues/${issue.id}`,
+      originalFilename: file.originalname || null,
+      contentType,
+      body: file.buffer,
+    });
+    const attachment = await issues.createAttachment({
+      issueId: issue.id,
+      issueCommentId: null,
+      provider: stored.provider,
+      objectKey: stored.objectKey,
+      contentType: stored.contentType,
+      byteSize: stored.byteSize,
+      sha256: stored.sha256,
+      originalFilename: stored.originalFilename,
+      createdByAgentId: actor.agentId,
+      createdByUserId: actor.actorType === "user" ? actor.actorId : null,
+      createdByRunId: actor.runId,
+    });
+    await log(req, page.companyId, "website.change_image_attached", "issue", issue.id, {
+      siteId: page.siteId,
+      pageId: page.id,
+      attachmentId: attachment.id,
+      contentType,
+      byteSize: stored.byteSize,
+    });
+    const body: WebsiteChangeImage = {
+      attachmentId: attachment.id,
+      issueId: issue.id,
+      contentType,
+      byteSize: stored.byteSize,
+      originalFilename: stored.originalFilename ?? null,
+      contentPath: `/api/attachments/${attachment.id}/content`,
+    };
+    res.status(201).json(body);
+  });
+
   router.get(WEBSITE_MODULE_API_ROUTES.media, async (req, res) => {
     const site = await siteFor(req, res, "website:view");
     if (!site) return;
     res.json(await service.listMedia(site.companyId, site.id));
+  });
+
+  // One media entry's file by its site name, for the live design frame before a release (GRE-4265).
+  // The live frame's links carry a signature instead, as its sandbox sends no sign-in cookie.
+  router.get(WEBSITE_MODULE_API_ROUTES.mediaFile, async (req, res, next) => {
+    const signed = req.query.sig !== undefined;
+    const site = signed ? await signedMediaSite(req) : await siteFor(req, res, "website:view");
+    if (!site) {
+      if (signed) res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const name = parseWebsiteMediaFileName(req.params.file as string);
+    const file = name && options.storage ? await service.findMediaFile(site.companyId, site.id, name.sha256, name.ext) : null;
+    if (!file || !options.storage) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const object = await options.storage.getObject(site.companyId, file.objectKey);
+    res.setHeader("Content-Type", file.contentType || object.contentType || "application/octet-stream");
+    res.setHeader("Content-Length", String(file.byteSize || object.contentLength || 0));
+    res.setHeader("Cache-Control", "private, max-age=60");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    // An SVG opened on its own runs nothing here.
+    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    object.stream.on("error", next);
+    object.stream.pipe(res);
+  });
+
+  // ---- media rename and delete (GRE-4785): the entry's name, or out of the next release; the file stays ----
+
+  async function mediaEntryFor(req: Request, res: Response) {
+    const entry = await entryFor(req, res, "website:edit");
+    if (!entry) return null;
+    if (entry.collection !== "media" || entry.archivedAt) {
+      res.status(404).json({ error: NOT_FOUND });
+      return null;
+    }
+    return entry;
+  }
+
+  // The lookup comes before the body check, so a file name or a foreign id is a 404 whatever is sent.
+  router.patch(WEBSITE_MODULE_API_ROUTES.mediaEntry, async (req, res) => {
+    const entry = await mediaEntryFor(req, res);
+    if (!entry) return;
+    const { name } = renameWebsiteMediaSchema.parse(req.body);
+    if (name !== entry.entryKey) {
+      await service.updateEntry(entry, { entryKey: name });
+      await log(req, entry.companyId, "website.media_renamed", "website_entry", entry.id, { siteId: entry.siteId, from: entry.entryKey, to: name });
+    }
+    const item = (await service.listMedia(entry.companyId, entry.siteId)).find((media) => media.entryId === entry.id);
+    if (!item) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    res.json(item);
+  });
+
+  router.delete(WEBSITE_MODULE_API_ROUTES.mediaEntry, async (req, res) => {
+    const entry = await mediaEntryFor(req, res);
+    if (!entry) return;
+    const content = (await service.entryDetail(entry))?.content as { assetId?: unknown } | undefined;
+    const usedBy = typeof content?.assetId === "string" && UUID_RE.test(content.assetId) ? await websiteMediaUses(db, entry, content.assetId) : [];
+    if (usedBy.length > 0) {
+      const names = usedBy.slice(0, 3).map((use) => use.title).join(", ");
+      throw conflict(`This media is still used by ${names}${usedBy.length > 3 ? ` and ${usedBy.length - 3} more` : ""}. Take it off ${usedBy.length === 1 ? "that" : "those"} first.`, {
+        code: "website_media_in_use", usedBy,
+      });
+    }
+    await service.archiveEntry(entry);
+    await log(req, entry.companyId, "website.media_deleted", "website_entry", entry.id, { siteId: entry.siteId, name: entry.entryKey });
+    res.json({ entryId: entry.id });
+  });
+
+  // ---- redirects (GRE-4785): drafts like any entry; a person approves, and they go live with the next Publish ----
+
+  async function redirectEntryFor(req: Request, res: Response) {
+    const entry = await entryFor(req, res, "website:edit");
+    if (!entry) return null;
+    if (entry.collection !== "redirect" || entry.archivedAt) {
+      res.status(404).json({ error: NOT_FOUND });
+      return null;
+    }
+    return entry;
+  }
+
+  router.get(WEBSITE_MODULE_API_ROUTES.redirects, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    res.json(await redirects.list(site));
+  });
+
+  router.post(WEBSITE_MODULE_API_ROUTES.redirects, validate(websiteRedirectInputSchema), async (req, res) => {
+    const site = await writableSiteFor(req, res);
+    if (!site) return;
+    const { redirect, created } = await redirects.create(site, req.body, actorOf(req));
+    if (created) {
+      await log(req, site.companyId, "website.redirect_created", "website_entry", redirect.entryId, {
+        siteId: site.id, from: redirect.from, to: redirect.to, status: redirect.status,
+      });
+    }
+    res.status(created ? 201 : 200).json(redirect);
+  });
+
+  router.patch(WEBSITE_MODULE_API_ROUTES.redirect, validate(saveWebsiteRedirectSchema), async (req, res) => {
+    const entry = await redirectEntryFor(req, res);
+    if (!entry) return;
+    const site = (await service.getSite(entry.companyId, entry.siteId))!;
+    const redirect = await redirects.update(site, entry, req.body, actorOf(req));
+    await log(req, entry.companyId, "website.redirect_saved", "website_entry", entry.id, {
+      siteId: entry.siteId, from: redirect.from, to: redirect.to, status: redirect.status,
+    });
+    res.json(redirect);
+  });
+
+  router.delete(WEBSITE_MODULE_API_ROUTES.redirect, async (req, res) => {
+    const entry = await redirectEntryFor(req, res);
+    if (!entry) return;
+    await service.archiveEntry(entry);
+    await log(req, entry.companyId, "website.redirect_deleted", "website_entry", entry.id, { siteId: entry.siteId });
+    res.json({ entryId: entry.id });
   });
 
   // ---- review: submit (edit), approve and send back (people with Publish rights) ----
@@ -710,6 +1330,60 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     res.json(toWebsitePage(updated, doc));
   });
 
+  // ---- bulk approve (GRE-4078): every item in review, or the chosen ones, in one click; nothing is published ----
+
+  router.get(WEBSITE_MODULE_API_ROUTES.review, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    res.json(await service.listInReview(site.companyId, site.id));
+  });
+
+  router.post(WEBSITE_MODULE_API_ROUTES.reviewApprove, validate(approveWebsiteReviewSchema), async (req, res) => {
+    const site = await siteFor(req, res, "website:publish", APPROVER);
+    if (!site) return;
+    const rows = await service.reviewRows(site.companyId, site.id, req.body);
+    const result: WebsiteReviewApproveResult = { approvedPageIds: [], approvedEntryIds: [], skipped: [] };
+    const NOT_IN_REVIEW = WEBSITE_MESSAGES["review.approve_not_in_review"];
+    /** A refusal one approve would give (422) skips that item; anything else stops the run. */
+    async function attempt(kind: "page" | "entry", id: string, title: string, work: () => Promise<boolean>) {
+      try {
+        if (!(await work())) result.skipped.push({ kind, id, title, reason: NOT_IN_REVIEW });
+      } catch (err) {
+        if (!(err instanceof HttpError) || err.status !== 422) throw err;
+        result.skipped.push({ kind, id, title, reason: err.message });
+      }
+    }
+    for (const page of rows.pages) {
+      await attempt("page", page.id, page.title, async () => {
+        const updated = await service.approvePageInReview(page);
+        if (!updated) return false;
+        // The same record a single approve makes.
+        await log(req, page.companyId, "website.page_approved", "website_page", page.id, { siteId: page.siteId, revisionId: updated.approvedRevisionId });
+        result.approvedPageIds.push(page.id);
+        return true;
+      });
+    }
+    for (const entry of rows.entries) {
+      await attempt("entry", entry.id, `${entry.collection}/${entry.entryKey}`, async () => {
+        if (entry.status === "review") {
+          const detail = await service.entryDetail(entry);
+          await assertEntryFields(entry.companyId, entry.collection, detail?.content);
+        }
+        const updated = await service.approveEntryInReview(entry);
+        if (!updated) return false;
+        await log(req, entry.companyId, "website.entry_approved", "website_entry", entry.id, { siteId: entry.siteId, revisionId: updated.approvedRevisionId });
+        result.approvedEntryIds.push(entry.id);
+        return true;
+      });
+    }
+    await log(req, site.companyId, "website.review_bulk_approved", "website_site", site.id, {
+      pages: result.approvedPageIds.length,
+      entries: result.approvedEntryIds.length,
+      skipped: result.skipped.length,
+    });
+    res.json(result);
+  });
+
   // ---- entries ----
 
   router.get(WEBSITE_MODULE_API_ROUTES.entries, async (req, res) => {
@@ -719,6 +1393,7 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     res.json(await service.listEntries(site.companyId, site.id, collection, req.query.includeArchived === "true"));
   });
 
+  const CATALOGUE_IMPORT_COLLECTIONS = new Set(["vendor", "category", "product"]);
   router.post(WEBSITE_MODULE_API_ROUTES.entryImport, async (req, res) => {
     const site = await siteFor(req, res, "website:publish");
     if (!site) return;
@@ -729,16 +1404,31 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
       ...publicImport.people.map((item, index) => ({ collection: "public-person", entryKey: `public-person-${index + 1}`, content: item })),
       ...publicImport.forms.map((item) => ({ collection: "form", entryKey: item.key, content: item })),
     ];
-    const existing = new Set((await service.listEntries(site.companyId, site.id, undefined, true)).map((item) => `${item.collection}:${item.entryKey}`));
+    const existing = new Map((await service.listEntries(site.companyId, site.id, undefined, true)).map((item) => [`${item.collection}:${item.entryKey}`, item]));
     let imported = 0;
+    let updated = 0;
     for (const row of rows) {
-      if (existing.has(`${row.collection}:${row.entryKey}`)) continue;
+      const current = existing.get(`${row.collection}:${row.entryKey}`);
       assertCollectionFields(row.collection, row.content);
-      await service.createEntry(site.companyId, site.id, row, actorOf(req));
-      imported++;
+      if (!current) {
+        await service.createEntry(site.companyId, site.id, row, actorOf(req));
+        imported++;
+        continue;
+      }
+      // Re-running refreshes a catalogue entry nobody has edited since its import (still revision 1, not archived),
+      // so stale prices and cut descriptions from an older snapshot are replaced. An entry a person edited is kept.
+      if (!CATALOGUE_IMPORT_COLLECTIONS.has(row.collection) || current.archivedAt || current.latestRevisionNumber !== 1 || !current.latestRevisionId) continue;
+      const entryRow = await service.getEntryRow(site.companyId, site.id, current.id);
+      const detail = entryRow ? await service.entryDetail(entryRow) : null;
+      if (!entryRow || !detail || JSON.stringify(detail.content) === JSON.stringify(row.content)) continue;
+      const saved = await service.saveEntryRevision(entryRow, {
+        content: row.content, baseRevisionId: current.latestRevisionId, changeSummary: `Refreshed from the ${publicImport.capturedAt} catalogue`, actor: actorOf(req),
+      });
+      if (saved.state === "saved") updated++;
     }
-    await log(req, site.companyId, "website.public_drafts_imported", "website_site", site.id, { imported, skipped: rows.length - imported, capturedAt: publicImport.capturedAt });
-    res.json({ imported, skipped: rows.length - imported, capturedAt: publicImport.capturedAt });
+    const skipped = rows.length - imported - updated;
+    await log(req, site.companyId, "website.public_drafts_imported", "website_site", site.id, { imported, updated, skipped, capturedAt: publicImport.capturedAt });
+    res.json({ imported, updated, skipped, capturedAt: publicImport.capturedAt });
   });
 
   router.post(WEBSITE_MODULE_API_ROUTES.entries, validate(createWebsiteEntrySchema), async (req, res) => {

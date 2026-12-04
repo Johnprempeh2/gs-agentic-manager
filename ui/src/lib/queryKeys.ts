@@ -3,6 +3,8 @@ export const queryKeys = {
     all: ["team-chats"] as const,
     list: (companyId: string) => ["team-chats", "list", companyId] as const,
     detail: (chatId: string) => ["team-chats", "detail", chatId] as const,
+    /** Agent chats for Messages: under "team-chats" so every chat invalidation reaches them too. */
+    agentList: (companyId: string) => ["team-chats", "agent-chats", companyId] as const,
   },
   agentChats: {
     detail: (companyId: string | null, userId: string | null, agentId: string | undefined) =>
@@ -584,7 +586,7 @@ export const queryKeys = {
   cases: {
     list: (companyId: string) => ["cases", companyId] as const,
     detail: (id: string) => ["cases", "detail", id] as const,
-    deepDiveFiles: (companyId: string) => ["cases", companyId, "deep-dive-files"] as const,
+    deepDiveFiles: (scope: { companyId: string; recordCaseId: string }) => ["cases", scope.companyId, "deep-dive-files", scope.recordCaseId] as const,
     documents: (id: string) => ["cases", "documents", id] as const,
     documentAnnotations: (
       caseId: string,
@@ -670,12 +672,24 @@ export const queryKeys = {
   motionStudies: {
     list: (companyId: string) => ["motion-studies", companyId] as const,
   },
+  links: {
+    all: (companyId: string) => ["links", companyId] as const,
+    list: (companyId: string, params: Record<string, string | undefined>) => ["links", companyId, "list", params] as const,
+  },
   deliverables: {
     all: (companyId: string) => ["deliverables", companyId] as const,
     list: (companyId: string, params: Record<string, string | undefined>) =>
       ["deliverables", companyId, "list", params] as const,
     detail: (companyId: string, id: string) => ["deliverables", companyId, "detail", id] as const,
     comments: (companyId: string, id: string) => ["deliverables", companyId, "comments", id] as const,
+  },
+  builds: {
+    all: (companyId: string) => ["builds", companyId] as const,
+    list: (companyId: string, params: Record<string, string | undefined>) => ["builds", companyId, "list", params] as const,
+  },
+  prototypes: {
+    all: (companyId: string) => ["prototypes", companyId] as const,
+    list: (companyId: string, params: Record<string, string | undefined>) => ["prototypes", companyId, "list", params] as const,
   },
   intelligence: {
     all: (companyId: string) => ["intelligence", companyId] as const,
@@ -695,9 +709,14 @@ export const queryKeys = {
     tokenSecrets: (companyId: string) => ["website", companyId, "token-secrets"] as const,
     access: (companyId: string, siteId: string | null) => ["website", companyId, "access", siteId] as const,
     pages: (companyId: string, siteId: string) => ["website", companyId, "pages", siteId] as const,
+    deployChanges: (companyId: string, siteId: string) => ["website", companyId, "deploy-changes", siteId] as const,
+    production: (companyId: string, siteId: string) => ["website", companyId, "production", siteId] as const,
+    page: (companyId: string, siteId: string, pageId: string) => ["website", companyId, "page", siteId, pageId] as const,
+    review: (companyId: string, siteId: string) => ["website", companyId, "review", siteId] as const,
     revisions: (companyId: string, siteId: string, pageId: string) =>
       ["website", companyId, "revisions", siteId, pageId] as const,
     media: (companyId: string, siteId: string) => ["website", companyId, "media", siteId] as const,
+    redirects: (companyId: string, siteId: string) => ["website", companyId, "redirects", siteId] as const,
     /** A page's open comments for the agents (GRE-2350). */
     pageComments: (companyId: string, siteId: string, pageId: string) =>
       ["website", companyId, "page-comments", siteId, pageId] as const,
@@ -720,6 +739,11 @@ export const queryKeys = {
     /** Records read through the bridge (Commerce, GRE-2383). */
     data: (companyId: string, siteId: string, resource: string, ...rest: string[]) =>
       ["website", companyId, "data", siteId, resource, ...rest] as const,
+    /** Every bridge read of one site: a commerce change (GRE-3972) refreshes them all. */
+    siteData: (companyId: string, siteId: string) => ["website", companyId, "data", siteId] as const,
+    /** Commerce reads through the bridge (GRE-2354): catalogue, FX, imports, payments. */
+    commerce: (companyId: string, siteId: string, resource: string, ...rest: string[]) =>
+      ["website", companyId, "data", siteId, "commerce", resource, ...rest] as const,
     /** Website features (GRE-2325): the registry, the Home cards and one feature page. */
     features: (companyId: string, siteId: string) => ["website", companyId, "features", siteId] as const,
     featureCards: (companyId: string, siteId: string) => ["website", companyId, "features", siteId, "cards"] as const,
@@ -798,6 +822,8 @@ export const queryKeys = {
       ["sidebar-preferences", "project-order", companyId, userId] as const,
   },
   tourDismissals: (userId: string) => ["tour-dismissals", userId] as const,
+  onboarding: (companyId: string) => ["onboarding", companyId] as const,
+  memberOnboarding: (companyId: string, memberId: string) => ["onboarding", companyId, "member", memberId] as const,
   resourceMemberships: {
     mine: (companyId: string) =>
       ["resource-memberships", companyId, "me"] as const,
@@ -812,6 +838,7 @@ export const queryKeys = {
     runAdmissionRecommendation: ["instance", "run-admission-recommendation"] as const,
     billingAccount: ["instance", "billing-account"] as const,
     fleetInstances: ["instance", "fleet-instances"] as const,
+    fleetCatalogue: ["instance", "fleet-catalogue"] as const,
     taskDrain: ["instance", "task-drain"] as const,
   },
   clientSupport: {
@@ -862,6 +889,7 @@ export const queryKeys = {
    *  existing attention invalidation also refreshes the feed and its count. */
   decisionsFeed: {
     feed: (companyId: string) => ["attention", companyId, "decisions-feed"] as const,
+    memberFeed: (companyId: string, memberUserId: string) => ["attention", companyId, "decisions-feed", "member", memberUserId] as const,
     count: (companyId: string) => ["attention", companyId, "decisions-feed", "count"] as const,
     needsMe: (companyId: string) => ["attention", companyId, "needs-me"] as const,
   },
@@ -903,6 +931,8 @@ export const queryKeys = {
   apiEquivalent: (companyId: string, from?: string, to?: string) =>
     ["api-equivalent", companyId, from, to] as const,
   subscriptions: (companyId: string) => ["cost-subscriptions", companyId] as const,
+  usageBreakdown: (companyId: string, from?: string, to?: string, projectId?: string | null) =>
+    ["usage-breakdown", companyId, from, to, projectId ?? null] as const,
   usageByProvider: (companyId: string, from?: string, to?: string) =>
     ["usage-by-provider", companyId, from, to] as const,
   usageByBiller: (companyId: string, from?: string, to?: string) =>

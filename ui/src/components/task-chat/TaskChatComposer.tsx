@@ -87,6 +87,12 @@ import { TaskChatPausedTakeover, type TaskComposerPause } from "./TaskChatPaused
 export interface CommentReassignment {
   assigneeAgentId: string | null;
   assigneeUserId: string | null;
+  /**
+   * A reviewer's change request (GRE-6542): the status the task moves to as
+   * it goes back to the agent. `in_progress` lets a review stage record the
+   * decision; `todo` returns a plain handoff.
+   */
+  status?: "todo" | "in_progress";
 }
 
 export interface TaskChatComposerTakeover {
@@ -103,6 +109,11 @@ export interface TaskChatComposerTakeover {
   hideLabel?: boolean;
   /** Some decision surfaces already provide a non-accept path of their own. */
   hideSkip?: boolean;
+}
+
+export interface TaskChatComposerPrefill {
+  text: string;
+  nonce: number;
 }
 
 interface TaskChatComposerProps {
@@ -163,12 +174,52 @@ interface TaskChatComposerProps {
     onDismiss?: () => void;
   } | null;
   runnerGoalCapability?: RunnerGoalCapability | null;
+  /** Replaces the draft with this text and focuses the editor when `nonce` changes. */
+  prefill?: TaskChatComposerPrefill | null;
   onRunnerGoalCommand?: (
     command: RunnerGoalComposerCommand,
   ) => Promise<void> | void;
   onRunnerGoalReassign?: (
     reassignment: CommentReassignment,
   ) => Promise<void> | void;
+  /**
+   * The viewer is reviewing this task (GRE-6542). Their message goes to the
+   * agent that sent it for review, never to themselves.
+   */
+  reviewReply?: TaskChatReviewReply | null;
+}
+
+export interface TaskChatReviewReply {
+  agentId: string;
+  /** The agent in the composer's assignee encoding (`agent:<id>`). */
+  recipientValue: string;
+  /**
+   * A review stage holds the task: a change request records the decision and
+   * the stage hands the task back.
+   */
+  viaReviewStage: boolean;
+}
+
+/**
+ * What the reviewer's send does (GRE-6542). With a review stage it is a plain
+ * message: the agent is woken and decides, answering a question or taking
+ * the task back for changes. Without a stage nothing would wake the agent,
+ * so the task goes back to it in To do. `null` when this send is not a
+ * review reply (the viewer picked someone else, or is not reviewing).
+ */
+export function reviewReplySend(
+  reviewReply: TaskChatReviewReply | null | undefined,
+  assigneeValue: string,
+): { reassignment?: CommentReassignment } | null {
+  if (!reviewReply || assigneeValue !== reviewReply.recipientValue) return null;
+  if (reviewReply.viaReviewStage) return {};
+  return {
+    reassignment: {
+      assigneeAgentId: reviewReply.agentId,
+      assigneeUserId: null,
+      status: "todo",
+    },
+  };
 }
 
 export type RunnerGoalComposerCommand =
@@ -427,6 +478,8 @@ export function TaskChatComposer({
   runnerGoalCapability = null,
   onRunnerGoalCommand,
   onRunnerGoalReassign,
+  prefill = null,
+  reviewReply = null,
 }: TaskChatComposerProps) {
   const streamlined = useStreamlinedTaskChatPresentation();
   const stopControl = useComposerStop(onStop, stopPending);
@@ -566,6 +619,13 @@ export function TaskChatComposer({
   }, [draftKey, pendingMode, queuedEdit]);
 
   useEffect(() => {
+    if (!prefill || queuedEditRef.current) return;
+    changeBody(prefill.text);
+    requestAnimationFrame(() => editorRef.current?.focus());
+    // Only a new nonce applies a prefill; typing afterwards is the user's.
+  }, [prefill?.nonce]);
+
+  useEffect(() => {
     if (!draftKey || queuedEdit) return;
     bodyRef.current = loadDraft(draftKey);
     setBody(bodyRef.current);
@@ -646,7 +706,11 @@ export function TaskChatComposer({
   const showAssignee = Boolean(
     enableReassign && reassignOptions && reassignOptions.length > 0,
   );
-  const assigneeValue = pendingAssignee ?? currentAssigneeValue;
+  const assigneeValue =
+    pendingAssignee ?? reviewReply?.recipientValue ?? currentAssigneeValue;
+  const reviewSend = queuedEdit
+    ? null
+    : reviewReplySend(reviewReply, assigneeValue);
   const assigneeLabel =
     reassignOptions?.find((o) => o.id === assigneeValue)?.label ?? "Unassigned";
   const assigneeName =
@@ -953,10 +1017,14 @@ export function TaskChatComposer({
       : [trimmed, refLines].filter(Boolean).join("\n\n");
     const hasReassignment =
       showAssignee && assigneeValue !== currentAssigneeValue;
-    const reassignment = hasReassignment
-      ? parseAssigneeValue(assigneeValue)
-      : undefined;
-    const reopen = shouldImplicitlyReopenComment(issueStatus, assigneeValue)
+    // A reviewer's reply goes to the agent that sent the task for review
+    // (GRE-6542), never to the reviewer.
+    const reassignment = reviewSend
+      ? reviewSend.reassignment
+      : hasReassignment
+        ? parseAssigneeValue(assigneeValue)
+        : undefined;
+    const reopen = !reviewSend && shouldImplicitlyReopenComment(issueStatus, assigneeValue)
       ? true
       : undefined;
 
@@ -1454,6 +1522,10 @@ export function TaskChatComposer({
             </AttachmentGroup>
           ) : null}
 
+          {reviewSend && reviewReply ? (
+            <ReviewReplyStrip agentName={assigneeLabel} returnsTask={Boolean(reviewSend.reassignment)} />
+          ) : null}
+
           <div
             className={cn("flex items-center gap-2", mobile ? "mt-1" : "mt-2")}
             data-testid="task-chat-composer-actions"
@@ -1476,7 +1548,7 @@ export function TaskChatComposer({
                       disabled={disabled}
                       title="Add to message"
                       aria-label="Add to message"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
                       data-testid="task-chat-composer-add"
                     >
                       <Plus className="h-4 w-4" aria-hidden />
@@ -1523,7 +1595,7 @@ export function TaskChatComposer({
                 {dictation.listening ? (
                   <DictationButton
                     dictation={dictation}
-                    className="h-8 w-8"
+                    className="h-11 w-11"
                     testId="task-chat-composer-dictation-stop"
                   />
                 ) : null}
@@ -1732,7 +1804,9 @@ export function TaskChatComposer({
                       ? "Waiting for upload to finish"
                       : uploadFailed
                         ? "Remove the failed attachment to send"
-                        : "Send (⌘+Enter)"
+                        : reviewSend?.reassignment
+                          ? `Request changes from ${assigneeLabel} (⌘+Enter)`
+                          : "Send (⌘+Enter)"
               }
               aria-label={
                 showStop
@@ -1743,10 +1817,13 @@ export function TaskChatComposer({
                     ? queuedEdit.stale
                       ? "Queue as new message"
                       : "Save queued message"
-                    : "Send"
+                    : reviewSend?.reassignment
+                      ? "Request changes"
+                      : "Send"
               }
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform hover:scale-105 disabled:scale-100",
+                // A thumb-sized send on phones (44px), the drawn 32px with a mouse.
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform hover:scale-105 disabled:scale-100 pointer-coarse:size-11",
                 streamlined
                   ? "gs-btn-primary bg-primary text-primary-foreground disabled:bg-muted disabled:text-subtle-foreground disabled:shadow-none disabled:opacity-100"
                   : "bg-primary text-primary-foreground disabled:bg-muted disabled:text-muted-foreground",
@@ -1773,5 +1850,19 @@ export function TaskChatComposer({
         </>
       )}
     </div>
+  );
+}
+
+/** Says what the reviewer's send does (GRE-6542). */
+function ReviewReplyStrip({ agentName, returnsTask }: { agentName: string; returnsTask: boolean }) {
+  return (
+    <p
+      className="mt-2 text-xs text-muted-foreground"
+      data-testid="task-chat-composer-review-reply"
+    >
+      {returnsTask
+        ? `Sending returns the task to ${agentName} with your note. ${agentName} makes the changes and sends it back for your review.`
+        : `${agentName} answers a question here and the review stays with you. Ask for changes and ${agentName} takes the task back, then sends it for review again.`}
+    </p>
   );
 }

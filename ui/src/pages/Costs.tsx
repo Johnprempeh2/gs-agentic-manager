@@ -28,6 +28,7 @@ import { PageTabBar } from "../components/PageTabBar";
 import { ProviderQuotaCard } from "../components/ProviderQuotaCard";
 import { StatusBadge } from "../components/StatusBadge";
 import { SubscriptionsCard } from "../components/SubscriptionsCard";
+import { UsageBreakdownCard } from "../components/UsageBreakdownCard";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { useOptionalToastActions } from "../context/ToastContext";
@@ -41,9 +42,10 @@ import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ErrorState";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CopyActionLabel } from "@/components/CopyActionLabel";
 
 const NO_COMPANY = "__none__";
-export type CostsMainTab = "overview" | "budgets" | "providers" | "billers" | "finance";
+export type CostsMainTab = "overview" | "usage" | "budgets" | "providers" | "billers" | "finance";
 
 export interface CostsProps {
   /** Render inside Audit without a second page-level title or breadcrumb. */
@@ -652,7 +654,7 @@ export function Costs({
                   }
                 >
                   {costsCopy.copied ? <Check className="size-3.5" /> : <ClipboardList className="size-3.5" />}
-                  {costsCopy.copied ? "Copied" : costsCopy.failed ? "Could not copy" : "Copy as an update"}
+                  <CopyActionLabel copy={costsCopy}>Copy as an update</CopyActionLabel>
                 </Button>
               ) : null}
               {PRESET_KEYS.map((key) => (
@@ -730,6 +732,7 @@ export function Costs({
         {!lockTab ? (
           <TabsList variant="line" className="justify-start">
             <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="usage">Where it goes</TabsTrigger>
             {!hideBudgetsTab ? <TabsTrigger value="budgets">Budgets</TabsTrigger> : null}
             <TabsTrigger value="providers">AI providers</TabsTrigger>
             <TabsTrigger value="billers">Who bills you</TabsTrigger>
@@ -806,7 +809,7 @@ export function Costs({
                     </div>
                     {spendData?.summary.budgetCents && spendData.summary.budgetCents > 0 ? (
                       <div className="space-y-2">
-                        <div className="h-2 overflow-hidden bg-muted">
+                        <div className="h-2 overflow-hidden bg-track">
                           <div
                             className={cn(
                               "h-full transition-(--tp-width-background-color) duration-150",
@@ -1220,6 +1223,19 @@ export function Costs({
               </Tabs>
             </>
           )}
+        </TabsContent>
+
+        <TabsContent value="usage" className="mt-4 space-y-4">
+          {showCustomPrompt ? (
+            <p className="text-sm text-muted-foreground">Select a start and end date to load data.</p>
+          ) : selectedCompanyId ? (
+            <UsageBreakdownCard
+              companyId={selectedCompanyId}
+              companyPrefix={selectedCompany?.issuePrefix}
+              from={from || undefined}
+              to={to || undefined}
+            />
+          ) : null}
         </TabsContent>
 
         <TabsContent value="finance" className="mt-4 space-y-4">

@@ -12,7 +12,7 @@ import {
   Smartphone,
   Tablet,
 } from "lucide-react";
-import { websitePreviewAddresses, type Agent, type DecisionCard, type ProjectTree, type WebsiteProperty } from "@greatstone/shared";
+import { PUBLIC_NETLIFY_SITE_ID, websitePreviewAddresses, type Agent, type DecisionCard, type ProjectTree, type WebsiteProperty } from "@greatstone/shared";
 import { agentsApi } from "../../api/agents";
 import { authApi } from "../../api/auth";
 import { projectsApi } from "../../api/projects";
@@ -33,7 +33,9 @@ import { ScaledFrame } from "../AttachmentPreviewPanel";
 import { ProjectTreeView } from "../../pages/ProjectTree";
 import { WebsiteSiteConnection, useWebsiteSite } from "./WebsiteSiteConnection";
 import { WebsiteReleases } from "./WebsiteReleases";
+import { WebsiteDeployPanel } from "./WebsiteDeployPanel";
 import { useCanManageWebsite } from "./WebsiteSetup";
+import { SitemapNow } from "./sitemap/SitemapNow";
 import { SitemapSection, StartSitemap, useSitemapData } from "./sitemap/SitemapSection";
 
 // The website hub (23 Oct 2026): the Website page's Releases, Progress,
@@ -41,7 +43,7 @@ import { SitemapSection, StartSitemap, useSitemapData } from "./sitemap/SitemapS
 // the linked project's tree, the decisions feed, the project's tasks' work
 // products, attachments and comments, and the project workspace's preview.
 
-export type WebsiteTab = "home" | "preview" | "progress" | "sitemap" | "editor" | "collections" | "style" | "releases" | "traffic";
+export type WebsiteTab = "home" | "preview" | "progress" | "sitemap" | "editor" | "collections" | "style" | "documents" | "people" | "releases" | "traffic";
 
 /** The admin's at-a-glance Home leads (John, 24 Oct 2026), with the live site as its hero. */
 export const WEBSITE_DEFAULT_TAB: WebsiteTab = "home";
@@ -54,13 +56,16 @@ export const WEBSITE_TABS: { value: WebsiteTab; label: string }[] = [
   { value: "editor", label: "Pages" },
   { value: "collections", label: "Collections" },
   { value: "style", label: "Style" },
+  { value: "documents", label: "Documents" },
+  { value: "people", label: "People" },
   { value: "releases", label: "Releases" },
   { value: "traffic", label: "Traffic" },
 ];
 
-/** The tab named in `?tab=`. The old Overview became Home, so `?tab=overview` opens Home. */
+/** The tab named in `?tab=`. The old Overview became Home, so `?tab=overview` opens Home; `?tab=pages` opens Pages. */
 export function websiteTabFrom(value: string | null): WebsiteTab {
   if (value === "overview") return "home";
+  if (value === "pages") return "editor";
   return WEBSITE_TABS.some((tab) => tab.value === value) ? (value as WebsiteTab) : WEBSITE_DEFAULT_TAB;
 }
 
@@ -271,7 +276,14 @@ export function workItemIcon(type: string) {
 /** Releases and Publish, once the site is connected (GRE-2133). */
 function SiteReleases({ companyId, property }: { companyId: string; property: WebsiteProperty }) {
   const { site } = useWebsiteSite(companyId, property.id);
-  return site ? <WebsiteReleases companyId={companyId} site={site} /> : null;
+  if (!site) return null;
+  return (
+    <>
+      {/* Deploy and Roll back of greatstoneint.com (John, 11 Nov): only on the record that publishes to its staging. */}
+      {site.netlifySiteId === PUBLIC_NETLIFY_SITE_ID ? <WebsiteDeployPanel companyId={companyId} site={site} /> : null}
+      <WebsiteReleases companyId={companyId} site={site} />
+    </>
+  );
 }
 
 /** The Releases tab: the site connection, then Releases and Publish (moved here from the old Overview). */
@@ -309,10 +321,11 @@ export function WebsiteSitemapTab({
 }: {
   companyId: string;
   property: WebsiteProperty;
-  onEditPage?: (pageId: string) => void;
+  /** Edit page: live design of that page (plan revision 8 on GRE-1831). */
+  onEditPage?: (siteId: string, pageId: string) => void;
 }) {
   const { site, isLoading: siteLoading } = useWebsiteSite(companyId, property.id);
-  const { options, pages } = useSitemapData(companyId, site?.id ?? null);
+  const { options, pages, framing } = useSitemapData(companyId, site?.id ?? null);
   const { canManage } = useCanManageWebsite(companyId);
   const optionList = options.data ?? [];
   const pageList = pages.data ?? [];
@@ -324,10 +337,17 @@ export function WebsiteSitemapTab({
   }
   if (site && optionList.length > 0) {
     // Board users who are not viewers can edit; the server checks website:edit on every save.
-    return <SitemapSection companyId={companyId} site={site} options={optionList} pages={pageList} canApprove={canManage} canEdit onEditPage={site.editorFrameOrigin ? onEditPage : undefined} />;
+    return <SitemapSection companyId={companyId} site={site} options={optionList} pages={pageList} framing={framing} canApprove={canManage} canEdit onEditPage={onEditPage ? (pageId) => onEditPage(site.id, pageId) : undefined} />;
   }
   // A site with pages but no option yet: start from its pages. No pages: the attached sitemap file stays.
-  if (site && pageList.length > 0) return <StartSitemap companyId={companyId} site={site} pages={pageList} />;
+  if (site && pageList.length > 0) {
+    return (
+      <div className="space-y-6">
+        <SitemapNow site={site} pages={pageList} approvedTree={null} framing={framing} onEditPage={onEditPage ? (pageId) => onEditPage(site.id, pageId) : undefined} />
+        <StartSitemap companyId={companyId} site={site} pages={pageList} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
       {site ? <StartSitemap companyId={companyId} site={site} pages={pageList} /> : null}
@@ -758,10 +778,10 @@ export function WebsitePreviewTab({ companyId, property }: { companyId: string; 
 
   return (
     <div className="space-y-6" data-testid="website-preview" data-preview-mode={mode}>
-      <section className="space-y-4" aria-labelledby="website-preview-frame">
+      <section className="space-y-4" aria-labelledby="website-preview-frame" data-tour="website-preview-frame">
         {/* The site leads; the controls stay quiet above it. */}
         <h2 id="website-preview-frame" className="sr-only">Preview</h2>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2" data-tour="website-preview-controls">
           <Toggle label="Which site" options={WEBSITE_PREVIEW_MODES} value={mode} onChange={chooseMode} />
           <div className="flex flex-wrap items-center gap-1">
             <Toggle

@@ -159,6 +159,16 @@ import {
   needsWaitingDatePassedWake,
 } from "./waiting-date.js";
 import {
+  AGENT_QUESTION_ASKER_GRACE_MS,
+  buildAgentQuestionStaleIdempotencyKey,
+  buildAgentQuestionStaleManagerIdempotencyKey,
+  staleAgentQuestionCondition,
+} from "./agent-question-stale.js";
+import {
+  AGENT_QUESTION_STALE_MANAGER_WAKE_REASON,
+  AGENT_QUESTION_STALE_WAKE_REASON,
+} from "../../modules/run-dispatch/domain/wake-context.js";
+import {
   REVIEW_WAIT_ACTIVITY_SOURCE,
   REVIEW_WAIT_MONITOR_SERVICE_NAME,
   decideReviewWait,
@@ -212,6 +222,7 @@ const RESOLVED_DEPENDENCY_WAKE_BACKSTOP_CANDIDATE_LIMIT = 500;
 const HUMAN_WAIT_RECHECK_CANDIDATE_LIMIT = 200;
 const WAITING_DATE_PASSED_CANDIDATE_LIMIT = 200;
 const ANSWERED_CARD_BLOCK_CANDIDATE_LIMIT = 200;
+const STALE_AGENT_QUESTION_CANDIDATE_LIMIT = 200;
 
 // GGU-809: when a stranded `in_progress` issue would otherwise hit the
 // `isRepeatedProductiveContinuationRecovery` escalation path, exempt the
@@ -6766,6 +6777,287 @@ export function recoveryService(
     return result;
   }
 
+  // GRE-7019 (register row 176): a blocked task whose question to another
+  // agent went unanswered (24 hours, or the asked agent ran on the task after
+  // it) wakes the asker once. If the asker then finishes a run on the task, or
+  // a day passes, and the question is still pending on a blocked task, the
+  // asker's manager is woken once. Each wake is claimed by a guarded update on
+  // its own column, so two sweeps cannot both wake.
+  async function reconcileStaleAgentQuestions(opts?: { companyId?: string | null; now?: Date }) {
+    const result = {
+      checked: 0,
+      askerWoken: 0,
+      managerWoken: 0,
+      noManager: 0,
+      waitingOnAsker: 0,
+      pauseHoldSkipped: 0,
+      claimLost: 0,
+      deferred: 0,
+      enqueueFailed: 0,
+      issueIds: [] as string[],
+    };
+    const now = opts?.now ?? new Date();
+    const filters = [
+      eq(issueThreadInteractions.kind, "ask_agent"),
+      eq(issueThreadInteractions.status, "pending"),
+      isNotNull(issueThreadInteractions.createdByAgentId),
+      isNull(issueThreadInteractions.staleManagerWokenAt),
+      eq(issues.status, "blocked"),
+      visibleIssueCondition(),
+      staleAgentQuestionCondition(now),
+    ];
+    if (opts?.companyId) filters.push(eq(issueThreadInteractions.companyId, opts.companyId));
+
+    const candidates = await db
+      .select({
+        id: issueThreadInteractions.id,
+        companyId: issueThreadInteractions.companyId,
+        issueId: issueThreadInteractions.issueId,
+        askerAgentId: issueThreadInteractions.createdByAgentId,
+        addresseeAgentId: issueThreadInteractions.addresseeAgentId,
+        createdAt: issueThreadInteractions.createdAt,
+        staleAskerWokenAt: issueThreadInteractions.staleAskerWokenAt,
+      })
+      .from(issueThreadInteractions)
+      .innerJoin(
+        issues,
+        and(
+          eq(issues.id, issueThreadInteractions.issueId),
+          eq(issues.companyId, issueThreadInteractions.companyId),
+        ),
+      )
+      .where(and(...filters))
+      .orderBy(asc(issueThreadInteractions.createdAt))
+      .limit(STALE_AGENT_QUESTION_CANDIDATE_LIMIT);
+
+    for (const candidate of candidates) {
+      const askerAgentId = candidate.askerAgentId;
+      if (!askerAgentId) continue;
+      result.checked += 1;
+
+      if (
+        await isAutomaticRecoverySuppressedByPauseHold(
+          db,
+          candidate.companyId,
+          candidate.issueId,
+          treeControlSvc,
+        )
+      ) {
+        result.pauseHoldSkipped += 1;
+        continue;
+      }
+
+      if (!candidate.staleAskerWokenAt) {
+        const claimed = await db
+          .update(issueThreadInteractions)
+          .set({ staleAskerWokenAt: now })
+          .where(and(
+            eq(issueThreadInteractions.id, candidate.id),
+            eq(issueThreadInteractions.status, "pending"),
+            isNull(issueThreadInteractions.staleAskerWokenAt),
+          ))
+          .returning({ id: issueThreadInteractions.id });
+        if (claimed.length === 0) {
+          result.claimLost += 1;
+          continue;
+        }
+        const woken = await wakeForStaleAgentQuestion({
+          candidate,
+          agentId: askerAgentId,
+          role: "asker",
+          claimedAt: now,
+        });
+        if (woken === "failed") {
+          result.enqueueFailed += 1;
+          continue;
+        }
+        if (woken === "woken") result.askerWoken += 1;
+        else result.deferred += 1;
+        result.issueIds.push(candidate.issueId);
+        continue;
+      }
+
+      // The asker has had its chance once it finished a run on the task after
+      // its wake, or once a day has passed (a lost or held wake).
+      const askerGraceOver =
+        now.getTime() - candidate.staleAskerWokenAt.getTime() >= AGENT_QUESTION_ASKER_GRACE_MS;
+      const askerRanSinceWake = askerGraceOver
+        ? true
+        : await db
+          .select({ id: heartbeatRuns.id })
+          .from(heartbeatRuns)
+          .where(and(
+            eq(heartbeatRuns.companyId, candidate.companyId),
+            eq(heartbeatRuns.agentId, askerAgentId),
+            sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${candidate.issueId}`,
+            gte(heartbeatRuns.startedAt, candidate.staleAskerWokenAt),
+            isNotNull(heartbeatRuns.finishedAt),
+          ))
+          .limit(1)
+          .then((rows) => rows.length > 0);
+      if (!askerRanSinceWake) {
+        result.waitingOnAsker += 1;
+        continue;
+      }
+
+      const asker = await getAgent(askerAgentId);
+      const managerId =
+        asker && asker.companyId === candidate.companyId ? asker.reportsTo : null;
+      const manager = managerId && managerId !== askerAgentId ? await getAgent(managerId) : null;
+      const managerUsable = Boolean(
+        manager &&
+          manager.companyId === candidate.companyId &&
+          (await isAgentInvokable(manager)) &&
+          isHeartbeatWakeOnDemandEnabled(manager),
+      );
+
+      const claimed = await db
+        .update(issueThreadInteractions)
+        .set({ staleManagerWokenAt: now })
+        .where(and(
+          eq(issueThreadInteractions.id, candidate.id),
+          eq(issueThreadInteractions.status, "pending"),
+          isNotNull(issueThreadInteractions.staleAskerWokenAt),
+          isNull(issueThreadInteractions.staleManagerWokenAt),
+        ))
+        .returning({ id: issueThreadInteractions.id });
+      if (claimed.length === 0) {
+        result.claimLost += 1;
+        continue;
+      }
+      if (!manager || !managerUsable) {
+        // No manager to wake. The task already shows as needing attention,
+        // so the board sees it; this step is spent.
+        result.noManager += 1;
+        result.issueIds.push(candidate.issueId);
+        await logActivity(db, {
+          companyId: candidate.companyId,
+          actorType: "system",
+          actorId: "agent_question_stale",
+          agentId: askerAgentId,
+          action: "issue.agent_question_stale_manager_woken",
+          entityType: "issue",
+          entityId: candidate.issueId,
+          details: {
+            interactionId: candidate.id,
+            askerAgentId,
+            managerAgentId: null,
+            skipped: managerId ? "manager_not_invokable" : "no_manager",
+          },
+        });
+        continue;
+      }
+      const woken = await wakeForStaleAgentQuestion({
+        candidate,
+        agentId: manager.id,
+        role: "manager",
+        claimedAt: now,
+      });
+      if (woken === "failed") {
+        result.enqueueFailed += 1;
+        continue;
+      }
+      if (woken === "woken") result.managerWoken += 1;
+      else result.deferred += 1;
+      result.issueIds.push(candidate.issueId);
+    }
+
+    return result;
+  }
+
+  async function wakeForStaleAgentQuestion(input: {
+    candidate: {
+      id: string;
+      companyId: string;
+      issueId: string;
+      askerAgentId: string | null;
+      addresseeAgentId: string | null;
+      createdAt: Date;
+    };
+    agentId: string;
+    role: "asker" | "manager";
+    claimedAt: Date;
+  }): Promise<"woken" | "deferred" | "failed"> {
+    const { candidate, agentId, role } = input;
+    const reason = role === "asker"
+      ? AGENT_QUESTION_STALE_WAKE_REASON
+      : AGENT_QUESTION_STALE_MANAGER_WAKE_REASON;
+    const idempotencyKey = role === "asker"
+      ? buildAgentQuestionStaleIdempotencyKey(candidate.id)
+      : buildAgentQuestionStaleManagerIdempotencyKey(candidate.id);
+    const askedAt = candidate.createdAt.toISOString();
+    try {
+      const wake = await deps.enqueueWakeup(agentId, {
+        source: "automation",
+        triggerDetail: "system",
+        reason,
+        payload: {
+          issueId: candidate.issueId,
+          interactionId: candidate.id,
+          interactionKind: "ask_agent",
+          // Keeps the interaction keys in the run context, as the
+          // agent-question routes do, so the run is told the question.
+          mutation: "interaction",
+          askedAt,
+          askerAgentId: candidate.askerAgentId,
+          addresseeAgentId: candidate.addresseeAgentId,
+        },
+        idempotencyKey,
+        requestedByActorType: "system",
+        requestedByActorId: "agent_question_stale",
+        contextSnapshot: {
+          issueId: candidate.issueId,
+          taskId: candidate.issueId,
+          interactionId: candidate.id,
+          interactionKind: "ask_agent",
+          interactionStatus: "pending",
+          wakeReason: reason,
+          source: role === "asker" ? "issue.agent_question.stale" : "issue.agent_question.stale_manager",
+          askedAt,
+        },
+      });
+      // A null wake is a normal deferral (wake-on-demand off, budget,
+      // concurrency). This step is spent either way; the task still shows as
+      // needing attention.
+      await logActivity(db, {
+        companyId: candidate.companyId,
+        actorType: "system",
+        actorId: "agent_question_stale",
+        agentId,
+        action: role === "asker"
+          ? "issue.agent_question_stale_asker_woken"
+          : "issue.agent_question_stale_manager_woken",
+        entityType: "issue",
+        entityId: candidate.issueId,
+        details: {
+          interactionId: candidate.id,
+          askerAgentId: candidate.askerAgentId,
+          managerAgentId: role === "manager" ? agentId : null,
+          askedAt,
+          wakeupRunId: wake?.id ?? null,
+          deferred: !wake,
+          idempotencyKey,
+        },
+      });
+      return wake ? "woken" : "deferred";
+    } catch (err) {
+      // Release the claim so the next sweep can retry this step.
+      const column = role === "asker"
+        ? issueThreadInteractions.staleAskerWokenAt
+        : issueThreadInteractions.staleManagerWokenAt;
+      await db
+        .update(issueThreadInteractions)
+        .set(role === "asker" ? { staleAskerWokenAt: null } : { staleManagerWokenAt: null })
+        .where(and(eq(issueThreadInteractions.id, candidate.id), eq(column, input.claimedAt)))
+        .catch(() => undefined);
+      logger.warn(
+        { err, issueId: candidate.issueId, interactionId: candidate.id, agentId, role },
+        "failed to enqueue unanswered agent-question wake",
+      );
+      return "failed";
+    }
+  }
+
   // GRE-2286 backstop: a blocked task whose unblock note links a card that is
   // already answered. The answer route frees it at once; this pass covers an
   // answer from another path (merged-PR sweep, chat) or one whose freeing or
@@ -7313,6 +7605,7 @@ export function recoveryService(
     reconcileResolvedDependencyWakeBackstop,
     reconcileOverdueHumanWaits,
     reconcileWaitingDatesPassed,
+    reconcileStaleAgentQuestions,
     reconcileAnsweredCardBlocks,
     readRecoveryTimerIntervalMs,
   };

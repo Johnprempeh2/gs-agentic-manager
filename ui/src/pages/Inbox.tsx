@@ -613,16 +613,16 @@ function ApprovalInboxRow({
               <>
                 <Button
                   size="sm"
-                  className="h-8 min-w-(--sz-64px) justify-center bg-green-700 px-3 text-white hover:bg-green-600"
+                  className="h-8 min-w-(--sz-64px) justify-center px-3"
                   onClick={onApprove}
                   disabled={isPending}
                 >
                   {isPermissionGrant ? "Grant" : "Approve"}
                 </Button>
                 <Button
-                  variant="destructive"
+                  variant="outline"
                   size="sm"
-                  className="h-8 min-w-(--sz-64px) justify-center px-3"
+                  className="h-8 min-w-(--sz-64px) justify-center px-3 text-destructive hover:text-destructive"
                   onClick={onReject}
                   disabled={isPending}
                 >
@@ -637,16 +637,16 @@ function ApprovalInboxRow({
         <div className="mt-3 flex gap-2 sm:hidden">
           <Button
             size="sm"
-            className="h-8 min-w-(--sz-64px) justify-center bg-green-700 px-3 text-white hover:bg-green-600"
+            className="h-8 min-w-(--sz-64px) justify-center px-3"
             onClick={onApprove}
             disabled={isPending}
           >
             {isPermissionGrant ? "Grant" : "Approve"}
           </Button>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
-            className="h-8 min-w-(--sz-64px) justify-center px-3"
+            className="h-8 min-w-(--sz-64px) justify-center px-3 text-destructive hover:text-destructive"
             onClick={onReject}
             disabled={isPending}
           >
@@ -737,16 +737,16 @@ function JoinRequestInboxRow({
           ) : null}
           <Button
             size="sm"
-            className="h-8 bg-green-700 px-3 text-white hover:bg-green-600"
+            className="h-8 px-3"
             onClick={onApprove}
             disabled={isPending}
           >
             Approve
           </Button>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
-            className="h-8 px-3"
+            className="h-8 px-3 text-destructive hover:text-destructive"
             onClick={onReject}
             disabled={isPending}
           >
@@ -757,16 +757,16 @@ function JoinRequestInboxRow({
       <div className="mt-3 flex gap-2 sm:hidden">
         <Button
           size="sm"
-          className="h-8 bg-green-700 px-3 text-white hover:bg-green-600"
+          className="h-8 px-3"
           onClick={onApprove}
           disabled={isPending}
         >
           Approve
         </Button>
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
-          className="h-8 px-3"
+          className="h-8 px-3 text-destructive hover:text-destructive"
           onClick={onReject}
           disabled={isPending}
         >
@@ -2529,6 +2529,7 @@ export function Inbox() {
         context={(
           <Tabs value={tab} onValueChange={(value) => navigate(`/inbox/${value}`)}>
             <PageTabBar
+              ariaLabel="Inbox views"
               items={[
                 // No number here: the one "needs you" count lives on Decisions.
                 { value: "mine", label: "Mine" },
@@ -2567,6 +2568,7 @@ export function Inbox() {
               }}
               className="h-8 w-full pl-8 text-xs"
               data-page-search-target="true"
+              data-tour="inbox-search"
             />
           </div>
         )}
@@ -2787,6 +2789,7 @@ export function Inbox() {
                     className="h-8 shrink-0"
                     onClick={() => setShowMarkAllReadConfirm(true)}
                     disabled={markAllReadMutation.isPending}
+                    data-tour="inbox-mark-all-read"
                   >
                     {markAllReadMutation.isPending ? "Marking…" : "Mark all as read"}
                   </Button>
@@ -2832,7 +2835,7 @@ export function Inbox() {
 
       {/* Decisions live on the Desk with the one count; Mine lists the tasks assigned to you. */}
       {tab === "mine" && needsMe ? (
-        <NeedsMeList needsMe={{ ...needsMe, overdueWaits: [], expiredCards: [] }} />
+        <NeedsMeList needsMe={{ ...needsMe, overdueWaits: [], expiredCards: [], blockingTasks: [] }} />
       ) : null}
 
       {tab === "blocked" ? (
@@ -2874,7 +2877,8 @@ export function Inbox() {
         />
       ) : null}
 
-      {tab !== "blocked" && !allLoaded && visibleSections.length === 0 && (
+      {/* The real toolbar is already above, so the skeleton is only the list; never beside the error. */}
+      {tab !== "blocked" && !allLoaded && !inboxLoadError && visibleSections.length === 0 && (
         <PageSkeleton variant="inbox" />
       )}
 
@@ -2915,6 +2919,7 @@ export function Inbox() {
             <div
               ref={listRef}
               className="-mx-2 overflow-hidden sm:mx-0"
+              data-tour="inbox-list"
               onPointerDownCapture={noteInboxSortInteraction}
               onWheelCapture={noteInboxSortInteraction}
             >

@@ -32,6 +32,20 @@ Adapters without acknowledged live steering use the successor wake. The run
 state shows "Correction waiting" during the handoff and "Restarting with
 correction" on a queued successor.
 
+### Onboarding first-task approval
+
+An authenticated run on the server-created `onboarding_first_task` cannot create
+new tasks through native `create_task` or either REST creation route until a
+human accepts its latest ordinary proposal. The gate uses the run's source task,
+so a different parent or a standalone task cannot bypass it. An opening answer,
+agent-only decision, or tool approval does not grant acceptance. A saved plan
+requires acceptance of its current revision. Existing task replay remains valid.
+
+Native completion also requires a saved human decision on the latest proposal.
+Acceptance or refusal permits closure; refusal never permits new task creation.
+Premature completion stays in review, and the decision is checked again while
+committing the final status.
+
 ## 2. Assignee Semantics
 
 An issue has at most one assignee.
@@ -973,6 +987,12 @@ future execution until Resume, and missing stop proof still blocks continuation.
 
 A permanently unusable native runner session may be replaced only with evidence that its predecessor is stopped and fenced, completed results and workspace state are preserved, required task history is available, and pending effects have been reconciled. A provider-native shell command or external write without a reliable outcome receipt is unknown. Unknown effects, integrity failures, and unverified process ownership never authorize speculative replay. Once automatic recovery is ruled out, GS Agentic Manager selects a conservative default: preserve recorded work, stop the affected task, and retain a durable no-replay hold. Unknown action outcomes remain unknown. No reconciliation form or user diagnosis is required.
 
+If a failed sidecar control closes an ACPX session before the event pump observes
+the failure, its terminal retains the original closed-code diagnostic. Later
+polling must not replace it with a generic closed-session message or infer a
+provider explanation from that code. Intentional shutdown keeps its ordinary
+closed state. Neither case authorizes another attempt.
+
 Local Codex crash replacement can use a complete interrupted-turn inventory,
 authenticated process-stop evidence, and unchanged retained-state fingerprints.
 Only text and an exactly receipted task-completion call qualify for this path;
@@ -1216,6 +1236,14 @@ messages pass normal admission independently of automatic recovery exhaustion.
 
 ### Operator identity and permission for manual dispatch
 
+Routine creation keeps the authenticated responsible user separate from creator
+attribution. An agent-created routine uses the server-resolved on-behalf-of user
+from its run or API key; the agent remains the creator. Without a bound identity,
+the service retains its parent-task and company-default fallback. Automatic
+routine executions use the saved revision's responsible user. A person clicking
+Run now supplies a new execution identity, so that manual task uses the clicking
+person's authority and AI account selection rather than the routine creator's.
+
 A legacy queued-message Interrupt is a new instruction from the user who clicks
 it. The new run uses that user's execution identity, including when someone else
 wrote the queued messages. Message bodies and historical authors stay unchanged.
@@ -1256,6 +1284,25 @@ execution finalizer cannot suspend or signal the durable runner: the next
 controller must recover it through the authenticated ownership checks. This
 preserves active work and queued messages without treating a server restart as
 user cancellation.
+
+Remote runner processes stay alive through a controller outage until their
+authenticated connection lease expires. The controller still has a bounded
+reconnect attempt. Durable semantic tool calls wait for the recovered handler
+before dispatch, and bridge close or turn cancellation ends pending calls.
+Claude's native HTTP MCP client has a one-hour call budget so its default
+60-second timeout does not reject a call during a recoverable outage.
+
+Registered startups share a 30-second shutdown deadline to finish run admission
+and publish their exact session for detachment. The old controller still checks
+the saved run binding. It cannot checkpoint, publish events or settle the run
+after the restart fence. A startup that misses the deadline stays pending for
+reconciliation; it does not hold up detachment of other sessions. A pending
+Stop keeps cancellation with its current owner and prevents a new prompt.
+
+For remote OpenCode and ACPX runs, the controller saves the provider pack
+manifest only after verifying the remote pack. On reattach it can use that
+run-bound manifest even if a newer release removed the old local pack path.
+It still verifies the remote bytes before the provider starts.
 
 Before either shutdown path exits, idle warm sessions close through their
 normal suspend-and-checkpoint path. Remote sessions therefore leave verified
@@ -1312,6 +1359,23 @@ and final dispatch gates. Queued and final native replacement dispatch also
 re-read dependency readiness, since new dependencies need not change the
 displayed task status. Old blocked rows without a receipt remain held; no
 historical status backfill is performed.
+
+When comments join a queued run with an unclaimed queued wake, admission saves
+the accepted batch in both the run context and its authoritative primary wake in
+the same transaction as the coalesced receipt. Claim rebuilds input from that primary wake and filters deleted
+comments. It does not reconstruct input from historical coalesced receipts.
+Admission locks and rechecks the run and its same-company, same-agent primary
+wake. A changed status, mismatched binding, or mismatched durable-receipt actor preserves the incoming
+input as deferred work instead of consuming it into the old source. Legacy wakes
+without an authoritative batch retain their existing context-based claim path.
+An already claimed wake keeps its source unchanged for its existing recovery
+and replay path; this change does not grant it a new claim.
+Ordinary mixed-author comments keep their existing coalescing behavior. The
+primary wake retains its original actor, and each new receipt records its own
+actual actor. Coalescing updates the queued batch while preserving the original
+trigger comment fields, so recovery still verifies the original source actor.
+Same-named agents with different IDs retain separate authority;
+their new input is deferred without changing the other agent's queued work.
 
 ### Queued input after a native Stop
 
@@ -1471,3 +1535,21 @@ Contracts reference the existing brief and answers instead of copying them again
 Resumed sessions keep the existing message-delta path; fresh sessions receive the
 full covered history. Stable wording and bounded references avoid adding another
 full brief on each comment, but provider cache hits must be measured separately.
+
+### Native task monitor waits
+
+A standard native run can call `set_task_monitor` for its current task. The
+server saves the one-shot schedule, audit entry and semantic tool receipt in
+one transaction. A yielded `paperclip_finish` result with `continuation.kind`
+`monitor` is accepted only while that schedule still belongs to the agent.
+The status decision releases checkout without queuing an immediate provider
+turn; the issue monitor scheduler owns the next wake.
+
+If a controller outage leaves a successful accepted result after execution and
+checkout have been released, finalization can still preserve the monitor wait.
+It checks the accepted result, completed source run, saved monitor receipt,
+current task owner and schedule, empty execution slots, and governance again
+under the task lock. The `scheduled_monitor_preserved` decision keeps the task
+status and the existing monitor timer. A dispatched timer is historical
+proof of its admitted successor, and cannot be used to start another run.
+The accepted explanation remains available to live and recovered task replies.

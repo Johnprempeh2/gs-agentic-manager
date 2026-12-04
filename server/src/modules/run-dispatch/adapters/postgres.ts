@@ -19,6 +19,7 @@ import { parseObject } from "../../../adapters/utils.js";
 import { evaluateAgentInvokabilityFromDb } from "../../../services/agent-invokability.js";
 import { budgetService } from "../../../services/budgets.js";
 import { isHeartbeatWakeOnDemandEnabled } from "../../../services/heartbeat-policy.js";
+import { isUnstartedTaskQuestionAnswer } from "../../../services/unstarted-task-question-answer.js";
 import { collectDispositionRepairSourceState } from "../../../services/recovery/disposition-repair.js";
 import { legacyDispositionEpisode, legacyDispositionFingerprint } from "../../../services/recovery/legacy-continuation.js";
 import { appendHeartbeatRunEvent } from "../../../services/heartbeat-run-events.js";
@@ -48,6 +49,7 @@ import {
   deriveCommentId,
   isNonAssigneeWorkspaceBusyRetry,
   isResolvedInteractionContinuationWakeContext,
+  readAgentQuestionWake,
 } from "../domain/wake-context.js";
 import type {
   CancelStaleQueuedRunInput,
@@ -122,6 +124,66 @@ async function readNativeReviewParticipantFacts(db: Db, input: {
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+/**
+ * True when the wake names an ask_agent question on this issue and the stored
+ * row names the woken agent: the addressee while the question is pending, the
+ * asker once it is answered. GRE-7019: while it is still pending after the
+ * unanswered-question sweep claimed a wake, also the asker, then the asker's
+ * manager. The snapshot alone is never trusted.
+ */
+export async function isVerifiedAgentQuestionParticipantWake(
+  dbOrTx: Pick<Db, "select">,
+  input: {
+    companyId: string;
+    issueId: string;
+    agentId: string;
+    contextSnapshot: Record<string, unknown> | null | undefined;
+  },
+): Promise<boolean> {
+  const wake = readAgentQuestionWake(input.contextSnapshot);
+  if (!wake) return false;
+  const roleCondition = (() => {
+    switch (wake.role) {
+      case "addressee":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          eq(issueThreadInteractions.addresseeAgentId, input.agentId),
+        );
+      case "asker":
+        return and(
+          eq(issueThreadInteractions.status, "answered"),
+          eq(issueThreadInteractions.createdByAgentId, input.agentId),
+        );
+      case "stale_asker":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          eq(issueThreadInteractions.createdByAgentId, input.agentId),
+          sql`${issueThreadInteractions.staleAskerWokenAt} is not null`,
+        );
+      case "stale_manager":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          sql`${issueThreadInteractions.staleManagerWokenAt} is not null`,
+          sql`exists (select 1 from ${agents} where ${agents.id} = ${issueThreadInteractions.createdByAgentId} and ${agents.companyId} = ${input.companyId} and ${agents.reportsTo} = ${input.agentId})`,
+        );
+    }
+  })();
+  return dbOrTx
+    .select({ id: issueThreadInteractions.id })
+    .from(issueThreadInteractions)
+    .where(
+      and(
+        eq(issueThreadInteractions.id, wake.interactionId),
+        eq(issueThreadInteractions.companyId, input.companyId),
+        eq(issueThreadInteractions.issueId, input.issueId),
+        eq(issueThreadInteractions.kind, "ask_agent"),
+        roleCondition,
+      ),
+    )
+    .limit(1)
+    .then((rows) => Boolean(rows[0]));
 }
 
 function classifyRetryReasonKind(retryReason: string | null): RetryReasonKind {
@@ -589,6 +651,19 @@ export function createPostgresRunDispatchAdapter(
             .then((rows) => Boolean(rows[0]))
         : false;
 
+    // GRE-3646: an ask_agent wake has no comment, so the interaction-wake
+    // exemption never covered it. Excuse the ownership check only for the
+    // agent the stored question names: the addressee while it is pending, the
+    // asker once it is answered.
+    const isAgentQuestionParticipantWake = issue
+      ? await isVerifiedAgentQuestionParticipantWake(dbOrTx, {
+          companyId: input.companyId,
+          issueId,
+          agentId: input.agentId,
+          contextSnapshot: context,
+        })
+      : false;
+
     const retryReasonKind = classifyRetryReasonKind(retryReason);
     // Dependency edges can change after scheduled promotion without changing
     // the displayed status. Read them again under the queued/final issue lock.
@@ -610,9 +685,12 @@ export function createPostgresRunDispatchAdapter(
       issueExecutionRunId: issue?.executionRunId ?? null,
       issueCheckoutRunId: issue?.checkoutRunId ?? null,
       isResolvedInteractionContinuation,
+      isUnstartedTaskQuestionAnswer: Boolean(isResolvedInteractionContinuation && issue?.status === "todo" &&
+        await isUnstartedTaskQuestionAnswer(dbOrTx, { companyId: input.companyId, issueId, interactionId: context.interactionId })),
       isConnectionContinuation: (isResolvedInteractionContinuation && context.interactionKind === "connection_intent")
         || context.source === "connection_tools.refreshed",
       isInteractionWake,
+      isAgentQuestionParticipantWake,
       isAuthorizedSourceScopedRecovery,
       isNonAssigneeWorkspaceBusyRetry: isNonAssigneeWorkspaceBusyRetry(retryReason, context),
       resumeIntent,

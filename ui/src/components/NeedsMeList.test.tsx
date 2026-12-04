@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeedsMe } from "@greatstone/shared";
@@ -14,7 +15,7 @@ vi.mock("@/lib/router", () => ({
   ),
 }));
 
-import { NeedsMeList, formatWaitAge } from "./NeedsMeList";
+import { NeedsMeList, blockingLabel, formatWaitAge } from "./NeedsMeList";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -25,7 +26,7 @@ function needsMe(overrides: Partial<NeedsMe> = {}): NeedsMe {
     {
       id: "issue-9",
       identifier: "GRE-9",
-      title: "Sign off the Indago statement of work",
+      title: "Sign off the Acme statement of work",
       status: "todo",
       priority: "high",
       updatedAt: "2026-10-02T05:00:00.000Z",
@@ -41,11 +42,15 @@ function needsMe(overrides: Partial<NeedsMe> = {}): NeedsMe {
     assignedTasks,
     overdueWaits: overrides.overdueWaits ?? [],
     expiredCards: overrides.expiredCards ?? [],
+    blockingTasks: overrides.blockingTasks ?? [],
   };
 }
 
+const dismiss = vi.fn().mockResolvedValue({});
+vi.mock("../api/inboxDismissals", () => ({ inboxDismissalsApi: { dismiss: (...args: unknown[]) => dismiss(...args) } }));
+
 function render(node: ReactNode) {
-  act(() => root.render(node));
+  act(() => root.render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>));
 }
 
 beforeEach(() => {
@@ -79,7 +84,7 @@ describe("NeedsMeList (GRE-358)", () => {
     const section = container.querySelector('section[aria-label="Assigned to you"]');
     expect(section).not.toBeNull();
     expect(section!.querySelectorAll("li")).toHaveLength(1);
-    expect(container.textContent).toContain("Sign off the Indago statement of work");
+    expect(container.textContent).toContain("Sign off the Acme statement of work");
     expect(container.textContent).not.toContain("Decision");
   });
 
@@ -120,7 +125,7 @@ describe("NeedsMeList (GRE-358)", () => {
           interactionId: "card-1",
           id: "issue-12",
           identifier: "GRE-12",
-          title: "Book the Indago interviews",
+          title: "Book the Acme interviews",
           question: "Which week suits you?",
           expiredAt: "2026-10-02T04:00:00.000Z",
         },
@@ -132,6 +137,26 @@ describe("NeedsMeList (GRE-358)", () => {
     expect(row?.textContent).toContain("Question expired");
     expect(row?.textContent).toContain("Which week suits you?");
     expect(row?.querySelector("a")?.getAttribute("href")).toBe("/issues/GRE-12");
+  });
+
+  it("clears expired questions one at a time or all at once", async () => {
+    const card = (n: number) => ({
+      interactionId: `card-${n}`,
+      id: `issue-${n}`,
+      identifier: `GRE-${n}`,
+      title: `Task ${n}`,
+      question: `Question ${n}?`,
+      expiredAt: "2026-10-02T04:00:00.000Z",
+    });
+    render(<NeedsMeList needsMe={needsMe({ assignedTasks: [], expiredCards: [card(1), card(2), card(3)] })} includeAssigned={false} />);
+    const one = container.querySelector('button[aria-label="Clear expired question: Question 1?"]') as HTMLButtonElement;
+    await act(async () => one.click());
+    expect(dismiss).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, "interaction:card-1");
+    expect(container.querySelectorAll('[data-testid="needs-me-expired-card"]')).toHaveLength(2);
+    const all = [...container.querySelectorAll("button")].find((b) => b.textContent === "Clear 2 expired questions")!;
+    await act(async () => all.click());
+    expect(dismiss).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, "interaction:card-3");
+    expect(container.querySelectorAll('[data-testid="needs-me-expired-card"]')).toHaveLength(0);
   });
 
   it("leaves out a wait that has a decision card: the card is the one row and the one count", () => {
@@ -160,5 +185,25 @@ describe("NeedsMeList (GRE-358)", () => {
   it("renders nothing when nothing is assigned and decisions are left out", () => {
     render(<NeedsMeList needsMe={needsMe({ assignedTasks: [] })} />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("lists tasks the user is blocking in Decisions, with why", () => {
+    const base = { identifier: "GRE-7", status: "todo", priority: "high", updatedAt: "2026-10-02T05:00:00.000Z" };
+    render(
+      <NeedsMeList
+        includeAssigned={false}
+        needsMe={needsMe({
+          blockingTasks: [
+            { ...base, id: "issue-7", title: "Approve the brief", blocksCount: 2, dueDate: null },
+            { ...base, id: "issue-8", identifier: "GRE-8", title: "Send the invoice", blocksCount: 0, dueDate: "2026-11-10" },
+          ],
+        })}
+      />,
+    );
+    const rows = [...container.querySelectorAll('[data-testid="needs-me-blocking-task"]')].map((row) => row.textContent);
+    expect(rows).toEqual(["Blocks 2 tasksApprove the briefGRE-7", "Due 10 NovSend the invoiceGRE-8"]);
+    expect(container.textContent).toContain("Waiting on you");
+    expect(container.textContent).not.toContain("Sign off the Acme statement of work");
+    expect(blockingLabel({ ...base, id: "x", title: "x", blocksCount: 1, dueDate: null })).toBe("Blocks 1 task");
   });
 });

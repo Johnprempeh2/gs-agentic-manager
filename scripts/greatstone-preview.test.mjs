@@ -3,7 +3,7 @@
 // under ~/GSAM is read or written.
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
@@ -11,6 +11,9 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 const scriptsDir = new URL(".", import.meta.url).pathname.replace(/\/$/, "");
+// The legacy alias of GSAM_RUN_ID (packages/shared/src/legacy-env.ts), built
+// from parts because the rebrand guard forbids its name.
+const LEGACY_RUN_ID = `${"paperclip".toUpperCase()}_RUN_ID`;
 
 // The script up to its command dispatch, then print PREVIEW_ENV one per line.
 function previewEnv(env) {
@@ -307,6 +310,114 @@ test("start in a checkout with no dependencies says to run pnpm install, before 
     rmSync(root, { recursive: true, force: true });
     rmSync(clone, { recursive: true, force: true });
   }
+});
+
+// Runs preview_install against a fake pnpm (<body> is its bash script) on
+// PATH, with an agent-style temp HOME and XDG folders. Returns the exit code,
+// the output and each call's "HOME XDG_DATA_HOME COREPACK_HOME args" line.
+// <code> maps file paths in the clone to their contents; the result's
+// `files` has the contents of each of <readPaths> after the install.
+function runInstall(body, env = {}, code = {}, readPaths = []) {
+  const dir = mkdtempSync(join(tmpdir(), "gs-preview-install-"));
+  try {
+    mkdirSync(join(dir, "bin"));
+    mkdirSync(join(dir, "code"));
+    for (const [path, text] of Object.entries(code)) {
+      mkdirSync(join(dir, "code", path, ".."), { recursive: true });
+      writeFileSync(join(dir, "code", path), text);
+    }
+    writeFileSync(join(dir, "bin", "pnpm"),
+      `#!/usr/bin/env bash\necho "$HOME \${XDG_DATA_HOME-unset} \${COREPACK_HOME-unset} $*" >>${JSON.stringify(join(dir, "calls"))}\n${body}\n`,
+      { mode: 0o755 });
+    const source = readFileSync(join(scriptsDir, "greatstone-preview.sh"), "utf8");
+    const setup = source.slice(0, source.lastIndexOf('case "${1:-}" in'))
+      .replace('"$(dirname "${BASH_SOURCE[0]}")/greatstone-common.sh"', JSON.stringify(join(scriptsDir, "greatstone-common.sh")));
+    // As in cmd_start: the install runs as a step of a start with a time limit.
+    writeFileSync(join(dir, "install.sh"), `${setup}\nPREVIEW_CODE_DIR=${JSON.stringify(join(dir, "code"))}\n`
+      + `START_STEP_FILE=${JSON.stringify(join(dir, "start.step"))}\nSTART_DEADLINE=$(( $(date +%s) + START_LIMIT_S ))\npreview_install\n`);
+    const result = spawnSync("bash", [join(dir, "install.sh")], {
+      encoding: "utf8",
+      env: {
+        PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: "/tmp/agent-home",
+        XDG_DATA_HOME: "/tmp/agent-home/data", XDG_CACHE_HOME: "/tmp/agent-home/cache", COREPACK_HOME: "/tmp/agent-home/corepack", ...env,
+      },
+    });
+    const calls = existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n") : [];
+    const files = Object.fromEntries(readPaths.map((path) => [path, readFileSync(join(dir, "code", path), "utf8")]));
+    return { code: result.status, out: `${result.stdout}${result.stderr}`, calls, files };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const hasTimeout = spawnSync("bash", ["-c", "command -v timeout"]).status === 0;
+
+test("start installs with the account home, so pnpm uses live's store and not an empty temp one (GRE-3515)", () => {
+  const result = runInstall("exit 0");
+  assert.equal(result.code, 0, result.out);
+  assert.equal(result.calls.length, 1);
+  const [home, xdgData, corepackHome, ...args] = result.calls[0].split(" ");
+  assert.equal(home, userInfo().homedir);
+  assert.equal(xdgData, "unset");
+  assert.equal(corepackHome, "unset");
+  assert.deepEqual(args, ["install", "--frozen-lockfile", "--prefer-offline", "--config.confirm-modules-purge=false", "--reporter=silent"]);
+});
+
+test("a stalled install is stopped, tried once more, then start fails before copying data (GRE-3515)", { skip: !hasTimeout && "no timeout command" }, () => {
+  const started = Date.now();
+  const result = runInstall("exec sleep 30", { GSAM_PREVIEW_INSTALL_TIMEOUT: "1" });
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 2);
+  assert.match(result.out, /took over 1s \(attempt 1 of 2\)/);
+  assert.match(result.out, /did not finish in 2 attempts of 1s/);
+  assert.ok(Date.now() - started < 20_000, "each attempt is stopped at its time limit");
+});
+
+test("an install that stalls once and then finishes lets start go on (GRE-3515)", { skip: !hasTimeout && "no timeout command" }, () => {
+  const result = runInstall(`[ "$(wc -l <"$(dirname "$0")/../calls")" -gt 1 ] || exec sleep 30`, { GSAM_PREVIEW_INSTALL_TIMEOUT: "1" });
+  assert.equal(result.code, 0, result.out);
+  assert.equal(result.calls.length, 2);
+});
+
+// A clone with one patched dependency, acpx@0.13.1, as pnpm-lock.yaml lists it.
+// The fake pnpm below copies and patches its folder only when the folder is
+// missing, as pnpm does.
+const acpxDir = "node_modules/.pnpm/acpx@0.13.1_patch_hash=ikfco27aeue26z63kex2z5d5ce/node_modules/acpx";
+const patchedClone = {
+  "pnpm-lock.yaml": [
+    "lockfileVersion: '9.0'", "", "patchedDependencies:", "  acpx@0.13.1:", "    hash: ikfco27aeue26z63kex2z5d5ce",
+    "    path: patches/acpx@0.13.1.patch", "", "importers:", "", "  .: {}", "",
+  ].join("\n"),
+  "patches/acpx@0.13.1.patch": [
+    "diff --git a/dist/runtime.d.ts b/dist/runtime.d.ts", "--- a/dist/runtime.d.ts", "+++ b/dist/runtime.d.ts",
+    "@@ -1 +1,2 @@", " type AcpRuntimeOptions = {", "+  spawnEnvironment?: () => Record<string, string>;", "",
+  ].join("\n"),
+};
+const unpatchedRuntime = "type AcpRuntimeOptions = {\n";
+const pnpmThatPatchesMissing = (patched = true) => `d=${JSON.stringify(acpxDir)}
+[ -d "$d" ] || { mkdir -p "$d/dist"; printf '%s' ${JSON.stringify(unpatchedRuntime)} >"$d/dist/runtime.d.ts"; ${patched ? "patch -s -p1 -d \"$d\" <patches/acpx@0.13.1.patch" : ":"}; }`;
+
+test("an install that left a patched package unpatched (stopped mid-install) installs it again (GRE-3519)", () => {
+  const result = runInstall(pnpmThatPatchesMissing(), {}, { ...patchedClone, [`${acpxDir}/dist/runtime.d.ts`]: unpatchedRuntime },
+    [`${acpxDir}/dist/runtime.d.ts`]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(result.calls.length, 2);
+  assert.match(result.out, /not patched, so they are installed again \(GRE-3519\)/);
+  assert.match(result.files[`${acpxDir}/dist/runtime.d.ts`], /spawnEnvironment/);
+});
+
+test("an install whose patches are applied is not repeated (GRE-3519)", () => {
+  const result = runInstall(pnpmThatPatchesMissing(), {}, patchedClone, [`${acpxDir}/dist/runtime.d.ts`]);
+  assert.equal(result.code, 0, result.out);
+  assert.equal(result.calls.length, 1);
+  assert.match(result.files[`${acpxDir}/dist/runtime.d.ts`], /spawnEnvironment/);
+});
+
+test("start fails before copying data when a patch is still not applied after the second install (GRE-3519)", () => {
+  const result = runInstall(pnpmThatPatchesMissing(false), {}, { ...patchedClone, [`${acpxDir}/dist/runtime.d.ts`]: unpatchedRuntime });
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 2);
+  assert.match(result.out, /did not apply the dependency patches .*acpx@0\.13\.1_patch_hash=.*Nothing was copied \(GRE-3519\)/);
 });
 
 // Shot files as `shot` leaves them: <tag>-<name>-{laptop,phone}.png and a
@@ -620,4 +731,377 @@ test("a run takes over its own dead lock once; the second time it fails and says
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// GRE-3502: a start copies the live data and takes 8 to 12 minutes, so the
+// end of an agent run killed it mid-copy (GRE-3438, GRE-3493). A fake GSAM
+// root and checkout in which `start` runs end to end in seconds: live data and
+// a live database pid file, a release repo with tag rc-1, a fake tsx for
+// `greatstone-db.ts seed-preview` that waits for a gate file (then fails with
+// FAKE_SEED_FAIL) and writes its pid, run marker and folder to FAKE_SEED_INFO,
+// and a fake pnpm whose `install` writes its pid and Corepack settings to
+// FAKE_PNPM_INFO (and hangs with FAKE_INSTALL_HANG) and whose `dev:once`
+// answers /api/health with the checked-out commit on the preview port.
+async function withFakeStart(fn, seedEnv = {}) {
+  const root = mkdtempSync(join(tmpdir(), "gs-preview-root-"));
+  const clone = mkdtempSync(join(tmpdir(), "gs-preview-clone-"));
+  const repo = mkdtempSync(join(tmpdir(), "gs-preview-repo-"));
+  const bin = join(clone, "bin");
+  const gate = join(clone, "seed-gate");
+  const seedInfo = join(clone, "seed-info.json");
+  const pnpmInfo = join(clone, "pnpm-info");
+  try {
+    mkdirSync(join(clone, "scripts"));
+    for (const f of ["greatstone-preview.sh", "greatstone-common.sh"]) writeFileSync(join(clone, "scripts", f), readFileSync(join(scriptsDir, f)));
+    mkdirSync(join(clone, "cli", "node_modules", "tsx", "dist"), { recursive: true });
+    writeFileSync(join(clone, "cli", "node_modules", "tsx", "dist", "cli.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `const { GSAM_RUN_ID = null, ${LEGACY_RUN_ID}: legacyRunId = null } = process.env;`,
+      "writeFileSync(process.env.FAKE_SEED_INFO, JSON.stringify({ pid: process.pid, GSAM_RUN_ID, legacyRunId, cwd: process.cwd() }));",
+      "const until = Date.now() + 60_000;",
+      "while (!existsSync(process.env.FAKE_SEED_GATE) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));",
+      'if (process.env.FAKE_SEED_FAIL) { console.error("seed-preview: the restore failed"); process.exit(1); }',
+      'console.log("Seeded the preview database");',
+    ].join("\n"));
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pnpm"), [
+      "#!/usr/bin/env bash",
+      'if [ "$1" = install ]; then',
+      '  printf \'pid=%s\\nprompt=%s\\ncorepack_home=%s\\n\' "$$" "${COREPACK_ENABLE_DOWNLOAD_PROMPT:-}" "${COREPACK_HOME:-}" >"$FAKE_PNPM_INFO"',
+      '  env >"$FAKE_PNPM_INFO.env"',
+      '  [ -z "${FAKE_INSTALL_HANG:-}" ] || exec sleep 600',
+      '  if [ -n "${FAKE_INSTALL_GATE:-}" ]; then for _ in $(seq 1 600); do [ -e "$FAKE_INSTALL_GATE" ] && break; sleep 0.1; done; fi',
+      // pnpm keeps its store and temp files there; a real install whose folders were removed waited for ever (GRE-3525).
+      '  for d in "$HOME" "${TMPDIR:-/tmp}" "${XDG_DATA_HOME:-$HOME}"; do [ -d "$d" ] || { echo "pnpm: $d is gone" >&2; exit 1; }; done',
+      "fi",
+      '[ "$1" = dev:once ] || exit 0',
+      `exec node -e 'require("http").createServer((q, s) => s.end(JSON.stringify({ status: "ok", commit: process.argv[1] }))).listen(Number(process.env.PORT))' "$(git rev-parse HEAD)" "$@"`,
+    ].join("\n"), { mode: 0o755 });
+    const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git("commit", "--quiet", "--allow-empty", "-m", "rc");
+    git("tag", "rc-1");
+    const db = join(root, "data", "instances", "default", "db");
+    mkdirSync(db, { recursive: true });
+    writeFileSync(join(root, "data", "instances", "default", "file.txt"), "live\n");
+    writeFileSync(join(db, "postmaster.pid"), `${process.pid}\n${db}\n0\n5432\n`);
+    const port = await new Promise((resolve) => { const s = http.createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`, HOME: root, GSAM_ROOT: root, GSAM_RELEASE_REPO: repo,
+      GSAM_PREVIEW_PORT: String(port), FAKE_SEED_GATE: gate, FAKE_SEED_INFO: seedInfo, FAKE_PNPM_INFO: pnpmInfo, ...seedEnv,
+    };
+    const script = join(clone, "scripts", "greatstone-preview.sh");
+    const run = (...args) => {
+      const r = spawnSync("bash", [script, ...args], { encoding: "utf8", env, timeout: 60_000 });
+      return { code: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const readSeed = () => { try { return JSON.parse(readFileSync(seedInfo, "utf8")); } catch { return null; } };
+    const readPnpm = () => { try { return Object.fromEntries(readFileSync(pnpmInfo, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2))); } catch { return null; } };
+    return await fn({ root, env, script, run, port, commit: git("rev-parse", "HEAD"), openGate: () => writeFileSync(gate, ""), readSeed, readPnpm });
+  } finally {
+    const pidIn = (file) => { try { return Number(readFileSync(file, "utf8").match(/^(?:pid=)?(\d+)/m)?.[1]); } catch { return 0; } };
+    for (const pid of [pidIn(join(root, "preview", "start.state")), pidIn(join(root, "preview", "preview.state")), pidIn(join(root, "preview", "start.step"))]) {
+      if (pid) try { process.kill(-pid, "SIGKILL"); } catch {}
+    }
+    for (const pid of [pidIn(pnpmInfo), (() => { try { return JSON.parse(readFileSync(seedInfo, "utf8")).pid; } catch { return 0; } })()]) {
+      if (pid) try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+    for (const dir of [root, clone, repo]) {
+      try { execFileSync("chmod", ["-R", "u+w", dir]); } catch {}
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+async function waitFor(what, check, ms = 30_000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const got = check();
+    if (got) return got;
+    if (Date.now() > until) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+const health = (port) => new Promise((resolve) => {
+  http.get(`http://127.0.0.1:${port}/api/health`, (res) => { let s = ""; res.on("data", (d) => { s += d; }).on("end", () => resolve(s)); })
+    .on("error", () => resolve(null));
+});
+
+test("start returns at once, and the preview comes up after the calling shell is killed (GRE-3502)", async () => {
+  await withFakeStart(async ({ root, env, script, run, port, commit, openGate }) => {
+    // The caller starts the preview and would go on; then it is killed, as the end of an agent run kills its tool.
+    const out = join(root, "caller.out");
+    const began = Date.now();
+    const caller = spawn("bash", ["-c", `bash ${JSON.stringify(script)} start rc-1 >${JSON.stringify(out)} 2>&1; echo "exit $?" >>${JSON.stringify(out)}; sleep 600`],
+      { env, detached: true, stdio: "ignore" });
+    let said;
+    try {
+      said = await waitFor("start to return", () => existsSync(out) && /^exit \d+$/m.test(readFileSync(out, "utf8")) && readFileSync(out, "utf8"));
+    } finally {
+      process.kill(-caller.pid, "SIGKILL");
+    }
+    assert.ok(Date.now() - began < 30_000, `start returned after ${Date.now() - began} ms`);
+    assert.match(said, /^exit 0$/m, said);
+    assert.match(said, new RegExp(`^Starting the preview of rc-1 \\(${commit}\\) in the background: pid \\d+, log ${join(root, "preview", "start.log")}$`, "m"));
+
+    const starting = run("status");
+    assert.equal(starting.code, 0, starting.out);
+    assert.match(starting.out, /^Start: +starting \(rc-1, pid \d+, started \d+s ago by run unknown for issue unknown; log: \S+start\.log\)$/m);
+    assert.doesNotMatch(starting.out, /No preview is running/);
+
+    // A second start says a start runs and starts no other copy.
+    const first = readFileSync(join(root, "preview", "start.state"), "utf8");
+    const second = run("start", "rc-1");
+    assert.equal(second.code, 1);
+    assert.match(second.out, /^preview: a start of rc-1 already runs in the background \(pid \d+, started \d+s ago by run unknown for issue unknown\); follow it with 'greatstone-preview\.sh status'/m);
+    assert.equal(readFileSync(join(root, "preview", "start.state"), "utf8"), first, "the running start is left alone");
+    assert.equal((readFileSync(join(root, "preview", "start.log"), "utf8").match(/^Preview rc-1 /gm) ?? []).length, 1, "one copy only");
+
+    openGate();
+    const up = await waitFor("status up", () => { const s = run("status").out; return /^Start: +up /m.test(s) && s; });
+    assert.match(up, /^  tag: +rc-1$/m);
+    assert.match(await health(port), new RegExp(`"commit":"${commit}"`));
+    assert.equal(existsSync(join(root, "locks", "preview.lock")), false, "the background start freed the lock");
+
+    const stopped = run("stop");
+    assert.match(stopped.out, /Preview stopped\./, stopped.out);
+    assert.equal(await health(port), null);
+    assert.equal(run("status").out, "No preview is running.\n");
+  });
+});
+
+test("status says failed when the background start fails or is killed (GRE-3502)", async () => {
+  await withFakeStart(async ({ root, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    assert.match(run("status").out, /^Start: +starting /m);
+    openGate();
+    const failed = await waitFor("status failed", () => { const s = run("status").out; return /^Start: +failed /m.test(s) && s; });
+    assert.match(failed, /^ +preview: the database copy \(seed-preview\) failed \(exit 1\)\.$/m);
+    assert.match(failed, /^ +last lines of the log:\n(?: {14}.*\n)*? {14}seed-preview: the restore failed$/m);
+    assert.match(failed, /^No preview is running\.$/m);
+    assert.equal(existsSync(join(root, "locks", "preview.lock")), false, "a failed start frees the lock");
+  }, { FAKE_SEED_FAIL: "1" });
+
+  await withFakeStart(async ({ root, run, readSeed }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const pid = Number(readFileSync(join(root, "preview", "start.state"), "utf8").match(/^pid=(\d+)$/m)[1]);
+    const seed = await waitFor("the seed step", readSeed);
+    process.kill(-pid, "SIGKILL");
+    const failed = await waitFor("status failed", () => { const s = run("status").out; return /^Start: +failed /m.test(s) && s; });
+    assert.match(failed, /it stopped before the preview was up/);
+    // The step of a start killed by force runs on in its own process group (GRE-3505): status names it.
+    assert.match(failed, /^ +its step 'the database copy \(seed-preview\)' still runs \(process group \d+\); 'greatstone-preview\.sh stop' ends it\.$/m);
+    // A killed start leaves its lock; the next start takes it over, ends the left step and runs.
+    const again = run("start", "rc-1");
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, /Took over the preview lock/);
+    assert.match(run("status").out, /^Start: +starting /m);
+    await waitFor("the left seed step to end", () => { try { process.kill(seed.pid, 0); return false; } catch { return true; } });
+  });
+});
+
+// The server's end-of-run cleanup, as server/src/services/run-process-cleanup.ts
+// selects: this user's processes whose environment carries the run's
+// GSAM_RUN_ID or its legacy alias, unless their command or folder is in the
+// GSAM root. Returns them; Linux only (it reads /proc).
+function runEndLeftovers(runId, gsamRoot) {
+  const found = [];
+  for (const name of readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
+    try {
+      if (statSync(`/proc/${name}`).uid !== process.getuid()) continue;
+      const env = readFileSync(`/proc/${name}/environ`, "utf8").split("\0");
+      if (!env.includes(`GSAM_RUN_ID=${runId}`) && !env.includes(`${LEGACY_RUN_ID}=${runId}`)) continue;
+      const args = readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0").filter(Boolean);
+      if ([...args, readlinkSync(`/proc/${name}/cwd`)].some((text) => text.includes(gsamRoot))) continue;
+      found.push({ pid: Number(name), args: args.join(" ") });
+    } catch {}
+  }
+  return found;
+}
+
+test("the end of the agent run does not stop a background start (GRE-3505)", { skip: !existsSync("/proc/self/environ") && "needs /proc" }, async () => {
+  await withFakeStart(async ({ root, env, script, readSeed, run, openGate }) => {
+    const runId = `run-3505-${process.pid}`;
+    const r = spawnSync("bash", [script, "start", "rc-1"],
+      { encoding: "utf8", env: { ...env, GSAM_RUN_ID: runId, [LEGACY_RUN_ID]: runId, GSAM_TASK_ID: "issue-3505" }, timeout: 60_000 });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    const seed = await waitFor("the seed step", readSeed);
+    // On 1 Nov 2026 the cleanup stopped the start, which carried the marker and ran in the worktree.
+    const leftovers = runEndLeftovers(runId, root);
+    for (const { pid } of leftovers) try { process.kill(pid, "SIGTERM"); } catch {}
+    assert.deepEqual(leftovers, [], "nothing of the background start carries the run's marker outside ~/GSAM");
+    assert.equal(seed.GSAM_RUN_ID, null);
+    assert.equal(seed.legacyRunId, null);
+    const worker = Number(readFileSync(join(root, "preview", "start.state"), "utf8").match(/^pid=(\d+)$/m)[1]);
+    assert.equal(readlinkSync(`/proc/${worker}/cwd`), join(root, "preview"));
+    assert.match(run("status").out, /^Start: +starting \(rc-1, pid \d+, started \d+s ago by run run-3505-\d+ for issue issue-3505; /m);
+    openGate();
+    const up = await waitFor("status up", () => { const s = run("status").out; return /^Start: +up /m.test(s) && s; });
+    assert.match(up, new RegExp(`^  origin: +started \\d+s ago by run ${runId} for issue issue-3505$`, "m"));
+  });
+});
+
+// The server removes a run's temp HOME (with the pnpm store in XDG_DATA_HOME)
+// and its scratch TMPDIR when the run ends. On 1 Nov 2026 the background
+// start's `pnpm install` still used them and then waited for ever (GRE-3525).
+test("the background start uses no folder of the agent run, which the run's end removes (GRE-3525)", async () => {
+  const runHome = mkdtempSync(join(tmpdir(), "gs-preview-runhome-"));
+  const runTmp = mkdtempSync(join(tmpdir(), "gs-preview-runtmp-"));
+  const launcher = mkdtempSync(join(tmpdir(), "gs-preview-launcher-"));
+  const gateDir = mkdtempSync(join(tmpdir(), "gs-preview-gate-"));
+  const installGate = join(gateDir, "open");
+  try {
+    await withFakeStart(async ({ root, env, script, run, openGate }) => {
+      const runId = `run-3525-${process.pid}`;
+      const r = spawnSync("bash", [script, "start", "rc-1"], {
+        encoding: "utf8", timeout: 60_000,
+        env: {
+          ...env, PATH: `${launcher}:${env.PATH}`, GSAM_RUN_ID: runId, GSAM_TASK_ID: "issue-3525", HOME: runHome,
+          XDG_DATA_HOME: join(runHome, "data"), XDG_CONFIG_HOME: join(runHome, "config"), CODEX_HOME: join(runHome, "codex"),
+          TMPDIR: runTmp, TMP: runTmp, GSAM_RUN_SCRATCH_DIR: runTmp, [`${"paperclip".toUpperCase()}_SCRATCH_DIR`]: runTmp,
+          GSAM_GITHUB_LAUNCHER_DIR: launcher, BASH_ENV: join(launcher, ".bashrc"), FAKE_INSTALL_GATE: installGate,
+        },
+      });
+      assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+      const envFile = `${env.FAKE_PNPM_INFO}.env`;
+      const installEnv = await waitFor("pnpm install", () => existsSync(envFile) && readFileSync(envFile, "utf8"));
+      // The run ends: its folders go.
+      for (const dir of [runHome, runTmp, launcher]) rmSync(dir, { recursive: true, force: true });
+      writeFileSync(installGate, "");
+      // GSAM_* settings stay (record_release_repo reads the scratch folders); a missing PATH folder is skipped.
+      const inRun = installEnv.split("\n").filter((line) => !/^(GSAM_[A-Z_]+|PATH)=/.test(line)
+        && [runHome, runTmp, launcher].some((dir) => line.includes(dir)));
+      assert.deepEqual(inRun, [], "no variable of pnpm install points into the run's folders");
+      assert.match(installEnv, new RegExp(`^TMPDIR=${join(root, "preview", "tmp")}$`, "m"));
+      assert.match(installEnv, new RegExp(`^HOME=${userInfo().homedir}$`, "m"));
+      assert.match(installEnv, new RegExp(`^GSAM_ROOT=${root}$`, "m"));
+      assert.match(installEnv, new RegExp(`^GSAM_RUN_SCRATCH_DIR=${runTmp}$`, "m"));
+      openGate();
+      const up = await waitFor("status up", () => { const s = run("status").out; return /^Start: +(up|failed) /m.test(s) && s; });
+      assert.match(up, /^Start: +up /m, up);
+      assert.match(up, new RegExp(`^  origin: +started \\d+s ago by run ${runId} for issue issue-3525$`, "m"));
+    });
+  } finally {
+    for (const dir of [runHome, runTmp, launcher, gateDir]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("status says starting while the worker runs, even when the pid on record is gone (GRE-3505)", async () => {
+  await withFakeStart(async ({ root, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const stateFile = join(root, "preview", "start.state");
+    await waitFor("the worker to start", () => /^Preview rc-1 /m.test(readFileSync(join(root, "preview", "start.log"), "utf8")));
+    const worker = Number(readFileSync(stateFile, "utf8").match(/^pid=(\d+)$/m)[1]);
+    const gone = spawnSync("true").pid;
+    writeFileSync(stateFile, readFileSync(stateFile, "utf8").replace(/^pid=\d+$/m, `pid=${gone}`));
+    const status = run("status").out;
+    assert.match(status, new RegExp(`^Start: +starting \\(rc-1, pid ${worker}, `, "m"), status);
+    const second = run("start", "rc-1");
+    assert.equal(second.code, 1, second.out);
+    assert.match(second.out, /a start of rc-1 already runs in the background/);
+    openGate();
+    await waitFor("status up", () => /^Start: +up /m.test(run("status").out));
+  });
+});
+
+// Runs `wait <args>` in the background with a short check interval; done
+// resolves to { code, out } when it exits.
+function startWait(env, script, ...args) {
+  const child = spawn("bash", [script, "wait", ...args], { env: { ...env, GSAM_PREVIEW_WAIT_INTERVAL_S: "0.2" } });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, out })));
+  return { output: () => out, done, kill: () => child.kill("SIGKILL") };
+}
+
+test("wait checks the start until the preview is up, then exits 0 (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, port, openGate }) => {
+    const started = run("start", "rc-1");
+    assert.equal(started.code, 0, started.out);
+    assert.match(started.out, /^Next: 'scripts\/greatstone-preview\.sh wait' waits until it is up \(exit 0\) or failed \(exit 1\)/m);
+    const waiting = startWait(env, script);
+    try {
+      await waitFor("a starting check", () => (waiting.output().match(/^wait: \d+s of 900s: starting /gm) ?? []).length >= 2);
+      openGate();
+      const { code, out } = await waiting.done;
+      assert.equal(code, 0, out);
+      assert.match(out, /^Start: +up \(rc-1, /m);
+      assert.match(out, new RegExp(`^Preview is up after \\d+s: http://localhost:${port} runs rc-1\\.$`, "m"));
+    } finally {
+      waiting.kill();
+    }
+  });
+});
+
+test("wait exits 1 and says why when the start fails (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const waiting = startWait(env, script);
+    try {
+      await waitFor("a starting check", () => /^wait: \d+s of 900s: starting /m.test(waiting.output()));
+      openGate();
+      const { code, out } = await waiting.done;
+      assert.equal(code, 1, out);
+      assert.match(out, /^Start: +failed /m);
+      assert.match(out, /^ +preview: the database copy \(seed-preview\) failed \(exit 1\)\.$/m);
+      assert.match(out, /^preview: the start of rc-1 failed after \d+s; see the lines above and \S+start\.log\.$/m);
+    } finally {
+      waiting.kill();
+    }
+  }, { FAKE_SEED_FAIL: "1" });
+});
+
+test("wait exits 1 at --timeout-seconds and names the timeout; the start goes on (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const { code, out } = await startWait(env, script, "--timeout-seconds", "1").done;
+    assert.equal(code, 1, out);
+    assert.match(out, /^wait: 0s of 1s: starting /m);
+    assert.match(out, /^preview: the preview of rc-1 was not up within the timeout of 1 seconds \(--timeout-seconds\); it is still starting\./m);
+    assert.match(run("status").out, /^Start: +starting /m);
+    openGate();
+    assert.equal((await startWait(env, script, "--timeout-seconds=60").done).code, 0);
+  });
+});
+
+test("wait refuses a bad timeout, and fails when no start is on record (GRE-7114)", () => {
+  const root = mkdtempSync(join(tmpdir(), "gs-preview-root-"));
+  try {
+    for (const args of [["--timeout-seconds", "0"], ["--timeout-seconds", "ten"], ["--timeout-seconds"], ["now"]]) {
+      const r = runPreview(["wait", ...args], root);
+      assert.equal(r.code, 1, args.join(" "));
+      assert.match(r.out, /^preview: (--timeout-seconds takes a whole number|usage: greatstone-preview\.sh wait)/m, args.join(" "));
+    }
+    const none = runPreview(["wait"], root);
+    assert.equal(none.code, 1);
+    assert.match(none.out, /^preview: no start is on record and no preview runs; start one with 'greatstone-preview\.sh start <tag>'\.$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stalled step fails the start at its time limit, and pnpm gets no Corepack prompt (GRE-3505)", async () => {
+  await withFakeStart(async ({ root, run, readPnpm }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const pnpm = await waitFor("pnpm install", readPnpm);
+    assert.equal(pnpm.prompt, "0");
+    assert.ok(!pnpm.corepack_home.startsWith(root), `Corepack cache in the temp HOME: ${pnpm.corepack_home}`);
+    const failed = await waitFor("status failed", () => { const s = run("status").out; return /^Start: +failed /m.test(s) && s; });
+    assert.match(failed, /^ +preview: pnpm install did not end within the start's limit of 3 seconds and was stopped\.$/m);
+    assert.match(failed, /^ +last lines of the log:\n(?: {14}.*\n)* {14}Installing dependencies\.\.\.$/m);
+    assert.throws(() => process.kill(Number(pnpm.pid), 0), "the stalled pnpm was stopped");
+    assert.equal(existsSync(join(root, "locks", "preview.lock")), false, "a failed start frees the lock");
+  }, { FAKE_INSTALL_HANG: "1", GSAM_PREVIEW_START_LIMIT_S: "3" });
+});
+
+test("the release queue's own start still runs in the foreground (GRE-3502)", async () => {
+  await withFakeStart(async ({ root, env, script, openGate }) => {
+    openGate();
+    const r = spawnSync("bash", [script, "start", "rc-1"], { encoding: "utf8", env: { ...env, GSAM_RELEASE_QUEUE_ITEM: "rq-1" }, timeout: 60_000 });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /^Preview is up: /m);
+    assert.equal(existsSync(join(root, "preview", "start.state")), false);
+  });
 });

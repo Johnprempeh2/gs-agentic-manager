@@ -265,6 +265,8 @@ export interface ConnectionGrant {
   createdAt: Date;
   updatedAt: Date;
   members?: ConnectionGrantMember[];
+  /** Teams this organisation grant is shared with. Their people appear in `members` with source "team". */
+  teamIds?: string[];
   delegations?: ConnectionGrantDelegation[];
   /**
    * Server-computed authorization for this grant (PAP-17835). The UI renders the
@@ -313,6 +315,8 @@ export interface ConnectionGrantsResponse {
   capabilities: ToolConnectionCapabilities;
   currentUserId: string | null;
   members: ConnectionAudienceMember[];
+  /** The company's teams of people, for the audience editor. */
+  teams?: { id: string; name: string; memberUserIds: string[] }[];
 }
 
 /** A company member that can appear in an organization grant's audience. */
@@ -337,6 +341,8 @@ export interface ConnectionGrantMember {
   grantId: string;
   subjectType: ConnectionGrantMemberSubjectType;
   subjectId: string;
+  /** "direct": named on the account. "team": present only through a shared team. */
+  source?: "direct" | "team";
   createdAt: Date;
 }
 
@@ -1176,6 +1182,8 @@ export interface ConnectToolAppAuthChallenge {
   resource?: string | null;
   registrationSource?: ToolOAuthClientRegistrationSource | null;
   manualClientRequired?: boolean;
+  /** Plain-language reason shown with the client fields, when GS Agentic Manager has one. */
+  manualClientReason?: string | null;
 }
 
 export interface ConnectToolAppResult {
@@ -1402,6 +1410,7 @@ export type ToolAccessReasonCode =
   | "deny_default"
   | "deny_company_boundary"
   | "deny_disabled_connection"
+  | "deny_connection_not_installed"
   | "deny_disabled_application"
   | "deny_archived_application"
   | "deny_missing_tool"
@@ -1568,6 +1577,7 @@ export interface ToolAccessDecisionInput {
     clientSubjectId?: string | null;
     clientName?: string | null;
     externalClient?: boolean | null;
+    sessionOpenedByUserId?: string | null;
   } | null;
   request: {
     applicationId?: string | null;

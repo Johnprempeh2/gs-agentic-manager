@@ -10,10 +10,16 @@
 # branch name is flagged "NO GRE ID". A commit on main with no pull request is
 # flagged "NO PR".
 #
-# Read-only. It runs only `git log` / `git rev-parse`, `gh pr view` (for the
-# branch of a squash merge; --no-gh skips it) and `curl` GET on
-# /api/issues/<id> (for "Done when"; --no-app skips it). It never writes to
-# git, GitHub or the app.
+# Each merge's own diff (sha^1..sha) goes through bigChange() from
+# scripts/greatstone-local-ci.mjs (migrations, auth/permissions, release
+# scripts, CI files, more than 1,000 lines). Merges that trip it are marked
+# "BIG: <triggers>" and listed first under "Big changes:"; the rest follow
+# under "Other merges:". With no big change the output has no headings.
+#
+# Read-only. It runs only `git log` / `git diff` / `git rev-parse`, `node` (for
+# bigChange()), `gh pr view` (for the branch of a squash merge; --no-gh skips
+# it) and `curl` GET on /api/issues/<id> (for "Done when"; --no-app skips it).
+# It never writes to git, GitHub or the app.
 #
 # App to read: GSAM_API_URL with GSAM_API_KEY when set (agent runs), else
 # GSAM_LIVE_URL (default http://localhost:3100) with the board key in
@@ -29,7 +35,7 @@ for a in "$@"; do
   case "$a" in
     --no-gh) USE_GH=0 ;;
     --no-app) USE_APP=0 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $a" >&2; exit 2 ;;
     *) ARGS+=("$a") ;;
   esac
@@ -88,8 +94,22 @@ issue_done_when() {
   printf '%s' "${text:-(no Done when in issue)}"
 }
 
+# Big-change triggers of one commit's own diff, joined with ", "; empty if none.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+big_triggers() {
+  # Path via the environment: an argv path would trip that module's main() guard.
+  git diff --numstat --no-renames "$1^1" "$1" | LOCAL_CI="$HERE/greatstone-local-ci.mjs" node --input-type=module -e '
+    const { bigChange, parseNumstat } = await import(process.env.LOCAL_CI);
+    let text = "";
+    for await (const chunk of process.stdin) text += chunk;
+    process.stdout.write(bigChange(parseNumstat(text)).triggers.map((t) => t.name).join(", "));
+  '
+}
+
 count=0
 flagged=0
+big_lines=()
+other_lines=()
 while IFS=$'\x1f' read -r -d $'\x1e' sha subject body; do
   sha="${sha#$'\n'}"
   [ -n "$sha" ] || continue
@@ -108,15 +128,25 @@ while IFS=$'\x1f' read -r -d $'\x1e' sha subject body; do
   id="$(gre_id "$title")"
   [ -n "$id" ] || id="$(gre_id "$branch")"
   ref="${pr:+#$pr}"; ref="${ref:-commit ${sha:0:9}}"
+  big="$(big_triggers "$sha")"
+  mark="${big:+BIG: $big }"
   if [ -z "$pr" ]; then
     flagged=$((flagged + 1))
-    printf -- '- %s NO PR %s\n' "$ref" "$title"
+    line="$(printf -- '- %s %sNO PR %s' "$ref" "$mark" "$title")"
   elif [ -z "$id" ]; then
     flagged=$((flagged + 1))
-    printf -- '- %s NO GRE ID %s (branch: %s)\n' "$ref" "$title" "${branch:-unknown}"
+    line="$(printf -- '- %s %sNO GRE ID %s (branch: %s)' "$ref" "$mark" "$title" "${branch:-unknown}")"
   else
-    printf -- '- %s %s %s — Done when: %s\n' "$ref" "$id" "$title" "$(issue_done_when "$id")"
+    line="$(printf -- '- %s %s%s %s — Done when: %s' "$ref" "$mark" "$id" "$title" "$(issue_done_when "$id")")"
   fi
+  if [ -n "$big" ]; then big_lines+=("$line"); else other_lines+=("$line"); fi
 done < <(git log --first-parent --reverse --format='%H%x1f%s%x1f%b%x1e' "$SINCE..$UNTIL")
+
+if [ "${#big_lines[@]}" -gt 0 ]; then
+  printf 'Big changes:\n'
+  printf '%s\n' "${big_lines[@]}"
+  [ "${#other_lines[@]}" -eq 0 ] || printf '\nOther merges:\n'
+fi
+[ "${#other_lines[@]}" -eq 0 ] || printf '%s\n' "${other_lines[@]}"
 
 printf '%d merged since %s (to %s); %d flagged.\n' "$count" "$SINCE" "$UNTIL" "$flagged"

@@ -17,6 +17,7 @@ const moduleMock = vi.hoisted(() => ({
   retry: vi.fn(),
   rollbackPlan: vi.fn(),
   rollback: vi.fn(),
+  home: vi.fn().mockResolvedValue({ approvedChanges: 3 }),
 }));
 const canManage = vi.hoisted(() => ({ value: true }));
 vi.mock("../../api/website", async () => {
@@ -28,7 +29,8 @@ vi.mock("../../api/access", () => ({
 }));
 vi.mock("./WebsiteSetup", () => ({ useCanManageWebsite: () => ({ canManage: canManage.value, isLoading: false }) }));
 
-import { WebsiteReleases, releaseDate } from "./WebsiteReleases";
+import { PUBLIC_NETLIFY_SITE_ID } from "@greatstone/shared";
+import { WebsiteReleases, publishConfirmTitle, releaseDate } from "./WebsiteReleases";
 
 const site: WebsiteSite = {
   id: "site-1",
@@ -74,7 +76,7 @@ function release(overrides: Partial<WebsiteRelease> = {}): WebsiteRelease {
     liveAt: null,
     failedAt: null,
     createdAt: "2026-10-23T10:00:00.000Z",
-    updatedAt: "2026-10-23T10:00:00.000Z",
+    updatedAt: new Date().toISOString(),
     ...overrides,
   };
 }
@@ -123,12 +125,12 @@ describe("WebsiteReleases", () => {
     document.body.innerHTML = "";
   });
 
-  async function render(pollMs = 20) {
+  async function render(pollMs = 20, shown: WebsiteSite = site) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <WebsiteReleases companyId="co-1" site={site} pollMs={pollMs} />
+          <WebsiteReleases companyId="co-1" site={shown} pollMs={pollMs} />
         </QueryClientProvider>,
       );
     });
@@ -152,21 +154,26 @@ describe("WebsiteReleases", () => {
 
   it("confirms a Publish with its cost, then polls the release and stops when it is live", async () => {
     const building = release({ status: "building", switchedAt: null });
+    let resolveFirstPoll!: (value: WebsiteRelease) => void;
+    const firstPoll = new Promise<WebsiteRelease>((resolve) => {
+      resolveFirstPoll = resolve;
+    });
     moduleMock.releases.mockResolvedValueOnce([live41]).mockResolvedValue([building, live41]);
     moduleMock.publish.mockResolvedValue(building);
     moduleMock.release
-      .mockResolvedValueOnce(release({ status: "uploading" }))
+      .mockReturnValueOnce(firstPoll)
       .mockResolvedValueOnce(release({ status: "switched" }))
       .mockResolvedValue(release({ status: "live", liveAt: "2026-10-23T10:01:00.000Z", checks: [{ kind: "verify", name: "/", ok: true }] }));
     await render();
 
-    await click("Publish");
-    expect(document.body.textContent).toContain("Publish to Greatstone?");
+    await click("Publish to www.greatstone.example");
+    expect(document.body.textContent).toContain("Publish 3 changes to www.greatstone.example?");
     expect(document.body.textContent).toContain("costs about 15 credits");
     await click("Publish now");
     expect(moduleMock.publish).toHaveBeenCalledWith("co-1", "site-1");
     expect(container.querySelector("[data-testid=website-release-progress]")).not.toBeNull();
 
+    resolveFirstPoll(release({ status: "uploading" }));
     await wait(200);
     await flush();
     const calls = moduleMock.release.mock.calls.length;
@@ -181,7 +188,7 @@ describe("WebsiteReleases", () => {
     moduleMock.release.mockResolvedValue(running);
     moduleMock.publish.mockRejectedValue(conflict("website_publish_running", "A publish is running for this site. Wait for it to finish."));
     await render(60_000);
-    await click("Publish");
+    await click("Publish to www.greatstone.example");
     await click("Publish now");
     expect(container.querySelector("[data-testid=website-publish-error]")?.textContent).toBe(
       "A Publish is running for this site, started by Ada 4 minutes ago. Wait for it to finish, then Publish again.",
@@ -279,14 +286,14 @@ describe("WebsiteReleases", () => {
     moduleMock.releases.mockResolvedValue([live41]);
     moduleMock.publish.mockRejectedValue(new ApiError("Only a person can publish, retry or roll back a website, by clicking in GSAM.", 403, { code: "website_publish_person_only" }));
     await render();
-    await click("Publish");
+    await click("Publish to www.greatstone.example");
     await click("Publish now");
     expect(container.querySelector("[data-testid=website-publish-error]")?.textContent).toBe(
       "Only a person can publish, retry or roll back a website, by clicking in GSAM.",
     );
   });
 
-  it("Pending: the live release is offered as Go back in the banner, not as Roll back on its row", async () => {
+  it("Pending: the live release is offered as Roll back in the banner, not as Roll back on its row", async () => {
     const pending = release({ status: "pending", pendingReason: "verify_failed", checks: [] });
     moduleMock.releases.mockResolvedValue([pending, live41, replaced40]);
     moduleMock.retryPlan.mockResolvedValue({ action: "verify", costsCredits: false, reason: "The rebuild worked." });
@@ -294,19 +301,18 @@ describe("WebsiteReleases", () => {
     moduleMock.rollback.mockResolvedValue(release({ id: "rel-43", number: 43, kind: "rollback", rollbackOfReleaseId: "rel-41", status: "building" }));
     await render();
     const banner = container.querySelector("[data-testid=website-release-pending]")!;
-    expect(banner.textContent).toContain("Why: The live pages do not show this release yet.");
-    expect(banner.textContent).not.toContain("What failed");
+    expect(banner.textContent).toContain("What failed: The live pages do not show this release yet.");
     // The reason shows once, in the banner, not again in the row.
     expect(container.textContent?.split("The live pages do not show this release yet.").length).toBe(2);
     // Only the Replaced row offers Roll back.
     expect([...container.querySelectorAll("button")].filter((entry) => entry.textContent === "Roll back to this release")).toHaveLength(1);
-    await click("Go back to Release 41");
-    expect(document.body.textContent).toContain("Go back to Release 41?");
-    await click("Go back");
+    await click("Roll back to Release 41");
+    expect(document.body.textContent).toContain("Roll back to Release 41?");
+    await click("Roll back");
     expect(moduleMock.rollback).toHaveBeenCalledWith("co-1", "site-1", "rel-41", false);
   });
 
-  it("marks a rollback release as Restored, and shows what failed on a release that did not finish", async () => {
+  it("tags a rollback release with the release it restores, and shows what failed on a release that did not finish", async () => {
     const restore43 = release({ id: "rel-43", number: 43, kind: "rollback", rollbackOfReleaseId: "rel-41", status: "live", liveAt: "2026-10-23T11:00:00.000Z" });
     const failed42 = release({
       status: "failed",
@@ -314,18 +320,45 @@ describe("WebsiteReleases", () => {
     });
     moduleMock.releases.mockResolvedValue([restore43, failed42, live41]);
     await render();
-    expect(container.textContent).toContain("Restored Release 41");
-    expect(container.textContent).not.toContain("Roll back to Release 41");
+    // The rollback release is tagged with the release it restores (copy 11, releases.rollback_tag); it is a label, not a button.
+    const tag = [...container.querySelectorAll("span")].find((node) => node.textContent === "Roll back to Release 41");
+    expect(tag).toBeDefined();
+    expect([...container.querySelectorAll("button")].some((node) => node.textContent === "Roll back to Release 41")).toBe(false);
     expect(container.textContent).toContain("What failedBuild script returned non-zero exit code: 2");
     const summary = [...container.querySelectorAll("dd")].find((node) => node.textContent?.startsWith("Build script"));
     expect(summary?.textContent).toBe("Build script returned non-zero exit code: 2");
+  });
+
+  it("a Queue for live ends Ready to go live, and a stalled release stops spinning and says what to do", async () => {
+    moduleMock.releases.mockResolvedValue([release({ id: "rel-2", number: 2, status: "staged", deploy: null }), live41]);
+    await render();
+    expect(container.textContent).toContain("Ready to go live (content release 2)");
+    expect(container.textContent).not.toContain("Rebuilding the site");
+
+    const stalled = release({ id: "rel-3", number: 3, status: "switched", updatedAt: new Date(Date.now() - 7 * 60_000).toISOString() });
+    moduleMock.releases.mockResolvedValue([stalled, live41]);
+    moduleMock.release.mockResolvedValue(stalled);
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+    expect(container.querySelector("[data-testid=website-release-stalled]")?.textContent).toContain("Publish again");
+    expect(container.querySelector("[aria-label='In progress']")).toBeNull();
+  });
+
+  it("names the target: the public site's record queues for live, free, with no staging rebuild", async () => {
+    moduleMock.releases.mockResolvedValue([live41]);
+    await render(20, { ...site, netlifySiteId: PUBLIC_NETLIFY_SITE_ID, domain: "greatstoneint.com" });
+    expect(button("Publish")).toBeUndefined();
+    await click("Queue for live");
+    expect(document.body.textContent).toMatch(/Queue (the approved changes|\d+ changes?) for live\?/);
+    expect(document.body.textContent).toContain("It starts no Netlify build, so it is free.");
   });
 
   it("shows the busy line muted, not as an error", async () => {
     moduleMock.releases.mockResolvedValue([live41]);
     moduleMock.publish.mockRejectedValue(conflict("website_publish_running"));
     await render();
-    await click("Publish");
+    await click("Publish to www.greatstone.example");
     await click("Publish now");
     const line = container.querySelector("[data-testid=website-publish-error]")!;
     expect(line.className).toContain("text-muted-foreground");
@@ -336,8 +369,16 @@ describe("WebsiteReleases", () => {
     canManage.value = false;
     moduleMock.releases.mockResolvedValue([live41, replaced40]);
     await render();
-    expect(button("Publish")).toBeUndefined();
+    expect(button("Publish to www.greatstone.example")).toBeUndefined();
     expect(button("Roll back to this release")).toBeUndefined();
     expect(container.textContent).toContain("A person with Publish rights approves them and starts the Publish.");
+  });
+});
+
+describe("publishConfirmTitle (GRE-2107 copy 9)", () => {
+  it("counts the approved changes, with a singular form, and names the site", () => {
+    expect(publishConfirmTitle(3, "Greatstone")).toBe("Publish 3 changes to Greatstone?");
+    expect(publishConfirmTitle(1, "Greatstone")).toBe("Publish 1 change to Greatstone?");
+    expect(publishConfirmTitle(null, "Greatstone")).toBe("Publish to Greatstone?");
   });
 });

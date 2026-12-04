@@ -222,13 +222,13 @@ function registerModuleMocks() {
   }));
 }
 
-function createDbStub(options: { requireBoardApprovalForNewAgents?: boolean } = {}) {
+function createDbStub(options: { requireBoardApprovalForNewAgents?: boolean; selectRows?: unknown[] } = {}) {
   return {
     select: vi.fn().mockReturnValue({
       from: vi.fn().mockReturnValue({
         where: vi.fn().mockReturnValue({
           then: vi.fn((resolve) =>
-            Promise.resolve(resolve([{
+            Promise.resolve(resolve(options.selectRows ?? [{
               id: companyId,
               name: "GS Agentic Manager",
               requireBoardApprovalForNewAgents: options.requireBoardApprovalForNewAgents ?? false,
@@ -276,7 +276,7 @@ describe.sequential("agent permission routes", () => {
     return { errorHandler, agentRoutes };
   });
 
-  function createApp(actor: Record<string, unknown>, dbOptions: { requireBoardApprovalForNewAgents?: boolean } = {}) {
+  function createApp(actor: Record<string, unknown>, dbOptions: { requireBoardApprovalForNewAgents?: boolean; selectRows?: unknown[] } = {}) {
     const { errorHandler, agentRoutes } = routeModules.value;
     const app = express();
     app.use(express.json());
@@ -941,6 +941,254 @@ describe.sequential("agent permission routes", () => {
     expect(res.status).toBe(403);
     expect(res.body.error).toContain("host-executed workspace commands");
     expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["itself", agentId],
+    ["another agent allowed to configure it", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+  ])("keeps agent termination board-only on PATCH status when the caller is %s", async (_who, actorAgentId) => {
+    mockAccessService.hasPermission.mockResolvedValue(true);
+    mockAgentService.getById.mockResolvedValue({ ...baseAgent, status: "idle" });
+    const app = await createApp({
+      type: "agent",
+      agentId: actorAgentId,
+      companyId,
+      source: "agent_key",
+      runId: "run-1",
+    });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}`)
+      .send({ status: "terminated" }));
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain("only a board user can terminate an agent");
+    expect(mockAgentService.update).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["itself", agentId],
+    ["another agent allowed to configure it", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+  ])("keeps pausing an agent board-only on PATCH status when the caller is %s", async (_who, actorAgentId) => {
+    mockAccessService.hasPermission.mockResolvedValue(true);
+    mockAgentService.getById.mockResolvedValue({ ...baseAgent, status: "running" });
+    const app = await createApp({
+      type: "agent",
+      agentId: actorAgentId,
+      companyId,
+      source: "agent_key",
+      runId: "run-1",
+    });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}`)
+      .send({ status: "paused" }));
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain("only a board user can pause an agent");
+    expect(mockAgentService.update).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("still lets a board user pause through PATCH status", async () => {
+    mockAgentService.getById.mockResolvedValue({ ...baseAgent, status: "idle" });
+    mockAgentService.update.mockResolvedValue({ ...baseAgent, status: "paused" });
+    const app = await createApp({
+      type: "board",
+      userId: "board-user",
+      source: "local_implicit",
+      isInstanceAdmin: true,
+      companyIds: [companyId],
+    });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}`)
+      .send({ status: "paused" }));
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockAgentService.update).toHaveBeenCalledWith(agentId, expect.objectContaining({ status: "paused" }), expect.anything());
+  });
+
+  describe("agent budgets are board-only on every route (upstream paperclipai/paperclip#20213)", () => {
+    const otherAgentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const revisionId = "33333333-3333-4333-8333-333333333333";
+    const agentActor = (actorAgentId: string) => ({
+      type: "agent",
+      agentId: actorAgentId,
+      companyId,
+      source: "agent_key",
+      runId: "run-1",
+    });
+    const boardActor = {
+      type: "board",
+      userId: "board-user",
+      source: "local_implicit",
+      isInstanceAdmin: true,
+      companyIds: [companyId],
+    };
+
+    beforeEach(() => {
+      mockAccessService.hasPermission.mockResolvedValue(true);
+      mockAccessService.canUser.mockResolvedValue(true);
+      mockAgentService.getById.mockResolvedValue({
+        ...baseAgent,
+        budgetMonthlyCents: 1000,
+        permissions: { canCreateAgents: true },
+      });
+    });
+
+    it.each([
+      ["itself", agentId],
+      ["another agent allowed to configure it", otherAgentId],
+    ])("refuses a PATCH budget change when the caller is %s", async (_who, actorAgentId) => {
+      const app = await createApp(agentActor(actorAgentId));
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}`)
+        .send({ budgetMonthlyCents: 5000 }));
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("Board access required");
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("lets an agent PATCH other fields with the unchanged budget", async () => {
+      const app = await createApp(agentActor(agentId));
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}`)
+        .send({ title: "Lead builder", budgetMonthlyCents: 1000 }));
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockAgentService.update).toHaveBeenCalled();
+    });
+
+    it("lets a board user change the budget through PATCH", async () => {
+      const app = await createApp(boardActor);
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}`)
+        .send({ budgetMonthlyCents: 5000 }));
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockAgentService.update).toHaveBeenCalledWith(
+        agentId,
+        expect.objectContaining({ budgetMonthlyCents: 5000 }),
+        expect.anything(),
+      );
+    });
+
+    it("refuses an agent rollback that changes the budget", async () => {
+      mockAgentService.getConfigRevision.mockResolvedValue({
+        id: revisionId,
+        afterConfig: { adapterType: "process", adapterConfig: {}, runtimeConfig: {}, budgetMonthlyCents: 9000 },
+      });
+      const app = await createApp(agentActor(otherAgentId));
+
+      const res = await requestApp(app, (baseUrl) =>
+        request(baseUrl).post(`/api/agents/${agentId}/config-revisions/${revisionId}/rollback`));
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("Board access required");
+      expect(mockAgentService.rollbackConfigRevision).not.toHaveBeenCalled();
+    });
+
+    it("refuses direct agent creation with a budget from an agent", async () => {
+      const app = await createApp(agentActor(agentId));
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .post(`/api/companies/${companyId}/agents`)
+        .send({ name: "Spender", role: "engineer", adapterType: "process", adapterConfig: {}, budgetMonthlyCents: 5000 }));
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("Board access required");
+      expect(mockAgentService.create).not.toHaveBeenCalled();
+      expect(mockBudgetService.upsertPolicy).not.toHaveBeenCalled();
+    });
+
+    it("refuses an immediate hire with a budget from an agent", async () => {
+      const app = await createApp(agentActor(agentId), { requireBoardApprovalForNewAgents: false });
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .post(`/api/companies/${companyId}/agent-hires`)
+        .send({ name: "Spender", role: "engineer", adapterType: "process", adapterConfig: {}, budgetMonthlyCents: 5000 }));
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("Board access required");
+      expect(mockAgentService.create).not.toHaveBeenCalled();
+    });
+
+    it("keeps an agent's proposed budget on a hire that waits for board approval", async () => {
+      mockAgentService.create.mockResolvedValue({ ...baseAgent, status: "pending_approval", budgetMonthlyCents: 5000 });
+      mockApprovalService.create.mockResolvedValue({ id: "approval-1", type: "hire_agent" });
+      const app = await createApp(agentActor(agentId), { requireBoardApprovalForNewAgents: true });
+
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .post(`/api/companies/${companyId}/agent-hires`)
+        .send({ name: "Spender", role: "engineer", adapterType: "process", adapterConfig: {}, budgetMonthlyCents: 5000 }));
+
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(mockApprovalService.create).toHaveBeenCalledWith(
+        companyId,
+        expect.objectContaining({ payload: expect.objectContaining({ budgetMonthlyCents: 5000 }) }),
+      );
+    });
+  });
+
+  it("applies the resume change-grant decision to PATCH status idle from an agent", async () => {
+    mockAgentService.getById.mockResolvedValue({ ...baseAgent, status: "paused" });
+    mockAccessService.decide.mockImplementation(async (input: { action?: string; scope?: { requiresChangeGrant?: boolean } }) => {
+      const allowed = !input.scope?.requiresChangeGrant;
+      return {
+        allowed,
+        action: input.action,
+        reason: allowed ? "allow_explicit_grant" : "deny_missing_consent",
+        explanation: allowed ? "Allowed by test grant" : "Accepted consent is required for this suggested change.",
+      };
+    });
+    const app = await createApp({
+      type: "agent",
+      agentId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      companyId,
+      source: "agent_key",
+      runId: "run-1",
+    });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}`)
+      .send({ status: "idle" }));
+
+    expect(res.status, JSON.stringify(res.body)).toBe(403);
+    expect(mockAccessService.decide).toHaveBeenCalledWith(expect.objectContaining({
+      action: "agent_config:update",
+      scope: { requiresChangeGrant: true },
+    }));
+    expect(mockAgentService.update).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("keeps the invalid-org-chain resume guard on PATCH status idle", async () => {
+    mockAgentService.getById.mockResolvedValue({
+      ...baseAgent,
+      status: "paused",
+      orgChainHealth: { status: "invalid_org_chain", reason: "missing_manager", repairGuidance: "Repair the reporting chain first." },
+    });
+    const app = await createApp({
+      type: "board",
+      userId: "board-user",
+      source: "local_implicit",
+      isInstanceAdmin: true,
+      companyIds: [companyId],
+    });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}`)
+      .send({ status: "idle" }));
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("Repair the reporting chain first.");
+    expect(mockAgentService.update).not.toHaveBeenCalled();
   });
 
   it("blocks agent-authenticated self-updates that set instructions bundle roots", async () => {
@@ -1914,8 +2162,63 @@ describe.sequential("agent permission routes", () => {
         expect(touchedKeys).not.toContain("website:publish");
       }
       expect(mockAccessService.setPrincipalPermission).toHaveBeenCalledWith(
-        companyId, "agent", agentId, "website:view", false, "board-user",
+        companyId, "agent", agentId, "website:view", false, "board-user", null,
       );
+    });
+
+    const siteId = "33333333-3333-4333-8333-333333333333";
+
+    it("limits the grants to one site of the company when websiteSiteId is sent (GRE-3992)", async () => {
+      const app = await createApp(boardActor);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}/permissions`)
+        .send({ canCreateAgents: false, canAssignTasks: true, websiteAccess: "view", websiteSiteId: siteId }));
+      expect(res.status).toBe(200);
+      expect(mockAccessService.setPrincipalPermission).toHaveBeenCalledWith(
+        companyId, "agent", agentId, "website:view", true, "board-user", { siteIds: [siteId] },
+      );
+      expect(mockAccessService.setPrincipalPermission).toHaveBeenCalledWith(
+        companyId, "agent", agentId, "website:edit", false, "board-user", { siteIds: [siteId] },
+      );
+    });
+
+    it("refuses a site that is not in the agent's company before anything is written", async () => {
+      const app = await createApp(boardActor, { selectRows: [] });
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}/permissions`)
+        .send({ canCreateAgents: false, canAssignTasks: true, websiteAccess: "view", websiteSiteId: siteId }));
+      expect(res.status).toBe(422);
+      expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+    });
+
+    it("refuses websiteSiteId without websiteAccess", async () => {
+      const app = await createApp(boardActor);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}/permissions`)
+        .send({ canCreateAgents: false, canAssignTasks: true, websiteSiteId: siteId }));
+      expect(res.status).toBe(400);
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+    });
+
+    it("refuses agent callers who send a site-limited grant, even a CEO", async () => {
+      mockAgentService.getById.mockImplementation(async (id: string) =>
+        id === "ceo-agent" ? { ...baseAgent, id: "ceo-agent", role: "ceo" } : baseAgent);
+      const app = await createApp({
+        type: "agent",
+        agentId: "ceo-agent",
+        companyId,
+        runId: "run-1",
+        source: "agent_key",
+      });
+      for (const websiteAccess of ["view", "none"] as const) {
+        const res = await requestApp(app, (baseUrl) => request(baseUrl)
+          .patch(`/api/agents/${agentId}/permissions`)
+          .send({ canCreateAgents: false, canAssignTasks: true, websiteAccess, websiteSiteId: websiteAccess === "view" ? siteId : null }));
+        expect(res.status).toBe(403);
+      }
+      expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
     });
 
     it("leaves website grants alone when websiteAccess is not sent", async () => {
@@ -1973,6 +2276,103 @@ describe.sequential("agent permission routes", () => {
     });
   });
 
+  describe("Commerce (GRE-4814)", () => {
+    const boardActor = {
+      type: "board" as const,
+      userId: "board-user",
+      source: "local_implicit" as const,
+      isInstanceAdmin: true,
+      companyIds: [companyId],
+    };
+    const siteId = "33333333-3333-4333-8333-333333333333";
+    const grant = (permissionKey: string, scope: Record<string, unknown> | null = null) => ({ permissionKey, scope });
+    const commerceCalls = () =>
+      mockAccessService.setPrincipalPermission.mock.calls.filter((call) => call[3] === "website:commerce");
+    const patch = (app: Awaited<ReturnType<typeof createApp>>, body: Record<string, unknown>) =>
+      requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}/permissions`)
+        .send({ canCreateAgents: false, canAssignTasks: true, ...body }));
+
+    it("lets a person turn Commerce on with the agent's website site scope, and logs it", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([grant("website:view", { siteIds: [siteId] })]);
+      const res = await patch(await createApp(boardActor), { canUseCommerce: true });
+      expect(res.status).toBe(200);
+      expect(commerceCalls()).toEqual([
+        [companyId, "agent", agentId, "website:commerce", true, "board-user", { siteIds: [siteId] }],
+      ]);
+      expect(mockLogActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        action: "agent.commerce_access_updated",
+        details: { before: false, after: true },
+      }));
+    });
+
+    it("grants Commerce on every site when website access covers every site", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([grant("website:view"), grant("website:edit")]);
+      const res = await patch(await createApp(boardActor), { canUseCommerce: true });
+      expect(res.status).toBe(200);
+      expect(commerceCalls()).toEqual([[companyId, "agent", agentId, "website:commerce", true, "board-user", null]]);
+    });
+
+    it("lets a person turn Commerce off", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([grant("website:view"), grant("website:commerce")]);
+      const res = await patch(await createApp(boardActor), { canUseCommerce: false });
+      expect(res.status).toBe(200);
+      expect(commerceCalls()).toEqual([[companyId, "agent", agentId, "website:commerce", false, "board-user", null]]);
+    });
+
+    it("refuses Commerce without website access, before anything is written", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([]);
+      const app = await createApp(boardActor);
+      for (const body of [{ canUseCommerce: true }, { canUseCommerce: true, websiteAccess: "none" }]) {
+        const res = await patch(app, body);
+        expect(res.status).toBe(422);
+      }
+      expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+    });
+
+    it("clears Commerce when website access is set to none", async () => {
+      let grants = [grant("website:view"), grant("website:commerce")];
+      mockAccessService.listPrincipalGrants.mockImplementation(async () => grants);
+      mockAccessService.setPrincipalPermission.mockImplementation(async (_c, _t, _id, key: string, enabled: boolean) => {
+        grants = grants.filter((row) => row.permissionKey !== key);
+        if (enabled) grants.push(grant(key));
+      });
+      const res = await patch(await createApp(boardActor), { websiteAccess: "none" });
+      expect(res.status).toBe(200);
+      expect(commerceCalls()).toEqual([[companyId, "agent", agentId, "website:commerce", false, "board-user", null]]);
+    });
+
+    it("refuses an agent giving Commerce to itself or another agent, even a CEO", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([grant("website:view")]);
+      mockAgentService.getById.mockImplementation(async (id: string) =>
+        id === "ceo-agent" ? { ...baseAgent, id: "ceo-agent", role: "ceo" } : baseAgent);
+      for (const actorAgentId of [agentId, "ceo-agent"]) {
+        const app = await createApp({ type: "agent", agentId: actorAgentId, companyId, runId: "run-1", source: "agent_key" });
+        for (const canUseCommerce of [true, false]) {
+          const res = await patch(app, { canUseCommerce });
+          expect(res.status).toBe(403);
+        }
+      }
+      expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+    });
+
+    it("refuses board users without users:manage_permissions", async () => {
+      mockAccessService.listPrincipalGrants.mockResolvedValue([grant("website:view")]);
+      mockAccessService.decide.mockImplementation(async (input: { action?: string }) => {
+        const allowed = input.action !== "users:manage_permissions";
+        return { allowed, reason: allowed ? "allow_explicit_grant" : "deny_missing_grant", explanation: "test" };
+      });
+      const res = await patch(
+        await createApp({ ...boardActor, isInstanceAdmin: false, source: "session" as const }),
+        { canUseCommerce: true },
+      );
+      expect(res.status).toBe(403);
+      expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+    });
+  });
+
   it("refuses memory toggles with 422 instead of answering 200 for a change it cannot make (GRE-988)", async () => {
     const app = await createApp({
       type: "board",
@@ -1997,6 +2397,66 @@ describe.sequential("agent permission routes", () => {
     // Refused whole: nothing else in the request is written either.
     expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
     expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+  });
+
+  it("does not let a CEO denied hiring restore it for itself or grant it to another agent", async () => {
+    const ceo = { ...baseAgent, id: "ceo-agent", role: "ceo", permissions: { canCreateAgents: false, canCreateSkills: true,
+      ceoHiringDeniedBy: { actorType: "user", actorId: "board-user", at: "2026-11-08T00:00:00.000Z" } } };
+    const worker = { ...baseAgent, permissions: { canCreateAgents: false, canCreateSkills: true } };
+    mockAgentService.getById.mockImplementation(async (id: string) => (id === ceo.id ? ceo : id === worker.id ? worker : null));
+    mockAccessService.decide.mockImplementation(async (input: { action?: string }) => ({
+      allowed: input.action !== "agents:create",
+      action: input.action,
+      reason: input.action === "agents:create" ? "deny_missing_grant" : "allow_test",
+      explanation: input.action === "agents:create" ? "Missing permission: agents:create." : "Allowed in test.",
+    }));
+    const app = createApp({ type: "agent", agentId: ceo.id, companyId, runId: "run-1", source: "agent_jwt" });
+
+    for (const target of [ceo.id, worker.id]) {
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${target}/permissions`)
+        .send({ canCreateAgents: true, canAssignTasks: true }));
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("Missing permission: agents:create.");
+    }
+    expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+    expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
+  });
+
+  it("records the board user who saves a CEO's hiring as off", async () => {
+    const ceo = { ...baseAgent, role: "ceo", permissions: { canCreateAgents: true, canCreateSkills: true } };
+    mockAgentService.getById.mockResolvedValue(ceo);
+    mockAgentService.updatePermissions.mockResolvedValue({ ...ceo, permissions: { canCreateAgents: false, canCreateSkills: true } });
+    const app = await createApp({ type: "board", userId: "board-user", source: "local_implicit", isInstanceAdmin: true, companyIds: [companyId] });
+
+    const res = await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}/permissions`)
+      .send({ canCreateAgents: false, canAssignTasks: true }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockAgentService.updatePermissions).toHaveBeenCalledWith(agentId, expect.objectContaining({
+      canCreateAgents: false,
+      ceoHiringDeniedBy: expect.objectContaining({ actorType: "user", actorId: "board-user", at: expect.any(String) }),
+    }));
+
+    // The toggle is authoritative: turning it off also removes an explicit agents:create grant.
+    expect(mockAccessService.setPrincipalPermission).toHaveBeenCalledWith(companyId, "agent", agentId, "agents:create", false, null);
+
+    // An earlier record is kept rather than restamped.
+    const earlier = { actorType: "user", actorId: "first-board-user", at: "2026-11-01T00:00:00.000Z" };
+    mockAgentService.updatePermissions.mockClear();
+    mockAgentService.getById.mockResolvedValue({ ...ceo, permissions: { canCreateAgents: false, ceoHiringDeniedBy: earlier } });
+    await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}/permissions`)
+      .send({ canCreateAgents: false, canCreateSkills: false, canAssignTasks: true }));
+    expect(mockAgentService.updatePermissions).toHaveBeenCalledWith(agentId, expect.objectContaining({ ceoHiringDeniedBy: earlier }));
+
+    // Other roles get no record.
+    mockAgentService.updatePermissions.mockClear();
+    mockAgentService.getById.mockResolvedValue({ ...baseAgent, permissions: { canCreateAgents: true } });
+    await requestApp(app, (baseUrl) => request(baseUrl)
+      .patch(`/api/agents/${agentId}/permissions`)
+      .send({ canCreateAgents: false, canAssignTasks: true }));
+    expect(mockAgentService.updatePermissions).toHaveBeenCalledWith(agentId, { canCreateAgents: false, canAssignTasks: true });
   });
 
   it("rejects CEO permission updates outside the caller company scope", async () => {

@@ -160,7 +160,7 @@ export interface WakeQueueTransaction {
     issueId: string;
     finishingRunId: string;
     commentIds: string[];
-  }): Promise<{ allSelfAuthored: boolean }>;
+  }): Promise<{ allSelfAuthored: boolean; includesPersonComment: boolean }>;
   /** Proves all candidate comments only report completed child work in the finishing parent's own run. */
   isCompletedDelegationMention(input: {
     companyId: string;
@@ -193,6 +193,18 @@ export interface WakeQueueTransaction {
   }): Promise<boolean>;
   /** A pending interaction on this issue that wakes the assignee when the user answers it. */
   hasPendingWakeInteraction(input: { companyId: string; issueId: string }): Promise<boolean>;
+  /**
+   * GRE-7018: skips a child-closed or blockers-resolved wake when its agent
+   * already ran or commented on the issue after the close, and logs one
+   * activity line. Returns `false` (wake untouched) when there is no proof.
+   */
+  skipCoveredParentWake(input: {
+    companyId: string;
+    issueId: string;
+    candidate: DeferredWakeCandidate;
+    wakeReason: string;
+    now: Date;
+  }): Promise<boolean>;
   /** The reviewer commented recently or a child/blocker check issue is being worked, within the retry budget (GRE-97). */
   isReviewerWaitingOnCheck(input: {
     companyId: string;
@@ -437,6 +449,7 @@ export interface WakeAdmissionWriter {
     input: {
       companyId: string;
       activeExecutionRunId: string;
+      activeExecutionRunStatus: WakeAdmissionActiveExecutionRun["status"];
       mergedContextSnapshot: Record<string, unknown>;
       durableReceipt?: DurableWakeAdmissionReceipt;
       agentId: string;
@@ -447,7 +460,7 @@ export interface WakeAdmissionWriter {
       requestedByActorId: string | null;
       idempotencyKey: string | null;
     },
-  ): Promise<Record<string, unknown>>;
+  ): Promise<Record<string, unknown> | null>;
   /** Merges the wake's context into an already-queued deferred wake, guarded by its current status. */
   mergeIntoExistingDeferredWake(
     scope: TransactionScope,
