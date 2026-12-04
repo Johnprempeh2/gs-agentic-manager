@@ -4,6 +4,7 @@ import {
   agents,
   companies,
   createDb,
+  heartbeatRuns,
   issueRelations,
   issueThreadInteractions,
   issues,
@@ -41,6 +42,7 @@ describeEmbeddedPostgres("GRE-7050: an in-review task with its own open blocker"
   afterEach(async () => {
     await db.delete(issueThreadInteractions);
     await db.delete(issueRelations);
+    await db.delete(heartbeatRuns);
     await db.delete(issues);
     await db.delete(agents);
     await db.delete(companies);
@@ -110,7 +112,7 @@ describeEmbeddedPostgres("GRE-7050: an in-review task with its own open blocker"
       status: "pending",
       currentParticipant: { type: "agent", agentId: reviewerId },
     };
-    return { companyId, insertIssue, block, johnCard, reviewerPending };
+    return { companyId, reviewerId, insertIssue, block, johnCard, reviewerPending };
   }
 
   async function listed(companyId: string, id: string) {
@@ -200,11 +202,18 @@ describeEmbeddedPostgres("GRE-7050: an in-review task with its own open blocker"
   });
 
   it("keeps an unblocked agent review covered by its reviewer", async () => {
-    const { companyId, insertIssue, reviewerPending } = await seed();
+    const { companyId, reviewerId, insertIssue, reviewerPending } = await seed();
     const review = await insertIssue({
       identifier: "IRB-20",
       status: "in_review",
       executionState: reviewerPending,
+    });
+    // GRE-7242: the reviewer counts only after a run on the task in the last 24 hours.
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "succeeded",
+      contextSnapshot: { issueId: review },
     });
 
     const row = await listed(companyId, review);

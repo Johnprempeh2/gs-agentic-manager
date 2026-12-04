@@ -194,6 +194,7 @@ import {
 import {
   classifyIssueGraphLiveness,
   classifyIssueReviewPaths,
+  QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS,
   type IssueGraphLivenessInput,
   type IssueLivenessFinding,
 } from "./recovery/issue-graph-liveness.js";
@@ -4900,6 +4901,7 @@ async function listIssueReviewAttentionMap(
     approvalRows,
     recoveryActionRows,
     recoveryIssueRows,
+    recentRunRows,
   ] = await Promise.all([
     dbOrTx
       .select({
@@ -5049,6 +5051,33 @@ async function listIssueReviewAttentionMap(
           notInArray(issues.status, ["done", "cancelled"]),
         ),
       ),
+    // GRE-7242: an agent reviewer is a live path only if it ran on the task
+    // in the last 24 hours (or has an active run or a fresh wake).
+    dbOrTx
+      .select({
+        id: heartbeatRuns.id,
+        companyId: heartbeatRuns.companyId,
+        issueId: sql<
+          string | null
+        >`coalesce(${heartbeatRuns.contextSnapshot} ->> 'issueId', ${heartbeatRuns.contextSnapshot} ->> 'taskId')`,
+        agentId: heartbeatRuns.agentId,
+        status: heartbeatRuns.status,
+        createdAt: heartbeatRuns.createdAt,
+      })
+      .from(heartbeatRuns)
+      .where(
+        and(
+          eq(heartbeatRuns.companyId, companyId),
+          gte(
+            heartbeatRuns.createdAt,
+            new Date(Date.now() - QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS),
+          ),
+          inArray(
+            sql<string>`coalesce(${heartbeatRuns.contextSnapshot} ->> 'issueId', ${heartbeatRuns.contextSnapshot} ->> 'taskId')`,
+            reviewIds,
+          ),
+        ),
+      ),
   ]);
 
   const recoveryPaths = [
@@ -5109,6 +5138,7 @@ async function listIssueReviewAttentionMap(
     agents: agentRows,
     activeRuns: activeRunRows,
     queuedWakeRequests: wakeRows,
+    recentRuns: recentRunRows,
     pendingInteractions: interactionRows,
     pendingApprovals: approvalRows,
     openRecoveryIssues: recoveryPaths,
