@@ -4,6 +4,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import type { Db } from "@greatstone/db";
 import { fleetBillingCustomers, fleetCheckIns, fleetInstances, fleetOrders } from "@greatstone/db";
 import type { EntitlementEnvelope } from "@greatstone/shared";
+import { isClientInstall } from "./client-install.js";
 import {
   FLEET_AUDIENCE,
   FLEET_CHECK_IN_SCHEMA_V1,
@@ -57,9 +58,13 @@ export function fleetStateLimits(env: NodeJS.ProcessEnv = process.env) {
   return { staleAfterMinutes, downAfterMinutes: Math.max(staleAfterMinutes, minutes(env.GSAM_FLEET_DOWN_AFTER_MINUTES, 60)) };
 }
 
-/** The hub side is off unless this instance is the Greatstone hub. A client instance never answers fleet calls. */
+/**
+ * The hub side is off unless this instance is the Greatstone hub. A client
+ * instance never answers fleet calls: a managed config wins over
+ * GSAM_FLEET_HUB (GRE-2346).
+ */
 export function fleetHubEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.GSAM_FLEET_HUB?.trim() === "true";
+  return env.GSAM_FLEET_HUB?.trim() === "true" && !isClientInstall(env);
 }
 
 export type FleetRejection =
