@@ -4,7 +4,7 @@
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
 #                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
-#                               [--today <YYYY-MM-DD>] [--sorted <file>]
+#                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -63,6 +63,11 @@
 # "[sorted: <verdict> <date> <reason>]" and the header adds "Unsorted: N." (the
 # pending commits with no verdict). A malformed line gets a warning and is
 # ignored. The Monday sync moves the skip lines into doc/upstream-skipped.txt.
+# A line in doc/upstream-adapt.txt whose commit is already skipped or taken
+# (skip file, taken file or a `taken` trailer) is stale: every run warns
+# "in adapt and skipped/taken: <sha>" on stderr. --check prints only those lines
+# on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
+# compared as recorded, by prefix).
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -77,6 +82,7 @@ REVISIT=0
 WATCH_ONLY=0
 TODAY="$(date +%Y-%m-%d)"
 SORTED_FILE=""
+CHECK=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -91,7 +97,8 @@ while [ "$#" -gt 0 ]; do
     --watch) WATCH_ONLY=1; shift ;;
     --today) TODAY="$2"; shift 2 ;;
     --sorted) SORTED_FILE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) CHECK=1; shift ;;
+    -h|--help) sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -222,6 +229,7 @@ if [ -z "$MAIN" ]; then
   if git rev-parse -q --verify origin/main^{commit} >/dev/null; then MAIN="origin/main"; else MAIN="main"; fi
 fi
 for ref in "$UPSTREAM" "$MAIN" "$BASE"; do
+  [ "$CHECK" -eq 0 ] || [ "$ref" != "$UPSTREAM" ] || continue
   if ! git rev-parse -q --verify "$ref^{commit}" >/dev/null; then
     echo "error: $ref is not a commit here." >&2
     [ "$ref" = "$UPSTREAM" ] && echo "fetch it first: git fetch https://github.com/paperclipai/paperclip.git master:$UPSTREAM" >&2
@@ -241,12 +249,16 @@ resolve() {
 
 # Sets of full shas, one per line (bash 3.2 on macOS has no associative arrays).
 TAKEN="$NL" PARTIAL="$NL" SKIPPED="$NL"
+# The skipped and taken shas as recorded, one per line, for the adapt overlap.
+DECIDED=""
 add() { eval "$1=\"\${$1}$2\$NL\""; }
 has() { case "$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }
 
 # "Upstream-Commit: <sha> taken|partial" anywhere in a message, so the line
 # still counts after a squash merge folds it into the body.
 while read -r sha kind; do
+  [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
+  [ "$CHECK" -eq 0 ] || continue
   full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
   if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
@@ -257,6 +269,8 @@ done < <(git log --format=%B "$BASE..$MAIN" \
 if [ -f "$TAKEN_FILE" ]; then
   while read -r sha kind _; do
     case "$sha" in ''|'#'*) continue ;; esac
+    [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
+    [ "$CHECK" -eq 0 ] || continue
     full="$(resolve "$sha" "doc/upstream-taken.txt")"
     [ -n "$full" ] || continue
     case "$kind" in
@@ -273,10 +287,34 @@ SKIP_LINES=""
 if [ -f "$SKIP_FILE" ]; then
   while read -r sha reason; do
     case "$sha" in ''|'#'*) continue ;; esac
+    DECIDED="$DECIDED$sha$NL"
+    [ "$CHECK" -eq 0 ] || continue
     full="$(resolve "$sha" "doc/upstream-skipped.txt")"
     if [ -n "$full" ]; then add SKIPPED "$full"; SKIP_LINES="$SKIP_LINES$full $sha $reason$NL"; fi
   done < "$SKIP_FILE"
 fi
+
+# Adapt lines whose commit is already skipped or taken, matched by sha prefix.
+OVERLAP=()
+if [ -f "$ADAPT_FILE" ]; then
+  while read -r sha _; do
+    case "$sha" in ''|'#'*) continue ;; esac
+    a="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+    while read -r d; do
+      [ -n "$d" ] || continue
+      d="$(printf '%s' "$d" | tr 'A-F' 'a-f')"
+      case "$a" in "$d"*) ;; *) case "$d" in "$a"*) ;; *) continue ;; esac ;; esac
+      OVERLAP+=("in adapt and skipped/taken: $sha")
+      break
+    done <<< "$DECIDED"
+  done < "$ADAPT_FILE"
+fi
+if [ "$CHECK" -eq 1 ]; then
+  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped or taken."; exit 0; fi
+  printf '%s\n' "${OVERLAP[@]}"
+  exit 1
+fi
+[ "${#OVERLAP[@]}" -eq 0 ] || printf 'warning: %s\n' "${OVERLAP[@]}" >&2
 
 # For --clash and --revisit: "<full sha> <sha> <file>" for each file a skipped
 # commit touched. Built here, not in clash(), which runs in $(...).

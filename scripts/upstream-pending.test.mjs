@@ -359,6 +359,28 @@ test("marks decided-adapt commits and counts them; --adapt-only skips the walk",
   }
 });
 
+test("--check flags an adapt line whose commit is skipped or taken, else passes", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const check = () => spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--check"], { cwd: dir, encoding: "utf8" });
+    const adapt = (lines) => writeFileSync(join(dir, "doc/upstream-adapt.txt"), `# comment\n${lines}`);
+    adapt(`${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n${up.skipped} 2026-11-16 GRE-5527 later skipped\n`);
+    let r = check();
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, `in adapt and skipped/taken: ${up.skipped}\n`);
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8" });
+    assert.match(full.stderr, new RegExp(`^warning: in adapt and skipped/taken: ${up.skipped}$`, "m"));
+    // Clean, and no upstream ref needed.
+    adapt(`${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n`);
+    git(dir, "update-ref", "-d", "refs/upstream/master");
+    r = check();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "ok: no adapt line is skipped or taken.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("moves a pending commit whose PR is watched to Security-looking with its reason", () => {
   const { dir, base, up } = fixture();
   try {
