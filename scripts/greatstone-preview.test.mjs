@@ -1005,6 +1005,83 @@ test("status says starting while the worker runs, even when the pid on record is
   });
 });
 
+// Runs `wait <args>` in the background with a short check interval; done
+// resolves to { code, out } when it exits.
+function startWait(env, script, ...args) {
+  const child = spawn("bash", [script, "wait", ...args], { env: { ...env, GSAM_PREVIEW_WAIT_INTERVAL_S: "0.2" } });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, out })));
+  return { output: () => out, done, kill: () => child.kill("SIGKILL") };
+}
+
+test("wait checks the start until the preview is up, then exits 0 (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, port, openGate }) => {
+    const started = run("start", "rc-1");
+    assert.equal(started.code, 0, started.out);
+    assert.match(started.out, /^Next: 'scripts\/greatstone-preview\.sh wait' waits until it is up \(exit 0\) or failed \(exit 1\)/m);
+    const waiting = startWait(env, script);
+    try {
+      await waitFor("a starting check", () => (waiting.output().match(/^wait: \d+s of 900s: starting /gm) ?? []).length >= 2);
+      openGate();
+      const { code, out } = await waiting.done;
+      assert.equal(code, 0, out);
+      assert.match(out, /^Start: +up \(rc-1, /m);
+      assert.match(out, new RegExp(`^Preview is up after \\d+s: http://localhost:${port} runs rc-1\\.$`, "m"));
+    } finally {
+      waiting.kill();
+    }
+  });
+});
+
+test("wait exits 1 and says why when the start fails (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const waiting = startWait(env, script);
+    try {
+      await waitFor("a starting check", () => /^wait: \d+s of 900s: starting /m.test(waiting.output()));
+      openGate();
+      const { code, out } = await waiting.done;
+      assert.equal(code, 1, out);
+      assert.match(out, /^Start: +failed /m);
+      assert.match(out, /^ +preview: the database copy \(seed-preview\) failed \(exit 1\)\.$/m);
+      assert.match(out, /^preview: the start of rc-1 failed after \d+s; see the lines above and \S+start\.log\.$/m);
+    } finally {
+      waiting.kill();
+    }
+  }, { FAKE_SEED_FAIL: "1" });
+});
+
+test("wait exits 1 at --timeout-seconds and names the timeout; the start goes on (GRE-7114)", async () => {
+  await withFakeStart(async ({ env, script, run, openGate }) => {
+    assert.equal(run("start", "rc-1").code, 0);
+    const { code, out } = await startWait(env, script, "--timeout-seconds", "1").done;
+    assert.equal(code, 1, out);
+    assert.match(out, /^wait: 0s of 1s: starting /m);
+    assert.match(out, /^preview: the preview of rc-1 was not up within the timeout of 1 seconds \(--timeout-seconds\); it is still starting\./m);
+    assert.match(run("status").out, /^Start: +starting /m);
+    openGate();
+    assert.equal((await startWait(env, script, "--timeout-seconds=60").done).code, 0);
+  });
+});
+
+test("wait refuses a bad timeout, and fails when no start is on record (GRE-7114)", () => {
+  const root = mkdtempSync(join(tmpdir(), "gs-preview-root-"));
+  try {
+    for (const args of [["--timeout-seconds", "0"], ["--timeout-seconds", "ten"], ["--timeout-seconds"], ["now"]]) {
+      const r = runPreview(["wait", ...args], root);
+      assert.equal(r.code, 1, args.join(" "));
+      assert.match(r.out, /^preview: (--timeout-seconds takes a whole number|usage: greatstone-preview\.sh wait)/m, args.join(" "));
+    }
+    const none = runPreview(["wait"], root);
+    assert.equal(none.code, 1);
+    assert.match(none.out, /^preview: no start is on record and no preview runs; start one with 'greatstone-preview\.sh start <tag>'\.$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a stalled step fails the start at its time limit, and pnpm gets no Corepack prompt (GRE-3505)", async () => {
   await withFakeStart(async ({ root, run, readPnpm }) => {
     assert.equal(run("start", "rc-1").code, 0);

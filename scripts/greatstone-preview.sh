@@ -7,6 +7,10 @@
 #   scripts/greatstone-preview.sh status        say whether the last start is starting, up or failed, what
 #                                               the preview runs, which migrations it applied on start,
 #                                               and whether any agent run started
+#   scripts/greatstone-preview.sh wait [--timeout-seconds N]
+#                                               check the start every 15 seconds until it is up (exit 0),
+#                                               failed (exit 1) or N seconds (default 900) passed (exit 1);
+#                                               reads only, so stopping it changes nothing
 #   scripts/greatstone-preview.sh switch-tests  run the tests of every Experimental switch that is on
 #                                               (the preview has live's values); fails when one fails
 #   scripts/greatstone-preview.sh shot <path> <name>
@@ -451,7 +455,8 @@ cmd_start_background() {
   fi
   say "Starting the preview of $tag ($START_COMMIT) in the background: pid $pid, log $START_LOG"
   say "It takes 8 to 12 minutes and goes on after this shell or agent run ends."
-  say "Check it with 'scripts/greatstone-preview.sh status' (starting, up or failed). Do not start it again."
+  say "Next: 'scripts/greatstone-preview.sh wait' waits until it is up (exit 0) or failed (exit 1), at most 15 minutes;"
+  say "give '--timeout-seconds N' below your tool's time limit, or run it in the background. 'status' checks once. Do not start it again."
 }
 
 # The background start: waits until the preview lock names it, records its own
@@ -549,6 +554,54 @@ cmd_status() {
       process.exitCode = 1;
     }
   ' "$PREVIEW_URL" "$started" || say "  agent runs: unknown (query failed)"
+}
+
+# Waits for the background start: checks it as `status` does every
+# GSAM_PREVIEW_WAIT_INTERVAL_S seconds (default 15), prints one line per check,
+# and ends at "up" (exit 0), "failed" (exit 1) or the timeout (exit 1). Agents
+# wrote this loop by hand in each run and got it wrong once (GRE-7106). It only
+# reads, so a tool time limit that stops it changes nothing; it never starts,
+# stops or takes the lock.
+cmd_wait() {
+  local limit=900 interval="${GSAM_PREVIEW_WAIT_INTERVAL_S:-15}" began elapsed out what
+  local usage="usage: greatstone-preview.sh wait [--timeout-seconds N]"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --timeout-seconds) [ $# -ge 2 ] || die "$usage"; limit="$2"; shift 2 ;;
+      --timeout-seconds=*) limit="${1#*=}"; shift ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || die "--timeout-seconds takes a whole number of seconds above 0, not '$limit'."
+  began=$(date +%s)
+  while :; do
+    elapsed=$(( $(date +%s) - began ))
+    out="$(start_status)"
+    # start_status's first line is "Start:      <up|starting|failed> (...)".
+    what="$(printf '%s\n' "$out" | sed -n '1s/^Start: *\([a-z]*\) .*/\1/p')"
+    case "$what" in
+      up)
+        printf '%s\n' "$out"
+        say "Preview is up after ${elapsed}s: $PREVIEW_URL runs $(preview_state tag)."
+        return 0 ;;
+      failed)
+        printf '%s\n' "$out"
+        die "the start of $(start_state tag) failed after ${elapsed}s; see the lines above and $(start_state log)." ;;
+      starting)
+        say "wait: ${elapsed}s of ${limit}s: starting ($(tail -n 1 "$(start_state log)" 2>/dev/null || true))" ;;
+      *)
+        # No background start on record: the queue's own start runs in the
+        # foreground, and stop forgets the start.
+        if preview_running; then
+          say "No background start is on record, but a preview runs: $PREVIEW_URL runs $(preview_state tag)."
+          return 0
+        fi
+        die "no start is on record and no preview runs; start one with 'greatstone-preview.sh start <tag>'." ;;
+    esac
+    [ "$elapsed" -lt "$limit" ] \
+      || die "the preview of $(start_state tag) was not up within the timeout of ${limit} seconds (--timeout-seconds); it is still starting. Wait again or check with 'greatstone-preview.sh status'; do not start it again."
+    sleep "$interval"
+  done
 }
 
 # The preview is a copy of the live data, so its Experimental switches are the
@@ -739,10 +792,11 @@ case "${1:-}" in
     fi ;;
   _start-detached) shift; start_detached "$@" ;;
   status) cmd_status ;;
+  wait) shift; cmd_wait "$@" ;;
   switch-tests) queue_guard; preview_lock "$@"; cmd_switch_tests ;;
   shot) shift; cmd_shot "$@" ;;
   script) shift; cmd_script "$@" ;;
   evidence) shift; cmd_evidence "$@" ;;
   stop) queue_guard; preview_lock "$@"; cmd_stop ;;
-  *) die "usage: greatstone-preview.sh start <tag> | status | switch-tests | shot <page path> <name> | script <file.mjs> [args] | evidence [<tag>] | stop" ;;
+  *) die "usage: greatstone-preview.sh start <tag> | status | wait [--timeout-seconds N] | switch-tests | shot <page path> <name> | script <file.mjs> [args] | evidence [<tag>] | stop" ;;
 esac
