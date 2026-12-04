@@ -1,0 +1,9 @@
+# Upstream pull requests (`paperclipai/paperclip`) we watch for security
+# before they merge (GRE-7134).
+# Read by scripts/upstream-pending.sh: a pending commit whose subject ends in
+# "(#<PR>)" for a PR listed here goes under "Security-looking" with
+# "[watch: <reason>]". `--watch` lists the ones not merged yet, for the daily note.
+# Remove a line when its commit is taken or skipped.
+# Format: #<PR> <YYYY-MM-DD added> <reason>
+#23161 2026-11-29 agents change their own sandbox and permission settings
+#23169 2026-11-30 tool gateway accepts a mismatched projectId

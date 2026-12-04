@@ -3,7 +3,8 @@
 # (see doc/GREATSTONE-WAY-OF-WORKING.md, "Taking upstream code").
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
-#                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--today <YYYY-MM-DD>]
+#                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
+#                               [--today <YYYY-MM-DD>]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -48,6 +49,14 @@
 # why the commit does not apply.
 # --revisit prints only the skip lines that say "revisit", each followed by the
 # pending commits that touch the same files ("[shares: <files>]").
+# doc/upstream-watch.txt lists upstream pull requests we watch for security
+# before they merge: "#<PR> <YYYY-MM-DD added> <reason>". A pending commit whose
+# subject ends in "(#<PR>)" for a listed PR goes under "Security-looking" with
+# "[watch: <reason>]". Remove the line when that commit is taken or skipped.
+# --watch prints only the watched PRs that are not merged yet ("#<PR> <state>
+# <date> <reason> -- <title>"), read with `gh pr view` (read-only), and a
+# "MERGED" line for each one merged but still in the file. No commit walk, no
+# upstream ref; always exits 0. Use it for the daily note.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -59,6 +68,7 @@ ADVISORIES=0
 ADVISORIES_ONLY=0
 ADAPT_ONLY=0
 REVISIT=0
+WATCH_ONLY=0
 TODAY="$(date +%Y-%m-%d)"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -71,8 +81,9 @@ while [ "$#" -gt 0 ]; do
     --advisories-only) ADVISORIES=1; ADVISORIES_ONLY=1; shift ;;
     --adapt-only) ADAPT_ONLY=1; shift ;;
     --revisit) REVISIT=1; shift ;;
+    --watch) WATCH_ONLY=1; shift ;;
     --today) TODAY="$2"; shift 2 ;;
-    -h|--help) sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -83,8 +94,46 @@ TAKEN_FILE="$ROOT/doc/upstream-taken.txt"
 SKIP_FILE="$ROOT/doc/upstream-skipped.txt"
 ADAPT_FILE="$ROOT/doc/upstream-adapt.txt"
 ADVISORY_FILE="$ROOT/doc/upstream-advisories.txt"
+WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
+
+# doc/upstream-watch.txt: "#<PR> <YYYY-MM-DD added> <reason>".
+# WATCH holds "<PR number> <date> <reason>" lines.
+WATCH=""
+if [ -f "$WATCH_FILE" ]; then
+  while read -r pr since reason; do
+    case "$pr" in ''|'#'|'#'[!0-9]*) continue ;; esac
+    pr="${pr#\#}"
+    if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+      echo "warning: doc/upstream-watch.txt: '$pr' is not a PR number" >&2
+      continue
+    fi
+    WATCH="$WATCH$pr ${since:-?} ${reason:-?}$NL"
+  done < "$WATCH_FILE"
+fi
+
+# --watch: the watched PRs not merged yet, by `gh pr view` (read-only).
+if [ "$WATCH_ONLY" -eq 1 ]; then
+  lines=() merged=()
+  while read -r pr since reason; do
+    [ -n "$pr" ] || continue
+    if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,title --jq '.state + " " + .title' 2>/dev/null)"; then
+      lines+=("#$pr ? $since $reason -- could not read with gh pr view")
+      continue
+    fi
+    state="${info%% *}"
+    if [ "$state" = "MERGED" ]; then
+      merged+=("MERGED #$pr $since $reason -- in the pending list; remove the line when taken or skipped")
+    else
+      lines+=("#$pr $state $since $reason -- ${info#* }")
+    fi
+  done <<< "$WATCH"
+  echo "## Watch (${#lines[@]} not merged)"
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
+  [ "${#merged[@]}" -eq 0 ] || printf '%s\n' "${merged[@]}"
+  exit 0
+fi
 
 # --advisories: upstream advisories against doc/upstream-advisories.txt.
 # The node step prints "R <report line>" and "M <ghsa> <sha prefix | #PR>"
@@ -313,6 +362,18 @@ advisory_for() {
   [ -z "$ids" ] || printf '  [%s]' "$ids"
 }
 
+# "  [watch: <reason>]" when commit $1's subject ends in "(#<PR>)" for a PR in
+# doc/upstream-watch.txt, else nothing.
+watch_for() {
+  local pr entry
+  [ -n "$WATCH" ] || return 0
+  pr="$(git log -1 --format=%s "$1" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p')"
+  [ -n "$pr" ] || return 0
+  case "$NL$WATCH" in *"$NL$pr "*) ;; *) return 0 ;; esac
+  entry="$NL$WATCH"; entry="${entry#*"$NL$pr "}"; entry="${entry%%"$NL"*}"
+  printf '  [watch: %s]' "${entry#* }"
+}
+
 # Security-looking: a security word in the subject, or a CVE/GHSA id anywhere.
 # Upstream bodies are long, so security words in the body match too much.
 SECURITY_SUBJECT_RE='\(auth|secur|vulnerab|xss|csrf|ssrf|inject|traversal|redact|leak|credential|secret|sanitiz|bypass|privilege|authoriz|authenticat|permission|grant|token|ownership'
@@ -425,7 +486,7 @@ while read -r sha; do
     line="$line  [$(clash "$sha")]"
   fi
   if has "$PARTIAL" "$sha"; then partial+=("$line"); continue; fi
-  ghsa="$(advisory_for "$sha")"
+  ghsa="$(advisory_for "$sha")$(watch_for "$sha")"
   if [ -n "$ghsa" ]; then
     security+=("$line$ghsa")
   elif git log -1 --format=%s "$sha" | grep -qiE "$SECURITY_SUBJECT_RE" \

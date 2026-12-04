@@ -359,6 +359,66 @@ test("marks decided-adapt commits and counts them; --adapt-only skips the walk",
   }
 });
 
+test("moves a pending commit whose PR is watched to Security-looking with its reason", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    // #7 is the plain fix; #70 must not match it, and #3 is skipped.
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "# comment\n#70 2026-11-29 other PR\n#7 2026-11-30 pickers accept a mismatched projectId\n#3 2026-11-30 skipped one\n",
+    );
+    const out = run(dir, "--base", base, "--main", "main");
+    assert.match(out, /## Security-looking \(2\)\n/);
+    assert.match(out, new RegExp(`^${short(up.plain)} .*\\(#7\\)  \\[watch: pickers accept a mismatched projectId\\]$`, "m"));
+    assert.match(out, /## Other \(0\)\n/);
+    assert.match(out, /Pending: 2\./);
+    assert.ok(!out.includes("other PR") && !out.includes("skipped one"), out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--watch lists watched PRs not merged yet and changes nothing", () => {
+  const { dir } = fixture();
+  try {
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "# comment\n#23161 2026-11-29 own sandbox settings\n#23169 2026-11-30 mismatched projectId\n#5 2026-11-01 merged one\n",
+    );
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pr-23161.txt"), "OPEN fix(agents): keep agents from changing their own settings\n");
+    writeFileSync(join(bin, "pr-23169.txt"), "OPEN fix(tool-gateway): reject mismatched projectId\n");
+    writeFileSync(join(bin, "pr-5.txt"), "MERGED fix: plain cherry-pick\n");
+    // `gh pr view <N> ...`: print the state and title for PR N.
+    writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\necho "$*" >> "${bin}/args.txt"\ncat "${bin}/pr-$3.txt"\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const { BASH_ENV: _, ...env } = process.env;
+    const before = git(dir, "status", "--porcelain");
+    const refsBefore = git(dir, "show-ref");
+    // No upstream ref needed.
+    const out = runEnv(dir, { ...env, PATH: `${bin}:${process.env.PATH}` }, "--upstream", "refs/upstream/nope", "--watch");
+    assert.equal(
+      out,
+      [
+        "## Watch (2 not merged)",
+        "#23161 OPEN 2026-11-29 own sandbox settings -- fix(agents): keep agents from changing their own settings",
+        "#23169 OPEN 2026-11-30 mismatched projectId -- fix(tool-gateway): reject mismatched projectId",
+        "MERGED #5 2026-11-01 merged one -- in the pending list; remove the line when taken or skipped",
+        "",
+      ].join("\n"),
+    );
+    assert.match(readArgs(dir), /^pr view 23161 --repo paperclipai\/paperclip /m);
+    assert.equal(git(dir, "status", "--porcelain"), before, "working tree unchanged");
+    assert.equal(git(dir, "show-ref"), refsBefore, "refs unchanged");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Upstream edits c after the skipped commit that added it, so the edit does not apply on main.
 function fixtureWithSkipDependent() {
   const f = fixture();
