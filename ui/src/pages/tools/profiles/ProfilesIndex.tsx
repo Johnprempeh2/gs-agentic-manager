@@ -8,6 +8,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   Sheet,
   SheetContent,
@@ -203,103 +204,101 @@ export function ProfilesIndex({
           <EmptyTemplatePicker onPick={(key) => navigate(newProfileHref(key))} />
         )
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border">
-          <table className="w-full table-fixed text-sm">
-            <colgroup>
-              <col className="w-(--sz-30pct)" />
-              <col className="w-(--sz-18pct)" />
-              <col className="w-(--sz-24pct)" />
-              <col className="w-(--sz-12pct)" />
-              <col className="w-(--sz-12pct)" />
-              <col className="w-10" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-border bg-muted/40 text-left text-xs font-medium text-muted-foreground">
-                <th className="px-3 py-2 font-medium">Profile</th>
-                <th className="px-3 py-2 font-medium">Allows</th>
-                <th className="px-3 py-2 font-medium">Assigned to</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Updated</th>
-                <th className="w-10 px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((profile) => {
-                const assigned = assignedLabel(profile.summary);
-                const draft = isDraft(profile);
-                const open = () => navigate(draft ? `/apps/advanced/profiles/${profile.id}/edit` : `/apps/advanced/profiles/${profile.id}`);
-                return (
-                  <tr
-                    key={profile.id}
-                    className="group h-10 border-b border-border last:border-0 hover:bg-accent/40"
-                  >
-                    <td className="min-w-0 px-3 py-1.5">
-                      <button
-                        type="button"
-                        onClick={open}
-                        title={profile.name}
-                        className="block w-full truncate text-left font-medium text-foreground hover:underline"
-                      >
-                        {profile.name}
-                      </button>
-                    </td>
-                    <td className="px-3 py-1.5 text-muted-foreground">
-                      <span className="inline-flex items-center gap-2">
-                        <span>{allowsLabel(profile.summary)}</span>
-                        {(profile.newToolsPendingCount ?? 0) > 0 ? (
-                          <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200">
-                            {profile.newToolsPendingCount} new
-                          </Badge>
-                        ) : null}
+        <Table containerClassName="rounded-lg border border-border" className="table-fixed min-w-(--sz-40rem)">
+          <colgroup>
+            <col className="w-(--sz-30pct)" />
+            <col className="w-(--sz-18pct)" />
+            <col className="w-(--sz-24pct)" />
+            <col className="w-(--sz-12pct)" />
+            <col className="w-(--sz-12pct)" />
+            <col className="w-10" />
+          </colgroup>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Profile</TableHead>
+              <TableHead>Allows</TableHead>
+              <TableHead>Assigned to</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Updated</TableHead>
+              <TableHead className="w-10" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((profile) => {
+              const assigned = assignedLabel(profile.summary);
+              const draft = isDraft(profile);
+              const open = () => navigate(draft ? `/apps/advanced/profiles/${profile.id}/edit` : `/apps/advanced/profiles/${profile.id}`);
+              return (
+                <TableRow
+                  key={profile.id}
+                  className="group h-10 hover:bg-accent/40"
+                >
+                  <TableCell className="min-w-0 px-3 py-1.5">
+                    <button
+                      type="button"
+                      onClick={open}
+                      title={profile.name}
+                      className="block w-full truncate text-left font-medium text-foreground hover:underline"
+                    >
+                      {profile.name}
+                    </button>
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5 text-muted-foreground">
+                    <span className="inline-flex items-center gap-2">
+                      <span>{allowsLabel(profile.summary)}</span>
+                      {(profile.newToolsPendingCount ?? 0) > 0 ? (
+                        <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200">
+                          {profile.newToolsPendingCount} new
+                        </Badge>
+                      ) : null}
+                    </span>
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5">
+                    {assigned.unassigned ? (
+                      <span className="text-muted-foreground">
+                        {assigned.text}
+                        <span className="ml-1 text-xs text-subtle-foreground">(does not change access)</span>
                       </span>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      {assigned.unassigned ? (
-                        <span className="text-muted-foreground">
-                          {assigned.text}
-                          <span className="ml-1 text-xs text-subtle-foreground">(does not change access)</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-foreground">
-                          {profile.summary.isCompanyDefault ? null : (
-                            <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                          )}
-                          {assigned.text}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <span className="inline-flex items-center gap-2">
-                        <Badge variant={statusVariant(profile.status)}>{STATUS_LABEL[profile.status]}</Badge>
-                        {draft ? (
-                          <button
-                            type="button"
-                            onClick={open}
-                            className="text-xs font-medium text-primary hover:underline"
-                          >
-                            Resume
-                          </button>
-                        ) : null}
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-foreground">
+                        {profile.summary.isCompanyDefault ? null : (
+                          <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                        {assigned.text}
                       </span>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <RelativeTime value={profile.updatedAt} />
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      <RowMenu
-                        onEdit={open}
-                        onDuplicate={() => duplicate.mutate(profile)}
-                        onArchive={() => setActionDialog({ kind: "archive", profile })}
-                        onRestore={profile.status === "archived" ? () => setActionDialog({ kind: "restore", profile }) : undefined}
-                        onDelete={() => setActionDialog({ kind: "delete", profile })}
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5">
+                    <span className="inline-flex items-center gap-2">
+                      <Badge variant={statusVariant(profile.status)}>{STATUS_LABEL[profile.status]}</Badge>
+                      {draft ? (
+                        <button
+                          type="button"
+                          onClick={open}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Resume
+                        </button>
+                      ) : null}
+                    </span>
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5">
+                    <RelativeTime value={profile.updatedAt} />
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5 text-right">
+                    <RowMenu
+                      onEdit={open}
+                      onDuplicate={() => duplicate.mutate(profile)}
+                      onArchive={() => setActionDialog({ kind: "archive", profile })}
+                      onRestore={profile.status === "archived" ? () => setActionDialog({ kind: "restore", profile }) : undefined}
+                      onDelete={() => setActionDialog({ kind: "delete", profile })}
+                    />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       )}
 
       {resolverDialog}
