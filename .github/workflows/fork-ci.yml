@@ -8,7 +8,7 @@
 # scripts/check-fork-workflows.mjs keeps it that way after upstream merges.
 #
 #   guard      the rebrand is complete, no upstream workflow came back and the
-#              ui token gates pass
+#              ui token gates pass, and the metric tests (pnpm test:metrics)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -152,6 +152,12 @@ jobs:
       # `check` line failing the step (--fail-on-check), on fixtures.
       - name: Licence diff script tests
         run: node --test scripts/licence-diff.test.mjs
+
+      # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
+      # (pnpm test:metrics, node builtins only, under a second). The
+      # ui-budgets job in metric-budgets.yml stays manual.
+      - name: Metric calculator and budget tests
+        run: npm run --silent test:metrics
 
       # GRE-6167: the repository is public. Only the lines this pull request adds
       # are checked for secrets and blocklisted client names (a second or two).
