@@ -1,3 +1,4 @@
+import { NativeSelect } from "../../components/ui/native-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { configFieldsForSection } from "../config-sections";
 import type { AdapterConfigFieldsProps } from "../types";
@@ -29,6 +30,8 @@ import {
 
 const inputClass =
   "w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-subtle-foreground";
+// Matches the text fields above in size and face; the shared NativeSelect supplies the focus ring.
+const selectClass = "h-auto border-border bg-transparent px-2.5 py-1.5 font-mono";
 const instructionsFileHint =
   "Absolute path to a markdown file (e.g. AGENTS.md) that defines this agent's behavior. Injected into the system prompt at runtime. Note: Codex may still auto-apply repo-scoped AGENTS.md files from the workspace.";
 const defaultOpenCodeRunnerModel = "openrouter/deepseek/deepseek-v4-flash-0731";
@@ -163,8 +166,8 @@ export function CodexLocalConfigFields({
           label="Execution engine"
           hint="Default uses ACP. If ACP is unavailable, the run fails with a setup error. Choose CLI explicitly to use it."
         >
-          <select
-            className={inputClass}
+          <NativeSelect
+            className={selectClass}
             value={engine}
             onChange={(e) => {
               const value =
@@ -185,7 +188,7 @@ export function CodexLocalConfigFields({
             <option value="auto">Default (ACP)</option>
             <option value="cli">Codex CLI</option>
             <option value="acp">ACP</option>
-          </select>
+          </NativeSelect>
         </Field>
       )}
       {runnerManaged && (
@@ -193,8 +196,8 @@ export function CodexLocalConfigFields({
           label="Provider"
           hint="The runner persists this provider with each run so recovery cannot drift after configuration changes."
         >
-          <select
-            className={inputClass}
+          <NativeSelect
+            className={selectClass}
             value={runnerProvider}
             onChange={(event) => {
               const provider = isPaperclipRunnerProvider(event.target.value)
@@ -233,7 +236,7 @@ export function CodexLocalConfigFields({
             <option value="claude_managed">Claude Managed</option>
             <option value="aws_agentcore">AWS AgentCore</option>
             <option value="acpx">ACPX Claude</option>
-          </select>
+          </NativeSelect>
         </Field>
       )}
       {runnerManaged && runnerProvider === "claude_managed" && (
@@ -435,8 +438,8 @@ export function CodexLocalConfigFields({
           label="Runner lifecycle"
           hint="Turn by turn suspends after each run. Warm keeps the same provider process available between governed runs."
         >
-          <select
-            className={inputClass}
+          <NativeSelect
+            className={selectClass}
             value={runnerLifecycleMode}
             onChange={(event) => {
               const value = event.target.value === "warm" ? "warm" : "per_turn";
@@ -447,7 +450,7 @@ export function CodexLocalConfigFields({
           >
             <option value="per_turn">Turn by turn</option>
             <option value="warm">Warm session</option>
-          </select>
+          </NativeSelect>
         </Field>
       )}
       {runnerManaged && runnerLifecycleMode === "warm" && (
@@ -521,8 +524,8 @@ export function CodexLocalConfigFields({
             label="ACP session mode"
             hint="Persistent keeps ACP session state between runs. One-shot starts fresh each run."
           >
-            <select
-              className={inputClass}
+            <NativeSelect
+              className={selectClass}
               value={
                 isCreate
                   ? (values!.codexAcpMode ?? "persistent")
@@ -542,14 +545,14 @@ export function CodexLocalConfigFields({
             >
               <option value="persistent">Persistent</option>
               <option value="oneshot">One-shot</option>
-            </select>
+            </NativeSelect>
           </Field>
           <Field
             label="ACP non-interactive permissions"
             hint="Fallback if the ACP agent asks for input outside an interactive session."
           >
-            <select
-              className={inputClass}
+            <NativeSelect
+              className={selectClass}
               value={
                 isCreate
                   ? (values!.codexAcpNonInteractivePermissions ?? "deny")
@@ -568,7 +571,7 @@ export function CodexLocalConfigFields({
             >
               <option value="deny">Deny</option>
               <option value="fail">Fail</option>
-            </select>
+            </NativeSelect>
           </Field>
           {!managedSandboxOnly && (
             <Field
