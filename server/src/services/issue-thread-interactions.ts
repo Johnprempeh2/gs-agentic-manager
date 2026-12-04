@@ -43,6 +43,7 @@ import type {
   CancelIssueThreadInteraction,
   ConnectionIntentInteraction,
   CreateIssueThreadInteraction,
+  CreatedIssueThreadInteraction,
   InteractionResolverGovernance,
   IssueReviewPolicy,
   IssueThreadInteraction,
@@ -3643,7 +3644,7 @@ export function issueThreadInteractionService(
       input: CreateIssueThreadInteraction,
       actor: InteractionActor,
       options: CreateInteractionOptions = {},
-    ) => {
+    ): Promise<CreatedIssueThreadInteraction> => {
       const data = normalizeCreateInteractionInput(
         createIssueThreadInteractionSchema.parse(input),
       );
@@ -3807,7 +3808,7 @@ export function issueThreadInteractionService(
           }
           const interaction = hydrateInteraction(existing);
           await enqueueIssueInteractionChatPublications(db, interaction);
-          return interaction;
+          return { ...interaction, supersededInteractionIds: [] };
         }
       }
 
@@ -3939,6 +3940,7 @@ export function issueThreadInteractionService(
           // other agents' or other kinds' pending cards are untouched.
           const canSupersedeSiblingCards =
             options.supersedePendingSiblingInteractions !== false &&
+            data.replacePending !== false &&
             ((data.kind === "request_confirmation" &&
               data.payload.toolAction === undefined &&
               data.payload.secretProposal === undefined) ||
@@ -4030,7 +4032,7 @@ export function issueThreadInteractionService(
         }
         const interaction = hydrateInteraction(existing);
         await enqueueIssueInteractionChatPublications(db, interaction);
-        return interaction;
+        return { ...interaction, supersededInteractionIds: [] };
       }
 
       await touchIssue(db, issue.id);
@@ -4045,7 +4047,11 @@ export function issueThreadInteractionService(
         interactionKind: interaction.kind,
         usedDeprecatedResolverPolicyAlias,
       });
-      return interaction;
+      // Tell the caller which of its older pending cards this one replaced.
+      return {
+        ...interaction,
+        supersededInteractionIds: superseded.map((row) => row.id),
+      };
     },
 
     /**

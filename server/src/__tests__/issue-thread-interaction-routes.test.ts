@@ -2566,6 +2566,55 @@ describe.sequential("issue thread interaction routes", () => {
     );
   });
 
+  it("passes replacePending to the service and returns the superseded card ids (GRE-7060)", async () => {
+    const app = await createApp({
+      type: "agent",
+      agentId: CREATED_AGENT_ID,
+      companyId: "company-1",
+      runId: RUN_1,
+    });
+    mockInteractionService.create.mockResolvedValueOnce({
+      id: "interaction-2",
+      companyId: "company-1",
+      issueId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "ask_user_questions",
+      status: "pending",
+      continuationPolicy: "wake_assignee",
+      payload: { version: 1, questions: [] },
+      result: null,
+      supersededInteractionIds: ["interaction-old"],
+    });
+
+    const question = {
+      kind: "ask_user_questions",
+      payload: {
+        version: 1,
+        questions: [{
+          id: "q",
+          prompt: "Which one?",
+          selectionMode: "single",
+          options: [{ id: "a", label: "A" }],
+        }],
+      },
+    };
+    const res = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
+      .send({ ...question, replacePending: false });
+
+    expect(res.status).toBe(201);
+    expect(res.body.supersededInteractionIds).toEqual(["interaction-old"]);
+    expect(mockInteractionService.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ replacePending: false }),
+      expect.anything(),
+    );
+
+    const invalid = await request(app)
+      .post("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/interactions")
+      .send({ ...question, replacePending: "no" });
+    expect(invalid.status).toBe(400);
+  });
+
   describe("approval cards for visual work (GRE-451)", () => {
     const agentActor = {
       type: "agent",
