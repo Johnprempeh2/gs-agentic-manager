@@ -181,6 +181,18 @@ one-line comment first, which moves S1 without the real work getting any
 faster (S1 median 40.5 s → 12.1 s while wake → first non-comment action stayed
 at 48 s). A fix that improves S1 but not S1-work has only moved the comment.
 
+**S1 by wake reason and adapter** (`s1.byWake` in `metrics.json`, report
+only, GRE-7098). Pooled S1 moves when the mix of runs changes even if no run
+got faster (gear 1 on 2 Nov removed most reviewer runs). The report shows S1
+per wake reason (`context_snapshot->>'wakeReason'`) and per agent adapter type,
+with count, median and p95, plus a **same-mix median**: this window's runs
+reweighted so each wake reason has the share it had in the previous window
+(each run weighs `prior share of its reason / runs of that reason this window`;
+weighted median with the same midpoint rule as the plain median). If the pooled
+median drops but the same-mix median does not, the drop is the mix, not speed.
+`coveredPriorShare` says how much of last window's mix is still present; reasons
+new this window get weight 0. No budget reads `s1.byWake`.
+
 ## Known limits
 
 - "Useful action" means the first *visible* write, such as a comment, status
