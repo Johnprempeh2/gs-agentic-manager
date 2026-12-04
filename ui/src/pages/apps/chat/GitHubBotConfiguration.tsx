@@ -12,12 +12,14 @@ import { chatEndpointsApi } from "@/api/chatEndpoints";
 import { githubChatApi } from "@/api/githubChat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { Link } from "@/lib/router";
 import { CLIENT_BRAND_NAME } from "@/lib/client-brand";
 
+// Still used by GitHubBotManagement and GitHubChatSetup until their slice swaps them to NativeSelect.
 export const githubSelectClass =
   "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
 const eventLabels = {
@@ -74,9 +76,8 @@ export function GitHubPolicyEditor({
         <Label htmlFor="github-invocation">
           When should this agent review?
         </Label>
-        <select
+        <NativeSelect
           id="github-invocation"
-          className={githubSelectClass}
           value={policy.invocation}
           onChange={(e) =>
             set(
@@ -92,7 +93,7 @@ export function GitHubPolicyEditor({
           <option value="allowed_authors">
             Allowed authors’ PRs and authorized mentions
           </option>
-        </select>
+        </NativeSelect>
         <p className="text-xs text-muted-foreground">
           Newly added people have a separate automatic-review setting in Access.
         </p>
@@ -202,9 +203,8 @@ export function GitHubPolicyEditor({
       </div>
       <div className="space-y-2">
         <Label htmlFor="github-prompt-event">Event prompts</Label>
-        <select
+        <NativeSelect
           id="github-prompt-event"
-          className={githubSelectClass}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value as typeof prompt)}
         >
@@ -213,7 +213,7 @@ export function GitHubPolicyEditor({
               {eventLabels[event]}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         <Textarea
           aria-label={`${eventLabels[prompt]} prompt`}
           value={policy.prompts[prompt]}
@@ -251,9 +251,8 @@ export function GitHubPolicyEditor({
           <Label htmlFor="github-severity">
             Minimum inline comment severity
           </Label>
-          <select
+          <NativeSelect
             id="github-severity"
-            className={githubSelectClass}
             value={policy.minimumCommentSeverity}
             onChange={(e) =>
               set(
@@ -265,7 +264,7 @@ export function GitHubPolicyEditor({
             <option value="info">Info</option>
             <option value="warning">Warning</option>
             <option value="error">Error</option>
-          </select>
+          </NativeSelect>
           <p className="text-xs text-muted-foreground">
             Hidden comments still count in the assessment.
           </p>
@@ -297,9 +296,8 @@ export function GitHubPolicyEditor({
       </div>
       <div className="space-y-2">
         <Label htmlFor="github-rating">GS Agentic Manager Review check</Label>
-        <select
+        <NativeSelect
           id="github-rating"
-          className={githubSelectClass}
           value={policy.ratingThreshold ?? "report"}
           onChange={(e) =>
             set(
@@ -316,7 +314,7 @@ export function GitHubPolicyEditor({
             </option>
           ))}
           <option value="report">Report only</option>
-        </select>
+        </NativeSelect>
         <p className="text-xs text-muted-foreground">
           {CLIENT_BRAND_NAME} computes the result for the exact reviewed commit.
           Incomplete reviews cannot pass. To require it before merging, select
@@ -391,9 +389,8 @@ export function GitHubAccessEditor({
         <Label htmlFor="github-responsible">
           Responsible user for automatic events
         </Label>
-        <select
+        <NativeSelect
           id="github-responsible"
-          className={githubSelectClass}
           value={configuration.responsibleUserId}
           onChange={(e) =>
             onChange({ ...configuration, responsibleUserId: e.target.value })
@@ -404,7 +401,7 @@ export function GitHubAccessEditor({
               {member.user?.name ?? member.user?.email ?? member.principalId}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         <p className="text-xs text-muted-foreground">
           Accountable for automatic tasks. The PR author and webhook sender
           remain recorded separately.
@@ -412,9 +409,8 @@ export function GitHubAccessEditor({
       </div>
       <div className="space-y-2">
         <Label htmlFor="github-member-access">Company member access</Label>
-        <select
+        <NativeSelect
           id="github-member-access"
-          className={githubSelectClass}
           value={configuration.memberAccess}
           onChange={(e) =>
             onChange({
@@ -425,7 +421,7 @@ export function GitHubAccessEditor({
         >
           <option value="all_linked">All linked company members</option>
           <option value="selected">Only selected linked members</option>
-        </select>
+        </NativeSelect>
         <p className="text-xs text-muted-foreground">
           Members connect their own GitHub account.{" "}
           <Link
@@ -657,9 +653,8 @@ export function GitHubAccessEditor({
           </div>
           <div className="space-y-2">
             <Label htmlFor="github-guest-sponsor">Sponsor</Label>
-            <select
+            <NativeSelect
               id="github-guest-sponsor"
-              className={githubSelectClass}
               value={sponsor}
               onChange={(e) => setSponsor(e.target.value)}
             >
@@ -668,7 +663,7 @@ export function GitHubAccessEditor({
                   {member.user?.name ?? member.principalId}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           {candidate && (
             <p className="text-sm">
