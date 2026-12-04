@@ -40,7 +40,7 @@ import {
 import { and, desc, eq, sql } from "drizzle-orm";
 import { logger } from "../middleware/logger.js";
 import { getManagedInstanceConfig, type ManagedInstanceConfig } from "./managed-config.js";
-import { applyEntitlementsToExperimental } from "./entitlement-runtime.js";
+import { applyClientInstallRules, applyEntitlementsToExperimental } from "./entitlement-runtime.js";
 import { getOperatorSettingDefaults } from "./setting-defaults.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
@@ -686,8 +686,12 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
   // features last, so neither a stored nor a managed "on" passes it.
   // GRE-1382: a dependent switch (Board on Strategy) reads off without what
   // it needs, whichever layer turned that off.
-  const resolveExperimental = (experimental: InstanceExperimentalSettings) =>
-    applyFeatureDependencies(applyEntitlementsToExperimental(experimental));
+  // GRE-2346: in a client install the Website screens need the signed key,
+  // and Greatstone-only switches read off whatever any layer says.
+  const resolveExperimental = (experimental: InstanceExperimentalSettings) => {
+    const narrowed = applyEntitlementsToExperimental(experimental);
+    return applyFeatureDependencies(managedConfig ? applyClientInstallRules(narrowed) : narrowed);
+  };
 
   async function toExperimentalView(
     row: Pick<typeof instanceSettings.$inferSelect, "id" | "experimental">,
