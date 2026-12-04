@@ -709,4 +709,42 @@ describe("issue graph liveness classifier", () => {
     ]);
     expect(fresh.findings).toEqual([]);
   });
+
+  // GRE-7242 (row 259): GRE-1673 showed "covered" through Flint for weeks after Flint's last run.
+  it("counts an agent reviewer as a live path only with a run or wake on the task in the last 24 hours", () => {
+    const reviewIssueId = "review-1";
+    const reviewerId = "flint-1";
+    const now = new Date("2026-12-04T12:00:00.000Z");
+    const review = issue({
+      id: reviewIssueId,
+      identifier: "GRE-1673",
+      title: "PR #853 review",
+      status: "in_review",
+      assigneeAgentId: coderId,
+      executionState: { status: "pending", currentParticipant: { type: "agent", agentId: reviewerId } },
+    });
+    const run = (startedAt: string, agentId = reviewerId) => ({
+      id: `run-${agentId}-${startedAt}`,
+      companyId,
+      issueId: reviewIssueId,
+      agentId,
+      status: "failed",
+      createdAt: startedAt,
+    });
+    const paths = (recentRuns: ReturnType<typeof run>[]) =>
+      classifyIssueReviewPaths({
+        issues: [review],
+        relations: [],
+        agents: [agent(), manager, agent({ id: reviewerId, name: "Flint" })],
+        recentRuns,
+        now,
+      }, review);
+
+    expect(paths([])).toEqual([]);
+    expect(paths([run("2026-10-19T05:38:44.778Z"), run("2026-12-03T11:59:59.000Z")])).toEqual([]);
+    expect(paths([run("2026-12-04T11:00:00.000Z", coderId)])).toEqual([]);
+    expect(paths([run("2026-12-04T11:00:00.000Z")])).toEqual([
+      expect.objectContaining({ kind: "execution_participant", agentId: reviewerId }),
+    ]);
+  });
 });

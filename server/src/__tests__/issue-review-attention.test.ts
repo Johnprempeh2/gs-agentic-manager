@@ -191,6 +191,13 @@ describeEmbeddedPostgres("issue review attention", () => {
       payload: { title: "Review" },
     });
     await db.insert(issueApprovals).values({ companyId, issueId: approvalIssueId, approvalId });
+    // GRE-7242: an agent reviewer counts only after a run on the task in the last 24 hours.
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId,
+      status: "succeeded",
+      contextSnapshot: { issueId: participantIssueId },
+    });
     await db.insert(heartbeatRuns).values({
       companyId,
       agentId,
@@ -275,6 +282,43 @@ describeEmbeddedPostgres("issue review attention", () => {
     expect(row?.reviewAttention).toMatchObject({
       state: "covered",
       paths: [expect.objectContaining({ kind: "queued_wake", label: "Queued issue commented wake" })],
+    });
+  });
+
+  // GRE-7242 (row 259): GRE-1673 showed "covered" through Flint weeks after Flint's last (failed) run.
+  it("shows an agent reviewer with no run or wake on the task in 24 hours as stalled", async () => {
+    const { companyId, agentId } = await seed();
+    const reviewerId = randomUUID();
+    await db.insert(agents).values({ id: reviewerId, companyId, name: "Flint", role: "qa", status: "idle" });
+    const issueId = await insertReview({
+      companyId,
+      agentId,
+      identifier: "RVA-10",
+      executionState: { status: "pending", currentParticipant: { type: "agent", agentId: reviewerId } },
+    });
+    const dayMs = 24 * 60 * 60 * 1000;
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "failed",
+      contextSnapshot: { issueId },
+      createdAt: new Date(Date.now() - 46 * dayMs),
+    });
+
+    let row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({ state: "stalled", paths: [] });
+
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "succeeded",
+      contextSnapshot: { issueId },
+      createdAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+    row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({
+      state: "covered",
+      paths: [expect.objectContaining({ kind: "execution_participant", responder: "Flint" })],
     });
   });
 

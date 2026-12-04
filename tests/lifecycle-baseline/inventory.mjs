@@ -95,6 +95,7 @@ export const lanes = {
       // GRE-7050: an in-review task with an open blocker shows the end of its blocker chain, not stalled_review or its reviewer.
       `${server}in-review-blocked-chain-attention.test.ts`,
       // GRE-7052: a review kept alive only by wakes queued over 24h ago shows as stalled, not covered.
+      // GRE-7242: an agent reviewer with no run or wake on the task in 24h shows as stalled, not covered.
       `${server}issue-review-attention.test.ts`,
     ],
   },
