@@ -54,6 +54,10 @@ Disk space: each night adds about 2 GB (the files archive and the dump). 14 nigh
 
 ## Install (John, once, by hand)
 
+This is the only nightly backup script. Until it is installed, cron runs the old `~/GSAM/nightly-backup.sh`,
+which writes only the log, so `/api/health` shows `liveBackup: not_configured` and a failed night shows
+nowhere (GRE-7364: still the case on 5 Dec 2026).
+
 After the pull request is merged and the dev checkout is on `main`:
 
 ```sh
@@ -118,6 +122,9 @@ compressed). 14 of them need about 23 GB on C:.
 
 ```sh
 bash scripts/live-backup/live-backup.test.sh
+cd server && npx vitest run src/__tests__/live-backup-script-health.test.ts
 ```
 
-The test uses synthetic data in a temp folder only: a fake GSAM home, a fake master key and a stub database dump.
+Both use synthetic data in a temp folder only: a fake GSAM home, a fake master key and a stub database dump.
+The second runs the script and reads its state file with the server's health check: a good night gives
+`liveBackup.status: ok`, a failed step warns with the step, and a backup over 30 hours old warns.
