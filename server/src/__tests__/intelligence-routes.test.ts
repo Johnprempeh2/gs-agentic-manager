@@ -282,7 +282,7 @@ describePostgres("intelligence routes", () => {
     await db.insert(intelligenceBoardSnapshots).values({ companyId: withData.company.id, board: "ai_systems", snapshotDate: "2026-11-01", entries: [] });
     await db.insert(intelligenceReports).values({ companyId: withReport.company.id, reportDate: "2026-11-01", kind: "daily_pulse", sections: {} });
 
-    const migration = readFileSync(new URL("../../../packages/db/src/migrations/0433_intelligence_settings.sql", import.meta.url), "utf8");
+    const migration = readFileSync(new URL("../../../packages/db/src/migrations/0436_intelligence_settings.sql", import.meta.url), "utf8");
     const seedStatement = migration.split("--> statement-breakpoint").find((part) => part.includes("INSERT INTO"))!;
     await db.execute(sql.raw(seedStatement));
     await db.execute(sql.raw(seedStatement)); // re-running changes nothing

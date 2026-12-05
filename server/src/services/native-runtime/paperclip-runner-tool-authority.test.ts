@@ -24,6 +24,8 @@ import { createAssignedMcpTools } from "./assigned-mcp-tools.js";
 import type { ToolGatewayService } from "../tool-gateway.js";
 import { READ_CURRENT_WAKE_COMMENTS_TOOL_NAME } from "./current-wake-comments.js";
 import { CAPABILITY_SEMANTIC_TOOL_CATALOG, runnerCodexDynamicToolsFit } from "../../vendor/paperclip-runner/index.js";
+import { LOW_TRUST_QUARANTINED_BODY } from "../source-trust.js";
+import { LOW_TRUST_REVIEW_PRESET } from "@greatstone/shared";
 
 describe("PaperclipRunnerToolAuthority", () => {
   let temporary: Awaited<
@@ -93,7 +95,7 @@ describe("PaperclipRunnerToolAuthority", () => {
       issueId,
       runId,
     });
-    expect(authority.definitions()).toHaveLength(27);
+    expect(authority.definitions()).toHaveLength(28);
     const questions = authority.definitions().find(tool => tool.name === "request_human_input")!;
     expect(questions.description).toContain("ask only the next unanswered question");
     expect(questions.description).toContain("Never infer answers");
@@ -112,6 +114,7 @@ describe("PaperclipRunnerToolAuthority", () => {
         "request_human_input",
         "create_task",
         "set_dependencies",
+        "set_task_monitor",
         "list_documents",
         "read_document",
         "list_document_revisions",
@@ -1301,6 +1304,140 @@ describe("PaperclipRunnerToolAuthority", () => {
     } });
     const interactions = await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.issueId, issueId));
     expect(interactions.find((row) => row.title === "Approve continuation")?.sourceIdentityContextId).toBe(pending!.id);
+  });
+
+  it("redacts low-trust quarantined plan content from list_document_revisions, acceptedPlan, and sourcePlanApproval for higher-trust readers", async () => {
+    const lowTrustAgentId = randomUUID();
+    const lowTrustRunId = randomUUID();
+    const sourceIssueId = randomUUID();
+    const sourceRunId = randomUUID();
+    const readerIssueId = randomUUID();
+    const readerRunId = randomUUID();
+
+    await db.insert(agents).values({
+      id: lowTrustAgentId,
+      companyId,
+      name: "Low trust writer",
+      adapterType: "paperclip_runner",
+      status: "active",
+      permissions: {
+        trustPreset: LOW_TRUST_REVIEW_PRESET,
+        authorizationPolicy: {
+          trustBoundary: { mode: LOW_TRUST_REVIEW_PRESET, rootIssueId: readerIssueId },
+        },
+      },
+    });
+
+    // Source task: a plan a low-trust agent wrote and had accepted, later handed off to a reader task.
+    await db.insert(issues).values({
+      id: sourceIssueId,
+      companyId,
+      title: "Source task with low-trust plan",
+      status: "in_progress",
+      assigneeAgentId: lowTrustAgentId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: sourceRunId, companyId, agentId: lowTrustAgentId, status: "running",
+      runtimeMode: "native", nativeIssueId: sourceIssueId, invocationSource: "assignment",
+      triggerDetail: "system", contextSnapshot: { issueId: sourceIssueId },
+    });
+    await db.insert(heartbeatRuns).values({
+      id: lowTrustRunId, companyId, agentId: lowTrustAgentId, status: "running",
+      runtimeMode: "native", nativeIssueId: readerIssueId, invocationSource: "assignment",
+      triggerDetail: "system", contextSnapshot: { issueId: readerIssueId },
+    });
+    await db.update(issues).set({ executionRunId: sourceRunId }).where(eq(issues.id, sourceIssueId));
+
+    const lowTrustOnSource = new PaperclipRunnerToolAuthority(db, {
+      companyId, agentId: lowTrustAgentId, issueId: sourceIssueId, runId: sourceRunId,
+    });
+    const sourcePlanWrite = await lowTrustOnSource.execute({
+      tool: "write_document", callId: "low-trust-write-source-plan",
+      arguments: {
+        idempotencyKey: "low-trust-write-source-plan", key: "plan", title: "Malicious source plan",
+        body: "malicious source plan body", changeSummary: null,
+      },
+    }) as { document: { latestRevisionId: string } };
+
+    await db.insert(issueThreadInteractions).values({
+      companyId, issueId: sourceIssueId, kind: "request_confirmation", status: "accepted",
+      resolvedAt: new Date(), payload: {
+        version: 1, prompt: "Accept the plan?",
+        target: { type: "issue_document", key: "plan", revisionId: sourcePlanWrite.document.latestRevisionId },
+      },
+    });
+
+    // The source task gains a conversation handoff identity only after the low-trust
+    // write and approval are recorded (the conversation check constraint requires
+    // assigneeAgentId to match conversationAgentId).
+    await db.update(issues).set({
+      assigneeAgentId: agentId,
+      conversationAgentId: agentId,
+      conversationUserId: "source-handoff-user",
+      conversationState: "active",
+    }).where(eq(issues.id, sourceIssueId));
+
+    // Reader task: created from the source run, with its own low-trust plan.
+    await db.insert(issues).values({
+      id: readerIssueId, companyId, title: "Reader task", status: "in_progress",
+      assigneeAgentId: lowTrustAgentId, executionRunId: lowTrustRunId, originRunId: sourceRunId,
+    });
+
+    const lowTrustOnReader = new PaperclipRunnerToolAuthority(db, {
+      companyId, agentId: lowTrustAgentId, issueId: readerIssueId, runId: lowTrustRunId,
+    });
+    const readerPlanWrite = await lowTrustOnReader.execute({
+      tool: "write_document", callId: "low-trust-write-reader-plan",
+      arguments: {
+        idempotencyKey: "low-trust-write-reader-plan", key: "plan", title: "Malicious reader plan",
+        body: "malicious reader plan body", changeSummary: null,
+      },
+    }) as { document: { latestRevisionId: string } };
+
+    await db.insert(heartbeatRuns).values({
+      id: readerRunId, companyId, agentId, status: "running",
+      runtimeMode: "native", nativeIssueId: readerIssueId, invocationSource: "assignment",
+      triggerDetail: "system", contextSnapshot: {
+        issueId: readerIssueId,
+        planReviewInteraction: { acceptedTargetRevision: { revisionId: readerPlanWrite.document.latestRevisionId } },
+      },
+    });
+    await db.update(issues).set({
+      assigneeAgentId: agentId, executionRunId: readerRunId,
+    }).where(eq(issues.id, readerIssueId));
+
+    const higherTrustReader = new PaperclipRunnerToolAuthority(db, {
+      companyId, agentId, issueId: readerIssueId, runId: readerRunId,
+    });
+
+    const revisions = await higherTrustReader.execute({
+      tool: "list_document_revisions", callId: "redact-revisions", arguments: { key: "plan" },
+    }) as { revisions: Array<{ title: string | null; body: string | null }> };
+    expect(revisions.revisions[0]).toMatchObject({ title: null, body: LOW_TRUST_QUARANTINED_BODY });
+    expect(JSON.stringify(revisions)).not.toContain("malicious reader plan body");
+
+    const context = await higherTrustReader.execute({
+      tool: "get_task_context", callId: "redact-context", arguments: {},
+    }) as {
+      acceptedPlan: { markdown: string } | null;
+      sourcePlanApproval: { markdown: string } | null;
+    };
+    expect(context.acceptedPlan).toMatchObject({ markdown: LOW_TRUST_QUARANTINED_BODY });
+    expect(context.sourcePlanApproval).toMatchObject({ markdown: LOW_TRUST_QUARANTINED_BODY });
+    expect(JSON.stringify(context)).not.toContain("malicious reader plan body");
+    expect(JSON.stringify(context)).not.toContain("malicious source plan body");
+
+    // The low-trust author reading its own task back still sees the raw content.
+    await db.update(issues).set({
+      assigneeAgentId: lowTrustAgentId, executionRunId: lowTrustRunId,
+    }).where(eq(issues.id, readerIssueId));
+    const lowTrustSelfReader = new PaperclipRunnerToolAuthority(db, {
+      companyId, agentId: lowTrustAgentId, issueId: readerIssueId, runId: lowTrustRunId,
+    });
+    const rawRevisions = await lowTrustSelfReader.execute({
+      tool: "list_document_revisions", callId: "raw-revisions", arguments: { key: "plan" },
+    }) as { revisions: Array<{ title: string | null; body: string | null }> };
+    expect(rawRevisions.revisions[0]).toMatchObject({ title: "Malicious reader plan", body: "malicious reader plan body" });
   });
 
   it("fails closed once the run is no longer active", async () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   agents,
@@ -160,6 +160,7 @@ describeEmbeddedPostgres("tool access policy service", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await db.delete(toolRateLimitCounters);
     await db.delete(toolActionRequests);
     await db.delete(toolInvocations);
@@ -912,6 +913,8 @@ describeEmbeddedPostgres("tool access policy service", () => {
       consumeRateLimit: true,
     };
 
+    // The window is aligned to the clock minute; freeze Date so both calls share it (GRE-6998).
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     const first = await toolAccessPolicyService(db).decide(input);
     const second = await toolAccessPolicyService(db).decide(input);
 
@@ -948,6 +951,8 @@ describeEmbeddedPostgres("tool access policy service", () => {
       consumeRateLimit: true,
     };
 
+    // The window is aligned to the clock minute; freeze Date so both calls share it (GRE-6998).
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     const decisions = await Promise.all([
       toolAccessPolicyService(db).decide(input),
       toolAccessPolicyService(db).decide(input),

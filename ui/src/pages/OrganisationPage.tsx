@@ -30,7 +30,7 @@ import {
   useEngagementCase,
 } from "@/components/OrganisationHub";
 import { PageTabBar } from "@/components/PageTabBar";
-import { PrototypeList } from "@/components/prototypes/PrototypeList";
+import { BuildsSection } from "@/components/builds/BuildList";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -209,7 +209,7 @@ export function OrganisationPage() {
             <DocumentsPanel caseId={clientCaseId} organisationId={organisation.id} history={history.data} shared={shared} />
           ) : null}
           {!engagementLoading && tab === "deliverables" ? <DeliverablesPanel caseId={clientCaseId} companyId={companyId} /> : null}
-          {tab === "prototypes" ? <PrototypeList companyId={companyId} organisationId={organisation.id} /> : null}
+          {tab === "prototypes" ? <BuildsSection companyId={companyId} organisationId={organisation.id} /> : null}
           {tab === "commerce" ? <CommercePanel companyId={companyId} websiteOrganisationId={websiteOrganisationId} /> : null}
           {tab === "billing" ? <BillingPanel companyId={companyId} websiteOrganisationId={websiteOrganisationId} /> : null}
           {!engagementLoading && tab === "activity" ? <ActivityPanel detail={engagement.detail} stages={engagement.stages} history={history.data} websiteOrganisationId={websiteOrganisationId} /> : null}

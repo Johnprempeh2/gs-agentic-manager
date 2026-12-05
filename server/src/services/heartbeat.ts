@@ -1,6 +1,7 @@
 import { isWhatsAppWebRunner, whatsappWebConfig, whatsappWebIssueBinding } from "./whatsapp-web-chat.js";
 import { resolveHeartbeatGitHubAccess } from "./heartbeat-github-access.js";
 import { currentServiceHold } from "./service-hold.js";
+import { isUnstartedTaskQuestionAnswer } from "./unstarted-task-question-answer.js";
 import { applyWorkspaceRestoreFailure } from "@greatstone/adapter-utils/workspace-restore-result";
 import { hasWorkspaceRestoreFailure } from "@greatstone/shared";
 import { externalConversationStateSql, nonIdleSlackIssueCondition } from "./slack-conversation-state.js";
@@ -622,6 +623,12 @@ import {
   reviewPathConsumedRefFromRun,
 } from "./recovery/review-path-recovery.js";
 import { resolveRequiredSuccessfulRunHandoffOnValidPath } from "./successful-run-handoff-state.js";
+import {
+  closedIssueIdsForParentWake,
+  findParentWakeCoverage,
+  isParentWakeCoverageCandidate,
+  logParentWakeSkipped,
+} from "./parent-wake-coverage.js";
 import { taskWatchdogService } from "./task-watchdogs.js";
 import { withAgentStartLock } from "./agent-start-lock.js";
 import {
@@ -11757,6 +11764,16 @@ export function heartbeatService(
     monitorScheduledBy: string | null;
   }
 
+  // A native run that owns this task must finish before its one-shot monitor
+  // can admit a successor. The scheduler will see the saved timer on a later tick.
+  function noActiveNativeMonitorRun() {
+    return sql`not exists (select 1 from ${heartbeatRuns} monitor_run
+      where monitor_run.company_id = ${issues.companyId}
+        and monitor_run.native_issue_id = ${issues.id}
+        and monitor_run.runtime_mode = 'native'
+        and monitor_run.status in ('queued', 'running', 'scheduled_retry'))`;
+  }
+
   function parseMonitorDate(value: string | null | undefined) {
     if (!value) return null;
     const date = new Date(value);
@@ -12485,6 +12502,7 @@ export function heartbeatService(
         .where(
           and(
             eq(issues.id, issueId),
+            noActiveNativeMonitorRun(),
             sql`${issues.monitorNextCheckAt} is not null`,
             isNull(issues.assigneeUserId),
             sql`${issues.assigneeAgentId} is not null`,
@@ -12526,6 +12544,7 @@ export function heartbeatService(
       .where(
         and(
           eq(companies.status, "active"),
+          noActiveNativeMonitorRun(),
           sql`${issues.monitorNextCheckAt} is not null`,
           lte(issues.monitorNextCheckAt, now),
           isNull(issues.assigneeUserId),
@@ -12554,6 +12573,7 @@ export function heartbeatService(
           .where(
             and(
               eq(issues.id, due.id),
+              noActiveNativeMonitorRun(),
               sql`${issues.monitorNextCheckAt} is not null`,
               lte(issues.monitorNextCheckAt, now),
               isNull(issues.assigneeUserId),
@@ -21474,6 +21494,10 @@ export function heartbeatService(
     return recovery.reconcileWaitingDatesPassed(opts);
   }
 
+  async function reconcileStaleAgentQuestions(opts?: { companyId?: string | null; now?: Date }) {
+    return recovery.reconcileStaleAgentQuestions(opts);
+  }
+
   async function reconcileAnsweredCardBlocks(opts?: { companyId?: string | null }) {
     return recovery.reconcileAnsweredCardBlocks(opts);
   }
@@ -23472,11 +23496,14 @@ export function heartbeatService(
           // Claim the issue under the same active-status predicate used by the
           // queued-run staleness gate. This is the final atomic guard before
           // dispatch: an operator parking the issue after claim but before this
-          // checkout must not be overwritten by the continuation.
+          // checkout must not be overwritten by the continuation. A todo task
+          // that has never started has nothing parked, so it may start here.
+          const startsUnstartedTask = issueContext.status === "todo" &&
+            await isUnstartedTaskQuestionAnswer(db, { companyId: agent.companyId, issueId, interactionId: context.interactionId });
           await issuesSvc.checkout(
             issueId,
             agent.id,
-            [...resolvedInteractionCheckoutExpectedStatuses()],
+            [...resolvedInteractionCheckoutExpectedStatuses(), ...(startsUnstartedTask ? ["todo"] : [])],
             run.id,
           );
           context[GSAM_HARNESS_CHECKOUT_KEY] = true;
@@ -29608,6 +29635,48 @@ export function heartbeatService(
       });
       return null;
     }
+    // GRE-7018: a "child closed" or "blockers resolved" wake the agent already
+    // covered with a later run or comment on this task creates no run. A
+    // parked copy of the same wake gets this check in the release drain.
+    const parentWakeReason = reason ?? readNonEmptyString(enrichedContextSnapshot.wakeReason);
+    if (
+      issueId && isUuidLike(issueId) &&
+      isParentWakeCoverageCandidate({
+        wakeReason: parentWakeReason,
+        carriesIndependentInput:
+          Boolean(durableRequest) ||
+          Boolean(opts.manualUserWake) ||
+          Boolean(executionWaitRequestId) ||
+          isInteractionResolutionWakePayload(payload ?? {}) ||
+          hasInteractionContinuationWakeContext(enrichedContextSnapshot) ||
+          enrichedContextSnapshot.resumeIntent === true,
+      })
+    ) {
+      const coverage = await findParentWakeCoverage(db, {
+        companyId: agent.companyId,
+        issueId,
+        agentId,
+        closedIssueIds: closedIssueIdsForParentWake(payload, enrichedContextSnapshot),
+        wakeCommentIds: [
+          ...extractWakeCommentIds(enrichedContextSnapshot),
+          ...queuedCommentIdsFromRunContext(enrichedContextSnapshot),
+        ],
+      });
+      if (coverage) {
+        await writeSkippedRequest("issue_parent_wake_covered", {
+          error: "Agent already saw the closed issue in a later run or comment",
+        });
+        await logParentWakeSkipped(db, {
+          companyId: agent.companyId,
+          issueId,
+          agentId,
+          wakeReason: parentWakeReason!,
+          wakeupRequestId: null,
+          coverage,
+        });
+        return null;
+      }
+    }
 
     if (issueId) {
       const activePauseHold = await treeControlSvc.getActivePauseHoldGate(
@@ -33203,6 +33272,7 @@ export function heartbeatService(
 
     reconcileOverdueHumanWaits,
     reconcileWaitingDatesPassed,
+    reconcileStaleAgentQuestions,
     reconcileAnsweredCardBlocks,
 
     scanSilentActiveRuns,

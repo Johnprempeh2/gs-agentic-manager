@@ -24,6 +24,7 @@ import { useCanManageWebsite } from "./WebsiteSetup";
 import { WebsiteRedirects } from "./WebsiteRedirects";
 import { WebsiteMediaLibrary } from "./WebsiteMediaLibrary";
 import { queryKeys } from "../../lib/queryKeys";
+import { useConfirm } from "../../context/ConfirmContext";
 import { useWebsiteContentLive, WebsiteContentLiveContext, websiteStatusWord } from "../../lib/website-status";
 
 type FieldSchema = {
@@ -150,6 +151,7 @@ function EntryEditor({ companyId, siteId, collection, singular, entryId, onClose
   companyId: string; siteId: string; collection: string; singular: string; entryId: string | null; onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const definition = websiteCollectionDefinition(collection)!;
   const detail = useQuery({ queryKey: ["website-entry", companyId, siteId, entryId], queryFn: () => websiteModuleApi.entry(companyId, siteId, entryId!), enabled: !!entryId });
   const revisions = useQuery({ queryKey: ["website-entry-revisions", companyId, siteId, entryId], queryFn: () => websiteModuleApi.entryRevisions(companyId, siteId, entryId!), enabled: !!entryId });
@@ -207,7 +209,9 @@ function EntryEditor({ companyId, siteId, collection, singular, entryId, onClose
   const entry = detail.data as WebsiteEntryDetail | undefined;
   const dirty = !!entry && (entryKey.trim() !== entry.entryKey || JSON.stringify(fields) !== JSON.stringify(entry.content));
   const restore = async (revisionId: string) => {
-    if (!entryId || !window.confirm("Restore this version? It becomes a new draft after you save. The live site does not change until you Deploy.")) return;
+    if (!entryId) return;
+    const ok = await confirm({ title: "Restore this version?", description: "It becomes a new draft after you save. The live site does not change until you Deploy.", confirmLabel: "Restore" });
+    if (!ok) return;
     try {
       const old = await websiteModuleApi.entryRevision(companyId, siteId, entryId, revisionId);
       setFields(old.content);
@@ -225,7 +229,7 @@ function EntryEditor({ companyId, siteId, collection, singular, entryId, onClose
     {entry ? <div className="flex flex-wrap gap-2">
       {entry.status === "draft" && !canApprove ? <Button variant="outline" onClick={() => changeStatus.mutate("review")} disabled={changeStatus.isPending || save.isPending || dirty}>Send for review</Button> : null}
       {(entry.status === "draft" || entry.status === "review") && canApprove && !dirty ? <Button variant="outline" onClick={() => saveAndApprove.mutate(false)} disabled={changeStatus.isPending || saveAndApprove.isPending}>Approve</Button> : null}
-      <Button variant="ghost" onClick={() => { if (window.confirm(`Archive this ${singular}? It leaves the live site after the next Publish and Deploy. History stays.`)) changeStatus.mutate("archive"); }} disabled={changeStatus.isPending}>Archive</Button>
+      <Button variant="ghost" onClick={async () => { if (await confirm({ title: `Archive this ${singular}?`, description: "It leaves the live site after the next Publish and Deploy. History stays.", confirmLabel: "Archive", tone: "destructive" })) changeStatus.mutate("archive"); }} disabled={changeStatus.isPending}>Archive</Button>
     </div> : null}
     {message ? <p role="status" className="text-sm text-status-success">{message}</p> : null}
     {save.error || changeStatus.error ? <p role="alert" className="text-sm text-status-danger">{errorStateMessage(save.error ?? changeStatus.error)}</p> : null}

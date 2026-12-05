@@ -3,7 +3,8 @@
 # (see doc/GREATSTONE-WAY-OF-WORKING.md, "Taking upstream code").
 #
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
-#                               [--advisories | --advisories-only]
+#                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
+#                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -38,6 +39,35 @@
 # line for each advisory that names commits. It skips the commit walk (minutes
 # on thousands of pending commits) and needs no upstream ref: use it for the
 # daily check, and the full --advisories report for the Monday sync.
+# doc/upstream-adapt.txt lists commits Beacon decided to adapt (port by hand).
+# A pending commit listed there gets "adapt (since <date>) <task>", and the
+# header says "Carried adapt: N, oldest X days." so it cannot drop out of view.
+# --adapt-only prints only that header and the carried lines (no commit walk,
+# for the daily note). --today sets the day the age is counted to.
+# With --clash, a conflicting file that an older skipped commit (in
+# doc/upstream-skipped.txt) touched gets "(skipped <sha>, ...)": the skip may be
+# why the commit does not apply.
+# --revisit prints only the skip lines that say "revisit", each followed by the
+# pending commits that touch the same files ("[shares: <files>]").
+# doc/upstream-watch.txt lists upstream pull requests we watch for security
+# before they merge: "#<PR> <YYYY-MM-DD added> <reason>". A pending commit whose
+# subject ends in "(#<PR>)" for a listed PR goes under "Security-looking" with
+# "[watch: <reason>]". Remove the line when that commit is taken or skipped.
+# --watch prints only the watched PRs that are not merged yet ("#<PR> <state>
+# <date> <reason> -- <title>"), read with `gh pr view` (read-only), and a
+# "MERGED" line for each one merged but still in the file. No commit walk, no
+# upstream ref; always exits 0. Use it for the daily note.
+# --sorted <file> reads the daily check's verdicts (the "upstream-sort" document
+# on GRE-82, saved to a file): "<sha> <YYYY-MM-DD> take|adapt|skip <reason>",
+# a later line for the same sha wins. Each listed commit gets
+# "[sorted: <verdict> <date> <reason>]" and the header adds "Unsorted: N." (the
+# pending commits with no verdict). A malformed line gets a warning and is
+# ignored. The Monday sync moves the skip lines into doc/upstream-skipped.txt.
+# A line in doc/upstream-adapt.txt whose commit is already skipped or taken
+# (skip file, taken file or a `taken` trailer) is stale: every run warns
+# "in adapt and skipped/taken: <sha>" on stderr. --check prints only those lines
+# on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
+# compared as recorded, by prefix).
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -47,6 +77,12 @@ COUNT_ONLY=0
 CLASH=0
 ADVISORIES=0
 ADVISORIES_ONLY=0
+ADAPT_ONLY=0
+REVISIT=0
+WATCH_ONLY=0
+TODAY="$(date +%Y-%m-%d)"
+SORTED_FILE=""
+CHECK=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -56,7 +92,13 @@ while [ "$#" -gt 0 ]; do
     --clash) CLASH=1; shift ;;
     --advisories) ADVISORIES=1; shift ;;
     --advisories-only) ADVISORIES=1; ADVISORIES_ONLY=1; shift ;;
-    -h|--help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --adapt-only) ADAPT_ONLY=1; shift ;;
+    --revisit) REVISIT=1; shift ;;
+    --watch) WATCH_ONLY=1; shift ;;
+    --today) TODAY="$2"; shift 2 ;;
+    --sorted) SORTED_FILE="$2"; shift 2 ;;
+    --check) CHECK=1; shift ;;
+    -h|--help) sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -65,9 +107,48 @@ done
 ROOT="$(git rev-parse --show-toplevel)"
 TAKEN_FILE="$ROOT/doc/upstream-taken.txt"
 SKIP_FILE="$ROOT/doc/upstream-skipped.txt"
+ADAPT_FILE="$ROOT/doc/upstream-adapt.txt"
 ADVISORY_FILE="$ROOT/doc/upstream-advisories.txt"
+WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
+
+# doc/upstream-watch.txt: "#<PR> <YYYY-MM-DD added> <reason>".
+# WATCH holds "<PR number> <date> <reason>" lines.
+WATCH=""
+if [ -f "$WATCH_FILE" ]; then
+  while read -r pr since reason; do
+    case "$pr" in ''|'#'|'#'[!0-9]*) continue ;; esac
+    pr="${pr#\#}"
+    if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+      echo "warning: doc/upstream-watch.txt: '$pr' is not a PR number" >&2
+      continue
+    fi
+    WATCH="$WATCH$pr ${since:-?} ${reason:-?}$NL"
+  done < "$WATCH_FILE"
+fi
+
+# --watch: the watched PRs not merged yet, by `gh pr view` (read-only).
+if [ "$WATCH_ONLY" -eq 1 ]; then
+  lines=() merged=()
+  while read -r pr since reason; do
+    [ -n "$pr" ] || continue
+    if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,title --jq '.state + " " + .title' 2>/dev/null)"; then
+      lines+=("#$pr ? $since $reason -- could not read with gh pr view")
+      continue
+    fi
+    state="${info%% *}"
+    if [ "$state" = "MERGED" ]; then
+      merged+=("MERGED #$pr $since $reason -- in the pending list; remove the line when taken or skipped")
+    else
+      lines+=("#$pr $state $since $reason -- ${info#* }")
+    fi
+  done <<< "$WATCH"
+  echo "## Watch (${#lines[@]} not merged)"
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
+  [ "${#merged[@]}" -eq 0 ] || printf '%s\n' "${merged[@]}"
+  exit 0
+fi
 
 # --advisories: upstream advisories against doc/upstream-advisories.txt.
 # The node step prints "R <report line>" and "M <ghsa> <sha prefix | #PR>"
@@ -148,6 +229,7 @@ if [ -z "$MAIN" ]; then
   if git rev-parse -q --verify origin/main^{commit} >/dev/null; then MAIN="origin/main"; else MAIN="main"; fi
 fi
 for ref in "$UPSTREAM" "$MAIN" "$BASE"; do
+  [ "$CHECK" -eq 0 ] || [ "$ref" != "$UPSTREAM" ] || continue
   if ! git rev-parse -q --verify "$ref^{commit}" >/dev/null; then
     echo "error: $ref is not a commit here." >&2
     [ "$ref" = "$UPSTREAM" ] && echo "fetch it first: git fetch https://github.com/paperclipai/paperclip.git master:$UPSTREAM" >&2
@@ -167,12 +249,16 @@ resolve() {
 
 # Sets of full shas, one per line (bash 3.2 on macOS has no associative arrays).
 TAKEN="$NL" PARTIAL="$NL" SKIPPED="$NL"
+# The skipped and taken shas as recorded, one per line, for the adapt overlap.
+DECIDED=""
 add() { eval "$1=\"\${$1}$2\$NL\""; }
 has() { case "$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }
 
 # "Upstream-Commit: <sha> taken|partial" anywhere in a message, so the line
 # still counts after a squash merge folds it into the body.
 while read -r sha kind; do
+  [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
+  [ "$CHECK" -eq 0 ] || continue
   full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
   if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
@@ -183,6 +269,8 @@ done < <(git log --format=%B "$BASE..$MAIN" \
 if [ -f "$TAKEN_FILE" ]; then
   while read -r sha kind _; do
     case "$sha" in ''|'#'*) continue ;; esac
+    [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
+    [ "$CHECK" -eq 0 ] || continue
     full="$(resolve "$sha" "doc/upstream-taken.txt")"
     [ -n "$full" ] || continue
     case "$kind" in
@@ -194,12 +282,137 @@ if [ -f "$TAKEN_FILE" ]; then
 fi
 
 # doc/upstream-skipped.txt: "<sha> <reason>".
+# SKIP_LINES holds "<full sha> <sha> <reason>" lines.
+SKIP_LINES=""
 if [ -f "$SKIP_FILE" ]; then
+  while read -r sha reason; do
+    case "$sha" in ''|'#'*) continue ;; esac
+    DECIDED="$DECIDED$sha$NL"
+    [ "$CHECK" -eq 0 ] || continue
+    full="$(resolve "$sha" "doc/upstream-skipped.txt")"
+    if [ -n "$full" ]; then add SKIPPED "$full"; SKIP_LINES="$SKIP_LINES$full $sha $reason$NL"; fi
+  done < "$SKIP_FILE"
+fi
+
+# Adapt lines whose commit is already skipped or taken, matched by sha prefix.
+OVERLAP=()
+if [ -f "$ADAPT_FILE" ]; then
   while read -r sha _; do
     case "$sha" in ''|'#'*) continue ;; esac
-    full="$(resolve "$sha" "doc/upstream-skipped.txt")"
-    if [ -n "$full" ]; then add SKIPPED "$full"; fi
-  done < "$SKIP_FILE"
+    a="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+    while read -r d; do
+      [ -n "$d" ] || continue
+      d="$(printf '%s' "$d" | tr 'A-F' 'a-f')"
+      case "$a" in "$d"*) ;; *) case "$d" in "$a"*) ;; *) continue ;; esac ;; esac
+      OVERLAP+=("in adapt and skipped/taken: $sha")
+      break
+    done <<< "$DECIDED"
+  done < "$ADAPT_FILE"
+fi
+if [ "$CHECK" -eq 1 ]; then
+  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped or taken."; exit 0; fi
+  printf '%s\n' "${OVERLAP[@]}"
+  exit 1
+fi
+[ "${#OVERLAP[@]}" -eq 0 ] || printf 'warning: %s\n' "${OVERLAP[@]}" >&2
+
+# For --clash and --revisit: "<full sha> <sha> <file>" for each file a skipped
+# commit touched. Built here, not in clash(), which runs in $(...).
+SKIP_TOUCH=""
+if { [ "$CLASH" -eq 1 ] && [ "$COUNT_ONLY" -eq 0 ]; } || [ "$REVISIT" -eq 1 ]; then
+  while read -r full sha _; do
+    [ -n "$full" ] || continue
+    while IFS= read -r f; do SKIP_TOUCH="$SKIP_TOUCH$full $sha $f$NL"; done \
+      < <(git diff-tree --no-commit-id -r --name-only "$full")
+  done <<< "$SKIP_LINES"
+fi
+
+# doc/upstream-adapt.txt: "<sha> <YYYY-MM-DD decided> <task> <note>".
+# ADAPT holds "<full sha> <date> <task>" lines.
+DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+ADAPT=""
+if [ -f "$ADAPT_FILE" ]; then
+  while read -r sha since task _; do
+    case "$sha" in ''|'#'*) continue ;; esac
+    if ! [[ "$since" =~ $DATE_RE ]]; then
+      echo "warning: doc/upstream-adapt.txt: $sha has date '$since', not YYYY-MM-DD" >&2
+      continue
+    fi
+    full="$(resolve "$sha" "doc/upstream-adapt.txt")"
+    if [ -n "$full" ]; then ADAPT="$ADAPT$full $since ${task:-?}$NL"; fi
+  done < "$ADAPT_FILE"
+fi
+
+# --sorted: "<sha> <YYYY-MM-DD> take|adapt|skip <reason>". SORTED holds
+# "<full sha> <verdict> <date> <reason>" lines; the last one for a sha wins.
+SORTED=""
+if [ -n "$SORTED_FILE" ]; then
+  if [ ! -f "$SORTED_FILE" ]; then echo "error: --sorted $SORTED_FILE is not a file" >&2; exit 2; fi
+  n=0
+  while read -r sha since verdict reason; do
+    n=$((n + 1))
+    case "$sha" in ''|'#'*|'```'*) continue ;; esac
+    if ! [[ "$sha" =~ ^[0-9a-fA-F]{7,40}$ && "$since" =~ $DATE_RE && "$verdict" =~ ^(take|adapt|skip)$ && -n "$reason" ]]; then
+      echo "warning: $SORTED_FILE:$n is not '<sha> <YYYY-MM-DD> take|adapt|skip <reason>'" >&2
+      continue
+    fi
+    full="$(resolve "$sha" "$SORTED_FILE:$n")"
+    if [ -n "$full" ]; then SORTED="$SORTED$full $verdict $since $reason$NL"; fi
+  done < "$SORTED_FILE"
+fi
+UNSORTED=0
+
+# "  [sorted: <verdict> <date> <reason>]" for $1 (full sha), else nothing.
+sorted_mark() {
+  local entry
+  case "$NL$SORTED" in *"$NL$1 "*) ;; *) return 0 ;; esac
+  entry="$NL$SORTED"; entry="${entry##*"$NL$1 "}"; entry="${entry%%"$NL"*}"
+  printf '  [sorted: %s]' "$entry"
+}
+
+if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
+
+# Day number of a YYYY-MM-DD date (days from civil, no `date -d` on macOS).
+day_number() {
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) era yoe doy
+  [ "$m" -le 2 ] && y=$((y - 1))
+  era=$((y / 400)); yoe=$((y - era * 400))
+  if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + d - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + d - 1)); fi
+  echo $((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy))
+}
+TODAY_N="$(day_number "$TODAY")"
+
+# Sets MARK to "  adapt (since <date>) <task>" when $1 (full sha) is in ADAPT,
+# else to nothing. Counts it in CARRIED and keeps the oldest date in OLDEST.
+# Call it outside $(...) so the count stays.
+CARRIED=0 OLDEST="" MARK=""
+adapt_mark() {
+  local entry since
+  MARK=""
+  case "$NL$ADAPT" in *"$NL$1 "*) ;; *) return 0 ;; esac
+  entry="${ADAPT#*"$1 "}"; entry="${entry%%"$NL"*}"
+  since="${entry%% *}"
+  CARRIED=$((CARRIED + 1))
+  if [ -z "$OLDEST" ] || [[ "$since" < "$OLDEST" ]]; then OLDEST="$since"; fi
+  MARK="  adapt (since $since) ${entry#* }"
+}
+carried_line() {
+  if [ "$CARRIED" -eq 0 ]; then echo "Carried adapt: 0."; return 0; fi
+  echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
+}
+
+# --adapt-only: the carried adapt commits not yet in main, taken or skipped.
+if [ "$ADAPT_ONLY" -eq 1 ]; then
+  lines=()
+  while read -r full _; do
+    [ -n "$full" ] || continue
+    if has "$TAKEN" "$full" || has "$SKIPPED" "$full" || git merge-base --is-ancestor "$full" "$MAIN"; then continue; fi
+    adapt_mark "$full"
+    lines+=("$(git log -1 --format='%h %cs %s' "$full")$MARK")
+  done <<< "$ADAPT"
+  carried_line
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
+  exit 0
 fi
 
 # Identical patches already on main (plain cherry-picks).
@@ -223,10 +436,39 @@ advisory_for() {
   [ -z "$ids" ] || printf '  [%s]' "$ids"
 }
 
+# "  [watch: <reason>]" when commit $1's subject ends in "(#<PR>)" for a PR in
+# doc/upstream-watch.txt, else nothing.
+watch_for() {
+  local pr entry
+  [ -n "$WATCH" ] || return 0
+  pr="$(git log -1 --format=%s "$1" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p')"
+  [ -n "$pr" ] || return 0
+  case "$NL$WATCH" in *"$NL$pr "*) ;; *) return 0 ;; esac
+  entry="$NL$WATCH"; entry="${entry#*"$NL$pr "}"; entry="${entry%%"$NL"*}"
+  printf '  [watch: %s]' "${entry#* }"
+}
+
 # Security-looking: a security word in the subject, or a CVE/GHSA id anywhere.
 # Upstream bodies are long, so security words in the body match too much.
 SECURITY_SUBJECT_RE='\(auth|secur|vulnerab|xss|csrf|ssrf|inject|traversal|redact|leak|credential|secret|sanitiz|bypass|privilege|authoriz|authenticat|permission|grant|token|ownership'
 SECURITY_ID_RE='cve-[0-9]{4}-[0-9]+|ghsa-[0-9a-z]{4}-'
+
+# The files in $2 (one per line) on one line, each followed by
+# "(skipped <sha>, ...)" when a skipped commit older than $1 touched it.
+name_skipped() {
+  local f full sha path names words=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    names=""
+    while read -r full sha path; do
+      [ -n "$full" ] && [ "$path" = "$f" ] || continue
+      git merge-base --is-ancestor "$full" "$1" || continue
+      names="${names:+$names, }$sha"
+    done <<< "$SKIP_TOUCH"
+    words="${words:+$words }$f${names:+ (skipped $names)}"
+  done <<< "$2"
+  echo "$words"
+}
 
 # "clean" or "conflict: <files>" for cherry-picking $1 alone onto $MAIN.
 clash() {
@@ -234,10 +476,63 @@ clash() {
   out="$(git merge-tree --write-tree --name-only --no-messages --merge-base="$1^" "$MAIN" "$1")" || rc=$?
   case "$rc" in
     0) echo "clean" ;;
-    1) echo "conflict: $(printf '%s\n' "$out" | sed 1d | sort -u | paste -sd ' ' -)" ;;
+    1) echo "conflict: $(name_skipped "$1" "$(printf '%s\n' "$out" | sed 1d | sort -u)")" ;;
     *) echo "error: git merge-tree failed on $1 (needs git 2.40+)" >&2; exit 1 ;;
   esac
 }
+
+# --revisit: the skip lines that say "revisit", each with the pending commits
+# that come after the skip (--ancestry-path) and touch its files. One awk pass
+# over the pending log; input lines are "S <skip sha> <file>" (files the skip
+# touched), "D <skip sha> <full sha>" (commits after it) and "X <full sha>"
+# (taken or skipped), tab-separated. It prints "<skip sha>\t  <line>  [shares: <files>]".
+if [ "$REVISIT" -eq 1 ]; then
+  revisit="$(printf '%s' "$SKIP_LINES" | grep -i 'revisit' || true)"
+  tab=$'\t'
+  facts="$(
+    printf '%s' "$SKIP_TOUCH" | while read -r full sha path; do
+      case "$NL$revisit$NL" in *"$NL$full "*) printf 'S\t%s\t%s\n' "$sha" "$path" ;; esac
+    done
+    while read -r full sha _; do
+      [ -n "$full" ] || continue
+      git rev-list --ancestry-path "$full..$UPSTREAM" ^"$MAIN" | awk -v s="$sha" '{ print "D\t" s "\t" $0 }'
+    done <<< "$revisit"
+    printf '%s' "$TAKEN$SKIPPED" | awk 'NF { print "X\t" $0 }'
+  )"
+  shared="$(git log --reverse --no-merges --format='>%H %h %cs %s' --name-only "$BASE..$UPSTREAM" ^"$MAIN" \
+    | awk -F"$tab" '
+        NR == FNR {
+          if ($1 == "S") touch[$3] = touch[$3] " " $2
+          else if ($1 == "D") after[$2, $3] = 1
+          else if ($1 == "X") drop[$2] = 1
+          next
+        }
+        /^>/ { sp = index($0, " "); c = substr($0, 2, sp - 2); line[c] = substr($0, sp + 1); next }
+        $0 == "" || !($0 in touch) || (c in drop) { next }
+        {
+          n = split(touch[$0], s, " ")
+          for (i = 1; i <= n; i++) {
+            if (!((s[i], c) in after)) continue
+            k = s[i] SUBSEP c
+            if (k in files) files[k] = files[k] " " $0
+            else { order[++m] = k; files[k] = $0 }
+          }
+        }
+        END {
+          for (i = 1; i <= m; i++) {
+            split(order[i], p, SUBSEP)
+            print p[1] "\t  " line[p[2]] "  [shares: " files[order[i]] "]"
+          }
+        }' <(printf '#\n%s\n' "$facts") -)"
+  echo "## Revisit ($(printf '%s' "$revisit" | grep -c . || true))"
+  while read -r full sha reason; do
+    [ -n "$full" ] || continue
+    echo "$sha $reason"
+    lines="$(printf '%s\n' "$shared" | awk -F"$tab" -v s="$sha" '$1 == s { print $2 }')"
+    if [ -n "$lines" ]; then printf '%s\n' "$lines"; else echo "  no pending commit touches its files"; fi
+  done <<< "$revisit"
+  exit 0
+fi
 
 MIGRATIONS_DIR="packages/db/src/migrations"
 # Our migration numbers on $MAIN, one per line.
@@ -259,13 +554,17 @@ migration() {
 security=() other=() partial=()
 while read -r sha; do
   if has "$TAKEN" "$sha" || has "$SKIPPED" "$sha"; then continue; fi
+  adapt_mark "$sha"
+  line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")$MARK"
   if [ "$COUNT_ONLY" -eq 0 ] && [ "$CLASH" -eq 1 ]; then
-    line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")  [$(clash "$sha")]"
-  else
-    line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")"
+    line="$line  [$(clash "$sha")]"
   fi
   if has "$PARTIAL" "$sha"; then partial+=("$line"); continue; fi
-  ghsa="$(advisory_for "$sha")"
+  if [ -n "$SORTED_FILE" ]; then
+    mark="$(sorted_mark "$sha")"
+    if [ -n "$mark" ]; then line="$line$mark"; else UNSORTED=$((UNSORTED + 1)); fi
+  fi
+  ghsa="$(advisory_for "$sha")$(watch_for "$sha")"
   if [ -n "$ghsa" ]; then
     security+=("$line$ghsa")
   elif git log -1 --format=%s "$sha" | grep -qiE "$SECURITY_SUBJECT_RE" \
@@ -287,6 +586,8 @@ echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --s
 # The newest upstream commit in main: the last sync merge, or the fork point.
 echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
+[ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
+carried_line
 section() {
   local title="$1"; shift
   echo

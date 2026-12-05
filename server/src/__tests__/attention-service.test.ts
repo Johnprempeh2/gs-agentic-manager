@@ -344,13 +344,20 @@ describeEmbeddedPostgres("attention service", () => {
       executionState: pendingUserExecutionState(),
       updatedAt: new Date("2026-07-09T12:06:00.000Z"),
     });
-    await insertIssue({
+    const agentReviewIssueId = await insertIssue({
       companyId,
       identifier: "ATN-7",
       title: "Agent review excluded",
       status: "in_review",
       executionState: pendingAgentExecutionState(reviewerId),
       updatedAt: new Date("2026-07-09T12:07:00.000Z"),
+    });
+    // GRE-7242: the agent reviewer is a live path only after a recent run on the task.
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "succeeded",
+      contextSnapshot: { issueId: agentReviewIssueId },
     });
 
     const pendingApprovalId = randomUUID();

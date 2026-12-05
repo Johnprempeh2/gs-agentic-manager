@@ -99,6 +99,19 @@ phase name is one member of a closed allowlist. An event never carries a
 command, an argument, a path, an environment value, or a raw identifier. A
 run-log write failure never fails the run.
 
+## How the sandbox agent process ended
+
+A sandbox ACP run records how its agent process session ended, when the host
+bridge saw it end. The bridge keeps only the first terminal evidence. Failed
+startup results (`create_runtime`, `ensure_session`, `configure_session`) and
+the turn result copy it into `resultJson`. `acpProcessTerminalSource` is one of
+`remote_event`, `input_delivery`, `output_poll`, `output_stream`, or
+`proxy_close`, and `acpProcessTerminalOutcome` is `exit` or `error`.
+`acpProcessTerminalExitCode` (0–255) and `acpProcessTerminalSignal` (a closed
+POSIX signal name) are present only when known. These fields separate a killed
+or exited agent process from a host proxy close after a generic ACP connection
+failure. They never carry a message, command, path, or provider error text.
+
 ## Known limitations and deferred work
 
 - **Host-lane runtime reuse is disabled.** A run-minted API key is a stateless

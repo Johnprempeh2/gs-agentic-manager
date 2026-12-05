@@ -504,6 +504,7 @@ export * from "./validators/status-card.js";
 export * from "./types/deliverable.js";
 export * from "./validators/deliverable.js";
 export * from "./prototypes.js";
+export * from "./builds.js";
 export * from "./types/client-files.js";
 export * from "./validators/client-files.js";
 export * from "./types/links.js";
@@ -1487,6 +1488,7 @@ export type {
   ConnectionIntentInteraction,
   AskAgentInteraction,
   IssueThreadInteraction,
+  CreatedIssueThreadInteraction,
   IssueThreadInteractionPayload,
   IssueThreadInteractionResult,
   IssueDocument,
@@ -2347,6 +2349,7 @@ export {
   blockedDependentsHandoffSchema,
   stalledReviewDecisionSchema,
   issueExecutionPolicySchema,
+  issueExecutionMonitorPolicySchema,
   issueExecutionStateSchema,
   resolveIssueRecoveryActionSchema,
   issueReviewRequestSchema,
@@ -3310,6 +3313,7 @@ export * from "./pipeline-fields.js";
 export * from "./types/pipeline-fields.js";
 export * from "./validators/pipeline-fields.js";
 export * from "./entitlement-document.js";
+export * from "./client-install.js";
 export * from "./password-policy.js";
 export * from "./partner-branding.js";
 export { ASK_TYPES, ASK_TYPE_COPY, isAskType, readAskType, type AskType, type AskTypeCopy } from "./ask-types.js";

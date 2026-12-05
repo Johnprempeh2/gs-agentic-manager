@@ -78,7 +78,8 @@ export type IssueReviewPathFactKind =
   | "human_reviewer"
   | "active_run"
   | "queued_wake"
-  | "recovery";
+  | "recovery"
+  | "blocker";
 
 export interface IssueReviewPathFact {
   kind: IssueReviewPathFactKind;
@@ -130,6 +131,8 @@ export interface IssueGraphLivenessInput {
   agents: IssueLivenessAgentInput[];
   activeRuns?: IssueLivenessExecutionPathInput[];
   queuedWakeRequests?: IssueLivenessExecutionPathInput[];
+  /** Runs of any status started in the last 24 hours (GRE-7242). */
+  recentRuns?: IssueLivenessExecutionPathInput[];
   pendingInteractions?: IssueLivenessWaitingPathInput[];
   pendingApprovals?: IssueLivenessWaitingPathInput[];
   openRecoveryIssues?: IssueLivenessWaitingPathInput[];
@@ -215,6 +218,39 @@ export function hasScheduledIssueMonitorPath(issue: IssueLivenessIssueInput, now
   return true;
 }
 
+/**
+ * GRE-7052 (register row 198): a queued wake is a live review path only for a
+ * while. A wake still queued, deferred or claimed after 24 hours has not run
+ * and is not going to on its own, so it no longer keeps a review "covered".
+ * A wake with no recorded time keeps counting, as before.
+ */
+export const QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function isOutsideReviewPathWindow(entry: IssueLivenessExecutionPathInput, nowMs: number) {
+  const queuedAtMs = readDateMs(entry.createdAt);
+  return queuedAtMs !== null && nowMs - queuedAtMs > QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS;
+}
+
+/**
+ * GRE-7242 (register row 259): an agent reviewer is a live review path only
+ * while it is active on the task: an active run, a wake queued in the last
+ * 24 hours, or a run started in the last 24 hours. GRE-1673 showed "covered"
+ * through Flint for weeks after Flint's last (failed) run. A run with no
+ * recorded time counts, as for wakes.
+ */
+function hasRecentReviewerActivity(
+  input: IssueGraphLivenessInput,
+  issue: IssueLivenessIssueInput,
+  agentId: string,
+  nowMs: number,
+) {
+  const onIssue = (entry: IssueLivenessExecutionPathInput) =>
+    entry.companyId === issue.companyId && entry.issueId === issue.id && entry.agentId === agentId;
+  return (input.activeRuns ?? []).some(onIssue) ||
+    (input.queuedWakeRequests ?? []).some((entry) => onIssue(entry) && !isOutsideReviewPathWindow(entry, nowMs)) ||
+    (input.recentRuns ?? []).some((entry) => onIssue(entry) && !isOutsideReviewPathWindow(entry, nowMs));
+}
+
 export function classifyIssueReviewPaths(
   input: IssueGraphLivenessInput,
   issue: IssueLivenessIssueInput,
@@ -237,13 +273,30 @@ export function classifyIssueReviewPaths(
     });
   }
 
+  // GRE-7050: an agent reviewer is not woken while the task has an open
+  // blocker, so it is not a live path then. The blocker is.
+  const openBlocker = input.relations
+    .filter((relation) => relation.blockedIssueId === issue.id && relation.companyId === issue.companyId)
+    .map((relation) => input.issues.find((entry) => entry.id === relation.blockerIssueId))
+    .filter((blocker): blocker is IssueLivenessIssueInput =>
+      Boolean(blocker && blocker.companyId === issue.companyId && blocker.status !== "done"))
+    .sort((left, right) => issueLabel(left).localeCompare(issueLabel(right)))[0];
+  if (openBlocker) {
+    paths.push({ kind: "blocker", ref: openBlocker.id, agentId: null, userId: null, since: null });
+  }
+
   const participant = issue.executionState?.status === "pending"
     ? issue.executionState.currentParticipant
     : null;
   const participantAgentId = readPrincipalAgentId(participant);
   if (participantAgentId) {
     const participantAgent = agentsById.get(participantAgentId);
-    if (participantAgent?.companyId === issue.companyId && isInvokableAgent(participantAgent, agentsById)) {
+    if (
+      !openBlocker &&
+      participantAgent?.companyId === issue.companyId &&
+      isInvokableAgent(participantAgent, agentsById) &&
+      hasRecentReviewerActivity(input, issue, participantAgentId, nowMs)
+    ) {
       paths.push({
         kind: "execution_participant",
         ref: participantAgentId,
@@ -273,6 +326,7 @@ export function classifyIssueReviewPaths(
   ) => {
     for (const entry of entries) {
       if (entry.companyId !== issue.companyId || entry.issueId !== issue.id) continue;
+      if (kind === "queued_wake" && isOutsideReviewPathWindow(entry, nowMs)) continue;
       paths.push({
         kind,
         ref: entry.id ?? null,

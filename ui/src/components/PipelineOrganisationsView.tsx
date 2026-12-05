@@ -5,6 +5,7 @@ import { organisationsApi } from "@/api/organisations";
 import { EmptyState } from "@/components/EmptyState";
 import { OrganisationPipelineStages } from "@/components/OrganisationPipelineStages";
 import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import { Link } from "@/lib/router";
 import { queryKeys } from "@/lib/queryKeys";
@@ -67,39 +68,37 @@ export function PipelineOrganisationsView({ companyId, pipelineId }: { companyId
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full text-sm" aria-label="Organisations in this pipeline">
-        <thead className="text-left text-xs text-muted-foreground">
-          <tr>
-            <th className="px-3 py-2 font-medium">Organisation</th>
-            <th className="px-3 py-2 font-medium">Stage</th>
-            <th className="px-3 py-2 font-medium">Status</th>
-            <th className="px-3 py-2 font-medium">Country</th>
-            <th className="px-3 py-2 font-medium">Key contacts</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((organisation) => (
-            <tr key={organisation.id} className="border-t border-border hover:bg-accent/40">
-              <td className="px-3 py-2">
-                <Link to={`/organisations/${organisation.id}`} className="font-medium hover:underline">
-                  {organisation.name}
-                </Link>
-              </td>
-              <td className="px-3 py-2">
-                <OrganisationPipelineStages stages={organisation.pipelines} pipelineId={pipelineId} />
-              </td>
-              <td className="px-3 py-2">
-                <Badge variant={ORGANISATION_STATUS_BADGE[organisation.status]}>
-                  {ORGANISATION_STATUS_LABELS[organisation.status]}
-                </Badge>
-              </td>
-              <td className="px-3 py-2">{organisation.country ?? "Not set"}</td>
-              <td className="px-3 py-2 text-muted-foreground">{keyContactText(organisation)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table containerClassName="rounded-lg border border-border" className="min-w-(--sz-36rem)" aria-label="Organisations in this pipeline">
+      <TableHeader>
+        <TableRow>
+          <TableHead>Organisation</TableHead>
+          <TableHead>Stage</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Country</TableHead>
+          <TableHead>Key contacts</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((organisation) => (
+          <TableRow key={organisation.id}>
+            <TableCell>
+              <Link to={`/organisations/${organisation.id}`} className="font-medium hover:underline">
+                {organisation.name}
+              </Link>
+            </TableCell>
+            <TableCell>
+              <OrganisationPipelineStages stages={organisation.pipelines} pipelineId={pipelineId} />
+            </TableCell>
+            <TableCell>
+              <Badge variant={ORGANISATION_STATUS_BADGE[organisation.status]}>
+                {ORGANISATION_STATUS_LABELS[organisation.status]}
+              </Badge>
+            </TableCell>
+            <TableCell>{organisation.country ?? "Not set"}</TableCell>
+            <TableCell className="text-muted-foreground">{keyContactText(organisation)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }

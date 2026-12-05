@@ -232,6 +232,32 @@ export function isRecoveryOnlyWake(facts: RecoveryOnlyWakeFacts): boolean {
   );
 }
 
+/** Wakes that only report a child or blocker closing (GRE-7018). */
+export const PARENT_WAKE_COVERAGE_REASONS: ReadonlySet<string> = new Set([
+  "issue_children_completed",
+  "issue_blockers_resolved",
+]);
+
+export type ParentWakeCoverageFacts = {
+  wakeReason: string | null;
+  /** An interaction answer, plan resume or failed-chat retry merged into the wake is new input. */
+  carriesIndependentInput: boolean;
+};
+
+/**
+ * True when a deferred wake only reports a closed child or blocker, so a
+ * later run or comment by its agent on the issue can stand in for it. The
+ * proof itself (and the check that its comment ids are system notes) is the
+ * adapter's job.
+ */
+export function isParentWakeCoverageCandidate(facts: ParentWakeCoverageFacts): boolean {
+  return (
+    facts.wakeReason !== null &&
+    PARENT_WAKE_COVERAGE_REASONS.has(facts.wakeReason) &&
+    !facts.carriesIndependentInput
+  );
+}
+
 /** Shared between the review-participant and immediate branches; the caller derives every field from the same expression regardless of which branch applies. */
 export type ReleaseRecoverySharedFacts = {
   hasExistingExecutionPath: boolean;

@@ -6,6 +6,18 @@ import { GSAM_CORE_PROTOCOL_ACTIONS } from "./core.js";
 describe("core GS Agentic Manager protocol action contracts", () => {
   const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true, strict: false });
 
+  it("tells agents to batch independent questions into one card instead of asking them one by one", () => {
+    const action = GSAM_CORE_PROTOCOL_ACTIONS.find(action => action.id === "request_human_input")!;
+    const description = action.live!.descriptor.description;
+    // Agents read "For one question at a time, ask only the next unanswered
+    // question" as a rule and posted one card per independent input.
+    expect(description).not.toContain("For one question at a time");
+    expect(description).toContain("ask them together in one questions card");
+    expect(description).toContain("only when it depends on an earlier answer");
+    // A user who asks for one question at a time is still honored.
+    expect(description).toContain("If the user asks for one question at a time, ask only the next unanswered question");
+  });
+
   it.each(GSAM_CORE_PROTOCOL_ACTIONS.map((action) => [action.id, action] as const))(
     "%s has immutable metadata and schema-valid examples",
     (operationId, action) => {

@@ -326,3 +326,198 @@ test("--advisories-only prints the report and named shas / PRs without the commi
 function readArgs(dir) {
   return execFileSync("cat", [join(dir, ".bin/args.txt")], { encoding: "utf8" });
 }
+
+test("marks decided-adapt commits and counts them; --adapt-only skips the walk", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    // up.taken is in the file too: a landed port drops out of the carried list.
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      `# comment\n${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n` +
+        `${up.security.slice(0, 9)} 2026-11-30 GRE-6000 checks only\n` +
+        `${up.taken.slice(0, 9)} 2026-11-01 GRE-1 already ported\n` +
+        `${up.skipped.slice(0, 9)} 16-11-2026 GRE-2 bad date\n`,
+    );
+    const out = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03");
+    assert.match(out, /^Carried adapt: 2, oldest 17 days\.$/m);
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  adapt \\(since 2026-11-16\\) GRE-5527$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.security)} .*  adapt \\(since 2026-11-30\\) GRE-6000$`, "m"));
+    assert.match(out, /Pending: 2\./, "adapt commits stay pending");
+    const only = run(dir, "--base", base, "--main", "main", "--today", "2026-12-03", "--adapt-only");
+    assert.equal(
+      only.replace(/^(\S+) \S+ .*?  adapt/gm, "$1 adapt"),
+      `Carried adapt: 2, oldest 17 days.\n` +
+        `${short(up.plain)} adapt (since 2026-11-16) GRE-5527\n` +
+        `${short(up.security)} adapt (since 2026-11-30) GRE-6000\n`,
+    );
+    // Once a sync merge brings them into main, nothing is carried.
+    git(dir, "merge", "--quiet", "--no-edit", up.plain);
+    assert.equal(run(dir, "--base", base, "--main", "main", "--adapt-only"), "Carried adapt: 0.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--check flags an adapt line whose commit is skipped or taken, else passes", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const check = () => spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--check"], { cwd: dir, encoding: "utf8" });
+    const adapt = (lines) => writeFileSync(join(dir, "doc/upstream-adapt.txt"), `# comment\n${lines}`);
+    adapt(`${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n${up.skipped} 2026-11-16 GRE-5527 later skipped\n`);
+    let r = check();
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, `in adapt and skipped/taken: ${up.skipped}\n`);
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8" });
+    assert.match(full.stderr, new RegExp(`^warning: in adapt and skipped/taken: ${up.skipped}$`, "m"));
+    // Clean, and no upstream ref needed.
+    adapt(`${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n`);
+    git(dir, "update-ref", "-d", "refs/upstream/master");
+    r = check();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "ok: no adapt line is skipped or taken.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("moves a pending commit whose PR is watched to Security-looking with its reason", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    // #7 is the plain fix; #70 must not match it, and #3 is skipped.
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "# comment\n#70 2026-11-29 other PR\n#7 2026-11-30 pickers accept a mismatched projectId\n#3 2026-11-30 skipped one\n",
+    );
+    const out = run(dir, "--base", base, "--main", "main");
+    assert.match(out, /## Security-looking \(2\)\n/);
+    assert.match(out, new RegExp(`^${short(up.plain)} .*\\(#7\\)  \\[watch: pickers accept a mismatched projectId\\]$`, "m"));
+    assert.match(out, /## Other \(0\)\n/);
+    assert.match(out, /Pending: 2\./);
+    assert.ok(!out.includes("other PR") && !out.includes("skipped one"), out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--watch lists watched PRs not merged yet and changes nothing", () => {
+  const { dir } = fixture();
+  try {
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "# comment\n#23161 2026-11-29 own sandbox settings\n#23169 2026-11-30 mismatched projectId\n#5 2026-11-01 merged one\n",
+    );
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pr-23161.txt"), "OPEN fix(agents): keep agents from changing their own settings\n");
+    writeFileSync(join(bin, "pr-23169.txt"), "OPEN fix(tool-gateway): reject mismatched projectId\n");
+    writeFileSync(join(bin, "pr-5.txt"), "MERGED fix: plain cherry-pick\n");
+    // `gh pr view <N> ...`: print the state and title for PR N.
+    writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\necho "$*" >> "${bin}/args.txt"\ncat "${bin}/pr-$3.txt"\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const { BASH_ENV: _, ...env } = process.env;
+    const before = git(dir, "status", "--porcelain");
+    const refsBefore = git(dir, "show-ref");
+    // No upstream ref needed.
+    const out = runEnv(dir, { ...env, PATH: `${bin}:${process.env.PATH}` }, "--upstream", "refs/upstream/nope", "--watch");
+    assert.equal(
+      out,
+      [
+        "## Watch (2 not merged)",
+        "#23161 OPEN 2026-11-29 own sandbox settings -- fix(agents): keep agents from changing their own settings",
+        "#23169 OPEN 2026-11-30 mismatched projectId -- fix(tool-gateway): reject mismatched projectId",
+        "MERGED #5 2026-11-01 merged one -- in the pending list; remove the line when taken or skipped",
+        "",
+      ].join("\n"),
+    );
+    assert.ok(readArgs(dir).split("\n").some((l) => l.startsWith("pr view 23161 --repo paperclipai/paperclip ")));
+    assert.equal(git(dir, "status", "--porcelain"), before, "working tree unchanged");
+    assert.equal(git(dir, "show-ref"), refsBefore, "refs unchanged");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Upstream edits c after the skipped commit that added it, so the edit does not apply on main.
+function fixtureWithSkipDependent() {
+  const f = fixture();
+  const { dir } = f;
+  git(dir, "checkout", "--quiet", "upstream");
+  writeFileSync(join(dir, "c"), "c\nfix\n");
+  git(dir, "add", "c");
+  git(dir, "commit", "--quiet", "-m", "fix: correct the release notes (#11)");
+  f.up.dependent = git(dir, "rev-parse", "HEAD");
+  git(dir, "update-ref", "refs/upstream/master", "upstream");
+  git(dir, "checkout", "--quiet", "main");
+  return f;
+}
+
+test("--clash names the skipped commit that touched a conflicting file", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    writeFileSync(join(dir, "g"), "ours\n");
+    git(dir, "add", "g");
+    git(dir, "commit", "--quiet", "-m", "feat: our own g");
+    const out = run(dir, "--base", base, "--main", "main", "--clash");
+    const short = (sha) => sha.slice(0, 7);
+    assert.match(out, new RegExp(`^${short(up.dependent)} .*\\(#11\\)  \\[conflict: c \\(skipped ${up.skipped.slice(0, 9)}\\)\\]$`, "m"));
+    assert.match(out, new RegExp(`^${short(up.plain)} .*  \\[conflict: g\\]$`, "m"), "no note when no skipped commit touched the file");
+    assert.match(out, new RegExp(`^${short(up.security)} .*  \\[clean\\]$`, "m"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--revisit lists the revisit skip lines and the pending commits that share their files", () => {
+  const { dir, base, up } = fixtureWithSkipDependent();
+  try {
+    const skipShort = up.skipped.slice(0, 9);
+    writeFileSync(
+      join(dir, "doc/upstream-skipped.txt"),
+      `# comment\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `${up.security.slice(0, 9)} grants we do not have\n`,
+    );
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: skip list");
+    const out = run(dir, "--base", base, "--main", "main", "--revisit");
+    assert.equal(
+      out.replace(/^(  \S+) \S+ /gm, "$1 "),
+      `## Revisit (1)\n${skipShort} upstream release notes (revisit if later fixes depend on it)\n` +
+        `  ${up.dependent.slice(0, 7)} fix: correct the release notes (#11)  [shares: c]\n`,
+    );
+    // A revisit line whose files no pending commit touches says so.
+    git(dir, "merge", "--quiet", "--no-edit", up.dependent);
+    assert.match(run(dir, "--base", base, "--main", "main", "--revisit"), /^  no pending commit touches its files$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--sorted marks sorted commits, counts unsorted ones and warns on a malformed line", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    const file = join(dir, "sort.txt");
+    writeFileSync(
+      file,
+      `# upstream-sort\n${up.plain.slice(0, 9)} 2026-12-02 skip ui we replaced\n` +
+        `${up.plain.slice(0, 9)} 2026-12-03 take keep pickers in view\n` +
+        `${up.security.slice(0, 9)} 2026-12-03 maybe not a verdict\n`,
+    );
+    const plainOut = run(dir, "--base", base, "--main", "main");
+    const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--sorted", file], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /sort\.txt:4 is not '<sha> <YYYY-MM-DD> take\|adapt\|skip <reason>'/);
+    assert.match(r.stdout, /^Unsorted: 1\.$/m);
+    assert.match(r.stdout, new RegExp(`^${short(up.plain)} .*\\(#7\\)  \\[sorted: take 2026-12-03 keep pickers in view\\]$`, "m"));
+    assert.match(r.stdout, new RegExp(`^${short(up.security)} .*\\(#6\\)$`, "m"), "malformed line leaves the commit unsorted");
+    // Without the flag the output is unchanged.
+    assert.equal(r.stdout.replace(/^Unsorted: 1\.\n/m, "").replace(/  \[sorted: [^\]]*\]/g, ""), plainOut);
+    assert.ok(!plainOut.includes("Unsorted") && !plainOut.includes("[sorted:"), plainOut);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

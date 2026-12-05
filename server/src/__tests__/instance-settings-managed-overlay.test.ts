@@ -29,7 +29,9 @@ function managedEnv(raw: string | undefined = MANAGED_RAW) {
 function stubDb(row: Record<string, unknown>) {
   const persistedSets: Array<Record<string, unknown>> = [];
   const db = {
-    select: () => ({ from: () => ({ where: () => Promise.resolve([row]) }) }),
+    // A bare `from()` (the company list) has no companies, so no overlay
+    // activity row is written (GRE-7145).
+    select: () => ({ from: () => Object.assign(Promise.resolve([]), { where: () => Promise.resolve([row]) }) }),
     insert: () => {
       throw new Error("unexpected insert in test");
     },

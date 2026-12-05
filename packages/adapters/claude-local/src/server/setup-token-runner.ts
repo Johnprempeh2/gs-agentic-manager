@@ -8,6 +8,7 @@ import {
 import {
   parseSetupTokenCredential,
   parseSetupTokenPrompt,
+  hasSetupTokenPromptLine,
   type SetupTokenPrompt,
 } from "./setup-token-parse.js";
 
@@ -216,6 +217,7 @@ export async function runSetupTokenLogin(
   }
 
   let promptSurfaced = false;
+  let unrecognizedPromptLogged = false;
   let codeSubmitted = false;
   let submitStarted = false;
   // The runner sets this true one time, only after the mandatory sink resolves.
@@ -323,6 +325,10 @@ export async function runSetupTokenLogin(
           submitPromise = submitCode();
         }
         return;
+      }
+      if (!unrecognizedPromptLogged && hasSetupTokenPromptLine(buffer)) {
+        unrecognizedPromptLogged = true;
+        log("[gsam] Setup-token login: the browser-code prompt is on screen, but the parser did not recognize the sign-in screen.");
       }
       if (buffer.length > CLAUDE_SETUP_TOKEN_MAX_BUFFER_CHARS) {
         buffer = buffer.slice(buffer.length - CLAUDE_SETUP_TOKEN_MAX_BUFFER_CHARS);

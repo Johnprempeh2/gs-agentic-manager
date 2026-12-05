@@ -1707,6 +1707,44 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
       .toBe("pending");
   });
 
+  it("returns the ids of the cards a new card replaced, and keeps them open with replacePending false (GRE-7060)", async () => {
+    const { companyId, issueId } = await seedConfirmationIssue("Replace pending opt-out");
+    const agentId = randomUUID();
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Asking agent",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    const confirmation = (prompt: string) => ({
+      kind: "request_confirmation" as const,
+      payload: { version: 1 as const, prompt },
+    });
+
+    const first = await interactionsSvc.create({ id: issueId, companyId }, confirmation("First?"), { agentId });
+    expect(first.supersededInteractionIds).toEqual([]);
+
+    const second = await interactionsSvc.create({ id: issueId, companyId }, confirmation("Second?"), { agentId });
+    expect(second.supersededInteractionIds).toEqual([first.id]);
+
+    const third = await interactionsSvc.create(
+      { id: issueId, companyId },
+      { ...confirmation("Third?"), replacePending: false },
+      { agentId },
+    );
+    expect(third.supersededInteractionIds).toEqual([]);
+
+    const byId = new Map((await interactionsSvc.listForIssue(issueId)).map((row) => [row.id, row.status]));
+    expect(byId.get(first.id)).toBe("expired");
+    expect(byId.get(second.id)).toBe("pending");
+    expect(byId.get(third.id)).toBe("pending");
+  });
+
   it("leaves exactly one pending ask_user_questions on the onboarding first task after probe cards and the real question arrive", async () => {
     const companyId = randomUUID();
     const goalId = randomUUID();

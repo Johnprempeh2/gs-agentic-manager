@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PipelineStageKind } from "../validators/pipeline.js";
 
 // The website admin bridge (GRE-2323): GSAM reads the site's customer records
 // over a signed, read-only call to `<site>/api/admin/v1/*`.
@@ -589,6 +590,63 @@ export interface DeepDiveSyncResult {
     opportunities: number;
     kpis: number;
   };
+}
+
+// ---- Deep Dive sync v2 (GRE-2896) ----
+// The same snapshot, keyed by the website organisation id (the site's customers.id, John's one-client-id rule of
+// 25 Oct) instead of the GSAM case id, with the client's engagement stage. v1 stays as it is until the website
+// speaks v2. GSAM finds the one GSAM case linked to that website organisation; when there is none, or more than one,
+// it sends no stage and says why. The stage is never inferred from items, files, deliverables or interviews.
+
+export const DEEP_DIVE_SYNC_V2_SCHEMA = "gs-deep-dive-sync-v2";
+
+export const DEEP_DIVE_SYNC_V2_API_ROUTES = {
+  /** GET → `DeepDiveSyncPayloadV2` (website:view). Exactly what a sync would send, without sending it. */
+  preview: "/companies/:companyId/website/sites/:siteId/deep-dive-sync/organisations/:websiteOrganisationId/preview",
+  /** POST → `DeepDiveSyncV2Result` (website:publish, people only). PUTs the payload to the site. */
+  sync: "/companies/:companyId/website/sites/:siteId/deep-dive-sync/organisations/:websiteOrganisationId",
+} as const;
+
+/** The site's own path for the v2 push: a full snapshot of one website organisation, so a PUT replaces it. */
+export const deepDiveSyncV2SitePath = (organisationId: string) =>
+  `/api/admin/v1/deep-dive/organisations/${encodeURIComponent(organisationId)}`;
+
+/** A website organisation id as GSAM stores it (organisations.website_organisation_id). */
+export const WEBSITE_ORGANISATION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** The GSAM stage of the client's engagement case: pipeline_cases.stage_id joined to pipeline_stages. */
+export interface DeepDiveEngagementStage {
+  /** pipeline_stages.id. */
+  stageId: string;
+  /** The stage's key in that case's pipeline, for example `deep-dive`. Configured per pipeline: not a fixed list. */
+  key: string;
+  name: string;
+  /** `working`, `review`, `done` or `cancelled`. */
+  kind: PipelineStageKind;
+  /** When the case entered this stage: its last move into it, or when the case was made if it never moved. */
+  updatedAt: string;
+}
+
+/** Why there is no stage: the website organisation has no GSAM case, or more than one. */
+export type DeepDiveEngagementStageMissing = "no_case" | "ambiguous_case";
+
+export interface DeepDiveSyncPayloadV2 extends Omit<DeepDiveSyncPayload, "schema" | "tenantId" | "tenantName"> {
+  schema: typeof DEEP_DIVE_SYNC_V2_SCHEMA;
+  /** The website organisation (customers.id): the key of this snapshot. */
+  organisationId: string;
+  /** The GSAM case the snapshot comes from; the site's document request call back names it. Null with no case. */
+  tenantId: string | null;
+  tenantName: string | null;
+  /** Null exactly when `engagementStageMissing` is set. */
+  engagementStage: DeepDiveEngagementStage | null;
+  engagementStageMissing: DeepDiveEngagementStageMissing | null;
+}
+
+export interface DeepDiveSyncV2Result extends Omit<DeepDiveSyncResult, "tenantId"> {
+  organisationId: string;
+  tenantId: string | null;
+  engagementStage: DeepDiveEngagementStage | null;
+  engagementStageMissing: DeepDiveEngagementStageMissing | null;
 }
 
 const bridgeKidSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/, "3 to 64 lower-case letters, digits or dashes");

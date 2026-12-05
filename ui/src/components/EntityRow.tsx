@@ -1,5 +1,6 @@
 import { type ReactNode } from "react";
 import { Link } from "@/lib/router";
+import { activateOnEnterOrSpace } from "../lib/keyboard-activation";
 import { cn } from "../lib/utils";
 
 interface EntityRowProps {
@@ -150,8 +151,19 @@ export function EntityRow({
     );
   }
 
+  // No link: a clickable row is still a div (its trailing slot often holds
+  // real buttons, which a <button> shell could not contain), so it takes the
+  // button role, a tab stop and Enter/Space activation itself. The shared
+  // focus-visible ring in index.css covers [role="button"].
   return (
-    <div className={shellClasses} onClick={onClick} data-selected={selected ? "true" : undefined}>
+    <div
+      className={shellClasses}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={activateOnEnterOrSpace(onClick)}
+      data-selected={selected ? "true" : undefined}
+    >
       {body}
     </div>
   );

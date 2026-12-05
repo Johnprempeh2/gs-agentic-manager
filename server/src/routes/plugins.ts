@@ -1347,7 +1347,11 @@ export function pluginRoutes(
     const message = err instanceof Error ? err.message : String(err);
 
     // Worker not running — surface as WORKER_UNAVAILABLE
-    if (message.includes("not running") || message.includes("not registered")) {
+    if (
+      message.startsWith("No worker registered") ||
+      message.includes("not running") ||
+      message.includes("not registered")
+    ) {
       return {
         code: "WORKER_UNAVAILABLE",
         message,

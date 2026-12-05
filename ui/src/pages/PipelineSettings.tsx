@@ -84,6 +84,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -1185,11 +1186,11 @@ function StageSubSidebar({
     <>
       <div className="md:hidden">
         <label className="sr-only" htmlFor="stage-section-picker">Stage section</label>
-        <select
+        <NativeSelect
           id="stage-section-picker"
           value={activeSection}
           onChange={(event) => onSectionChange(event.target.value as StageSectionKey)}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          className="h-10 px-3"
         >
           {groups.map((group) => (
             <optgroup key={group.label} label={group.label}>
@@ -1198,7 +1199,7 @@ function StageSubSidebar({
               ))}
             </optgroup>
           ))}
-        </select>
+        </NativeSelect>
       </div>
       <nav
         aria-label="Stage sections"
@@ -2339,20 +2340,20 @@ export function PipelineSettings() {
           <FieldRow label="Create each piece in">
             <div className="space-y-1">
               <div className="flex w-full max-w-sm items-center">
-                <select
+                <NativeSelect
                   aria-label="Create each piece in"
                   value={breakdownTargetPipelineId}
                   onChange={(event) => {
                     setBreakdownTargetPipelineId(event.target.value);
                     setBreakdownTargetStageKey("");
                   }}
-                  className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+                  className="h-10 flex-1 px-3"
                 >
                   <option value="">Choose a pipeline</option>
                   {breakdownTargetOptions.map((candidate) => (
                     <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
                   ))}
-                </select>
+                </NativeSelect>
                 {breakdownTargetPipelineId ? (
                   <Link
                     to={`/pipelines/${breakdownTargetPipelineId}`}
@@ -2371,18 +2372,18 @@ export function PipelineSettings() {
           </FieldRow>
           <FieldRow label="starting at">
             <div className="space-y-1">
-              <select
+              <NativeSelect
                 aria-label="Starting stage for each piece"
                 value={breakdownTargetStageKey}
                 onChange={(event) => setBreakdownTargetStageKey(event.target.value)}
                 disabled={!breakdownTargetPipelineId}
-                className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                className="h-10 max-w-sm px-3"
               >
                 <option value="">Choose a stage</option>
                 {breakdownTargetStages.map((stage) => (
                   <option key={stage.id} value={stage.key}>{stage.name}</option>
                 ))}
-              </select>
+              </NativeSelect>
               <p className="text-xs text-muted-foreground">The stage every new piece starts in</p>
             </div>
           </FieldRow>
@@ -2499,17 +2500,17 @@ export function PipelineSettings() {
           </FieldRow>
           <FieldRow label="Then move this case to">
             <div className="space-y-1">
-              <select
+              <NativeSelect
                 aria-label="Then move this case to"
                 value={breakdownAdvanceTo}
                 onChange={(event) => setBreakdownAdvanceTo(event.target.value)}
-                className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm"
+                className="h-10 max-w-sm px-3"
               >
                 <option value="">Stay on this step</option>
                 {otherStages.map((stage) => (
                   <option key={stage.id} value={stage.key}>{stage.name}</option>
                 ))}
-              </select>
+              </NativeSelect>
               <p className="text-xs text-muted-foreground">As soon as the pieces are created</p>
             </div>
           </FieldRow>
@@ -2532,18 +2533,18 @@ export function PipelineSettings() {
                   Wait until all {breakdownPieceNounPlural} are finished, then move it to
                 </span>
               </label>
-              <select
+              <NativeSelect
                 aria-label="Move this case when all pieces finish"
                 value={breakdownWhenFinishedMoveTo}
                 onChange={(event) => setBreakdownWhenFinishedMoveTo(event.target.value)}
                 disabled={!breakdownWaitForPieces}
-                className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                className="h-10 max-w-sm px-3"
               >
                 <option value="">Choose a stage</option>
                 {otherStages.map((stage) => (
                   <option key={stage.id} value={stage.key}>{stage.name}</option>
                 ))}
-              </select>
+              </NativeSelect>
               {breakdownAdvanceTo ? (
                 <p className="text-xs text-muted-foreground">
                   If nothing is worth splitting, this case still moves to {breakdownCopyNames.advanceToName}.
@@ -2884,17 +2885,17 @@ export function PipelineSettings() {
                                   className="grid grid-cols-1 items-center gap-2 sm:grid-cols-(--gtc-42)"
                                 >
                                   <span className="text-sm font-medium">{label}</span>
-                                  <select
+                                  <NativeSelect
                                     aria-label={label}
                                     value={value}
                                     onChange={(event) => setValue(event.target.value)}
-                                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                    className="h-10 px-3"
                                   >
                                     <option value="">{emptyLabel}</option>
                                     {otherStages.map((stage) => (
                                       <option key={stage.id} value={stage.key}>{stage.name}</option>
                                     ))}
-                                  </select>
+                                  </NativeSelect>
                                 </div>
                               ))}
                               <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-(--gtc-42)">
@@ -3006,11 +3007,11 @@ export function PipelineSettings() {
                                   }}
                                 />
                                 {selectedAutomationProject ? (
-                                  <select
+                                  <NativeSelect
                                     aria-label="Project workspace"
                                     value={stageProjectWorkspaceId}
                                     onChange={(event) => handleAutomationProjectWorkspaceChange(event.target.value)}
-                                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                    className="h-10 px-3"
                                   >
                                     <option value="">Project fallback</option>
                                     {(selectedAutomationProject.workspaces ?? []).map((workspace) => (
@@ -3018,7 +3019,7 @@ export function PipelineSettings() {
                                         {workspace.name}{workspace.isPrimary ? " · primary" : ""}
                                       </option>
                                     ))}
-                                  </select>
+                                  </NativeSelect>
                                 ) : (
                                   <div className="flex h-10 items-center rounded-md border border-dashed border-border px-3 text-sm text-muted-foreground">
                                     Project workspace
@@ -3035,24 +3036,24 @@ export function PipelineSettings() {
                             {selectedAutomationProject && selectedProjectSupportsExecutionWorkspace ? (
                               <FieldRow label="Execution workspace">
                                 <div className="grid gap-2 sm:grid-cols-(--gtc-43)">
-                                  <select
+                                  <NativeSelect
                                     aria-label="Execution workspace mode"
                                     value={stageExecutionWorkspacePreference || "shared_workspace"}
                                     onChange={(event) => handleAutomationExecutionWorkspacePreferenceChange(event.target.value)}
-                                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                    className="h-10 px-3"
                                   >
                                     {STAGE_EXECUTION_WORKSPACE_OPTIONS.map((option) => (
                                       <option key={option.value} value={option.value}>
                                         {option.label}
                                       </option>
                                     ))}
-                                  </select>
+                                  </NativeSelect>
                                   {stageExecutionWorkspacePreference === "reuse_existing" ? (
-                                    <select
+                                    <NativeSelect
                                       aria-label="Existing execution workspace"
                                       value={stageExecutionWorkspaceId}
                                       onChange={(event) => handleAutomationExecutionWorkspaceIdChange(event.target.value)}
-                                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                      className="h-10 px-3"
                                     >
                                       <option value="">Choose an existing workspace</option>
                                       {deduplicatedReusableWorkspaces.map((workspace) => (
@@ -3060,7 +3061,7 @@ export function PipelineSettings() {
                                           {workspace.name} · {workspace.status} · {workspace.branchName ?? workspace.cwd ?? workspace.id.slice(0, 8)}
                                         </option>
                                       ))}
-                                    </select>
+                                    </NativeSelect>
                                   ) : (
                                     <div className="flex h-10 items-center rounded-md border border-dashed border-border px-3 text-sm text-muted-foreground">
                                       {stageExecutionWorkspacePreference === "isolated_workspace"
@@ -3259,18 +3260,18 @@ export function PipelineSettings() {
                               </div>
                               <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-(--gtc-44)">
                                 <span className="text-sm font-medium text-muted-foreground">Move to</span>
-                                <select
+                                <NativeSelect
                                   aria-label="Move to stage when children finish"
                                   value={autoAdvanceOnChildrenTerminal}
                                   onChange={(event) => setAutoAdvanceOnChildrenTerminal(event.target.value)}
                                   disabled={!autoAdvanceOnChildrenTerminal}
-                                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                                  className="h-10 px-3"
                                 >
                                   <option value="">Choose a stage</option>
                                   {otherStages.map((stage) => (
                                     <option key={stage.id} value={stage.key}>{stage.name}</option>
                                   ))}
-                                </select>
+                                </NativeSelect>
                               </div>
                               <p className="max-w-2xl text-sm text-muted-foreground">
                                 When on and every child is done, this step moves the item forward automatically. When off, someone has to move it.
@@ -3360,18 +3361,18 @@ export function PipelineSettings() {
             {stages.length > 1 ? (
               <label className="block space-y-1.5 text-sm font-medium">
                 <span>Move existing items to</span>
-                <select
+                <NativeSelect
                   aria-label="Move existing items to"
                   value={deleteMoveTargetStageId}
                   onChange={(event) => setDeleteMoveTargetStageId(event.target.value)}
-                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  className="h-10 px-3"
                 >
                   {stages
                     .filter((stage) => stage.id !== selectedStage?.id)
                     .map((stage) => (
                       <option key={stage.id} value={stage.id}>{stage.name}</option>
                     ))}
-                </select>
+                </NativeSelect>
               </label>
             ) : (
               <p className="text-sm text-muted-foreground">

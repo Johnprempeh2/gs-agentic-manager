@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
+import { notTestClient } from "./test-client.js";
 import type {
   CompanyClientActivity,
   CompanyClientBriefResponse,
@@ -123,6 +124,7 @@ export function quietClientsService(db: Db) {
           JOIN pipeline_stages st ON st.id = pc.stage_id AND st.kind IN ('working', 'review')
           LEFT JOIN organisations o ON o.id = pc.organisation_id AND o.archived_at IS NULL
           WHERE pc.company_id = ${companyId}
+            AND ${notTestClient(sql.raw("pc.organisation_id"))}
             AND pc.retired_at IS NULL
             AND pc.terminal_at IS NULL
             AND pc.hidden_from_board_at IS NULL
@@ -192,6 +194,8 @@ export function quietClientsService(db: Db) {
         LEFT JOIN organisations torg ON torg.id = te.organisation_id AND torg.archived_at IS NULL
         WHERE te.company_id = ${companyId}
           AND te.kind <> 'stage_change'
+          AND ${notTestClient(sql.raw("tc.organisation_id"))}
+          AND ${notTestClient(sql.raw("te.organisation_id"))}
           AND coalesce(te.occurred_at, te.created_at) >= ${since.toISOString()}
           AND coalesce(te.occurred_at, te.created_at) <= ${now.toISOString()}`;
       const [rows, summary] = await Promise.all([
@@ -344,6 +348,7 @@ export function quietClientsService(db: Db) {
           JOIN pipeline_stages st ON st.id = pc.stage_id AND st.kind IN ('working', 'review')
           LEFT JOIN organisations o ON o.id = pc.organisation_id AND o.archived_at IS NULL
           WHERE pc.company_id = ${companyId}
+            AND ${notTestClient(sql.raw("pc.organisation_id"))}
             AND pc.retired_at IS NULL
             AND pc.terminal_at IS NULL
             AND pc.hidden_from_board_at IS NULL
@@ -416,6 +421,7 @@ export function quietClientsService(db: Db) {
         JOIN pipeline_stages st ON st.id = pc.stage_id AND st.kind IN ('working', 'review')
         LEFT JOIN organisations o ON o.id = pc.organisation_id AND o.archived_at IS NULL
         WHERE pc.company_id = ${companyId}
+          AND ${notTestClient(sql.raw("pc.organisation_id"))}
           AND pc.retired_at IS NULL
           AND pc.terminal_at IS NULL
           AND pc.hidden_from_board_at IS NULL
@@ -562,6 +568,7 @@ export function quietClientsService(db: Db) {
           JOIN pipeline_stages st ON st.id = pc.stage_id AND st.kind IN ('done', 'cancelled')
           LEFT JOIN organisations o ON o.id = pc.organisation_id AND o.archived_at IS NULL
           WHERE pc.company_id = ${companyId}
+            AND ${notTestClient(sql.raw("pc.organisation_id"))}
             AND pc.retired_at IS NULL
         ),
         windowed AS (

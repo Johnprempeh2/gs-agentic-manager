@@ -987,6 +987,12 @@ future execution until Resume, and missing stop proof still blocks continuation.
 
 A permanently unusable native runner session may be replaced only with evidence that its predecessor is stopped and fenced, completed results and workspace state are preserved, required task history is available, and pending effects have been reconciled. A provider-native shell command or external write without a reliable outcome receipt is unknown. Unknown effects, integrity failures, and unverified process ownership never authorize speculative replay. Once automatic recovery is ruled out, GS Agentic Manager selects a conservative default: preserve recorded work, stop the affected task, and retain a durable no-replay hold. Unknown action outcomes remain unknown. No reconciliation form or user diagnosis is required.
 
+If a failed sidecar control closes an ACPX session before the event pump observes
+the failure, its terminal retains the original closed-code diagnostic. Later
+polling must not replace it with a generic closed-session message or infer a
+provider explanation from that code. Intentional shutdown keeps its ordinary
+closed state. Neither case authorizes another attempt.
+
 Local Codex crash replacement can use a complete interrupted-turn inventory,
 authenticated process-stop evidence, and unchanged retained-state fingerprints.
 Only text and an exactly receipted task-completion call qualify for this path;
@@ -1354,6 +1360,23 @@ re-read dependency readiness, since new dependencies need not change the
 displayed task status. Old blocked rows without a receipt remain held; no
 historical status backfill is performed.
 
+When comments join a queued run with an unclaimed queued wake, admission saves
+the accepted batch in both the run context and its authoritative primary wake in
+the same transaction as the coalesced receipt. Claim rebuilds input from that primary wake and filters deleted
+comments. It does not reconstruct input from historical coalesced receipts.
+Admission locks and rechecks the run and its same-company, same-agent primary
+wake. A changed status, mismatched binding, or mismatched durable-receipt actor preserves the incoming
+input as deferred work instead of consuming it into the old source. Legacy wakes
+without an authoritative batch retain their existing context-based claim path.
+An already claimed wake keeps its source unchanged for its existing recovery
+and replay path; this change does not grant it a new claim.
+Ordinary mixed-author comments keep their existing coalescing behavior. The
+primary wake retains its original actor, and each new receipt records its own
+actual actor. Coalescing updates the queued batch while preserving the original
+trigger comment fields, so recovery still verifies the original source actor.
+Same-named agents with different IDs retain separate authority;
+their new input is deferred without changing the other agent's queued work.
+
 ### Queued input after a native Stop
 
 A run-only Stop ends the current response. It does not discard queued user
@@ -1512,3 +1535,21 @@ Contracts reference the existing brief and answers instead of copying them again
 Resumed sessions keep the existing message-delta path; fresh sessions receive the
 full covered history. Stable wording and bounded references avoid adding another
 full brief on each comment, but provider cache hits must be measured separately.
+
+### Native task monitor waits
+
+A standard native run can call `set_task_monitor` for its current task. The
+server saves the one-shot schedule, audit entry and semantic tool receipt in
+one transaction. A yielded `paperclip_finish` result with `continuation.kind`
+`monitor` is accepted only while that schedule still belongs to the agent.
+The status decision releases checkout without queuing an immediate provider
+turn; the issue monitor scheduler owns the next wake.
+
+If a controller outage leaves a successful accepted result after execution and
+checkout have been released, finalization can still preserve the monitor wait.
+It checks the accepted result, completed source run, saved monitor receipt,
+current task owner and schedule, empty execution slots, and governance again
+under the task lock. The `scheduled_monitor_preserved` decision keeps the task
+status and the existing monitor timer. A dispatched timer is historical
+proof of its admitted successor, and cannot be used to start another run.
+The accepted explanation remains available to live and recovered task replies.

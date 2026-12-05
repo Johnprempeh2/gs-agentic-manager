@@ -12,7 +12,7 @@ import { waitForPendingRunFailureReports } from "./services/run-failure-report.j
 import { setBoardIdentityDeploymentMode } from "./services/board-identity.js";
 import { verifyStoppedNativeSessionForReplacement } from "./services/native-runtime/native-session-executor.js";
 import { embeddedPostgresOwnerPort } from "./embedded-postgres-owner.js";
-import { isPortInUseFailure, startOnFreePort } from "./embedded-postgres-port.js";
+import { findPortWithoutSocketLock, isPortInUseFailure, startOnFreePort } from "./embedded-postgres-port.js";
 import { deliverExecutionStatuses } from "./services/execution-status-delivery.js";
 import { deliverReconciledExecutions, settleUnrecoverableExecutions } from "./services/execution-recovery-resolution.js";
 import { reconcileSafeNativeReplacements } from "./services/native-runtime/native-safe-replacement.js";
@@ -43,6 +43,7 @@ import {
   applyPendingMigrations,
   createEmbeddedPostgresLogBuffer,
   prepareEmbeddedPostgresNativeRuntime,
+  hasEmbeddedPostgresSocketLock,
   reconcilePendingMigrationHistory,
   formatDatabaseBackupResult,
   runDatabaseBackup,
@@ -153,6 +154,8 @@ import { printStartupBanner } from "./startup-banner.js";
 import { startTempFolderSweeper } from "./services/managed-ai-home-sweep.js";
 import { supportQueueService } from "./services/support-queue.js";
 import { deliverableService } from "./services/deliverables.js";
+import { buildService } from "./services/builds.js";
+import { captureSiteScreenshot, enqueueScreenshot } from "./services/deliverable-links.js";
 import { scrubAcpSessionEnvironments } from "./services/acp-session-env-scrub.js";
 import {
   LEFTOVER_PROCESS_SWEEP_INTERVAL_MS,
@@ -664,7 +667,11 @@ async function startServerWithDatabaseTeardown(
           port = await startOnFreePort({
             requestedPort: configuredPort,
             findFreePort: async (from) => {
-              const detectedPort = await detectPort(from);
+              const detectedPort = await findPortWithoutSocketLock({
+                from,
+                detectFreePort: (candidate) => detectPort(candidate),
+                hasSocketLock: (candidate) => hasEmbeddedPostgresSocketLock(candidate),
+              });
               if (detectedPort !== from) {
                 logger.warn(`Embedded PostgreSQL port is in use; using next free port (requestedPort=${from}, selectedPort=${detectedPort})`);
               }
@@ -1597,6 +1604,27 @@ async function startServerWithDatabaseTeardown(
         })
         .finally(() => { deliverableLinkCheckInFlight = false; }));
     };
+    // Build previews (John, 2 Dec): GSAM screenshots each build's live link
+    // itself and retakes it after a redeploy or new work, a couple per tick.
+    const buildPreviews = buildService(db as any);
+    const buildPreviewDeliverables = deliverableService(db as any, storageService);
+    let buildScreenshotSweepInFlight = false;
+    const scheduleBuildScreenshotSweep = () => {
+      if (heartbeatSchedulerStopped || buildScreenshotSweepInFlight) return;
+      buildScreenshotSweepInFlight = true;
+      trackHeartbeatSchedulerWork(buildPreviews
+        .refreshDueScreenshots({
+          capture: (url) => enqueueScreenshot(() => captureSiteScreenshot(url)),
+          save: (companyId, workProductId, image) => buildPreviewDeliverables.saveScreenshot(companyId, workProductId, image),
+        })
+        .then((result) => {
+          if (result.captured + result.failed > 0) logger.info(result, "build screenshot sweep");
+        })
+        .catch((err) => {
+          logger.error({ err }, "build screenshot sweep failed");
+        })
+        .finally(() => { buildScreenshotSweepInFlight = false; }));
+    };
     // Hold at a budget hard stop (GRE-1365): wake each held task once its
     // scope resumes. The resume itself releases at once; this catches a
     // resume path without the release hook, a crash or a failed wake.
@@ -2107,6 +2135,7 @@ async function startServerWithDatabaseTeardown(
         scheduleSupportClockSweep();
         scheduleBudgetHoldReleaseSweep();
         scheduleDeliverableLinkCheck();
+        scheduleBuildScreenshotSweep();
         scheduleUnrecordedWorktreeSweep();
         scheduleLooksFinishedSweep();
         scheduleRunProcessSweep();
@@ -2297,6 +2326,12 @@ async function startServerWithDatabaseTeardown(
               const reconciled = await heartbeat.reconcileWaitingDatesPassed();
               if (reconciled.issueIds.length > 0) {
                 logger.info({ ...reconciled }, "periodic waiting-date sweep woke assignees whose expected date passed");
+              }
+            })
+            .then(async () => {
+              const reconciled = await heartbeat.reconcileStaleAgentQuestions();
+              if (reconciled.issueIds.length > 0) {
+                logger.info({ ...reconciled }, "periodic unanswered agent-question sweep woke askers or their managers");
               }
             })
             .then(async () => {

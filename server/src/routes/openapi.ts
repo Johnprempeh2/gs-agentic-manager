@@ -59,7 +59,9 @@ import {
   createDeliverableSchema,
   markDeliverableSchema,
   moveDeliverableSchema,
+  buildsQuerySchema,
   prototypesQuerySchema,
+  setIssueBuildSchema,
   setPrototypeStatusSchema,
   setPrototypeVisibilitySchema,
   createGeneratedImageSchema,
@@ -1634,6 +1636,9 @@ const AGENT_RUN_OPERATIONS = new Set([
 
 const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/agents/{id}/project-access",
+  "GET /api/agents/{id}/runtime-state",
+  "POST /api/agents/{id}/runtime-state/reset-session",
+  "GET /api/agents/{id}/task-sessions",
   "POST /api/agents/{id}/project-access",
   "DELETE /api/generated-images/{id}",
   "DELETE /api/generated-videos/{id}",
@@ -1708,6 +1713,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/website/sites/{siteId}/data-bridge/key",
   // Sending a client's Deep Dive to the site, and the site's call-back key, are a person's click only (GRE-2439).
   "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/{clientCaseId}",
+  "POST /api/companies/{companyId}/website/sites/{siteId}/deep-dive-sync/organisations/{websiteOrganisationId}",
   "PUT /api/companies/{companyId}/website/sites/{siteId}/data-bridge/site-key",
   // Approving and publishing, or withdrawing, a client portal document is a person's click only (GRE-4083).
   "POST /api/companies/{companyId}/website/sites/{siteId}/portal-documents/{documentId}/approve-and-publish",
@@ -5462,6 +5468,24 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/builds",
+  tags: ["issues"],
+  summary: "List builds (tasks marked as a build, or owning a prototype deliverable) for a project or client, with their live link and subtask counts",
+  request: { params: z.object({ companyId: z.string() }), query: buildsQuerySchema },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/builds/{issueId}",
+  tags: ["issues"],
+  summary: "Mark a task as a build ({ build: true }) or take it off the builds list ({ build: false }). Tasks under a build are its subtasks. Logged as issue.build_marked or issue.build_unmarked",
+  request: { params: z.object({ companyId: z.string(), issueId: z.string() }), body: jsonBody(setIssueBuildSchema) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/prototypes",
   tags: ["issues"],
   summary: "List prototypes (link deliverables of kind prototype) with client, status, owner and whether the client sees it in their portal",
@@ -8351,7 +8375,7 @@ registry.registerPath({
   tags: ["inbox"],
   summary: "List the one Decisions feed: one card per task, stale cards cleared, with actions",
   description:
-    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`) and reach a person only when the lead asks them, the owning agent's latest comment names them and an action, or the stall outlives 24 hours.",
+    "Only cards the viewer can move. Each card carries `decision` (what is asked), `why` (what it holds up, since when), `facts` (latest agent comment, blocker chain, links), `recommendation` (from the interaction's `recommendation` field, a recommended question option, or a `Recommendation:` line in the owning agent's latest comment) and `actions`, each with its consequence in `description`. Agent-side stalls go to the lead agent first (`routedToLead`). A stall a live agent owns stays with the lead and never becomes a card: a person sees it only through a card or an unblock step addressed to them. After 7 days with no status change, comment or blocker change it shows to the lead's sweep as a `quiet_lead_stall` item in `GET /api/companies/{companyId}/block-check`, still not here. A stall no live agent owns reaches a person when the owning agent's latest comment names them and an action, or 24 hours after it was handed to the lead with no change.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
@@ -8383,7 +8407,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Block check for project leads: unexplained or stale blocks, conditions in titles, and asks to a person older than a day",
   description:
-    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") and `old_human_ask` (a card or a recorded ask to a person or the board older than a day). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
+    "Grouped by project, biggest first. Item kinds: `unexplained` (blocked, no open blocker, no pending card, no recorded reason), `blockers_closed` (every blocker done or cancelled), `card_answered` (a card on it was answered after it was blocked, nothing open holds it), `condition_in_title` (the title names a condition such as \"(after John accepts the proof)\") `old_human_ask` (a card or a recorded ask to a person or the board older than a day) and `quiet_lead_stall` (a stall a live agent owns, handed to the lead, with no status change, comment or blocker change for 7 days; read only, it adds no Decisions card and no wake). Each project has a `fingerprint` that changes only when its items change. Pass `leadAgentId=me` to get only the projects the calling agent leads.",
   request: {
     params: z.object({ companyId: z.string() }),
     query: z.object({
@@ -17828,6 +17852,23 @@ registerCurrentRoute({
   path: `${siteParams}/deep-dive-sync/{clientCaseId}`,
   tags: ["website"],
   summary: "Send one client's Deep Dive snapshot to the site with the write key, replacing what the site held for that client (website:publish, people only). Internal items never leave GSAM",
+  responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
+});
+
+// v2 (GRE-2896): keyed by the website organisation id, with the client's GSAM engagement stage.
+registerCurrentRoute({
+  method: "get",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}/preview`,
+  tags: ["website"],
+  summary: "Exactly what a v2 Deep Dive sync would send the site for one website organisation, without sending it: the v1 snapshot of its one GSAM case plus engagementStage, or no stage and engagementStageMissing (no_case, ambiguous_case) (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: `${siteParams}/deep-dive-sync/organisations/{websiteOrganisationId}`,
+  tags: ["website"],
+  summary: "Send one website organisation's v2 Deep Dive snapshot to the site with the write key (website:publish, people only). Refused (409) when the organisation has more than one GSAM case",
   responses: { ...websiteModuleResponses, 409: r.conflict, 502: { description: "The website refused the sync or did not answer; the message says which" } },
 });
 

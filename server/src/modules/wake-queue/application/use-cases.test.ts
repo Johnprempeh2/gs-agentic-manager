@@ -121,6 +121,7 @@ function createFakeTransaction(overrides: Partial<WakeQueueTransaction> = {}): W
     hasExistingExecutionPath: vi.fn(async () => false),
     hasExplicitBlockerPath: vi.fn(async () => false),
     hasPendingWakeInteraction: vi.fn(async () => false),
+    skipCoveredParentWake: vi.fn(async () => false),
     isReviewerWaitingOnCheck: vi.fn(async () => false),
     isAutomaticRecoverySuppressedByPauseHold: vi.fn(async () => false),
     isImmediateRecoverySourceBlocked: vi.fn(async () => false),
@@ -963,6 +964,63 @@ describe("releaseIssueExecution", () => {
   // GRE-4, 2026-09-27: the sweep queued a recovery wake behind a running
   // run. That run posted a card for John and ended; the recovery wake was
   // then promoted and the agent posted "Recovery wake. No new input".
+  describe("parked child-closed wake the agent already covered (GRE-7018)", () => {
+    async function releaseWith(candidate: DeferredWakeCandidate, covered: boolean) {
+      const queue = [candidate];
+      const transaction = createFakeTransaction({
+        findNextDeferredWake: vi.fn(async () => queue.shift() ?? null),
+        skipCoveredParentWake: vi.fn(async () => covered),
+      });
+      const run: RunSnapshot = { ...RUN, status: "succeeded", contextSnapshot: { issueId: ISSUE.id } };
+      const release = createReleaseIssueExecution({
+        issueLock: createFakeIssueLock(createFakeHost(), transaction, ISSUE, run),
+        recovery: createFakeRecovery(),
+      });
+      const result = await release({ companyId: RUN.companyId, runId: run.id, now: new Date() });
+      return { result, transaction };
+    }
+
+    it.each(["issue_children_completed", "issue_blockers_resolved"])(
+      "skips a covered %s wake without promoting it",
+      async (reason) => {
+        const candidate = wakeCandidate({
+          agentId: ISSUE.assigneeAgentId!,
+          reason: "issue_execution_deferred",
+          wakeReason: reason,
+          requestedByActorType: "system",
+          preservesIndependentContinuation: true,
+        });
+        const { transaction } = await releaseWith(candidate, true);
+        expect(transaction.skipCoveredParentWake).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ issueId: ISSUE.id, wakeReason: reason, candidate }),
+        );
+        expect(transaction.finalizePromotedWake).not.toHaveBeenCalled();
+      },
+    );
+
+    it("promotes the wake when the adapter finds no later run or comment", async () => {
+      const candidate = wakeCandidate({
+        agentId: ISSUE.assigneeAgentId!,
+        wakeReason: "issue_children_completed",
+        requestedByActorType: "system",
+        preservesIndependentContinuation: true,
+      });
+      const { result, transaction } = await releaseWith(candidate, false);
+      expect(transaction.skipCoveredParentWake).toHaveBeenCalledTimes(1);
+      expect(result.outcome.kind).toBe("promoted");
+    });
+
+    it.each([
+      ["a comment wake", { wakeReason: "issue_commented" }],
+      ["an interaction answer", { wakeReason: "issue_children_completed", payload: { mutation: "interaction" } }],
+      ["a plan resume", { wakeReason: "issue_children_completed", deferredContextSeed: { resumeIntent: true } }],
+    ] as const)("never checks coverage for %s", async (_label, overrides) => {
+      const candidate = wakeCandidate({ agentId: ISSUE.assigneeAgentId!, ...overrides });
+      const { transaction } = await releaseWith(candidate, true);
+      expect(transaction.skipCoveredParentWake).not.toHaveBeenCalled();
+    });
+  });
+
   describe("deferred recovery wake while the issue waits on a pending card (GRE-51)", () => {
     function recoveryWake(overrides: Partial<DeferredWakeCandidate> = {}): DeferredWakeCandidate {
       return wakeCandidate({
@@ -1445,6 +1503,22 @@ describe("admitWakeBehindIssueExecution", () => {
 
     expect(result.kind).toBe("coalesced");
     expect(reader.findExistingDeferredWake).not.toHaveBeenCalled();
+  });
+
+  it("retains incoming receipt authority when the locked coalesce target has changed", async () => {
+    const writer = createFakeAdmissionWriter({ coalesceIntoActiveExecutionRun: vi.fn(async () => null) });
+    const reader = createFakeAdmissionReader();
+    const admit = createAdmitWakeBehindIssueExecution({ reader, writer, helpers: createFakeAdmissionHelpers() });
+    const durableReceipt = { id: "incoming-source", requestedAt: new Date("2026-11-04T00:00:00Z") };
+    expect(await admit(SCOPE, admissionInput({ durableReceipt, wakeCommentId: "new-comment",
+      contextSnapshot: { issueId: "issue-1", wakeCommentId: "new-comment" }, payload: { issueId: "issue-1", commentId: "new-comment" },
+    }))).toEqual({ kind: "deferred" });
+    expect(writer.insertNewDeferredWake).toHaveBeenCalledWith(SCOPE, expect.objectContaining({
+      companyId: "company-1", agentId: "wake-agent", durableReceipt,
+      requestedByActorType: "user", requestedByActorId: "user-1",
+      payload: expect.objectContaining({ issueId: "issue-1", commentId: "new-comment" }),
+    }));
+    expect(writer.mergeIntoExistingDeferredWake).not.toHaveBeenCalled();
   });
 
   it("merges into the existing deferred wake when the policy returns a merge target", async () => {

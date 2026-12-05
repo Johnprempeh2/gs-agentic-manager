@@ -208,9 +208,26 @@ When authoring migrations or one-time backfills:
 `drizzle-kit generate` diffs `packages/db/src/schema/` against the newest snapshot in `packages/db/src/migrations/meta/`. That snapshot must describe the schema that every migration produces when they run in order. A snapshot that drifts from the schema makes the *next* migration wrong, because `generate` folds the drift into it. The drift can add a column that an earlier migration already created, which makes that migration fail on a fresh database. It can also drop a column that the schema still uses.
 
 - Create every migration with `pnpm --filter @greatstone/db generate`. Do not hand-write a snapshot.
-- Do not hand-edit a snapshot to resolve a merge conflict. Renumber your migration and run `generate` again, as `packages/db/.gitattributes` describes.
+- Do not hand-edit a snapshot to resolve a merge conflict. Renumber your migration with `pnpm --filter @greatstone/db renumber` (see below).
 - The repo keeps only the newest 5 snapshots. `generate` runs `prune:snapshots` afterwards to delete older ones. Drizzle only reads the newest snapshot, and each snapshot is a full copy of the schema (over 1 MB each). Older snapshots are still in git history.
 - `packages/db/src/migration-snapshot-drift.test.ts` is the enforcement backstop. It repeats the diff that `generate` performs and fails when the newest snapshot no longer matches `packages/db/src/schema/`.
+
+### Renumbering after main moves
+
+When another pull request adds a migration to `main` before yours merges, both use the same number. Fix it with one command:
+
+```sh
+git fetch origin
+git merge origin/main          # stops on the _journal.json / snapshot conflict; leave it
+pnpm --filter @greatstone/db renumber
+```
+
+`renumber` finds the migrations on this branch that `origin/main` does not have and moves them to just after main's last number, keeping their SQL and name. It rewrites their journal entries (`tag`, `idx`, and `when` later than main's last), restores main's snapshots, regenerates the newest snapshot with `drizzle-kit`, then runs `check:migrations`. Stage `packages/db/src/migrations/`, finish the merge, and name the mapping in the commit message (for example `0435_x -> 0436_x`). Run it again after each later merge of main; it does nothing when the numbers are already right.
+
+- It refuses a migration that is in a release tag (`live-*`, `rc-*`, `v*`), because of rule 5 under "Taking upstream migrations" below.
+- It needs main's migrations in the working tree; without the merge it stops and says so.
+- Only the branch's last migration gets a snapshot. Drizzle reads only the newest one.
+- `--base <ref>` uses another base; `--released <pattern>` (repeatable) replaces the release tag patterns.
 
 ## Taking upstream migrations
 
@@ -486,3 +503,9 @@ cleanup authority; it does not prove that remote inference has stopped. Recovery
 revokes the previous boot identity with a conditional update. Its own claim also
 expires so another sweep can finish cleanup after a restart. Historical rows keep
 null ownership fields and follow the previous recovery path.
+
+A native monitor wait's validated delivery or preserved-monitor proof is part
+of the immutable work-assessment input. Restoring a missing receipt, source
+completion timestamp or schedule therefore creates a new assessment identity
+even if the monitor deadline is unchanged. Earlier assessments, decisions and
+accepted results remain intact; unchanged replay reuses the same identity.

@@ -1044,7 +1044,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
       const cutoff = new Date(now.getTime() - LINK_CHECK_INTERVAL_MS).toISOString();
       const lastChecked = sql`(${issueWorkProducts.metadata}->'linkCheck'->>'lastCheckedAt')::timestamptz`;
       const due = await db
-        .select({ id: issueWorkProducts.id, url: issueWorkProducts.url })
+        .select({ id: issueWorkProducts.id, companyId: issueWorkProducts.companyId, url: issueWorkProducts.url })
         .from(issueWorkProducts)
         .where(and(
           eq(issueWorkProducts.type, DELIVERABLE_TYPE),
@@ -1055,6 +1055,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
         ))
         .orderBy(sql`${lastChecked} ASC NULLS FIRST`)
         .limit(input.limit ?? 5);
+      const register = linkService(db);
       let broken = 0;
       for (const item of due) {
         const httpStatus = await check(item.url!);
@@ -1065,6 +1066,8 @@ export function deliverableService(db: Db, storage?: StorageService) {
           .update(issueWorkProducts)
           .set({ metadata: sql`coalesce(${issueWorkProducts.metadata}, '{}'::jsonb) || ${JSON.stringify({ linkCheck })}::jsonb` })
           .where(eq(issueWorkProducts.id, item.id));
+        // The links register shows the same result (GRE-7199).
+        await register.recordLinkHealth(item.companyId, item.url!, ok);
       }
       return { checked: due.length, broken };
     },

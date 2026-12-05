@@ -1,3 +1,4 @@
+import { NativeSelect } from "../../components/ui/native-select";
 import { configFieldsForSection } from "../config-sections";
 import type { AdapterConfigFieldsProps } from "../types";
 import {
@@ -12,6 +13,8 @@ import { LocalWorkspaceRuntimeFields } from "../local-workspace-runtime-fields";
 
 const inputClass =
   "w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-subtle-foreground";
+// Matches the text fields above in size and face; the shared NativeSelect supplies the focus ring.
+const selectClass = "h-auto border-border bg-transparent px-2.5 py-1.5 font-mono";
 
 const instructionsFileHint =
   "Absolute path to a markdown file (e.g. AGENTS.md) that defines this agent's behavior. Injected into the system prompt at runtime.";
@@ -97,8 +100,8 @@ export function ClaudeLocalAdvancedFields({
         the same way `runnerManaged` hides them for the GS Agentic Manager Runner.
       */}
       {!managedSandboxOnly && <Field label="Execution engine" hint="Default uses ACP. If ACP is unavailable, the run fails with a setup error. Choose CLI explicitly to use it.">
-        <select
-          className={inputClass}
+        <NativeSelect
+          className={selectClass}
           value={engine}
           onChange={(e) => {
             const value = e.target.value === "acp" ? "acp" : e.target.value === "cli" ? "cli" : "auto";
@@ -110,7 +113,7 @@ export function ClaudeLocalAdvancedFields({
           <option value="auto">Default (ACP)</option>
           <option value="cli">Claude CLI</option>
           <option value="acp">ACP</option>
-        </select>
+        </NativeSelect>
       </Field>}
       {acpSelected && (
         <>
@@ -137,8 +140,8 @@ export function ClaudeLocalAdvancedFields({
             </Field>
           )}
           <Field configSection="runPolicy" label="ACP session mode" hint="Persistent keeps ACP session state between runs. One-shot starts fresh each run.">
-            <select
-              className={inputClass}
+            <NativeSelect
+              className={selectClass}
               value={
                 isCreate
                   ? values!.claudeAcpMode ?? "persistent"
@@ -153,14 +156,14 @@ export function ClaudeLocalAdvancedFields({
             >
               <option value="persistent">Persistent</option>
               <option value="oneshot">One-shot</option>
-            </select>
+            </NativeSelect>
           </Field>
           <Field
             label="ACP non-interactive permissions"
             hint="Fallback if the ACP agent asks for input outside an interactive session."
           >
-            <select
-              className={inputClass}
+            <NativeSelect
+              className={selectClass}
               value={
                 isCreate
                   ? values!.claudeAcpNonInteractivePermissions ?? "deny"
@@ -175,7 +178,7 @@ export function ClaudeLocalAdvancedFields({
             >
               <option value="deny">Deny</option>
               <option value="fail">Fail</option>
-            </select>
+            </NativeSelect>
           </Field>
           {!managedSandboxOnly && (
             <Field

@@ -4,6 +4,7 @@ import {
   type IntelligenceBoardRow,
   type IntelligenceBoardView,
 } from "@greatstone/shared";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatCalendarDay } from "@/lib/utils";
 import { MovementChip, SourceLink } from "./IntelligenceCards";
 import { BrandLogo } from "./IntelligenceMedia";
@@ -150,44 +151,42 @@ export function BoardSection({ view, series }: { view: IntelligenceBoardView; se
       </div>
       <Podium view={view} series={series} />
       {rest.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <table className="w-full table-fixed text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr className="border-b border-border">
-                <th scope="col" className="w-9 px-2 py-2 text-left font-medium sm:px-3">#</th>
-                <th scope="col" className="px-2 py-2 text-left font-medium sm:px-3">Name</th>
-                <th scope="col" className="w-20 px-2 py-2 text-left font-medium sm:w-24 sm:px-3">Move</th>
-                <th scope="col" className="w-16 px-2 py-2 text-right font-medium sm:px-3">{scoreLabel(view)}</th>
-                {hasTrend ? <th scope="col" className="hidden w-24 px-3 py-2 text-right font-medium sm:table-cell">Trend</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {rest.map((entry) => (
-                <tr key={entry.name} className="border-b border-border transition-colors last:border-0 hover:bg-accent/50">
-                  <td className="px-2 py-2 font-mono text-xs text-muted-foreground sm:px-3">{entry.rank}</td>
-                  <td className="min-w-0 px-2 py-2 sm:px-3">
-                    <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-                      <BrandLogo name={entry.maker ?? entry.name} domain={entry.domain} url={entry.url} size="sm" className="sm:size-8" />
-                      <div className="min-w-0">
-                        <EntryName entry={entry} className="block break-words text-sm font-medium" />
-                        {entry.maker || entry.verdict ? (
-                          <div className="break-words text-xs text-muted-foreground">{[entry.maker, entry.verdict].filter(Boolean).join(". ")}</div>
-                        ) : null}
-                      </div>
+        <Table containerClassName="rounded-lg border border-border bg-card" className="table-fixed">
+          <TableHeader className="bg-transparent">
+            <TableRow>
+              <TableHead scope="col" className="w-9 px-2 sm:px-3">#</TableHead>
+              <TableHead scope="col" className="px-2 sm:px-3">Name</TableHead>
+              <TableHead scope="col" className="w-20 px-2 sm:w-24 sm:px-3">Move</TableHead>
+              <TableHead scope="col" className="w-16 px-2 text-right sm:px-3">{scoreLabel(view)}</TableHead>
+              {hasTrend ? <TableHead scope="col" className="hidden w-24 text-right sm:table-cell">Trend</TableHead> : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rest.map((entry) => (
+              <TableRow key={entry.name} className="hover:bg-accent/50">
+                <TableCell className="px-2 py-2 font-mono text-xs text-muted-foreground sm:px-3">{entry.rank}</TableCell>
+                <TableCell className="min-w-0 px-2 py-2 sm:px-3">
+                  <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                    <BrandLogo name={entry.maker ?? entry.name} domain={entry.domain} url={entry.url} size="sm" className="sm:size-8" />
+                    <div className="min-w-0">
+                      <EntryName entry={entry} className="block break-words text-sm font-medium" />
+                      {entry.maker || entry.verdict ? (
+                        <div className="break-words text-xs text-muted-foreground">{[entry.maker, entry.verdict].filter(Boolean).join(". ")}</div>
+                      ) : null}
                     </div>
-                  </td>
-                  <td className="px-2 py-2 sm:px-3"><Movement movement={entry.movement} /></td>
-                  <td className="px-2 py-2 text-right font-semibold tabular-nums sm:px-3">{entry.score ?? "n/a"}</td>
-                  {hasTrend ? (
-                    <td className="hidden px-3 py-2 sm:table-cell">
-                      <div className="flex justify-end"><Sparkline values={series?.get(entry.name.toLowerCase())} /></div>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                </TableCell>
+                <TableCell className="px-2 py-2 sm:px-3"><Movement movement={entry.movement} /></TableCell>
+                <TableCell className="px-2 py-2 text-right font-semibold tabular-nums sm:px-3">{entry.score ?? "n/a"}</TableCell>
+                {hasTrend ? (
+                  <TableCell className="hidden px-3 py-2 sm:table-cell">
+                    <div className="flex justify-end"><Sparkline values={series?.get(entry.name.toLowerCase())} /></div>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       ) : null}
     </section>
   );

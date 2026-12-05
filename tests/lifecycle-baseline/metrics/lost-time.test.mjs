@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyHumanComment, computeFalseStalls, computeHungRuns, computeLostTime, computeReassignCancels } from "./lost-time.mjs";
+import { classifyHumanComment, computeEmptyRuns, computeFalseStalls, computeHungRuns, computeLostTime, computeReassignCancels } from "./lost-time.mjs";
 
 const now = "2026-09-27T23:00:00.000Z";
 const at = (hhmm) => `2026-09-27T${hhmm}:00.000Z`;
@@ -135,4 +135,72 @@ test("computeLostTime: agent comments are ignored and shares use finished agent-
   assert.equal(result.l4HumanComments.humanComments, 1);
   assert.equal(result.l4HumanComments.count, 1);
   assert.equal(result.l1HungRuns.shareOfAgentMinutesPct, 0);
+});
+
+test("L5: empty routine and automation runs count; output, extra comments and other wakes do not (GRE-6966)", () => {
+  const routine = (id, fields = {}) => run(id, { wakeReason: "issue_assigned", issueOriginKind: "routine_execution", issueId: `issue-${id}`, agentName: "Harbor", ...fields });
+  const automation = (id, wakeReason, fields = {}) => run(id, { wakeReason, issueOriginKind: "manual", issueId: `issue-${id}`, agentName: "Mikey", ...fields });
+  const sec = (hhmmss) => `2026-09-27T${hhmmss}.000Z`;
+  const comment = (runId, createdAt) => ({ runId, kind: "comment", createdAt });
+  const snapshot = base({
+    runs: [
+      // Harbor's "No change" run: opening note, one result comment, closes its own routine task.
+      routine("empty-routine"),
+      routine("routine-status", { startedAt: at("11:00"), finishedAt: at("11:05") }),
+      routine("routine-document", { startedAt: at("12:00"), finishedAt: at("12:05") }),
+      automation("empty-children", "issue_children_completed"),
+      automation("chatty-blockers", "issue_blockers_resolved", { startedAt: at("13:00"), finishedAt: at("13:05") }),
+      // Not eligible: a human comment wake, a manual task, and a failed routine run.
+      routine("comment-wake", { wakeReason: "issue_commented" }),
+      automation("manual-assign", "issue_assigned"),
+      routine("failed-routine", { status: "failed", errorCode: "adapter_failed" }),
+    ],
+    runEvents: [
+      comment("empty-routine", sec("10:00:20")),
+      comment("empty-routine", at("10:04")),
+      { runId: "empty-routine", kind: "status", issueId: "issue-empty-routine", status: "done", createdAt: at("10:05") },
+      // A routine run that moved another task to done did real work.
+      { runId: "routine-status", kind: "status", issueId: "GRE-42", status: "done", createdAt: at("11:04") },
+      { runId: "routine-document", kind: "document", issueId: "issue-routine-document", createdAt: at("12:04") },
+      // A single comment with no opening note is still empty.
+      comment("empty-children", at("10:03")),
+      // Two comments after the opening window: the run said something twice.
+      comment("chatty-blockers", at("13:03")),
+      comment("chatty-blockers", at("13:04")),
+    ],
+  });
+  const l5 = computeEmptyRuns(snapshot, window);
+  assert.deepEqual(l5.runs.map((entry) => entry.id), ["empty-routine", "empty-children"]);
+  assert.deepEqual(l5.runs.map((entry) => entry.comments), [1, 1]);
+  assert.equal(l5.eligibleRuns, 5);
+  assert.equal(l5.count, 2);
+  assert.equal(l5.minutes, 10);
+  assert.equal(l5.shareOfEligibleRunsPct, 40);
+  assert.deepEqual(l5.notEmptyBecause, { output: 2, commentsOnly: 1 });
+  assert.deepEqual(l5.byWake, [
+    { wake: "routine", eligible: 3, count: 1, minutes: 5 },
+    { wake: "issue_children_completed", eligible: 1, count: 1, minutes: 5 },
+    { wake: "issue_blockers_resolved", eligible: 1, count: 0, minutes: 0 },
+  ]);
+  assert.deepEqual(l5.byAgent, [
+    { agent: "Harbor", eligible: 3, count: 1, minutes: 5 },
+    { agent: "Mikey", eligible: 2, count: 1, minutes: 5 },
+  ]);
+  // A routine run that sets its own task to in_review asks for something: not empty.
+  const review = computeEmptyRuns(base({ runs: [routine("r")], runEvents: [{ runId: "r", kind: "status", issueId: "issue-r", status: "in_review" }] }), window);
+  assert.equal(review.count, 0);
+  // A looser comment cap is a flag, so a skip rule can be checked against both.
+  assert.equal(computeEmptyRuns(snapshot, { ...window, maxComments: 2 }).count, 3);
+});
+
+test("computeLostTime: L5 sits next to L1-L4 with its share of agent-minutes", () => {
+  const snapshot = base({
+    runs: [
+      run("ok", { startedAt: at("10:00"), finishedAt: at("11:30") }),
+      run("empty", { wakeReason: "issue_children_completed", startedAt: at("12:00"), finishedAt: at("12:10") }),
+    ],
+  });
+  const result = computeLostTime(snapshot, { now, windowDays: 1 });
+  assert.equal(result.l5EmptyRuns.count, 1);
+  assert.equal(result.l5EmptyRuns.shareOfAgentMinutesPct, 10);
 });

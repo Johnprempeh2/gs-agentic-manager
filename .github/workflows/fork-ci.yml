@@ -8,7 +8,7 @@
 # scripts/check-fork-workflows.mjs keeps it that way after upstream merges.
 #
 #   guard      the rebrand is complete, no upstream workflow came back and the
-#              ui token gates pass
+#              ui token gates pass, and the metric tests (pnpm test:metrics)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -25,6 +25,10 @@
 #              scripts/greatstone-github-gate.mjs lets a commit go live only
 #              when this run is green for it (or for the pull request run that
 #              tested the same files)
+#   licences   pull requests that change pnpm-lock.yaml only: the licence diff
+#              (scripts/licence-diff.sh) in the job summary; a `check` line
+#              fails it (GRE-7023). Not part of the Fork CI result: Harbor
+#              clears a `check` line with a note on the pull request
 #   Fork CI    a single result to require in branch protection
 #
 # Triggers: pull requests, pushes to main, and manual runs. Since the
@@ -144,11 +148,90 @@ jobs:
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
 
+      # GRE-7023: the licence diff the Licence check job runs, including its
+      # `check` line failing the step (--fail-on-check), on fixtures.
+      - name: Licence diff script tests
+        run: node --test scripts/licence-diff.test.mjs
+
+      # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
+      # (pnpm test:metrics, node builtins only, under a second). The
+      # ui-budgets job in metric-budgets.yml stays manual.
+      - name: Metric calculator and budget tests
+        run: npm run --silent test:metrics
+
       # GRE-6167: the repository is public. Only the lines this pull request adds
       # are checked for secrets and blocklisted client names (a second or two).
       - name: No secrets or client names in added lines
         if: github.event_name == 'pull_request'
         run: node scripts/check-repo-hygiene.mjs --base HEAD^1 && node --test scripts/check-repo-hygiene.test.mjs
+
+  # GRE-7023: on a pull request that changes pnpm-lock.yaml, list the npm
+  # packages that are new or changed their licence (scripts/licence-diff.sh,
+  # GRE-624) in the job summary. A `check` line (GPL, unknown, ...) fails this
+  # job. It is left out of the Fork CI result on purpose: Harbor reads the
+  # summary and clears the line with a note on the pull request, then the
+  # merge goes ahead. Read-only: the script copies the two lockfiles into a
+  # temp dir and `--fetch` only downloads tarballs into the pnpm store.
+  licences:
+    name: Licence check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request's merge commit (HEAD) and the base branch tip it
+          # merges into (HEAD^1, origin/main for a pull request to main).
+          fetch-depth: 2
+
+      - name: Lockfile changed?
+        id: lock
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- pnpm-lock.yaml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "pnpm-lock.yaml is unchanged in this pull request: licence check skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.lock.outputs.changed == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        if: steps.lock.outputs.changed == 'true'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 9.15.4
+
+      - name: Licence diff
+        if: steps.lock.outputs.changed == 'true'
+        run: |
+          set +e
+          scripts/licence-diff.sh HEAD^1 HEAD --fetch --fail-on-check > "$RUNNER_TEMP/licences.txt" 2> "$RUNNER_TEMP/licences.err"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/licences.txt" "$RUNNER_TEMP/licences.err"
+          {
+            echo "### Licence diff (pnpm-lock.yaml changed)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/licences.txt" "$RUNNER_TEMP/licences.err"
+            echo '```'
+            if [ "$status" -eq 3 ]; then
+              echo
+              echo "A \`check\` line needs Harbor: Harbor clears it with a note on the pull request."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 3 ]; then
+            echo "::error title=Licence check::A new or changed package has a licence to check. Harbor clears it with a note on the pull request."
+          fi
+          exit "$status"
 
   typecheck:
     name: Typecheck

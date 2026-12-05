@@ -157,8 +157,20 @@ function face(x: number, y: number, small: boolean, mood: Mood, S: Style, bright
   return s;
 }
 
+export interface GemSvgOptions {
+  /** Prefix for gradient and clip ids, so several inline gems on one page never share them. */
+  idPrefix?: string;
+  /**
+   * Inline use in the app: the face moves by the CSS variables `--gem-gx` and
+   * `--gem-gy` and the body tilts by `--gem-tilt`, set on any ancestor. The
+   * server's rasterised PNG leaves them out.
+   */
+  live?: boolean;
+}
+
 /** A gem avatar as a standalone SVG document, `size * scale` pixels square. */
-export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2 = 1, state: CharacterState = "rest", muted = false): string {
+export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2 = 1, state: CharacterState = "rest", muted = false, options: GemSvgOptions = {}): string {
+  const fillId = `${options.idPrefix ?? "gem"}-fill`, clipId = `${options.idPrefix ?? "gem"}-clip`;
   const colors = (CAP_V1_COLORS as Record<string, { a: string; b: string }>)[muted ? "muted-dream" : appearance.paletteId] ?? CAP_V1_COLORS["gs-lime"];
   const { a, b } = colors;
   const bright = lum(a) >= lum(b) ? a : b;
@@ -169,13 +181,13 @@ export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSi
   const G = geometry(cut);
   const edge = mixHex(mixHex(a, b, 0.6), "#1c1c1c", 0.45);
   let defs = "", body = "";
-  if (S.fill === "gradient") defs += `<linearGradient id="gem-fill" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
-  if (S.fill === "glass") defs += `<linearGradient id="gem-fill" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${mixHex(a, "#ffffff", 0.35)}"/><stop offset="1" stop-color="${mixHex(b, "#ffffff", 0.15)}"/></linearGradient>`;
-  if (S.fill === "obsidian") defs += `<linearGradient id="gem-fill" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#4a4a4a"/><stop offset="1" stop-color="#1e1e1e"/></linearGradient>`;
-  defs += `<clipPath id="gem-clip"><path d="${path(G.P)}"/></clipPath>`;
-  body += S.fill === "flat" ? `<path d="${path(G.P)}" fill="${mixHex(a, b, 0.5)}"/>` : `<path d="${path(G.P)}" fill="url(#gem-fill)"${S.fill === "glass" ? ' fill-opacity="0.9"' : ""}/>`;
+  if (S.fill === "gradient") defs += `<linearGradient id="${fillId}" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+  if (S.fill === "glass") defs += `<linearGradient id="${fillId}" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${mixHex(a, "#ffffff", 0.35)}"/><stop offset="1" stop-color="${mixHex(b, "#ffffff", 0.15)}"/></linearGradient>`;
+  if (S.fill === "obsidian") defs += `<linearGradient id="${fillId}" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#4a4a4a"/><stop offset="1" stop-color="#1e1e1e"/></linearGradient>`;
+  defs += `<clipPath id="${clipId}"><path d="${path(G.P)}"/></clipPath>`;
+  body += S.fill === "flat" ? `<path d="${path(G.P)}" fill="${mixHex(a, b, 0.5)}"/>` : `<path d="${path(G.P)}" fill="url(#${fillId})"${S.fill === "glass" ? ' fill-opacity="0.9"' : ""}/>`;
   if (!small || S.fill === "flat") {
-    body += `<g clip-path="url(#gem-clip)">`;
+    body += `<g clip-path="url(#${clipId})">`;
     for (const F of G.facets) {
       const d = path(F.p);
       if (S.fill === "flat") {
@@ -200,7 +212,9 @@ export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSi
   const sw = small ? Math.max(S.outline * 2, 0) : S.outline;
   if (S.fill === "obsidian") body += `<path d="${path(G.P)}" fill="none" stroke="${bright}" stroke-width="${small ? 4.5 : 2}" stroke-linejoin="round"/>`;
   else if (sw) body += `<path d="${path(G.P)}" fill="none" stroke="${S.fill === "glass" ? mixHex(b, "#1c1c1c", 0.25) : edge}" stroke-width="${sw}" stroke-linejoin="round"/>`;
-  body += face(50, small ? G.fy - 1 : G.fy, small, mood, S, bright, cut === "oval" ? 0.9 : 1);
+  const drawnFace = face(50, small ? G.fy - 1 : G.fy, small, mood, S, bright, cut === "oval" ? 0.9 : 1);
+  body += options.live ? `<g style="transform:translate(var(--gem-gx,0px),var(--gem-gy,0px));transition:transform .2s ease-out">${drawnFace}</g>` : drawnFace;
+  if (options.live) body = `<g style="transform-origin:50px 60px;transform:rotate(var(--gem-tilt,0deg));transition:transform .3s ease-out">${body}</g>`;
   let out = "";
   if (S.badge) {
     out += `<circle cx="50" cy="50" r="48" fill="${COIN}"/><circle cx="50" cy="50" r="${small ? 44 : 45.5}" fill="none" stroke="${bright}" stroke-width="${small ? 5 : 1.8}" stroke-opacity="${small ? 0.9 : 0.75}"/>`;
@@ -215,5 +229,7 @@ export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSi
   }
   out += props(mood, small, S, bright);
   const px = size * scale;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 100 100" role="img"><title>Agent: ${cut} gem</title><defs>${defs}</defs>${out}</svg>`;
+  // Inline, the wrapping element carries the accessible name; a <title> would also show as a tooltip.
+  const head = options.live ? `aria-hidden="true" focusable="false">` : `role="img"><title>Agent: ${cut} gem</title>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 100 100" ${head}<defs>${defs}</defs>${out}</svg>`;
 }

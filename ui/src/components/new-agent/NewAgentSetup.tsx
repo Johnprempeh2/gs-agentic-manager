@@ -53,6 +53,7 @@ import { Field } from "../agent-config-primitives";
 import { SecretPicker } from "../environment-variables-editor/SecretPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { NativeSelect } from "../ui/native-select";
 import {
   OnboardingCard,
   OnboardingHeading,
@@ -65,8 +66,6 @@ import {
   type ProviderConnection,
 } from "./AgentProviderConnection";
 
-const controlClass =
-  "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const blocking = (result: AdapterEnvironmentTestResult) =>
   result.status === "fail" ||
   result.checks.some((check) => check.code === ADAPTER_AUTH_MISSING_CHECK_CODE);
@@ -886,9 +885,8 @@ function Setup({
                             )}
                             {efforts.length > 0 && (
                               <Field label="Thinking effort">
-                                <select
+                                <NativeSelect
                                   aria-label="Thinking effort"
-                                  className={controlClass}
                                   value={effort}
                                   onChange={(event) => {
                                     setEffort(event.target.value);
@@ -901,7 +899,7 @@ function Setup({
                                       {value}
                                     </option>
                                   ))}
-                                </select>
+                                </NativeSelect>
                               </Field>
                             )}
                           </div>
@@ -921,9 +919,8 @@ function Setup({
                           <div className="grid gap-5 sm:grid-cols-2">
                             {chooseProvider && (
                               <Field label="API key provider">
-                                <select
+                                <NativeSelect
                                   aria-label="API key provider"
-                                  className={controlClass}
                                   value={provider}
                                   onChange={(event) => {
                                     setProvider(event.target.value);
@@ -949,7 +946,7 @@ function Setup({
                                               }[key] ?? key)}
                                     </option>
                                   ))}
-                                </select>
+                                </NativeSelect>
                               </Field>
                             )}
                             <div
@@ -1059,9 +1056,8 @@ function Setup({
                               />
                             </Field>
                             <Field label="Kimi API protocol">
-                              <select
+                              <NativeSelect
                                 aria-label="Kimi API protocol"
-                                className={controlClass}
                                 value={kimiProtocol}
                                 onChange={(event) => {
                                   setKimiProtocol(event.target.value);
@@ -1073,7 +1069,7 @@ function Setup({
                                     <option key={value}>{value}</option>
                                   ),
                                 )}
-                              </select>
+                              </NativeSelect>
                             </Field>
                             <Field
                               label="Kimi API base URL"
@@ -1123,9 +1119,8 @@ function Setup({
                       ) && (
                         <section className="space-y-5">
                           <h3 className="text-sm font-semibold">Where it runs</h3>
-                          <select
+                          <NativeSelect
                             aria-label="Where it runs"
-                            className={controlClass}
                             value={environmentOverride}
                             disabled={forced.forced || managedOnly}
                             onChange={(event) => {
@@ -1145,7 +1140,7 @@ function Setup({
                                   {environmentDisplayLabel(env)}
                                 </option>
                               ))}
-                          </select>
+                          </NativeSelect>
                         </section>
                       )}
                     </fieldset>

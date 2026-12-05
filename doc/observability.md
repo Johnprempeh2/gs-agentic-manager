@@ -948,8 +948,10 @@ Read-only listings validate caches without downloading or repairing them. A
 publication lock left by an abruptly terminated process is reported for operator
 cleanup; remove it only after confirming its recorded PID is no longer running.
 
-Run `pnpm --filter @greatstone/server exec tsx ../scripts/benchmark-skill-preparation.ts` for an isolated embedded
-PostgreSQL benchmark with 114 mixed skills and at least 400 remote files. It
+Run `pnpm bench:skill-prep` for an isolated embedded PostgreSQL benchmark with the
+bundled skills plus 99 mixed fixture skills (114 today) and at least 400 remote files. It
 reports one cold sample and ten warm samples (one in a new process), refresh and
 fetch counts, rebuilds, missing entries, and content checks. Upstream responses are
-deterministic fixtures; use real deployed run spans for user-facing latency.
+deterministic fixtures; use real deployed run spans for user-facing latency. The report
+goes to `test-results/skill-prep/metrics.json`, judged by the `skill-prep-*` rows in
+`tests/metrics-budgets/budgets.json`.

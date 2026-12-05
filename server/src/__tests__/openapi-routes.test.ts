@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { DEEP_DIVE_SYNC_API_ROUTES, WEBSITE_ACCESS_API_ROUTES, WEBSITE_API_ROUTES, WEBSITE_BRIDGE_INBOUND_ROUTES, WEBSITE_DATA_BRIDGE_API_ROUTES, WEBSITE_FEATURES_API_ROUTES, WEBSITE_MODULE_API_ROUTES, WEBSITE_PORTAL_DOCUMENT_API_ROUTES, WEBSITE_SITEMAP_API_ROUTES } from "@greatstone/shared";
+import { DEEP_DIVE_SYNC_API_ROUTES, DEEP_DIVE_SYNC_V2_API_ROUTES, WEBSITE_ACCESS_API_ROUTES, WEBSITE_API_ROUTES, WEBSITE_BRIDGE_INBOUND_ROUTES, WEBSITE_DATA_BRIDGE_API_ROUTES, WEBSITE_FEATURES_API_ROUTES, WEBSITE_MODULE_API_ROUTES, WEBSITE_PORTAL_DOCUMENT_API_ROUTES, WEBSITE_SITEMAP_API_ROUTES } from "@greatstone/shared";
 import { COMPANY_IMPORT_TRANSFERS_ROUTE_PATH } from "@greatstone/shared/company-import-transfer";
 import { errorHandler } from "../middleware/index.js";
 import { buildOpenApiSpec, openApiRoutes } from "../routes/openapi.js";
@@ -246,6 +246,9 @@ const routePathIdentifiers: Record<string, string> = {
     Object.entries(DEEP_DIVE_SYNC_API_ROUTES).map(([key, value]) => [`DEEP_DIVE_SYNC_API_ROUTES.${key}`, value]),
   ),
   ...Object.fromEntries(
+    Object.entries(DEEP_DIVE_SYNC_V2_API_ROUTES).map(([key, value]) => [`DEEP_DIVE_SYNC_V2_API_ROUTES.${key}`, value]),
+  ),
+  ...Object.fromEntries(
     Object.entries(WEBSITE_BRIDGE_INBOUND_ROUTES).map(([key, value]) => [`WEBSITE_BRIDGE_INBOUND_ROUTES.${key}`, value]),
   ),
 };
@@ -377,6 +380,18 @@ describe("openapi routes", () => {
       expect(operation.security, `${method.toUpperCase()} ${path} requires an agent run`).toEqual([{ AgentRunAuth: [] }]);
       expect(operation["x-paperclip-authorization"]).toEqual({ actor: "agent", heartbeatBound: true, taskBound: true });
     }
+  });
+
+  it.each([
+    ["get", "/api/agents/{id}/runtime-state"],
+    ["post", "/api/agents/{id}/runtime-state/reset-session"],
+    ["get", "/api/agents/{id}/task-sessions"],
+  ])("documents %s %s as board-only", (method, path) => {
+    const { spec } = loadSpecRoutes();
+    const operation = spec.paths[path][method];
+    expect(operation.security).toEqual([{ BoardSessionAuth: [] }, { BoardApiKeyAuth: [] }]);
+    expect(operation["x-paperclip-authorization"]).toEqual({ actor: "board" });
+    expect(operation.responses["403"]).toBeDefined();
   });
 
   it("documents the stalled review decision as board only", () => {

@@ -2559,6 +2559,54 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
 
   });
 
+  it.each([
+    "both signature headers",
+    "SHA-256 header only",
+    "legacy header only",
+  ])("accepts a signed app webhook with %s", async (headers) => {
+    const { svc, routine, trigger, secretMaterial } = await firefliesFixture(false, "app_webhook");
+    const payload = { event: "deployment.completed", deployment_id: "deploy-headers" };
+    const rawBody = Buffer.from(JSON.stringify(payload));
+    const secret = secretMaterial!.webhookSecret;
+    const signature = `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`;
+    const result = await svc.firePublicTrigger(trigger.publicId!, {
+      rawBody,
+      payload,
+      hubSignatureHeader: headers === "legacy header only" ? undefined : signature,
+      firefliesSignatureHeader: headers === "SHA-256 header only"
+        ? undefined
+        : headers === "legacy header only"
+          ? signature
+          : `sha1=${createHmac("sha1", secret).update(rawBody).digest("hex")}`,
+    });
+
+    expect(result.status).toBe("issue_created");
+    const runs = await svc.listRuns(routine.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].triggerPayload).toEqual(payload);
+  });
+
+  it.each(["invalid SHA-256 header", "SHA-1 header only"])(
+    "rejects an app webhook with %s despite valid bearer authorization",
+    async (headers) => {
+      const { svc, routine, trigger, secretMaterial } = await firefliesFixture(false, "app_webhook");
+      const payload = { event: "deployment.completed", deployment_id: "deploy-invalid" };
+      const rawBody = Buffer.from(JSON.stringify(payload));
+      const secret = secretMaterial!.webhookSecret;
+
+      await expect(svc.firePublicTrigger(trigger.publicId!, {
+        rawBody,
+        payload,
+        authorizationHeader: `Bearer ${secret}`,
+        hubSignatureHeader: headers === "SHA-1 header only" ? undefined : `sha256=${"0".repeat(64)}`,
+        firefliesSignatureHeader: headers === "SHA-1 header only"
+          ? `sha1=${createHmac("sha1", secret).update(rawBody).digest("hex")}`
+          : `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`,
+      })).rejects.toMatchObject({ status: 401 });
+      expect(await svc.listRuns(routine.id)).toEqual([]);
+    },
+  );
+
   it("dispatches one Fireflies run for concurrent retries and passes meeting metadata", async () => {
     const { svc, routine, trigger, delivery, wakeups } = await firefliesFixture();
     const results = await Promise.all([
@@ -3046,5 +3094,103 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
     const run = await svc.firePublicTrigger(trigger.publicId!, { payload: { source: "test" } });
 
     expect(run).toMatchObject({ source: "webhook", status: "issue_created" });
+  });
+
+  describe("block check gate (GRE-7017)", () => {
+    async function seedBlockCheckRoutine() {
+      const fixture = await seedFixture();
+      await db.update(projects).set({ leadAgentId: fixture.agentId }).where(eq(projects.id, fixture.projectId));
+      await db.update(routines).set({ activityGatePolicy: "require_block_check_items" }).where(eq(routines.id, fixture.routine.id));
+      const { trigger } = await fixture.svc.createTrigger(fixture.routine.id, {
+        kind: "schedule",
+        cronExpression: "*/30 * * * *",
+        timezone: "UTC",
+      }, {});
+      const tick = async (at: Date) => {
+        await db.update(routineTriggers).set({ nextRunAt: new Date(at.getTime() - 1_000) }).where(eq(routineTriggers.id, trigger.id));
+        return fixture.svc.tickScheduledTriggers(at);
+      };
+      const runs = () => db.select().from(routineRuns).where(eq(routineRuns.routineId, fixture.routine.id));
+      const executionIssues = () => db.select().from(issues).where(eq(issues.originId, fixture.routine.id));
+      const finishExecutionIssues = () =>
+        db.update(issues).set({ status: "done", completedAt: new Date() }).where(eq(issues.originId, fixture.routine.id));
+      const addBlockedTask = (title: string, extra: Partial<typeof issues.$inferInsert> = {}) =>
+        db.insert(issues).values({ companyId: fixture.companyId, projectId: fixture.projectId, title, status: "blocked", ...extra });
+      return { ...fixture, trigger, tick, runs, executionIssues, finishExecutionIssues, addBlockedTask };
+    }
+
+    it("creates no task and no wake when the check is empty, and records one skip line", async () => {
+      const f = await seedBlockCheckRoutine();
+
+      expect(await f.tick(new Date())).toEqual({ triggered: 0 });
+
+      expect(await f.executionIssues()).toHaveLength(0);
+      expect(f.wakeups).toHaveLength(0);
+      const [run] = await f.runs();
+      expect(run).toMatchObject({
+        status: "skipped",
+        source: "schedule",
+        failureReason: "block_check_empty",
+        linkedIssueId: null,
+        triggerPayload: { blockCheck: { totalItems: 0 } },
+      });
+      expect((await f.svc.getTrigger(f.trigger.id))?.lastResult).toBe("Skipped because the block check has no items");
+    });
+
+    it("creates the task when the check has items, skips while they are unchanged, and runs again when they change", async () => {
+      const f = await seedBlockCheckRoutine();
+      await f.addBlockedTask("Nothing explains this block");
+      const start = new Date();
+
+      expect(await f.tick(start)).toEqual({ triggered: 1 });
+      expect(await f.executionIssues()).toHaveLength(1);
+      expect(f.wakeups).toHaveLength(1);
+      const [firstRun] = await f.runs();
+      expect(firstRun).toMatchObject({ status: "issue_created", triggerPayload: { blockCheck: { totalItems: 1 } } });
+      await f.finishExecutionIssues();
+
+      // Same items: no task, no wake.
+      expect(await f.tick(new Date(start.getTime() + 30 * 60_000))).toEqual({ triggered: 0 });
+      expect(await f.executionIssues()).toHaveLength(1);
+      expect(f.wakeups).toHaveLength(1);
+      expect((await f.runs()).find((run) => run.status === "skipped")).toMatchObject({
+        failureReason: "block_check_unchanged",
+        linkedIssueId: null,
+      });
+      expect((await f.svc.getTrigger(f.trigger.id))?.lastResult)
+        .toBe("Skipped because the block check has not changed since the last run");
+
+      // A new item changes the fingerprint: the task is created as before.
+      await f.addBlockedTask("Another unexplained block");
+      expect(await f.tick(new Date(start.getTime() + 60 * 60_000))).toEqual({ triggered: 1 });
+      expect(await f.executionIssues()).toHaveLength(2);
+      expect(f.wakeups).toHaveLength(2);
+    });
+
+    it("runs again for an unchanged old ask to a person once a day", async () => {
+      const f = await seedBlockCheckRoutine();
+      const start = new Date();
+      await f.addBlockedTask("Waiting on John", {
+        blockedTransitionAt: new Date(start.getTime() - 2 * 24 * 60 * 60_000),
+        unblockDescriptor: { owner: "board", action: "John approves the proof" },
+      });
+
+      expect(await f.tick(start)).toEqual({ triggered: 1 });
+      await f.finishExecutionIssues();
+      expect(await f.tick(new Date(start.getTime() + 30 * 60_000))).toEqual({ triggered: 0 });
+      expect(await f.tick(new Date(start.getTime() + 25 * 60 * 60_000))).toEqual({ triggered: 1 });
+      expect(await f.executionIssues()).toHaveLength(2);
+    });
+
+    it("leaves routines on other gate policies alone", async () => {
+      const { routine, svc } = await seedFixture();
+      const { trigger } = await svc.createTrigger(routine.id, { kind: "schedule", cronExpression: "*/30 * * * *", timezone: "UTC" }, {});
+      const now = new Date();
+      await db.update(routineTriggers).set({ nextRunAt: new Date(now.getTime() - 1_000) }).where(eq(routineTriggers.id, trigger.id));
+
+      expect(await svc.tickScheduledTriggers(now)).toEqual({ triggered: 1 });
+      const [run] = await db.select().from(routineRuns).where(eq(routineRuns.routineId, routine.id));
+      expect(run?.triggerPayload).toBeNull();
+    });
   });
 });

@@ -19,6 +19,7 @@ import { parseObject } from "../../../adapters/utils.js";
 import { evaluateAgentInvokabilityFromDb } from "../../../services/agent-invokability.js";
 import { budgetService } from "../../../services/budgets.js";
 import { isHeartbeatWakeOnDemandEnabled } from "../../../services/heartbeat-policy.js";
+import { isUnstartedTaskQuestionAnswer } from "../../../services/unstarted-task-question-answer.js";
 import { collectDispositionRepairSourceState } from "../../../services/recovery/disposition-repair.js";
 import { legacyDispositionEpisode, legacyDispositionFingerprint } from "../../../services/recovery/legacy-continuation.js";
 import { appendHeartbeatRunEvent } from "../../../services/heartbeat-run-events.js";
@@ -128,7 +129,9 @@ function readNonEmptyString(value: unknown): string | null {
 /**
  * True when the wake names an ask_agent question on this issue and the stored
  * row names the woken agent: the addressee while the question is pending, the
- * asker once it is answered. The snapshot alone is never trusted.
+ * asker once it is answered. GRE-7019: while it is still pending after the
+ * unanswered-question sweep claimed a wake, also the asker, then the asker's
+ * manager. The snapshot alone is never trusted.
  */
 export async function isVerifiedAgentQuestionParticipantWake(
   dbOrTx: Pick<Db, "select">,
@@ -141,6 +144,32 @@ export async function isVerifiedAgentQuestionParticipantWake(
 ): Promise<boolean> {
   const wake = readAgentQuestionWake(input.contextSnapshot);
   if (!wake) return false;
+  const roleCondition = (() => {
+    switch (wake.role) {
+      case "addressee":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          eq(issueThreadInteractions.addresseeAgentId, input.agentId),
+        );
+      case "asker":
+        return and(
+          eq(issueThreadInteractions.status, "answered"),
+          eq(issueThreadInteractions.createdByAgentId, input.agentId),
+        );
+      case "stale_asker":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          eq(issueThreadInteractions.createdByAgentId, input.agentId),
+          sql`${issueThreadInteractions.staleAskerWokenAt} is not null`,
+        );
+      case "stale_manager":
+        return and(
+          eq(issueThreadInteractions.status, "pending"),
+          sql`${issueThreadInteractions.staleManagerWokenAt} is not null`,
+          sql`exists (select 1 from ${agents} where ${agents.id} = ${issueThreadInteractions.createdByAgentId} and ${agents.companyId} = ${input.companyId} and ${agents.reportsTo} = ${input.agentId})`,
+        );
+    }
+  })();
   return dbOrTx
     .select({ id: issueThreadInteractions.id })
     .from(issueThreadInteractions)
@@ -150,15 +179,7 @@ export async function isVerifiedAgentQuestionParticipantWake(
         eq(issueThreadInteractions.companyId, input.companyId),
         eq(issueThreadInteractions.issueId, input.issueId),
         eq(issueThreadInteractions.kind, "ask_agent"),
-        wake.role === "addressee"
-          ? and(
-              eq(issueThreadInteractions.status, "pending"),
-              eq(issueThreadInteractions.addresseeAgentId, input.agentId),
-            )
-          : and(
-              eq(issueThreadInteractions.status, "answered"),
-              eq(issueThreadInteractions.createdByAgentId, input.agentId),
-            ),
+        roleCondition,
       ),
     )
     .limit(1)
@@ -664,6 +685,8 @@ export function createPostgresRunDispatchAdapter(
       issueExecutionRunId: issue?.executionRunId ?? null,
       issueCheckoutRunId: issue?.checkoutRunId ?? null,
       isResolvedInteractionContinuation,
+      isUnstartedTaskQuestionAnswer: Boolean(isResolvedInteractionContinuation && issue?.status === "todo" &&
+        await isUnstartedTaskQuestionAnswer(dbOrTx, { companyId: input.companyId, issueId, interactionId: context.interactionId })),
       isConnectionContinuation: (isResolvedInteractionContinuation && context.interactionKind === "connection_intent")
         || context.source === "connection_tools.refreshed",
       isInteractionWake,

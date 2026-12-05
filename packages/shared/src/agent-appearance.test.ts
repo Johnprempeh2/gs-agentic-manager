@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_PALETTE_GROUPS, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, LEGACY_AGENT_PALETTE_IDS, agentAppearanceSchema,
   agentPaletteLabel, appearanceForPalette, isGreatstoneAgentPalette, legacyAgentAppearance, randomAgentAppearance,
-  resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut,
+  resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut, toGemAppearance,
   gemAppearance, withAgentPalette,
 } from "./agent-appearance.js";
 import { renderGemSvg } from "./gem-avatar.js";
@@ -77,11 +77,14 @@ describe("agent appearance", () => {
     for (let i = 0; i < 50; i++) expect(LEGACY_AGENT_PALETTE_IDS).toContain(randomAgentAppearance(LEGACY_AGENT_PALETTE_IDS).paletteId);
     expect(agentAppearanceSchema.safeParse({ schemaVersion: 1, characterVersion: "cap-v1", paletteId: "muted-dream" }).success).toBe(false);
   });
-  it("preserves a saved appearance and resolves legacy IDs deterministically", () => {
+  it("shows a saved character as a gem in its colour and resolves legacy IDs deterministically", () => {
     const appearance = appearanceForPalette("deep-tide");
-    expect(resolveAgentAppearance(appearance, "different-id")).toEqual(appearance);
+    expect(resolveAgentAppearance(appearance, "agent-7")).toEqual(gemAppearance("deep-tide", "refined", defaultGemCut("agent-7")));
     expect(resolveAgentAppearance(null, "agent-1")).toEqual(legacyAgentAppearance("agent-1"));
     expect(legacyAgentAppearance("agent-1")).toEqual(legacyAgentAppearance("agent-1"));
+    expect(legacyAgentAppearance("agent-1").characterVersion).toBe("gem-v1");
+    expect(randomAgentAppearance().characterVersion).toBe("gem-v1");
+    expect(toGemAppearance(gemAppearance("gs-lime", "flat", "heart"), "x")).toEqual(gemAppearance("gs-lime", "flat", "heart"));
     expect(agentAvatarUrl(appearance, 24, 2)).toBe("/api/agent-avatars/cap-v1/deep-tide/rest.png?size=24&scale=2");
   });
   it("renders without a browser and preserves logical-size detail at high density", () => {
@@ -126,5 +129,12 @@ describe("gem avatars", () => {
       expect(svg).not.toMatch(/NaN|undefined|var\(/);
     }
     expect(renderGemSvg(gemAppearance("gs-lagoon"), 20, 1)).toContain('width="20"');
+  });
+  it("draws a live gem with its own ids and pointer hooks", () => {
+    const live = renderGemSvg(gemAppearance("gs-lagoon"), 48, 1, "rest", false, { idPrefix: "a1", live: true });
+    expect(live).toContain('id="a1-fill"');
+    expect(live).toContain("var(--gem-gx");
+    expect(live).toContain('aria-hidden="true"');
+    expect(live).not.toContain('id="gem-fill"');
   });
 });

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import express from "express";
 import request from "supertest";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
@@ -16,6 +17,7 @@ import {
   pipelines,
   pipelineStages,
   projects,
+  sharedLinks,
 } from "@greatstone/db";
 import {
   getEmbeddedPostgresTestSupport,
@@ -264,5 +266,45 @@ describeEmbeddedPostgres("external deliverables", () => {
 
     const tomorrow = new Date(now.getTime() + 25 * 60 * 60 * 1000);
     expect(await svc.checkDueLinks({ now: tomorrow, check: async () => 200 })).toEqual({ checked: 2, broken: 0 });
+  });
+
+  it("sets a dead deliverable link to broken in the links register, and back to live when it passes", async () => {
+    await seed();
+    await createSite({ url: "https://gone.example.com", title: "Gone site" });
+    await createSite({ url: "https://draft.example.com", title: "Draft site" });
+    await createSite({ url: "https://archived.example.com", title: "Archived site" });
+    await createSite({ url: "https://manual.example.com", title: "Manual site" });
+    await db.update(sharedLinks).set({ status: "draft" }).where(eq(sharedLinks.url, "https://draft.example.com/"));
+    await db.update(sharedLinks).set({ status: "archived" }).where(eq(sharedLinks.url, "https://archived.example.com/"));
+    await db.update(sharedLinks).set({ source: "manual" }).where(eq(sharedLinks.url, "https://manual.example.com/"));
+    // Another company's row with the same URL is never touched.
+    await db.insert(sharedLinks).values({
+      companyId: otherCompanyId, url: "https://gone.example.com/", title: "Theirs", source: "deliverable", status: "live",
+    });
+    const statuses = async () => Object.fromEntries(
+      (await db.select({ companyId: sharedLinks.companyId, url: sharedLinks.url, status: sharedLinks.status }).from(sharedLinks))
+        .map((row) => [`${row.companyId === companyId ? "" : "other:"}${row.url}`, row.status]),
+    );
+    const svc = deliverableService(db, storage);
+    const now = new Date("2026-10-13T09:00:00.000Z");
+
+    expect(await svc.checkDueLinks({ now, check: async () => 404 })).toEqual({ checked: 4, broken: 4 });
+    expect(await statuses()).toEqual({
+      "https://gone.example.com/": "broken",
+      "https://draft.example.com/": "draft",
+      "https://archived.example.com/": "archived",
+      "https://manual.example.com/": "live",
+      "other:https://gone.example.com/": "live",
+    });
+
+    const tomorrow = new Date(now.getTime() + 25 * 60 * 60 * 1000);
+    expect(await svc.checkDueLinks({ now: tomorrow, check: async () => 200 })).toEqual({ checked: 4, broken: 0 });
+    expect(await statuses()).toEqual({
+      "https://gone.example.com/": "live",
+      "https://draft.example.com/": "draft",
+      "https://archived.example.com/": "archived",
+      "https://manual.example.com/": "live",
+      "other:https://gone.example.com/": "live",
+    });
   });
 });

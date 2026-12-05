@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gs-site-contract/deep-dive-sync-v2-ack",
+  "title": "The site's answer to a v2 Deep Dive push",
+  "type": "object",
+  "required": [
+    "ok",
+    "organisationId"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "organisationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    }
+  }
+}

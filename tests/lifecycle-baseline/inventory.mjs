@@ -25,6 +25,8 @@ export const lanes = {
       "tests/lifecycle-baseline/process-cleanup-race.test.ts",
       // GRE-2049 / GRE-2161 / GRE-2164: a review stage stays with its listed participants; a loop raises one notice.
       "tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts",
+      // GRE-7294: a monitor whose maxAttempts is used up can be re-booked with a higher cap; the 422 says how.
+      "tests/lifecycle-baseline/monitor-reschedule-after-max-attempts.test.ts",
       "server/src/services/execution-recovery-attempt.test.ts",
       "server/src/services/recovery/legacy-continuation.test.ts",
       // GRE-15: a rejected login is a board-owned blocker, never a retried transient.
@@ -88,6 +90,15 @@ export const lanes = {
       `${server}agent-question-non-assignee-wake.test.ts`,
       // GRE-3652: an ask_agent question on a dependency-blocked task runs in bounded interaction mode.
       `${server}agent-question-dependency-blocked-wake.test.ts`,
+      // GRE-7019: an unanswered agent question stops hiding a blocked task after 24h or the asked agent's run; asker then manager get one wake each.
+      `${server}agent-question-stale-attention.test.ts`,
+      // GRE-7018: a child-closed wake the agent already covered with a later run or comment creates no run.
+      `${server}heartbeat-parent-wake-coverage.test.ts`,
+      // GRE-7050: an in-review task with an open blocker shows the end of its blocker chain, not stalled_review or its reviewer.
+      `${server}in-review-blocked-chain-attention.test.ts`,
+      // GRE-7052: a review kept alive only by wakes queued over 24h ago shows as stalled, not covered.
+      // GRE-7242: an agent reviewer with no run or wake on the task in 24h shows as stalled, not covered.
+      `${server}issue-review-attention.test.ts`,
     ],
   },
   grading: {

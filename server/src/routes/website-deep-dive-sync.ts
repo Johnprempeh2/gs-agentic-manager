@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import type { Db } from "@greatstone/db";
 import {
   DEEP_DIVE_SYNC_API_ROUTES,
+  DEEP_DIVE_SYNC_V2_API_ROUTES,
   WEBSITE_BRIDGE_INBOUND_ROUTES,
   setWebsiteBridgeSiteKeySchema,
   websiteDocumentRequestAnswerSchema,
@@ -56,6 +57,29 @@ export function websiteDeepDiveSyncRoutes(db: Db, options: DeepDiveSyncOptions =
       ? { type: "agent", id: info.agentId ?? info.actorId, runId: info.runId ?? null }
       : { type: "user", id: info.actorId };
   }
+
+  // v2 (GRE-2896): keyed by the website organisation id, with the engagement stage. Same checks as v1.
+  router.get(DEEP_DIVE_SYNC_V2_API_ROUTES.preview, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    res.json(await sync.previewV2(site.companyId, req.params.websiteOrganisationId as string));
+  });
+
+  router.post(DEEP_DIVE_SYNC_V2_API_ROUTES.sync, async (req, res) => {
+    const site = await siteFor(req, res, "website:publish");
+    if (!site) return;
+    const result = await sync.pushV2(site, req.params.websiteOrganisationId as string, actorOf(req));
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId: site.companyId, actorType: actor.actorType, actorId: actor.actorId, action: "website.deep_dive_synced",
+      entityType: "website_organisation", entityId: result.organisationId, agentId: actor.agentId, runId: actor.runId,
+      details: {
+        siteId: site.id, keyId: site.dataBridgeWriteKeyId, schema: "gs-deep-dive-sync-v2", tenantId: result.tenantId,
+        stageKey: result.engagementStage?.key ?? null, stageMissing: result.engagementStageMissing, counts: result.counts,
+      },
+    });
+    res.json(result);
+  });
 
   router.get(DEEP_DIVE_SYNC_API_ROUTES.preview, async (req, res) => {
     const site = await siteFor(req, res, "website:view");

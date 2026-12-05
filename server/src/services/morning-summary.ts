@@ -9,6 +9,7 @@ import { personHandoffSummary } from "./memory-gateway/handoff.js";
 import { needsMeService } from "./needs-me.js";
 import { isHeld, localClock, notificationPreferencesService } from "./notification-preferences.js";
 import type { DecisionPushMessage } from "./push-notifications.js";
+import { notTestClient } from "./test-client.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Lines shown per section; the counts are always the full numbers. */
@@ -159,6 +160,7 @@ export function morningSummaryService(db: Db, options: { buildNeedsMe?: (company
       eq(pipelines.requiresOrganisation, true),
       isNotNull(pipelineCases.terminalKind),
       gte(pipelineCases.terminalAt, since),
+      notTestClient(pipelineCases.organisationId),
     );
     // Open Pipedrive deals whose next step is due today or late (overnight
     // run, 17 Oct). Dates are stored as YYYY-MM-DD, so text order is date order.
@@ -170,6 +172,7 @@ export function morningSummaryService(db: Db, options: { buildNeedsMe?: (company
       sql`lower(trim(${pipelineCases.fields} ->> 'dealStatus')) in ('open', '')`,
       sql`(${pipelineCases.fields} ->> 'nextActivityDate') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'`,
       sql`${nextStepDate} <= ${today}`,
+      notTestClient(pipelineCases.organisationId),
     );
     // The evening wrap-up looks ahead: open tasks due tomorrow.
     const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);

@@ -5,7 +5,11 @@
 //
 // Each budget is baseline plus a written margin; see budgets.json and README.md.
 // A passing value at WATCH_MAX_RATIO x baseline or more (WATCH_MIN_RATIO x or
-// less for a `min` floor) is marked PASS (watch). The exit code does not change.
+// less for a `min` floor) is marked PASS (watch). A passing value under
+// LOOSE_MAX_RATIO x baseline (over LOOSE_MIN_RATIO x for a `min` floor) is marked
+// PASS (LOOSE): the number has improved so far that the budget no longer guards
+// the gain, so the row needs a fresh baseline (GRE-7051). Neither mark changes
+// the exit code.
 // The Measured column shows each report's `measuredAt` age. A row fails when its
 // report is older than `reportMaxAgeHours[group]` in the budget file, or has no
 // readable `measuredAt` (GRE-837), so a skipped collect step cannot pass on an
@@ -15,6 +19,8 @@ import { resolve } from "node:path";
 
 export const WATCH_MAX_RATIO = 2;
 export const WATCH_MIN_RATIO = 0.7;
+export const LOOSE_MAX_RATIO = 0.5;
+export const LOOSE_MIN_RATIO = 1.5;
 const HOUR_MS = 3600_000;
 
 export function readPath(object, dotted) {
@@ -40,6 +46,8 @@ export function evaluateBudget(budget, report) {
   if (budget.min !== undefined && value < budget.min) return { ...base, status: "fail", reason: `${value} < min ${budget.min}` };
   const drifted = ratio !== null && (budget.max !== undefined ? ratio >= WATCH_MAX_RATIO : ratio <= WATCH_MIN_RATIO);
   if (drifted) return { ...base, status: "pass", watch: true, reason: `within budget, ${formatRatio(ratio)} baseline` };
+  const loose = ratio !== null && (budget.max !== undefined ? ratio < LOOSE_MAX_RATIO : ratio > LOOSE_MIN_RATIO);
+  if (loose) return { ...base, status: "pass", loose: true, reason: `within budget, ${formatRatio(ratio)} baseline; re-baseline to tighten` };
   return { ...base, status: "pass", reason: "within budget" };
 }
 
@@ -72,7 +80,7 @@ export function measuredInfo(measuredAt, maxAgeHours, now = Date.now()) {
 function withAge(result, measured) {
   if (!measured.stale) return { ...result, ...measured };
   const reason = result.status === "pass" ? measured.staleReason : `${measured.staleReason}; ${result.reason}`;
-  return { ...result, ...measured, status: "fail", watch: undefined, reason };
+  return { ...result, ...measured, status: "fail", watch: undefined, loose: undefined, reason };
 }
 
 export function formatMeasured(r) {
@@ -83,7 +91,7 @@ export function formatMeasured(r) {
 }
 
 export function formatRow(r) {
-  const result = r.watch ? "PASS (watch)" : r.status.toUpperCase();
+  const result = r.watch ? "PASS (watch)" : r.loose ? "PASS (LOOSE)" : r.status.toUpperCase();
   return `| ${r.id} | ${r.number} | ${r.value ?? "n/a"} | ${r.baseline ?? "-"} | ${formatRatio(r.ratio)} | ${r.limit} | ${r.samples ?? "-"} | ${result}: ${r.reason} | ${formatMeasured(r)} |`;
 }
 
@@ -114,6 +122,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log("| Budget | # | Value | Baseline | x baseline | Limit | Samples | Result | Measured |");
   console.log("|---|---|---:|---:|---:|---:|---:|---|---|");
   for (const r of results) console.log(formatRow(r));
+  const loose = results.filter((r) => r.loose).map((r) => r.id);
+  if (loose.length) console.log(`LOOSE: ${loose.join(", ")} measured well inside the baseline; re-baseline each row and tighten its limit (see README, Loose mark).`);
   if (results.some((r) => r.stale)) console.log("STALE: at least one report is too old or undated; collect it again, then rerun this check.");
   if (!ok) console.error(results.length ? "Metric budget check FAILED." : "No budgets selected.");
   process.exitCode = ok ? 0 : 1;

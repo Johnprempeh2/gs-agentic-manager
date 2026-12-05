@@ -595,6 +595,10 @@ describe("sandbox adapter execution targets", () => {
       const result = await runProxyWithInput(bridge!.agentCommand, "", true);
       expect(result.code).toBe(127);
       expect(logs).toContain("argument list too long: env\n");
+      // The first terminal evidence is kept as closed values for the run result.
+      expect(bridge!.readTerminalEvidence?.()).toEqual({
+        source: "output_stream", outcome: "exit", exitCode: 127, signal: "unknown",
+      });
     } finally {
       await bridge?.stop();
     }

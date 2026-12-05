@@ -9,6 +9,7 @@ report is too old or undated (see Measured column).
 ```sh
 pnpm test:metrics                                  # checker and definition tests
 pnpm perf:issue-detail && pnpm perf:task-chat      # produce S2 + task-chat reports
+pnpm bench:skill-prep                              # produce the skill preparation report
 pnpm metrics:budgets --group ci                    # enforce CI budgets
 pnpm metrics:collect && pnpm metrics:budgets --group weekly   # enforce R1/R2/S1
 ```
@@ -24,6 +25,18 @@ The table shows each budget's `baseline` and the value as a multiple of it
 2x baseline or more (0.7x or less for a `min` floor) prints `PASS (watch)`.
 The exit code does not change. Summit opens a look-into task for each watch
 row in the weekly report, and the owning engineer does the fix.
+
+## Loose mark
+
+A passing value under 0.5x baseline (over 1.5x for a `min` floor) prints
+`PASS (LOOSE)`, and a `LOOSE:` line after the table lists those rows. The
+number has improved so much that the limit, set from the old baseline, would
+let a later change give back the whole gain and still pass. The exit code
+does not change. The weekly tracked-numbers routine lists LOOSE rows; Summit
+then re-baselines each one (S2: 4 runs x 20 samples; weekly rows: a fresh
+week from `metrics:collect`), writes the new baseline, samples and margin in
+the budget file, and tightens the limit. Budgets only get tighter (register
+row 197, GRE-7051).
 
 ## Measured column
 
@@ -48,6 +61,12 @@ table. `pnpm test:metrics:s2` fails the same way and prints the age on its
   unthrottled profile only (`GSAM_ISSUE_PERF_PROFILES=unthrottled`, n=20).
   The p95 tail is noisy, so its margin is wide. The median budgets are there
   to catch smaller regressions.
+  The ci group also holds skill preparation (`skill-prep-warm-median`, `skill-prep-warm-max`,
+  counted under S1 because it runs before every wake). `pnpm bench:skill-prep` times
+  `listRuntimeSkillEntries` on an embedded Postgres with the bundled skills plus 99
+  fixtures (1 cold and 10 warm samples) and writes `test-results/skill-prep/metrics.json`.
+  `pnpm bench:skill-prep --slow[=ms]` adds a delay (default 1000 ms) to each timed call
+  to show the budget failing (GRE-7191).
 - **weekly** — R1, R2 and S1. These need a real instance's run history, which
   CI does not have. The weekly routine runs `metrics:collect` against the
   local instance and then this check. A breach is reported on the weekly task.

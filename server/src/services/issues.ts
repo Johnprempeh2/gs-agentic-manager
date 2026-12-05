@@ -7,6 +7,7 @@ import { assertAgentRunWriteAllowed } from "../agent-run-cancellation.js";
 import { externalConversationStateSql, nonIdleSlackIssueCondition, resumeSlackConversation } from "./slack-conversation-state.js";
 import { documentService } from "./documents.js";
 import { parseTaskSearch, taskSearchCtes, taskSearchScore } from "./task-search.js";
+import { resolveActorSourceTrustForIssue } from "./source-trust.js";
 import { createdFromIssueCondition } from "./issue-creation-origin.js";
 import { executionProjectionsForRuns } from "./execution-projection.js";
 import { SUPERSEDED_BY_BOARD_CLOSE_PAYLOAD_KEY } from "../modules/wake-queue/domain/values.js";
@@ -194,10 +195,12 @@ import {
 import {
   classifyIssueGraphLiveness,
   classifyIssueReviewPaths,
+  QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS,
   type IssueGraphLivenessInput,
   type IssueLivenessFinding,
 } from "./recovery/issue-graph-liveness.js";
 import { carryWaitingDateMarker } from "./recovery/waiting-date.js";
+import { staleAgentQuestionCondition } from "./recovery/agent-question-stale.js";
 import { agentChatVisibleTo, visibleIssueCondition } from "./issue-visibility.js";
 import { finalizeStatusCardsForStalledGeneration } from "./status-card-finalization.js";
 import { finalizeSummarySlotsForTerminalIssue } from "./summary-slot-finalization.js";
@@ -620,6 +623,10 @@ function buildPreRealizationExecutionWorkspaceSettings(
       : null;
   const next: Record<string, unknown> = {};
   if (mode) next.mode = mode;
+  // Policy fields that name no files carry over with the strategy.
+  if (settings.sharedWorkspaceConcurrency)
+    next.sharedWorkspaceConcurrency = settings.sharedWorkspaceConcurrency;
+  if (settings.networkEgress) next.networkEgress = settings.networkEgress;
   if (settings.environmentId !== undefined)
     next.environmentId = settings.environmentId;
   if (settings.workspaceRuntime)
@@ -2255,6 +2262,10 @@ const ISSUE_LIST_DESCRIPTION_MAX_BYTES = ISSUE_LIST_DESCRIPTION_MAX_CHARS * 4;
 
 function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
+}
+
+function originKindPrefixCondition(prefix: string) {
+  return like(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
 }
 
 export function clampIssueListLimit(limit: number): number {
@@ -3973,6 +3984,9 @@ async function listIssueBlockerAttentionMap(
   let frontier = roots.map((root) => root.id);
   let truncated = false;
   const pendingFinalizeBlockerIssueIds = new Set<string>();
+  // `blocks` edges, keyed "blocked>blocker". Every other edge is a child.
+  const explicitEdgeKeys = new Set<string>();
+  const explicitlyBlockedIssueIds = new Set<string>();
   for (
     let depth = 0;
     frontier.length > 0 && depth < BLOCKER_ATTENTION_MAX_DEPTH;
@@ -4055,6 +4069,11 @@ async function listIssueBlockerAttentionMap(
           row.status !== "done" ||
           pendingFinalizeBlockerIssueIds.has(row.blockerIssueId),
       );
+      for (const row of unresolvedExplicitBlockerRows) {
+        if (!row.issueId) continue;
+        explicitEdgeKeys.add(`${row.issueId}>${row.blockerIssueId}`);
+        explicitlyBlockedIssueIds.add(row.issueId);
+      }
       appendBlockerAttentionEdges(edgesByIssueId, [
         ...unresolvedExplicitBlockerRows
           .filter(
@@ -4169,10 +4188,13 @@ async function listIssueBlockerAttentionMap(
   const explicitWaitingIssueIds = new Set<string>();
   const datedWaitIssues: Array<{ issueId: string; assigneeAgentId: string }> = [];
   if (explicitWaitCandidateIds.length > 0) {
+    const now = new Date();
     for (const chunk of chunkList(
       explicitWaitCandidateIds,
       ISSUE_LIST_RELATED_QUERY_CHUNK_SIZE,
     )) {
+      // A question to another agent is a live wait only for 24 hours, or
+      // until that agent has run on the task after it (GRE-7019).
       const interactionRows: Array<{ issueId: string }> = await dbOrTx
         .select({ issueId: issueThreadInteractions.issueId })
         .from(issueThreadInteractions)
@@ -4184,6 +4206,7 @@ async function listIssueBlockerAttentionMap(
               BLOCKER_ATTENTION_PENDING_INTERACTION_STATUSES,
             ),
             inArray(issueThreadInteractions.issueId, chunk),
+            sql`not ${staleAgentQuestionCondition(now)}`,
           ),
         );
       for (const row of interactionRows)
@@ -4395,18 +4418,61 @@ async function listIssueBlockerAttentionMap(
     sampleBlockerIdentifier: string | null;
     sampleStalledBlockerIdentifier: string | null;
     terminalBlockerIssueId?: string | null;
+    // Set when this path only loops back through a parent/child edge. The
+    // parent of that edge (at this depth on the trail) does not wait on the
+    // child for its wake, so it ignores the path and is judged by its other
+    // blockers (GRE-7050).
+    loopBreakDepth?: number;
+  };
+  type PathStep = { id: string; viaChild: boolean };
+  const isChildEdge = (issueId: string, blockerIssueId: string) =>
+    !explicitEdgeKeys.has(`${issueId}>${blockerIssueId}`);
+  // Drops loop paths when the node at `depth` has other paths. When every
+  // path loops to a node above, the loop is passed up to that node.
+  const pathsThatCount = <T,>(
+    entries: T[],
+    resultOf: (entry: T) => PathClassification,
+    depth: number,
+  ): { counted: T[]; pendingLoopBreakDepth: number | null } => {
+    const counted = entries.filter(
+      (entry) => resultOf(entry).loopBreakDepth === undefined,
+    );
+    if (counted.length > 0) return { counted, pendingLoopBreakDepth: null };
+    const pending = entries
+      .map((entry) => resultOf(entry).loopBreakDepth)
+      .filter((value): value is number => value !== undefined && value < depth);
+    if (pending.length > 0) {
+      return { counted: entries, pendingLoopBreakDepth: Math.max(...pending) };
+    }
+    // Every path loops back to this node: a deadlock, judged as before.
+    return { counted: entries, pendingLoopBreakDepth: null };
   };
   const classifyPath = (
     nodeId: string,
-    seen: Set<string>,
+    trail: PathStep[],
+    viaChild: boolean,
   ): PathClassification => {
     const sample = blockerSampleIdentifier(nodesById.get(nodeId));
-    if (truncated || seen.has(nodeId)) {
+    const loopStart = trail.findIndex((step) => step.id === nodeId);
+    if (truncated || loopStart >= 0) {
+      let loopBreakDepth: number | undefined;
+      if (!truncated) {
+        if (viaChild) loopBreakDepth = trail.length - 1;
+        else {
+          for (let index = trail.length - 1; index > loopStart; index -= 1) {
+            if (trail[index].viaChild) {
+              loopBreakDepth = index - 1;
+              break;
+            }
+          }
+        }
+      }
       return {
         covered: false,
         stalled: false,
         sampleBlockerIdentifier: sample,
         sampleStalledBlockerIdentifier: null,
+        ...(loopBreakDepth !== undefined ? { loopBreakDepth } : {}),
       };
     }
     const node = nodesById.get(nodeId);
@@ -4446,7 +4512,10 @@ async function listIssueBlockerAttentionMap(
         sampleStalledBlockerIdentifier: null,
       };
     }
-    if (node.status === "in_review") {
+    // An in-review node with its own open blocker waits on that blocker, not
+    // its reviewer (who is not woken while it is open), so follow it like a
+    // blocked node (GRE-7050).
+    if (node.status === "in_review" && !explicitlyBlockedIssueIds.has(node.id)) {
       const hasWaitingPath =
         activeIssueIds.has(node.id) || Boolean(node.assigneeUserId);
       if (hasWaitingPath) {
@@ -4500,11 +4569,27 @@ async function listIssueBlockerAttentionMap(
       );
     });
     if (downstream.length > 0) {
-      const nextSeen = new Set(seen);
-      nextSeen.add(nodeId);
-      const classified = downstream.map((edge) =>
-        classifyPath(edge.blockerIssueId, nextSeen),
+      const nextTrail = [...trail, { id: nodeId, viaChild }];
+      const { counted: classified, pendingLoopBreakDepth } = pathsThatCount(
+        downstream.map((edge) =>
+          classifyPath(
+            edge.blockerIssueId,
+            nextTrail,
+            isChildEdge(node.id, edge.blockerIssueId),
+          ),
+        ),
+        (result) => result,
+        trail.length,
       );
+      if (pendingLoopBreakDepth !== null) {
+        return {
+          covered: false,
+          stalled: false,
+          sampleBlockerIdentifier: nodeSample,
+          sampleStalledBlockerIdentifier: null,
+          loopBreakDepth: pendingLoopBreakDepth,
+        };
+      }
       const stalledChild = classified.find(
         (result) => result.stalled || result.sampleStalledBlockerIdentifier,
       );
@@ -4633,10 +4718,18 @@ async function listIssueBlockerAttentionMap(
       continue;
     }
 
-    const classified = topLevelEdges.map((edge) => ({
-      edge,
-      result: classifyPath(edge.blockerIssueId, new Set([root.id])),
-    }));
+    const { counted: classified } = pathsThatCount(
+      topLevelEdges.map((edge) => ({
+        edge,
+        result: classifyPath(
+          edge.blockerIssueId,
+          [{ id: root.id, viaChild: false }],
+          isChildEdge(root.id, edge.blockerIssueId),
+        ),
+      })),
+      (entry) => entry.result,
+      0,
+    );
     const coveredBlockerCount = classified.filter(
       (entry) => entry.result.covered,
     ).length;
@@ -4763,6 +4856,8 @@ function reviewPathLabel(
         : "Queued review wake";
     case "recovery":
       return "Open review recovery";
+    case "blocker":
+      return detail ? `Waiting on ${detail}` : "Waiting on a blocker";
   }
 }
 
@@ -4807,6 +4902,7 @@ async function listIssueReviewAttentionMap(
     approvalRows,
     recoveryActionRows,
     recoveryIssueRows,
+    recentRunRows,
   ] = await Promise.all([
     dbOrTx
       .select({
@@ -4956,6 +5052,33 @@ async function listIssueReviewAttentionMap(
           notInArray(issues.status, ["done", "cancelled"]),
         ),
       ),
+    // GRE-7242: an agent reviewer is a live path only if it ran on the task
+    // in the last 24 hours (or has an active run or a fresh wake).
+    dbOrTx
+      .select({
+        id: heartbeatRuns.id,
+        companyId: heartbeatRuns.companyId,
+        issueId: sql<
+          string | null
+        >`coalesce(${heartbeatRuns.contextSnapshot} ->> 'issueId', ${heartbeatRuns.contextSnapshot} ->> 'taskId')`,
+        agentId: heartbeatRuns.agentId,
+        status: heartbeatRuns.status,
+        createdAt: heartbeatRuns.createdAt,
+      })
+      .from(heartbeatRuns)
+      .where(
+        and(
+          eq(heartbeatRuns.companyId, companyId),
+          gte(
+            heartbeatRuns.createdAt,
+            new Date(Date.now() - QUEUED_WAKE_REVIEW_PATH_LIVE_WINDOW_MS),
+          ),
+          inArray(
+            sql<string>`coalesce(${heartbeatRuns.contextSnapshot} ->> 'issueId', ${heartbeatRuns.contextSnapshot} ->> 'taskId')`,
+            reviewIds,
+          ),
+        ),
+      ),
   ]);
 
   const recoveryPaths = [
@@ -5016,11 +5139,83 @@ async function listIssueReviewAttentionMap(
     agents: agentRows,
     activeRuns: activeRunRows,
     queuedWakeRequests: wakeRows,
+    recentRuns: recentRunRows,
     pendingInteractions: interactionRows,
     pendingApprovals: approvalRows,
     openRecoveryIssues: recoveryPaths,
     now: new Date(),
   };
+  // GRE-7050: a review with an open blocker waits on that blocker's chain,
+  // not on its reviewer. Name the task at the end of the chain.
+  const openBlockerRows: Array<{
+    blockedIssueId: string;
+    id: string;
+    companyId: string;
+    identifier: string | null;
+    title: string;
+    status: string;
+  }> = await dbOrTx
+    .select({
+      blockedIssueId: issueRelations.relatedIssueId,
+      id: issues.id,
+      companyId: issues.companyId,
+      identifier: issues.identifier,
+      title: issues.title,
+      status: issues.status,
+    })
+    .from(issueRelations)
+    .innerJoin(issues, eq(issueRelations.issueId, issues.id))
+    .where(
+      and(
+        eq(issueRelations.companyId, companyId),
+        eq(issueRelations.type, "blocks"),
+        inArray(issueRelations.relatedIssueId, reviewIds),
+        eq(issues.companyId, companyId),
+        ne(issues.status, "done"),
+      ),
+    );
+  const blockedReviewIds = new Set(
+    openBlockerRows.map((row) => row.blockedIssueId),
+  );
+  const reviewChainAttention =
+    blockedReviewIds.size > 0
+      ? await listIssueBlockerAttentionMap(
+          dbOrTx,
+          companyId,
+          reviewIssues
+            .filter((issue) => blockedReviewIds.has(issue.id))
+            .map((issue) => ({ ...issue, status: "blocked" })),
+        )
+      : new Map<string, IssueBlockerAttention>();
+  const reviewPathInput: IssueGraphLivenessInput = {
+    ...livenessInput,
+    issues: [
+      ...livenessInput.issues,
+      ...openBlockerRows
+        .filter((row) => !reviewIds.includes(row.id))
+        .map((row) => ({
+          id: row.id,
+          companyId: row.companyId,
+          identifier: row.identifier,
+          title: row.title,
+          status: row.status,
+        })),
+    ],
+    relations: openBlockerRows.map((row) => ({
+      companyId: row.companyId,
+      blockerIssueId: row.id,
+      blockedIssueId: row.blockedIssueId,
+    })),
+  };
+  const waitingOnFor = (issueId: string, directBlockerId: string | null) => {
+    const terminal = reviewChainAttention.get(issueId)?.terminalBlocker;
+    if (terminal) return { id: terminal.id, identifier: terminal.identifier };
+    const direct = openBlockerRows.find((row) => row.id === directBlockerId);
+    return direct
+      ? { id: direct.id, identifier: direct.identifier }
+      : { id: directBlockerId, identifier: null };
+  };
+
   const findingsByIssueId = new Map(
     classifyIssueGraphLiveness(livenessInput).map((finding) => [
       finding.issueId,
@@ -5086,10 +5281,20 @@ async function listIssueReviewAttentionMap(
 
   for (const issue of reviewIssues) {
     const pathFacts = classifyIssueReviewPaths(
-      livenessInput,
+      reviewPathInput,
       livenessInput.issues.find((entry) => entry.id === issue.id)!,
     );
     const paths: IssueReviewAttentionPath[] = pathFacts.map((path) => {
+      if (path.kind === "blocker") {
+        const waitingOn = waitingOnFor(issue.id, path.ref);
+        return {
+          kind: path.kind,
+          label: reviewPathLabel(path.kind, waitingOn.identifier),
+          responder: null,
+          since: issue.updatedAt.toISOString(),
+          ref: waitingOn.id,
+        };
+      }
       const interactionAudience =
         path.kind === "interaction" && path.ref
           ? (interactionAudienceById.get(path.ref) ?? null)
@@ -6672,7 +6877,7 @@ async function blockedInboxIssueConditions(
   if (filters?.originKind)
     conditions.push(eq(issues.originKind, filters.originKind));
   if (filters?.originKindPrefix)
-    conditions.push(like(issues.originKind, `${filters.originKindPrefix}%`));
+    conditions.push(originKindPrefixCondition(filters.originKindPrefix));
   if (filters?.originId) conditions.push(eq(issues.originId, filters.originId));
   if (filters?.hasPlanDocument !== undefined) {
     conditions.push(
@@ -8441,9 +8646,7 @@ export function issueService(db: Db) {
       if (filters?.originKind)
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
-        conditions.push(
-          like(issues.originKind, `${filters.originKindPrefix}%`),
-        );
+        conditions.push(originKindPrefixCondition(filters.originKindPrefix));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
@@ -8730,9 +8933,7 @@ export function issueService(db: Db) {
       if (filters?.originKind)
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
-        conditions.push(
-          like(issues.originKind, `${filters.originKindPrefix}%`),
-        );
+        conditions.push(originKindPrefixCondition(filters.originKindPrefix));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
@@ -12771,10 +12972,22 @@ export function issueService(db: Db) {
         await dbOrTx.select({ id: issues.id }).from(issues).where(eq(issues.id, issueId)).for(REFERENCED_ROW_LOCK);
       }
       const issue = await dbOrTx
-        .select({ companyId: issues.companyId, conversationAgentId: issues.conversationAgentId, originKind: issues.originKind })
+        .select({
+          companyId: issues.companyId,
+          projectId: issues.projectId,
+          executionPolicy: issues.executionPolicy,
+          conversationAgentId: issues.conversationAgentId,
+          originKind: issues.originKind,
+        })
         .from(issues)
         .where(eq(issues.id, issueId))
-        .then((rows: Array<{ companyId: string; conversationAgentId: string | null; originKind: string }>) => rows[0] ?? null);
+        .then((rows: Array<{
+          companyId: string;
+          projectId: string | null;
+          executionPolicy: unknown;
+          conversationAgentId: string | null;
+          originKind: string;
+        }>) => rows[0] ?? null);
 
       if (!issue) throw notFound("Issue not found");
 
@@ -13013,6 +13226,26 @@ export function issueService(db: Db) {
         }
       }
       if (!comment) {
+        const resolvedSourceTrust =
+          options?.sourceTrust !== undefined
+            ? options.sourceTrust
+            : actor.agentId
+              ? await resolveActorSourceTrustForIssue({
+                  db: dbOrTx,
+                  issue: {
+                    id: issueId,
+                    companyId: issue.companyId,
+                    projectId: issue.projectId,
+                    executionPolicy: issue.executionPolicy,
+                  },
+                  actor: {
+                    actorType: "agent",
+                    actorId: actor.agentId,
+                    agentId: actor.agentId,
+                    runId: createdByRunId,
+                  },
+                })
+              : null;
         [comment] = await dbOrTx
           .insert(issueComments)
           .values({
@@ -13027,7 +13260,7 @@ export function issueService(db: Db) {
             clientRequestId: options?.clientRequestId ?? null,
             presentation,
             metadata,
-            sourceTrust: options?.sourceTrust ?? null,
+            sourceTrust: resolvedSourceTrust ?? null,
             ...(createdAt && !Number.isNaN(createdAt.getTime())
               ? { createdAt }
               : {}),

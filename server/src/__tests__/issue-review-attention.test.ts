@@ -191,6 +191,13 @@ describeEmbeddedPostgres("issue review attention", () => {
       payload: { title: "Review" },
     });
     await db.insert(issueApprovals).values({ companyId, issueId: approvalIssueId, approvalId });
+    // GRE-7242: an agent reviewer counts only after a run on the task in the last 24 hours.
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId,
+      status: "succeeded",
+      contextSnapshot: { issueId: participantIssueId },
+    });
     await db.insert(heartbeatRuns).values({
       companyId,
       agentId,
@@ -235,6 +242,84 @@ describeEmbeddedPostgres("issue review attention", () => {
     expect(byId.get(humanOnlyInteractionIssueId)?.paths).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "interaction", responder: "Board" }),
     ]));
+  });
+
+  // GRE-7052 (row 198): wakes parked for weeks kept GRE-1673 "covered" for 45 days.
+  it("shows a review kept alive only by wakes queued over 24 hours ago as stalled", async () => {
+    const { companyId, agentId } = await seed();
+    const issueId = await insertReview({ companyId, agentId, identifier: "RVA-9" });
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (const [status, ageMs] of [
+      ["queued", 45 * dayMs],
+      ["deferred_issue_execution", 30 * dayMs],
+      ["claimed", dayMs + 60_000],
+    ] as const) {
+      await db.insert(agentWakeupRequests).values({
+        companyId,
+        agentId,
+        source: "automation",
+        reason: "issue_commented",
+        status,
+        payload: { issueId },
+        requestedAt: new Date(Date.now() - ageMs),
+      });
+    }
+
+    let row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({ state: "stalled", paths: [] });
+    expect(row?.reviewAttention?.reason).toContain("no participant, interaction, approval");
+
+    await db.insert(agentWakeupRequests).values({
+      companyId,
+      agentId,
+      source: "automation",
+      reason: "issue_commented",
+      status: "queued",
+      payload: { issueId },
+      requestedAt: new Date(Date.now() - 60_000),
+    });
+    row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({
+      state: "covered",
+      paths: [expect.objectContaining({ kind: "queued_wake", label: "Queued issue commented wake" })],
+    });
+  });
+
+  // GRE-7242 (row 259): GRE-1673 showed "covered" through Flint weeks after Flint's last (failed) run.
+  it("shows an agent reviewer with no run or wake on the task in 24 hours as stalled", async () => {
+    const { companyId, agentId } = await seed();
+    const reviewerId = randomUUID();
+    await db.insert(agents).values({ id: reviewerId, companyId, name: "Flint", role: "qa", status: "idle" });
+    const issueId = await insertReview({
+      companyId,
+      agentId,
+      identifier: "RVA-10",
+      executionState: { status: "pending", currentParticipant: { type: "agent", agentId: reviewerId } },
+    });
+    const dayMs = 24 * 60 * 60 * 1000;
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "failed",
+      contextSnapshot: { issueId },
+      createdAt: new Date(Date.now() - 46 * dayMs),
+    });
+
+    let row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({ state: "stalled", paths: [] });
+
+    await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: reviewerId,
+      status: "succeeded",
+      contextSnapshot: { issueId },
+      createdAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+    row = (await svc.list(companyId, { status: "in_review" })).find((issue) => issue.id === issueId);
+    expect(row?.reviewAttention).toMatchObject({
+      state: "covered",
+      paths: [expect.objectContaining({ kind: "execution_participant", responder: "Flint" })],
+    });
   });
 
   it("does not let a transiently skipped recovery consume its fingerprint", async () => {

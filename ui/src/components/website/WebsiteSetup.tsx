@@ -6,6 +6,7 @@ import { projectsApi } from "../../api/projects";
 import { websiteApi } from "../../api/website";
 import { canBoardRelease } from "../../hooks/useReleases";
 import { queryKeys } from "../../lib/queryKeys";
+import { useConfirm } from "../../context/ConfirmContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -224,6 +225,7 @@ export function WebsiteDetailsForm({ companyId, property, onDone, onRemoved }: {
   onRemoved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [name, setName] = useState(property.name);
   const [siteUrl, setSiteUrl] = useState(property.siteUrl);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.website.overview(companyId) });
@@ -264,8 +266,14 @@ export function WebsiteDetailsForm({ companyId, property, onDone, onRemoved }: {
           variant="ghost"
           className="mr-auto text-status-danger"
           disabled={busy}
-          onClick={() => {
-            if (window.confirm(`Remove "${property.name}" from the website list? Its reports go with it. The site itself is not touched.`)) remove.mutate();
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Remove "${property.name}" from the website list?`,
+              description: "Its reports go with it. The site itself is not touched.",
+              confirmLabel: "Remove website",
+              tone: "destructive",
+            });
+            if (ok) remove.mutate();
           }}
         >
           {remove.isPending ? "Removing" : "Remove website"}

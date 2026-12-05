@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AgentPermissions, TrustPreset } from "@greatstone/shared";
 import { Lock, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Field, CollapsibleSection } from "./agent-config-primitives";
 import {
   buildPermissionsForTrustPreset,
@@ -19,8 +20,8 @@ import {
 } from "../lib/trust-policy-ui";
 import { cn } from "../lib/utils";
 
-const inputClass =
-  "w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-subtle-foreground";
+// Matches the mono text fields elsewhere in the agent form; the shared NativeSelect supplies the focus ring.
+const selectClass = "h-auto border-border bg-transparent px-2.5 py-1.5 font-mono";
 
 function formatCount(value: readonly unknown[] | undefined, singular: string, plural: string) {
   const count = value?.length ?? 0;
@@ -109,15 +110,15 @@ export function TrustPresetSection({
       <h3 className="mb-3 text-sm font-medium">Trust</h3>
       <div className="rounded-lg border border-border p-4 space-y-3">
         <Field label="Trust preset" hint="Choose how broadly this agent can read and act on GS Agentic Manager work objects.">
-          <select
-            className={inputClass}
+          <NativeSelect
+            className={selectClass}
             value={preset}
             onChange={(event) => handlePresetChange(event.target.value)}
             disabled={disabled}
           >
             <option value="standard">{TRUST_PRESET_LABELS.standard}</option>
             <option value="low_trust_review">{TRUST_PRESET_LABELS.low_trust_review}</option>
-          </select>
+          </NativeSelect>
         </Field>
         <p className="text-xs text-muted-foreground">{TRUST_PRESET_DESCRIPTIONS[preset]}</p>
 
@@ -152,8 +153,8 @@ export function TrustPresetSection({
                 <div className="rounded-md border border-border/70 bg-background/70 p-3 text-foreground space-y-3">
                   <div className="grid gap-3 sm:grid-cols-(--gtc-12)">
                     <Field label="Boundary type">
-                      <select
-                        className={inputClass}
+                      <NativeSelect
+                        className={selectClass}
                         value={targetType}
                         onChange={(event) => setTargetType(event.target.value as LowTrustBoundaryTargetType)}
                         disabled={disabled}
@@ -161,11 +162,11 @@ export function TrustPresetSection({
                         <option value="project">Project</option>
                         <option value="root_issue">Root issue</option>
                         {allowSingleIssue && <option value="issue">Issue</option>}
-                      </select>
+                      </NativeSelect>
                     </Field>
                     <Field label={BOUNDARY_TARGET_LABELS[targetType]}>
-                      <select
-                        className={inputClass}
+                      <NativeSelect
+                        className={selectClass}
                         value={boundaryValue}
                         onChange={(event) => handleBoundaryTargetChange(event.target.value)}
                         disabled={disabled || !companyId || candidatesLoading || targetCandidates.length === 0}
@@ -182,7 +183,7 @@ export function TrustPresetSection({
                             {candidate.label}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </Field>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">

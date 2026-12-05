@@ -1608,6 +1608,8 @@ const ISSUE_WAKE_DIAGNOSTIC_KNOWN_REASONS = new Set([
   "issue_dependencies_blocked",
   "agent_question",
   "agent_question_answered",
+  "agent_question_stale",
+  "agent_question_stale_manager",
   "issue_tree_hold_active",
   "missing_issue_comment",
   "process_lost_retry",

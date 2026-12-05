@@ -458,20 +458,26 @@ describeEmbeddedPostgres("gateway connector invocation telemetry", () => {
       config: { limit: 1, windowSeconds: 60 },
       priority: 1,
     });
-    await expect(
-      f.gateway.executeTool({
-        sessionToken: f.session.token,
-        tool: f.tool.name,
-        parameters: { key: "rate", value: "first" },
-      }),
-    ).resolves.toMatchObject({ status: "completed" });
-    await expect(
-      f.gateway.executeTool({
-        sessionToken: f.session.token,
-        tool: f.tool.name,
-        parameters: { key: "rate", value: "second" },
-      }),
-    ).rejects.toMatchObject({ status: 429 });
+    // The window is aligned to the clock minute; freeze Date so both calls share it (GRE-6998).
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      await expect(
+        f.gateway.executeTool({
+          sessionToken: f.session.token,
+          tool: f.tool.name,
+          parameters: { key: "rate", value: "first" },
+        }),
+      ).resolves.toMatchObject({ status: "completed" });
+      await expect(
+        f.gateway.executeTool({
+          sessionToken: f.session.token,
+          tool: f.tool.name,
+          parameters: { key: "rate", value: "second" },
+        }),
+      ).rejects.toMatchObject({ status: 429 });
+    } finally {
+      vi.useRealTimers();
+    }
 
     events = await settledEvents(2);
     expect(events).toHaveLength(2);

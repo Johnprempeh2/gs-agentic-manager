@@ -404,6 +404,28 @@ export function linkService(db: Db) {
     }
   }
 
+  /**
+   * The daily link check (GRE-7199): a dead deliverable link shows as broken
+   * in the register, and comes back to live once it passes again. Only rows
+   * captured from a deliverable and in live or broken are touched; a row a
+   * person set to draft or archived keeps its status.
+   */
+  async function recordLinkHealth(companyId: string, url: string, ok: boolean): Promise<boolean> {
+    if (!isHttpUrl(url)) return false;
+    const [from, to] = ok ? ["broken", "live"] : ["live", "broken"];
+    const rows = await db
+      .update(sharedLinks)
+      .set({ status: to, updatedAt: new Date() })
+      .where(and(
+        eq(sharedLinks.companyId, companyId),
+        eq(sharedLinks.url, normalizeLinkUrl(url)),
+        eq(sharedLinks.source, "deliverable"),
+        eq(sharedLinks.status, from),
+      ))
+      .returning({ id: sharedLinks.id });
+    return rows.length > 0;
+  }
+
   function linkTypeForDeliverableKind(kind: string | null | undefined): LinkType {
     return (kind && DELIVERABLE_KIND_TO_LINK_TYPE[kind]) || "other";
   }
@@ -523,5 +545,5 @@ export function linkService(db: Db) {
     return result;
   }
 
-  return { list, get, upsert, update, archive, capture, backfill, importCsv, linkTypeForDeliverableKind };
+  return { list, get, upsert, update, archive, capture, recordLinkHealth, backfill, importCsv, linkTypeForDeliverableKind };
 }

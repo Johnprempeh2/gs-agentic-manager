@@ -10,7 +10,7 @@ import type { WebsiteEntry, WebsiteEntrySummary, WebsiteProperty } from "@greats
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const moduleApiMock = vi.hoisted(() => ({
-  entries: vi.fn(), entry: vi.fn(), entryRevisions: vi.fn(), access: vi.fn(), saveEntry: vi.fn(), updateEntry: vi.fn(), submitEntry: vi.fn(), approveEntry: vi.fn(),
+  entries: vi.fn(), entry: vi.fn(), entryRevisions: vi.fn(), entryRevision: vi.fn(), access: vi.fn(), saveEntry: vi.fn(), updateEntry: vi.fn(), submitEntry: vi.fn(), approveEntry: vi.fn(), archiveEntry: vi.fn(),
 }));
 
 vi.mock("../../api/website", async () => {
@@ -23,6 +23,7 @@ vi.mock("./WebsiteSetup", () => ({ useCanManageWebsite: () => ({ canManage: true
 vi.mock("./WebsiteRedirects", () => ({ WebsiteRedirects: () => null }));
 vi.mock("./WebsiteMediaLibrary", () => ({ WebsiteMediaLibrary: () => null }));
 
+import { ConfirmProvider } from "../../context/ConfirmContext";
 import { WebsiteCollectionsTab } from "./WebsiteCollections";
 
 // The import keys a product by its id, so the key says nothing to a person.
@@ -48,7 +49,7 @@ async function flush() {
 async function render() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
-    root.render(<MemoryRouter><QueryClientProvider client={client}><WebsiteCollectionsTab companyId="co-1" property={{ id: "prop-1" } as WebsiteProperty} /></QueryClientProvider></MemoryRouter>);
+    root.render(<MemoryRouter><QueryClientProvider client={client}><ConfirmProvider><WebsiteCollectionsTab companyId="co-1" property={{ id: "prop-1" } as WebsiteProperty} /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
   });
   await flush();
 }
@@ -73,6 +74,7 @@ beforeEach(() => {
   moduleApiMock.access.mockResolvedValue({ view: true, edit: true, publish: false });
   moduleApiMock.submitEntry.mockResolvedValue({});
   moduleApiMock.approveEntry.mockResolvedValue({});
+  moduleApiMock.archiveEntry.mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -186,5 +188,47 @@ describe("WebsiteCollectionsTab", () => {
     await flush();
     expect(moduleApiMock.updateEntry).toHaveBeenCalledWith("co-1", "site-1", "e1", { entryKey: "words-net" });
     expect(moduleApiMock.approveEntry).toHaveBeenCalledWith("co-1", "site-1", "e1");
+  });
+
+  // GRE-6976: the branded confirm box replaces window.confirm. The dialog is portalled, so look in the document.
+  const dialog = () => document.querySelector('[data-slot="confirm-dialog"]');
+  const dialogButton = (text: string) => [...(dialog()?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === text);
+  async function click(element: HTMLButtonElement | undefined) {
+    expect(element).toBeTruthy();
+    await act(async () => element!.click());
+    await flush();
+  }
+
+  it("asks in the branded dialog before archiving: Cancel does nothing, Archive archives", async () => {
+    await openWords();
+    expect(dialog()).toBeNull();
+    await click(button("Archive"));
+    expect(dialog()?.querySelector("h2")?.textContent).toBe("Archive this product?");
+    expect(dialog()?.textContent).toContain("It leaves the live site after the next Publish and Deploy. History stays.");
+    await click(dialogButton("Cancel"));
+    expect(moduleApiMock.archiveEntry).not.toHaveBeenCalled();
+
+    await click(button("Archive"));
+    await click(dialogButton("Archive"));
+    expect(moduleApiMock.archiveEntry).toHaveBeenCalledWith("co-1", "site-1", "e1");
+  });
+
+  it("asks in the branded dialog before restoring a version: Cancel does nothing, Restore loads it", async () => {
+    moduleApiMock.entryRevisions.mockResolvedValue([
+      { id: "r1", revisionNumber: 2, createdAt: "2026-11-08T10:00:00Z", changeSummary: null },
+      { id: "r0", revisionNumber: 1, createdAt: "2026-11-07T10:00:00Z", changeSummary: null },
+    ]);
+    moduleApiMock.entryRevision.mockResolvedValue({ revisionNumber: 1, content: { data: { name: "Aspose.Words (old)" } } });
+    await openWords();
+    await click(button("Restore"));
+    expect(dialog()?.querySelector("h2")?.textContent).toBe("Restore this version?");
+    expect(dialog()?.textContent).toContain("It becomes a new draft after you save. The live site does not change until you Deploy.");
+    await click(dialogButton("Cancel"));
+    expect(moduleApiMock.entryRevision).not.toHaveBeenCalled();
+
+    await click(button("Restore"));
+    await click(dialogButton("Restore"));
+    expect(moduleApiMock.entryRevision).toHaveBeenCalledWith("co-1", "site-1", "e1", "r0");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Version 1 is loaded. Select Save draft to keep it as a new version.");
   });
 });

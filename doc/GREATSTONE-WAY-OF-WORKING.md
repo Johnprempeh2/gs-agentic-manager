@@ -140,6 +140,18 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `<sha> <reason>`.
 - `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026).
   Do not add new lines there; use the commit line.
+- **Adapt decisions** (Beacon decided to port the behaviour by hand) go in
+  `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
+  The pending list marks them `adapt (since <date>)` and prints
+  `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
+  daily note. Remove the line when the port lands or the commit is skipped. An
+  item that misses 2 Monday syncs goes back to Beacon once for take or skip.
+- **Watched pull requests** (security-relevant upstream PRs not merged yet) go
+  in `doc/upstream-watch.txt`: `#<PR> <YYYY-MM-DD added> <reason>`. When one
+  merges, the pending list puts its commit under "Security-looking" with
+  `[watch: <reason>]`. The daily note lists the open ones with
+  `--watch` (read-only `gh pr view`). Remove the line when the commit is taken
+  or skipped.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
 (`01d9a1218`) that none of these records name, security-looking ones first,
@@ -266,10 +278,12 @@ Merging does not change the live app. A version goes live in these steps.
    then merge it and list it on the next release task with the numbers.
    Nothing runs this on GitHub; Keystone runs it locally.
 
-   **Licence check (GRE-624).** If the pull request changes `pnpm-lock.yaml`,
-   run `scripts/licence-diff.sh origin/main <pr-head>` (add `--fetch` if it
-   says the pnpm store lacks a package). Paste every `check` line on the issue
-   for Harbor. No `check` lines: say "licences ok" in the ready check.
+   **Licence check (GRE-624, GRE-7023).** CI does this: on a pull request that
+   changes `pnpm-lock.yaml`, Fork CI's "Licence check" job runs
+   `scripts/licence-diff.sh` against the base and puts the list in its job
+   summary; other pull requests skip it. A `check` line fails that job (not
+   the Fork CI result): Harbor clears it with a note on the pull request
+   before the merge. Green or skipped: say "licences ok" in the ready check.
 2. **Merge (Keystone).** `gh pr merge` when the verdict is "Ready to merge" and
    CI is green (Fork CI, or `local-ci` when GitHub could not start it; see
    "The merge rule"); for a big change, also after Flint's checks pass. Keystone never
@@ -395,14 +409,18 @@ Merging does not change the live app. A version goes live in these steps.
 
    ```sh
    scripts/greatstone-preview.sh start rc-YYYY-MM-DD.N   # http://localhost:3200; returns at once, runs on in the background
+   scripts/greatstone-preview.sh wait                    # waits until up (exit 0) or failed (exit 1); --timeout-seconds N, default 900
    scripts/greatstone-preview.sh status                  # Start: starting, up or failed; tag, commit, migrations, agent runs
    scripts/greatstone-preview.sh switch-tests            # tests of every Experimental switch on in live
    scripts/greatstone-preview.sh script walk.mjs         # your own Playwright walk-through (never in ~/GSAM/live)
    ```
 
    `start` takes 8 to 12 minutes and goes on after your run ends (log:
-   `~/GSAM/preview/start.log`). Check it on your next wake with `status`;
-   do not start it again while it says "starting". A start that has not
+   `~/GSAM/preview/start.log`). Wait for it with `wait` instead of a loop of
+   your own; give `--timeout-seconds` below your tool's time limit, or run it
+   in the background (it only reads, so stopping it changes nothing). Or check
+   it on your next wake with `status`. Do not start it again while it says
+   "starting". A start that has not
    ended after 30 minutes stops its step and says "failed" with the last
    lines of its log.
 
@@ -430,8 +448,11 @@ Merging does not change the live app. A version goes live in these steps.
    issue, titled "John: release rc-YYYY-MM-DD.N to live (by hand)". It holds
    the change list (big changes first), the proof for each line, the release
    command (step 6, "By hand") and the rollback command. Keystone also creates
-   a Flint "check live" task blocked by John's task. John may try the preview
-   too. "Not yet" leaves live as it is; the fixes become new issues.
+   a Flint "check live" task blocked by John's task. That task carries a fixed
+   scope line: "Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above." John may try the preview too. "Not yet" leaves live as it is; the
+   fixes become new issues.
    John runs releases from Claude (15 Oct 2026), so release tasks stay out
    of Decisions and the "needs me" list: a task whose title names an `rc-*`
    or `live-*` tag and the word "release" (`server/src/services/release-task.ts`).
@@ -598,9 +619,13 @@ Merging does not change the live app. A version goes live in these steps.
    names the processes. It cannot run from the app.
 7. **Check live (Flint, then Keystone).** When John's task is done, Flint runs
    `curl -s http://localhost:3100/api/health`: the `commit` is the tag's
-   commit. Flint spot-checks the changes in live and reports on the release
+   commit. Live check proves: health and commit match, plus read-only API
+   lines. Visual and screenshot lines are proven in the preview report linked
+   above. Flint spot-checks the changes in live and reports on the release
    issue. Keystone closes it, or gives John the rollback command if live is
-   broken.
+   broken: `scripts/greatstone-release-audit.sh` names the previous live tag
+   and the rollback command on its "previous live tag" line, so Flint does
+   not find it by hand.
 
 ### The release queue
 
