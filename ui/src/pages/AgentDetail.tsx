@@ -1,12 +1,13 @@
 import { useConfirm } from "@/context/ConfirmContext";
 import { TaskRunStateChip } from "../components/TaskRunStateChip";
 import { useTaskRunStates } from "../hooks/useTaskRunStates";
+import { discardChangesOptions, useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { runStateForTask } from "../lib/task-run-state";
 import { AgentAppearanceEditor } from "../components/AgentAppearanceEditor";
 import { mergeRunLogChunks, readChunkSeq } from "../lib/run-log-chunks";
 import { getPageVisibility, usePageVisibility } from "../lib/page-visibility";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { useParams, useNavigate, Link, Navigate, useBeforeUnload, type NavigateFunction } from "@/lib/router";
+import { useParams, useNavigate, Link, Navigate, type NavigateFunction } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   agentsApi,
@@ -325,45 +326,7 @@ const LEGACY_AGENT_DETAIL_TABS = [
   { value: "budget", label: "Budget" },
 ] as const;
 
-export const DISCARD_AGENT_CONFIG_CHANGES_MESSAGE = "Discard unsaved agent configuration changes?";
-const DISCARD_AGENT_CONFIG_CHANGES_OPTIONS = {
-  title: DISCARD_AGENT_CONFIG_CHANGES_MESSAGE,
-  description: "Your agent configuration changes have not been saved.",
-  confirmLabel: "Discard changes",
-  tone: "destructive",
-} as const;
-
-export function confirmAgentConfigNavigation(
-  dirty: boolean,
-  confirm: (message: string) => boolean = (message) =>
-    typeof window === "undefined" || window.confirm(message),
-): boolean {
-  return !dirty || confirm(DISCARD_AGENT_CONFIG_CHANGES_MESSAGE);
-}
-
-export function agentConfigHistoryRestoreDelta(currentIndex: unknown, nextIndex: unknown): number | null {
-  if (typeof currentIndex !== "number" || typeof nextIndex !== "number") return null;
-  const delta = currentIndex - nextIndex;
-  return delta === 0 ? null : delta;
-}
-
-export function restoreAgentConfigHistoryEntry(
-  history: Pick<History, "go" | "pushState">,
-  currentEntry: { index: unknown; state: unknown; url: string },
-  nextIndex: unknown,
-): boolean {
-  const restoreDelta = agentConfigHistoryRestoreDelta(currentEntry.index, nextIndex);
-  if (restoreDelta === null) {
-    // Some legacy URL-cleanup paths erased React Router's history index. A
-    // fresh copy of the guarded entry is the only safe way to return without
-    // letting Router consume the unindexed destination and discard the form.
-    history.pushState(currentEntry.state, "", currentEntry.url);
-    return false;
-  }
-
-  history.go(restoreDelta);
-  return true;
-}
+const DISCARD_AGENT_CONFIG_CHANGES_OPTIONS = discardChangesOptions("agent configuration");
 
 export { agentDetailHref, agentScopedAuditHref, parseAgentDetailView };
 
@@ -831,13 +794,9 @@ export function AgentDetail() {
   const setSaveConfigAction = useCallback((fn: (() => void) | null) => { saveConfigActionRef.current = fn; }, []);
   const setCancelConfigAction = useCallback((fn: (() => void) | null) => { cancelConfigActionRef.current = fn; }, []);
   const confirmAction = useConfirm();
-  // Set for the one navigation replayed after the discard dialog is confirmed.
-  const agentNavigationBypassRef = useRef(false);
-  // The branded dialog cannot block like window.confirm, so this resolves.
-  const prepareAgentNavigation = useCallback(async () => {
-    if (!configDirty) return true;
-    return confirmAction(DISCARD_AGENT_CONFIG_CHANGES_OPTIONS);
-  }, [configDirty, confirmAction]);
+  // Shared guard: tab reload, in-app links and Back/Forward all ask through the
+  // branded dialog while the configuration form is dirty (GRE-7415).
+  const prepareAgentNavigation = useUnsavedChangesGuard(configDirty, DISCARD_AGENT_CONFIG_CHANGES_OPTIONS);
   const { data: agent, isLoading, error, refetch } = useQuery<AgentDetailRecord>({
     queryKey: [...queryKeys.agents.detail(routeAgentRef), lookupCompanyId ?? null],
     queryFn: () => agentsApi.get(routeAgentRef, lookupCompanyId),
@@ -1112,103 +1071,6 @@ export function AgentDetail() {
       return next;
     });
   }, [resolvedAgentId, agentMembershipState]);
-
-  useBeforeUnload(
-    useCallback((event) => {
-      if (!configDirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    }, [configDirty]),
-  );
-
-  useEffect(() => {
-    if (!configDirty) return;
-
-    function handleDocumentClick(event: MouseEvent) {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey
-      ) {
-        return;
-      }
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const anchor = target.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement)) return;
-      if (anchor.target && anchor.target !== "_self") return;
-
-      const nextUrl = new URL(anchor.href, window.location.href);
-      const currentUrl = new URL(window.location.href);
-      if (nextUrl.origin !== currentUrl.origin) return;
-      if (
-        nextUrl.pathname === currentUrl.pathname &&
-        nextUrl.search === currentUrl.search &&
-        nextUrl.hash === currentUrl.hash
-      ) {
-        return;
-      }
-      if (agentNavigationBypassRef.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void prepareAgentNavigation().then((confirmed) => {
-        if (!confirmed) return;
-        agentNavigationBypassRef.current = true;
-        try {
-          anchor.click();
-        } finally {
-          agentNavigationBypassRef.current = false;
-        }
-      });
-    }
-
-    document.addEventListener("click", handleDocumentClick, true);
-    return () => document.removeEventListener("click", handleDocumentClick, true);
-  }, [configDirty, prepareAgentNavigation]);
-
-  useEffect(() => {
-    if (!configDirty) return;
-
-    // BrowserRouter updates after popstate. Run first in the capture phase so a
-    // rejected Back/Forward navigation can be restored before React Router
-    // consumes it and unmounts the route-backed form.
-    const currentEntry = {
-      index: window.history.state?.idx,
-      state: window.history.state,
-      url: window.location.href,
-    };
-    let restoring = false;
-
-    function handlePopState(event: PopStateEvent) {
-      if (restoring) {
-        restoring = false;
-        return;
-      }
-
-      if (agentNavigationBypassRef.current) {
-        agentNavigationBypassRef.current = false;
-        return;
-      }
-
-      event.stopImmediatePropagation();
-      const targetIndex: unknown = event.state?.idx;
-      restoring = restoreAgentConfigHistoryEntry(window.history, currentEntry, targetIndex);
-      void prepareAgentNavigation().then((confirmed) => {
-        if (!confirmed) return;
-        if (typeof targetIndex !== "number" || typeof currentEntry.index !== "number") return;
-        const delta = targetIndex - currentEntry.index;
-        if (delta === 0) return;
-        agentNavigationBypassRef.current = true;
-        window.history.go(delta);
-      });
-    }
-
-    window.addEventListener("popstate", handlePopState, true);
-    return () => window.removeEventListener("popstate", handlePopState, true);
-  }, [configDirty, prepareAgentNavigation]);
 
   if (isLoading) return <PageSkeleton variant="detail" />;
   if (error)

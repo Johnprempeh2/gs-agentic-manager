@@ -1,4 +1,5 @@
 import { useConfirm } from "@/context/ConfirmContext";
+import { discardChangesOptions, useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import {
   useCallback,
   useEffect,
@@ -261,13 +262,7 @@ function createEnvironmentFormFromEnvironment(environment: Environment): Environ
   };
 }
 
-const DISCARD_ENVIRONMENT_CHANGES_MESSAGE = "Discard unsaved environment changes?";
-const DISCARD_ENVIRONMENT_CHANGES_OPTIONS = {
-  title: DISCARD_ENVIRONMENT_CHANGES_MESSAGE,
-  description: "Your environment changes have not been saved.",
-  confirmLabel: "Discard changes",
-  tone: "destructive",
-} as const;
+const DISCARD_ENVIRONMENT_CHANGES_OPTIONS = discardChangesOptions("environment");
 
 function stableJsonStringify(value: unknown): string {
   if (Array.isArray(value)) {
@@ -1328,9 +1323,6 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
   const { setBreadcrumbs } = useBreadcrumbs();
   const { pushToast } = useToast();
   const queryClient = useQueryClient();
-  const confirmAction = useConfirm();
-  // Set for the one re-dispatched click after the discard dialog is confirmed.
-  const discardNavigationBypassRef = useRef(false);
   const isEnvironmentFormPage = mode === "create" || mode === "edit";
   const editingEnvironmentId = mode === "edit" ? routeEnvironmentId ?? null : null;
   const [environmentForm, setEnvironmentForm] = useState<EnvironmentFormState>(createEmptyEnvironmentForm);
@@ -1349,6 +1341,13 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
     isEnvironmentFormPage &&
     (environmentVariablesDirty ||
       (environmentFormBaselineKey !== null && environmentFormKey(environmentForm) !== environmentFormBaselineKey));
+  // The form page is routed, so leaving it (tab close, reload, an in-app link
+  // or Back/Forward) silently drops the draft. One shared guard holds every
+  // exit while dirty and asks through the branded dialog (GRE-7415).
+  const confirmDiscardEnvironmentChanges = useUnsavedChangesGuard(
+    environmentHasUnsavedChanges,
+    DISCARD_ENVIRONMENT_CHANGES_OPTIONS,
+  );
 
   useEffect(() => {
     const crumbs = [
@@ -1742,72 +1741,6 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
     resetEnvironmentMutation,
     selectedCompanyId,
   ]);
-
-  async function confirmDiscardEnvironmentChanges() {
-    return !environmentHasUnsavedChanges || confirmAction(DISCARD_ENVIRONMENT_CHANGES_OPTIONS);
-  }
-
-  // The form page is routed, so leaving it (tab close, reload, or an in-app
-  // link) silently drops the draft. Intercept both exits while dirty.
-  useEffect(() => {
-    if (!environmentHasUnsavedChanges) return;
-
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-
-    function handleDocumentClick(event: MouseEvent) {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey
-      ) {
-        return;
-      }
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const anchor = target.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement)) return;
-      if (anchor.target && anchor.target !== "_self") return;
-
-      const nextUrl = new URL(anchor.href, window.location.href);
-      const currentUrl = new URL(window.location.href);
-      if (nextUrl.origin !== currentUrl.origin) return;
-      if (
-        nextUrl.pathname === currentUrl.pathname &&
-        nextUrl.search === currentUrl.search &&
-        nextUrl.hash === currentUrl.hash
-      ) {
-        return;
-      }
-
-      // The branded dialog cannot block, so hold the navigation, ask, and on
-      // confirm replay the same click with a one-time bypass.
-      if (discardNavigationBypassRef.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void confirmAction(DISCARD_ENVIRONMENT_CHANGES_OPTIONS).then((confirmed) => {
-        if (!confirmed) return;
-        discardNavigationBypassRef.current = true;
-        try {
-          anchor.click();
-        } finally {
-          discardNavigationBypassRef.current = false;
-        }
-      });
-    }
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    document.addEventListener("click", handleDocumentClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      document.removeEventListener("click", handleDocumentClick, true);
-    };
-  }, [confirmAction, environmentHasUnsavedChanges]);
 
   async function closeEnvironmentForm() {
     if (environmentMutation.isPending) return;

@@ -4,6 +4,7 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { discardChangesOptions, useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import type {
   AgentDesiredSkillEntry,
   Agent,
@@ -184,6 +185,7 @@ type SkillTreeNode = {
   children: SkillTreeNode[];
 };
 
+const DISCARD_SKILL_FILE_CHANGES_OPTIONS = discardChangesOptions("skill file");
 const SKILL_TREE_BASE_INDENT = 16;
 const SKILL_TREE_STEP_INDENT = 24;
 const SKILL_TREE_ROW_HEIGHT_CLASS = "min-h-9";
@@ -2982,19 +2984,12 @@ export function SkillDetailPage({
     setDiffOpen(Boolean(selection.rightVersionId));
   }
 
-  // Track unsaved edits so we can float a save bar and warn before the page is
-  // unloaded with a dirty draft (PAP-10907 J).
+  // Track unsaved edits so we can float a save bar (PAP-10907 J) and hold tab
+  // reload, in-app links and Back/Forward behind the branded discard dialog
+  // while a file draft is dirty (GRE-7415).
   const savedFileContent = file?.content ?? "";
   const isDirty = editMode && Boolean(file?.editable) && draft !== savedFileContent;
-  useEffect(() => {
-    if (!isDirty) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [isDirty]);
+  useUnsavedChangesGuard(isDirty, DISCARD_SKILL_FILE_CHANGES_OPTIONS);
 
   if (!detail) {
     return loading ? <PageSkeleton variant="detail" /> : <EmptyState icon={Boxes} message="Skill not found." />;
