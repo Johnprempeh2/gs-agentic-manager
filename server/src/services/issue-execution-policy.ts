@@ -117,6 +117,22 @@ const PENDING_STATUS: IssueExecutionState["status"] = "pending";
 const CHANGES_REQUESTED_STATUS: IssueExecutionState["status"] = "changes_requested";
 const MONITOR_INVALID_MESSAGE = "Monitor can only be scheduled on issues assigned to an agent in in_progress or in_review";
 const MONITOR_BOUNDS_EXHAUSTED_MESSAGE = "Monitor bounds are already exhausted";
+
+/**
+ * GRE-7294: the 422 names the fix, so an assignee that is refused can still
+ * book the next check instead of ending the run with no wake. maxAttempts
+ * counts wakes over the task's life and the new monitor's cap is what is
+ * checked, so a higher cap (or none) with the new nextCheckAt is accepted.
+ */
+function monitorBoundsExhaustedMessage(reason: IssueExecutionMonitorClearReason, attemptCount: number) {
+  if (reason === "max_attempts_exhausted") {
+    return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: this task's monitor has already woken it ${attemptCount} ` +
+      `time${attemptCount === 1 ? "" : "s"}, which meets maxAttempts. To book the next check, send the new ` +
+      `nextCheckAt with maxAttempts higher than ${attemptCount}, or leave maxAttempts out for no cap.`;
+  }
+  return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: timeoutAt has passed. To book the next check, send the new ` +
+    "nextCheckAt with a later timeoutAt, or leave timeoutAt out for no deadline.";
+}
 const STAGE_DECISION_COMMENT_HINT = "Include the decision comment in the same PATCH request; prior comments are not considered.";
 export const REDACTED_ISSUE_MONITOR_EXTERNAL_REF = "[redacted]";
 
@@ -1188,7 +1204,10 @@ function applyMonitorTransition(input: TransitionInput, stagePatch: Record<strin
       });
       if (exhaustedReason) {
         if (input.monitorExplicitlyUpdated) {
-          throw unprocessable(MONITOR_BOUNDS_EXHAUSTED_MESSAGE, { clearReason: exhaustedReason });
+          throw unprocessable(
+            monitorBoundsExhaustedMessage(exhaustedReason, currentMonitorState?.attemptCount ?? 0),
+            { clearReason: exhaustedReason },
+          );
         }
         patch.executionPolicy = stripMonitorFromExecutionPolicy(input.policy);
         patch.monitorNextCheckAt = null;
@@ -1242,7 +1261,7 @@ export function buildInitialIssueMonitorFields(input: {
     now: new Date(),
   });
   if (exhaustedReason) {
-    throw unprocessable(MONITOR_BOUNDS_EXHAUSTED_MESSAGE, { clearReason: exhaustedReason });
+    throw unprocessable(monitorBoundsExhaustedMessage(exhaustedReason, 0), { clearReason: exhaustedReason });
   }
 
   const monitorState = buildScheduledMonitorState(null, input.policy.monitor);
