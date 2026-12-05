@@ -144,7 +144,10 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
   The pending list marks them `adapt (since <date>)` and prints
   `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
-  daily note. Remove the line when the port lands or the commit is skipped. An
+  daily note. Each port commit carries the `Upstream-Commit: <sha> taken` line
+  (`partial` for part of it); "upstream <sha>" in the subject does not count,
+  and the script warns `ported but still listed: <sha>`.
+  Remove the line when the port lands or the commit is skipped. An
   item that misses 2 Monday syncs goes back to Beacon once for take or skip.
 - **Watched pull requests** (security-relevant upstream PRs not merged yet) go
   in `doc/upstream-watch.txt`: `#<PR> <YYYY-MM-DD added> <reason>`. When one
