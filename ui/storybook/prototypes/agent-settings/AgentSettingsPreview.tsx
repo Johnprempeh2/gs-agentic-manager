@@ -14,8 +14,8 @@ import {
   ConfigurationTab,
   KeysTab,
   AgentRevisionsTab,
-  confirmAgentConfigNavigation,
 } from "@/pages/AgentDetail";
+import { discardChangesOptions } from "@/hooks/useUnsavedChangesGuard";
 import { AgentSkillsTab } from "@/pages/agent-skills/AgentSkillsTab";
 import { AgentToolsTab } from "@/pages/AgentToolsTab";
 import { AgentContextualSidebar } from "@/components/AgentContextualSidebar";
@@ -249,10 +249,11 @@ function SettingsPage() {
         <div
           className="w-52 shrink-0"
           onClickCapture={(event) => {
+            // Prototype only: the app uses the branded useUnsavedChangesGuard.
             if (
               dirty &&
               (event.target as HTMLElement).closest("a") &&
-              !confirmAgentConfigNavigation(true)
+              !window.confirm(discardChangesOptions("agent configuration").title)
             ) {
               event.preventDefault();
               event.stopPropagation();

@@ -14,6 +14,7 @@ import type { CompanySecret, EnvBinding, UserSecretDefinition } from "@greatston
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useOptionalToastActions } from "@/context/ToastContext";
+import { discardChangesOptions, useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { EnvironmentVariableRow } from "./Row";
 import { parseDotenv } from "./parse-dotenv";
 import {
@@ -30,6 +31,7 @@ import {
 import type { EnvironmentVariableDirtyFields } from "./Row";
 
 const DEFAULT_RESERVED_PREFIXES = ["GSAM_"];
+const DISCARD_ENVIRONMENT_VARIABLE_CHANGES_OPTIONS = discardChangesOptions("environment variable");
 
 const DEFAULT_HINT =
   "Name each setting the way the tool expects (for example GH_TOKEN), then type a value or choose a saved secret.";
@@ -270,17 +272,14 @@ export const EnvironmentVariablesEditor = forwardRef<EnvironmentVariablesEditorH
     return parts.join(" · ");
   }, [changeSummary]);
 
-  // Warn before the tab unloads with a dirty draft (same guard as the skill
-  // file editor). In-app navigation is not intercepted here.
-  useEffect(() => {
-    if (disabled || !hasUnsavedChanges) return;
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [disabled, hasUnsavedChanges]);
+  // Hold tab reload, in-app links and Back/Forward behind the branded discard
+  // dialog while the local draft is dirty (GRE-7415). A parent that subscribes
+  // through `onDirtyChange` owns the guard for its whole form instead, so the
+  // person is asked once, not twice.
+  useUnsavedChangesGuard(
+    !disabled && hasUnsavedChanges && !onDirtyChange,
+    DISCARD_ENVIRONMENT_VARIABLE_CHANGES_OPTIONS,
+  );
 
   const flushPendingDraft = useCallback(() => {
     if (disabled || !hasUnsavedChanges) return null;
