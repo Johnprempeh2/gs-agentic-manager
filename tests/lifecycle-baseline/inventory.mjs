@@ -25,6 +25,8 @@ export const lanes = {
       "tests/lifecycle-baseline/process-cleanup-race.test.ts",
       // GRE-2049 / GRE-2161 / GRE-2164: a review stage stays with its listed participants; a loop raises one notice.
       "tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts",
+      // GRE-7294: a monitor whose maxAttempts is used up can be re-booked with a higher cap; the 422 says how.
+      "tests/lifecycle-baseline/monitor-reschedule-after-max-attempts.test.ts",
       "server/src/services/execution-recovery-attempt.test.ts",
       "server/src/services/recovery/legacy-continuation.test.ts",
       // GRE-15: a rejected login is a board-owned blocker, never a retried transient.
