@@ -12,6 +12,10 @@ set -euo pipefail
 GSAM_REPO="Johnprempeh2/gs-agentic-manager"
 RELEASES_URL="https://github.com/$GSAM_REPO/releases"
 BUNDLE_ASSET="gsam-aura-macos-arm64.tar.gz"
+# The release that carries $BUNDLE_ASSET. Not releases/latest: that is the
+# daily live-* release, which has no Aura bundle (GRE-7370). Change this, and
+# the links in README.md and doc/INSTALLING.md, when a new Aura release is made.
+AURA_RELEASE_TAG="v1.0.0-aura"
 
 VERSION=""
 BUNDLE_FILE=""
@@ -26,11 +30,11 @@ Install GS Agentic Manager on a Mac with Apple silicon.
 Releases: $RELEASES_URL
 
 Usage:
-  curl -fsSLO $RELEASES_URL/latest/download/install.sh
+  curl -fsSLO $RELEASES_URL/download/$AURA_RELEASE_TAG/install.sh
   bash install.sh [options]
 
 Options:
-  --version <tag>          Install this release tag (default: the latest release)
+  --version <tag>          Install this release tag (default: $AURA_RELEASE_TAG)
   --file <path>            Install a bundle you already downloaded ($BUNDLE_ASSET)
   --no-prompt              Do not ask before running setup
   --dry-run                Print the plan without changing anything
@@ -100,11 +104,7 @@ ARCH="$(uname -m 2>/dev/null || true)"
 [ "$OS" = "Darwin" ] || fail "this installer is for macOS only. On Linux or WSL2, run GS Agentic Manager from a source checkout (see the README)."
 [ "$ARCH" = "arm64" ] || fail "this installer is for Macs with Apple silicon (arm64); this Mac is ${ARCH:-unknown}."
 
-if [ -n "$VERSION" ]; then
-  DOWNLOAD_BASE="$RELEASES_URL/download/$VERSION"
-else
-  DOWNLOAD_BASE="$RELEASES_URL/latest/download"
-fi
+DOWNLOAD_BASE="$RELEASES_URL/download/${VERSION:-$AURA_RELEASE_TAG}"
 
 if [ "$DRY_RUN" = "1" ]; then
   if [ -n "$BUNDLE_FILE" ]; then

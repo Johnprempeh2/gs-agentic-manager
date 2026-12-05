@@ -37,7 +37,11 @@ keeps the file list (`*-FILES.txt`), sizes and `manifest.json` for Flint.
 
 1. Copy the `.tar.gz` to the Mac. In Terminal:
    `tar -xzf gsam-aura-macos-arm64.tar.gz && bash gsam-aura-macos-arm64/install.sh`
-   No administrator password is needed.
+   No administrator password is needed. Or download it from the
+   `v1.0.0-aura` release with `scripts/install.sh` (see
+   [INSTALLING.md](INSTALLING.md#install-on-a-mac)); with no `--version` it
+   uses that tag, never `releases/latest` (the daily `live-*` release has no
+   Aura package).
 2. If macOS asks to install the Command Line Tools (for git), say yes.
 3. The browser opens the first-run page. Choose **Sign in / Create account**,
    make the owner log-in, then press **Claim ownership**. The installer then
