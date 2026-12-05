@@ -57,8 +57,8 @@ describe("BlockedReasonChip", () => {
         expect(dot).not.toBeNull();
       } else {
         // The first inner span (icon) is always aria-hidden, but the dot is the first child.
-        // Distinguish by class name presence of bg-red-500/bg-orange-500.
-        const classy = chip?.querySelector('span[class*="bg-red-500"], span[class*="bg-orange-500"]');
+        // Distinguish by class name presence of the danger / alert status fill.
+        const classy = chip?.querySelector('span[class*="bg-status-danger"], span[class*="bg-status-alert"]');
         expect(classy).toBeNull();
       }
       act(() => {

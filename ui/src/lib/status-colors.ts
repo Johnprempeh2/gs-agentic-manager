@@ -68,17 +68,18 @@ export const issueStatusAccentDefault = "bg-muted-foreground";
 
 export type BrandChipColor = "gray" | "blue" | "amber" | "green" | "violet" | "red";
 
-// Text hues are tuned for WCAG AA (4.5:1) on their own fill: light green
-// #166534 (6.5:1), dark blue #60A5FA, violet #A78BFA and red #F87171 (6:1 or
-// better over the 12% tint on the dark canvas). The paperclip.ing originals
-// (#188A3C light, the 600 steps in dark) measured 2.9 to 4.0:1.
+// GRE-310: each colour family rides the matching semantic status tone (soft
+// fill + foreground text + strong-hue border at 50%), so the chips carry both
+// themes from the tokens and the blue family follows the Greatstone liveness
+// hue (emerald on paper, lime on the void) like every other live indicator.
+// Every soft/foreground pair clears WCAG AA 4.5:1 in both modes (GRE-304).
 export const brandChipBadge: Record<BrandChipColor, string> = {
-  gray: "bg-[#F5F3F0] text-[#52585D] border-[#A8AEB2] dark:bg-[#6e696024] dark:text-[#9A958A] dark:border-[#9e958a73]",
-  blue: "bg-[#DBEAFE] text-[#1D4ED8] border-[#2563EB] dark:bg-[#2563eb2e] dark:text-[#60A5FA] dark:border-[#2563eb73]",
-  amber: "bg-[#FEF3C7] text-[#B45309] border-[#F59E0B] dark:bg-[#f59e0b24] dark:text-[#F59E0B] dark:border-[#f59e0b73]",
-  green: "bg-[#DCFCE7] text-[#166534] border-[#22C55E] dark:bg-[#22c55e1f] dark:text-[#22C55E] dark:border-[#22c55e73]",
-  violet: "bg-[#EDE9FE] text-[#5B21B6] border-[#7C3AED] dark:bg-[#7c3aed2e] dark:text-[#A78BFA] dark:border-[#7c3aed73]",
-  red: "bg-[#FEE2E2] text-[#991B1B] border-[#DC2626] dark:bg-[#dc26262e] dark:text-[#F87171] dark:border-[#dc262673]",
+  gray: "bg-status-neutral-soft text-status-neutral-foreground border-status-neutral/50",
+  blue: "bg-status-running-soft text-status-running-foreground border-status-running/50",
+  amber: "bg-status-warning-soft text-status-warning-foreground border-status-warning/50",
+  green: "bg-status-success-soft text-status-success-foreground border-status-success/50",
+  violet: "bg-status-review-soft text-status-review-foreground border-status-review/50",
+  red: "bg-status-danger-soft text-status-danger-foreground border-status-danger/50",
 };
 
 // ---------------------------------------------------------------------------
@@ -185,12 +186,12 @@ export const agentStatusColorDefault: AgentBadgeColor = "gray";
 // straight into it. (A byte-identical `agentStatusBadge` duplicate map was
 // collapsed into `brandChipBadge` in the Run 2 review; DECISION-SHEET.md A1.)
 
-/** Heartbeat-capsule fill (solid) per colour name. gray darkens in dark mode. */
+/** Heartbeat-capsule fill (solid) per colour name: the strong status hue, theme-aware. */
 export const agentStatusCapsule: Record<AgentBadgeColor, string> = {
-  gray: "bg-[#A8AEB2] dark:bg-[#6E6960]",
-  blue: "bg-[#2563EB]",
-  amber: "bg-[#F59E0B]",
-  red: "bg-[#DC2626]",
+  gray: "bg-status-neutral",
+  blue: "bg-status-running",
+  amber: "bg-status-warning",
+  red: "bg-status-danger",
 };
 
 /** Per-status capsule motion (running pulses, error blinks). Honors reduced-motion. */
@@ -201,12 +202,11 @@ export const agentStatusMotion: Record<string, string> = {
 
 
 /**
- * Brand blue TEXT pair (the text hues of `brandChipBadge.blue`) for non-chip
- * "Running" labels — Gallery feedback round 1: running-state copy uses the
- * canonical status blue, not cyan/teal. Kept here so components stay free of
- * hex literals (token-gate scope).
+ * Bare "Running" label text for non-chip running-state copy — Gallery feedback
+ * round 1: running-state copy uses the canonical liveness hue, not cyan/teal.
+ * The strong `status-running` step is the bare-text token (design guide §5).
  */
-export const runningLabelText = "text-[#1D4ED8] dark:text-[#60A5FA]";
+export const runningLabelText = "text-status-running";
 
 /**
  * Liveness-blue badge recipe — the shared "Live" / "Running" pill treatment

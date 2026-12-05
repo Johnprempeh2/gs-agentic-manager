@@ -219,7 +219,7 @@ describe("IssueBlockedNotice", () => {
     expect(node.querySelector('[data-successful-run-handoff="required"]')).toBeNull();
     expect(node.textContent).not.toContain("This task still needs a next step.");
     expect(node.textContent).not.toContain("Mark it done or cancelled.");
-    expect(node.querySelector(".bg-amber-50\\/90")).toBeNull();
+    expect(node.querySelector(".bg-status-warning\\/10")).toBeNull();
 
     // ...replaced by one quiet line that links the live run.
     const calm = node.querySelector('[data-testid="issue-next-step-in-flight"]');
