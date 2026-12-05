@@ -6421,6 +6421,17 @@ export function companySkillService(db: Db) {
     const strippedFiles: NonNullable<CompanySkillImportResult["strippedFiles"]> = [];
     if (options.stripScripts) {
       for (const skill of filteredSkills) {
+        // Local skills are read in place at runtime, so stripping would be a
+        // silent no-op (GRE-788). Say so instead of pretending.
+        if (!EXTERNAL_SKILL_SOURCE_TYPES.has(skill.sourceType)) {
+          if (skill.fileInventory.some((entry) => entry.kind === "script")) {
+            const location = skill.packageDir ?? skill.sourceLocator ?? "its source folder";
+            warnings.push(
+              `"${skill.slug}" is a local skill; stripScripts does not apply. Its scripts stay in place and are read from ${location} at runtime.`,
+            );
+          }
+          continue;
+        }
         const paths = stripImportedSkillScripts(skill);
         if (paths.length === 0) continue;
         strippedFiles.push({ skillKey: skill.key, slug: skill.slug, paths });
