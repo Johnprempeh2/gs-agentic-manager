@@ -9,8 +9,10 @@ commands do not work for it yet.
 
 ## Install on a Mac
 
-Releases live at <https://github.com/Johnprempeh2/gs-agentic-manager/releases>.
-Each release carries:
+The Mac package is on the Aura release,
+<https://github.com/Johnprempeh2/gs-agentic-manager/releases/tag/v1.0.0-aura>.
+Do not use `releases/latest`: that is the daily `live-*` release, which has no
+Mac package. The Aura release carries:
 
 - `gsam-aura-macos-arm64.tar.gz` and its `.sha256`: the prebuilt package.
 - `install.sh`: the same file as `scripts/install.sh`. It downloads the
@@ -26,8 +28,8 @@ administrator password is needed. Full detail: [AURA-MAC-INSTALL.md](AURA-MAC-IN
 In Terminal:
 
 ```sh
-curl -fsSLO https://github.com/Johnprempeh2/gs-agentic-manager/releases/latest/download/install.sh
-bash install.sh                    # latest release
+curl -fsSLO https://github.com/Johnprempeh2/gs-agentic-manager/releases/download/v1.0.0-aura/install.sh
+bash install.sh                    # v1.0.0-aura
 bash install.sh --version <tag>    # one release
 bash install.sh --file ~/Downloads/gsam-aura-macos-arm64.tar.gz
 ```

@@ -153,6 +153,11 @@ jobs:
       - name: Licence diff script tests
         run: node --test scripts/licence-diff.test.mjs
 
+      # GRE-7370: the Mac installer and its docs name the Aura release, not
+      # releases/latest (the daily live-* release has no Aura bundle).
+      - name: Mac installer release tag
+        run: node --test scripts/install-sh.test.mjs
+
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The
       # ui-budgets job in metric-budgets.yml stays manual.
