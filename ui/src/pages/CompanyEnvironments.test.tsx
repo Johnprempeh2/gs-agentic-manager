@@ -1732,6 +1732,24 @@ describe("CompanyEnvironments — test provider button", () => {
     expect(options.some((option) => option.textContent?.includes("Alpha"))).toBe(true);
   });
 
+  it("explains a managed or entitlement pin without pointing at a removed switch (GRE-7382)", async () => {
+    // The server already reads a stored `false` as true (GRE-1623); the UI only
+    // sees `false` when a managed config or the entitlement document pins it off.
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({ enableEnvironments: false });
+    root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    await act(async () => {
+      root!.render(renderCompanyEnvironments(queryClient));
+    });
+    await flushReact();
+
+    expect(container.textContent).toContain("Environment management is not part of this plan.");
+    expect(container.textContent).not.toContain("experimental settings");
+    expect(container.querySelector("[data-testid='instance-settings-environments-section']")).toBeNull();
+    expect(mockEnvironmentsApi.list).not.toHaveBeenCalled();
+  });
+
   it("reassigns this company's active agents to the chosen environment before deleting", async () => {
     mockAgentsApi.list.mockResolvedValue([
       { id: "agent-1", name: "Iris", status: "active", defaultEnvironmentId: "env-1" },
