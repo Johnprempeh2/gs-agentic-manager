@@ -2597,8 +2597,10 @@ describe("IssueChatThread", () => {
     );
     expect(parkedRow).not.toBeNull();
     expect(parkedRow?.textContent).toContain("Blocked by parked work");
-    // Parked label keeps its amber tone even inside the blue box.
-    expect(parkedRow?.querySelector(".text-amber-800")).not.toBeNull();
+    // Parked label keeps its warning tone (status token) even inside the live box.
+    expect(
+      parkedRow?.querySelector(".text-status-warning-foreground"),
+    ).not.toBeNull();
 
     flushAct(() => {
       root.unmount();
@@ -2657,7 +2659,8 @@ describe("IssueChatThread", () => {
         `[data-blocker-attention-state="${state}"]`,
       );
       expect(amber).not.toBeNull();
-      expect(amber?.className).toContain("border-amber-300/70");
+      expect(amber?.className).toContain("border-status-warning/40");
+      expect(amber?.className).toContain("bg-status-warning/10");
       if (state === "stalled") {
         expect(container.textContent).toContain("Stalled in review");
       }
