@@ -1,7 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import type { Db } from "@greatstone/db";
-import { agentWakeupRequests } from "@greatstone/db";
+import { agentWakeupRequests, issues } from "@greatstone/db";
 
 export const ISSUE_BLOCKERS_RESOLVED_WAKE_REASON = "issue_blockers_resolved";
 
@@ -236,4 +236,69 @@ export async function findExistingIssueBlockersResolvedWakeForReadyState(
     }),
   );
   return covering ?? null;
+}
+
+function payloadBlockerIssueIds(payload: Record<string, unknown> | null): Set<string> {
+  const ids = new Set<string>();
+  if (!payload) return ids;
+  if (Array.isArray(payload.blockerIssueIds)) {
+    for (const id of payload.blockerIssueIds) if (typeof id === "string") ids.add(id);
+  }
+  if (typeof payload.resolvedBlockerIssueId === "string") ids.add(payload.resolvedBlockerIssueId);
+  return ids;
+}
+
+/**
+ * Once-per-done-blocker check (GRE-7401). The cycle key changes each time the
+ * task is set `blocked`, so a task its agent keeps re-blocking on a done
+ * blocker was woken on every re-block (150 wakes; GRE-6342 sat `in_progress`
+ * with no run). This ignores the block time: an earlier wake covers the task
+ * when it named every current blocker and came after the last of them closed.
+ * A new blocker, or a blocker reopened and closed again, still earns one wake.
+ * Only delivered or in-flight wakes count, so a lost wake is still retried.
+ */
+export async function findIssueBlockersResolvedWakeSinceBlockersDone(
+  db: Db,
+  input: {
+    companyId: string;
+    dependentIssueId: string;
+    blockerIssueIds: string[];
+  },
+) {
+  const blockerIssueIds = uniqueSortedBlockerIssueIds(input.blockerIssueIds);
+  if (blockerIssueIds.length === 0) return null;
+
+  const wakes = await db
+    .select({
+      id: agentWakeupRequests.id,
+      payload: agentWakeupRequests.payload,
+      requestedAt: agentWakeupRequests.requestedAt,
+    })
+    .from(agentWakeupRequests)
+    .where(
+      and(
+        eq(agentWakeupRequests.companyId, input.companyId),
+        sql`${agentWakeupRequests.payload} ->> 'issueId' = ${input.dependentIssueId}`,
+        // A wake deferred behind a live run keeps its key but not its reason.
+        like(agentWakeupRequests.idempotencyKey, `${ISSUE_BLOCKERS_RESOLVED_WAKE_REASON}:%`),
+        inArray(agentWakeupRequests.status, [...IDEMPOTENT_DEPENDENCY_WAKE_STATUSES]),
+      ),
+    );
+  const coveringWakes = wakes.filter((wake) => {
+    const named = payloadBlockerIssueIds(wake.payload);
+    return blockerIssueIds.every((id) => named.has(id));
+  });
+  if (coveringWakes.length === 0) return null;
+
+  const blockers = await db
+    .select({ completedAt: issues.completedAt, cancelledAt: issues.cancelledAt })
+    .from(issues)
+    .where(and(eq(issues.companyId, input.companyId), inArray(issues.id, blockerIssueIds)));
+  const lastClosedAt = Math.max(
+    0,
+    ...blockers.map((blocker) =>
+      Math.max(blocker.completedAt?.getTime() ?? 0, blocker.cancelledAt?.getTime() ?? 0),
+    ),
+  );
+  return coveringWakes.find((wake) => wake.requestedAt.getTime() >= lastClosedAt) ?? null;
 }
