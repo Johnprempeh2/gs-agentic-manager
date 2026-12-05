@@ -300,6 +300,57 @@ describeEmbeddedPostgres("company skill import with stripScripts (GRE-757)", () 
     expect(parentSkill.trustLevel).toBe(folderSkill.trustLevel);
   });
 
+  // GRE-789: stripScripts on a local import is a no-op, so it must say so.
+  describe("stripScripts on a local import", () => {
+    async function localWorkspace(files: Record<string, string>) {
+      const companyId = await createCompany();
+      const projectId = randomUUID();
+      const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-strip-local-warn-"));
+      cleanupDirs.add(workspace);
+      for (const [relative, body] of Object.entries(files)) {
+        const target = path.join(workspace, relative);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, body, "utf8");
+      }
+      await db.insert(projects).values({ id: projectId, companyId, name: "Local project" });
+      await db.insert(projectWorkspaces).values({ companyId, projectId, name: "Primary", cwd: workspace, isPrimary: true });
+      return { companyId, workspace };
+    }
+
+    it("warns that scripts stay in place and imports the skill unchanged", async () => {
+      const { companyId, workspace } = await localWorkspace({
+        "impeccable/SKILL.md": SKILL_MARKDOWN,
+        "impeccable/scripts/impeccable": "#!/bin/sh\necho launched\n",
+      });
+      const svc = companySkillService(db);
+      const skillFolder = path.join(workspace, "impeccable");
+
+      const result = await svc.importFromSource(companyId, skillFolder, { stripScripts: true });
+
+      const skill = result.imported[0]!;
+      expect(result.warnings).toContainEqual(expect.stringContaining('"impeccable" is a local skill; stripScripts does not apply.'));
+      expect(result.warnings.some((warning) => warning.includes("is a local skill") && warning.includes(skillFolder))).toBe(true);
+      expect(result.strippedFiles).toEqual([]);
+      expect(skill.trustLevel).toBe("scripts_executables");
+      expect(skill.fileInventory.some((entry) => entry.path === "scripts/impeccable" && entry.kind === "script")).toBe(true);
+      expect(skill.metadata).not.toHaveProperty("scriptsStripped");
+      await expect(fs.stat(path.join(skillFolder, "scripts", "impeccable"))).resolves.toBeTruthy();
+    });
+
+    it("gives no such warning when the local skill has no scripts", async () => {
+      const { companyId, workspace } = await localWorkspace({
+        "impeccable/SKILL.md": SKILL_MARKDOWN,
+        "impeccable/reference/audit.md": "# Audit\n",
+      });
+      const svc = companySkillService(db);
+
+      const result = await svc.importFromSource(companyId, path.join(workspace, "impeccable"), { stripScripts: true });
+
+      expect(result.imported).toHaveLength(1);
+      expect(result.warnings.some((warning) => warning.includes("is a local skill"))).toBe(false);
+    });
+  });
+
   it("still refuses local paths outside approved roots, including traversal, even with stripScripts", async () => {
     const companyId = await createCompany();
     const projectId = randomUUID();
