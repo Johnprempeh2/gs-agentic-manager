@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { GithubIcon } from "@/components/icons/github-icon";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Link } from "@/lib/router";
 
@@ -67,6 +68,20 @@ export function stateChipFor(
     return { label: "Stopped", tone: "failure" };
   }
   return null;
+}
+
+/**
+ * A pull request GitHub still holds as a draft (GRE-7353). Read from the PR
+ * metadata the work-products refresh already fills (`state`, `draft`); a merged
+ * or closed PR is never a draft, whatever a stale flag says.
+ */
+export function isDraftPullRequest(
+  workProduct: Pick<IssueWorkProduct, "type" | "status" | "metadata">,
+): boolean {
+  if (workProduct.type !== "pull_request") return false;
+  const state = stringMeta(workProduct.metadata, "state") ?? workProduct.status;
+  if (state === "merged" || state === "closed") return false;
+  return workProduct.metadata?.draft === true || state === "draft";
 }
 
 function stringMeta(metadata: Record<string, unknown> | null, ...keys: string[]): string | null {
@@ -214,7 +229,7 @@ export function RichWorkProductCard({ workProduct, href, variant = "card" }: Ric
           ? { label: "Unhealthy", tone: "failure" as const }
           : null
       : null;
-  const chip =
+  const stateChip =
     unhealthyChip ??
     stateChipFor(
       workProduct.type,
@@ -227,6 +242,19 @@ export function RichWorkProductCard({ workProduct, href, variant = "card" }: Ric
         : workProduct.status,
       workProduct.reviewState,
     );
+  // The Draft badge carries the draft state, so a review chip can sit beside it
+  // instead of hiding it (PR #1253 was a draft nobody saw, GRE-7353).
+  const draft = isDraftPullRequest(workProduct);
+  const chip = draft && stateChip?.label === "Draft" ? null : stateChip;
+  const draftBadge = draft ? (
+    <Badge
+      variant="outline"
+      data-testid="work-product-draft-badge"
+      className="border-status-pending/30 bg-status-pending-soft py-1 text-(length:--text-nano) leading-none text-status-pending-foreground"
+    >
+      Draft
+    </Badge>
+  ) : null;
   const visibleMeta = meta.filter((value): value is string => Boolean(value));
   const changeCounts = [additions === null ? null : `+${additions}`, deletions === null ? null : `−${deletions}`]
     .filter(Boolean)
@@ -292,6 +320,7 @@ export function RichWorkProductCard({ workProduct, href, variant = "card" }: Ric
         {statsLabel ? <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">{statsLabel}</p> : null}
       </div>
       <div className={cn("flex shrink-0 items-center", compact ? "gap-1.5" : "gap-2")}>
+        {draftBadge}
         {chip ? <Chip chip={chip} /> : null}
         {mediaPath ? (
           <button type="button" onClick={openGallery} aria-label={`${action}: ${workProduct.title}`} className="inline-flex items-center gap-1 text-xs font-medium text-foreground after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">
