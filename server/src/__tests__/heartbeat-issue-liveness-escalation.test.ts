@@ -885,6 +885,11 @@ describeEmbeddedPostgres("heartbeat resolved dependency wake reconciliation", ()
       .update(issues)
       .set({ blockedTransitionAt, updatedAt: blockedTransitionAt })
       .where(eq(issues.id, blockedIssueId));
+    // After the reset the blocker was done again, later than the old wake.
+    await db
+      .update(issues)
+      .set({ completedAt: new Date("2026-08-01T13:00:00.000Z") })
+      .where(eq(issues.id, blockerIssueId));
     await db.insert(agentWakeupRequests).values({
       companyId,
       agentId,
@@ -932,6 +937,44 @@ describeEmbeddedPostgres("heartbeat resolved dependency wake reconciliation", ()
       .from(agentWakeupRequests)
       .where(and(eq(agentWakeupRequests.companyId, companyId), eq(agentWakeupRequests.idempotencyKey, cycleKey)));
     expect(cycleKeyWakes).toHaveLength(1);
+  });
+
+  it("does not re-wake a task re-blocked on a blocker that has not closed again since its wake (GRE-7401)", async () => {
+    const { companyId, agentId, blockedIssueId, blockerIssueId } =
+      await seedResolvedDependencyBackstopFixture({ workspaceState: "none" });
+    const blockerDoneAt = new Date("2026-07-01T11:00:00.000Z");
+    const earlierWakeAt = new Date("2026-07-01T12:00:00.000Z");
+    const reblockedAt = new Date("2026-08-01T12:00:00.000Z");
+    await db.update(issues).set({ completedAt: blockerDoneAt }).where(eq(issues.id, blockerIssueId));
+    await db
+      .update(issues)
+      .set({ blockedTransitionAt: reblockedAt, updatedAt: reblockedAt })
+      .where(eq(issues.id, blockedIssueId));
+    await db.insert(agentWakeupRequests).values({
+      companyId,
+      agentId,
+      source: "automation",
+      triggerDetail: "system",
+      reason: "issue_blockers_resolved",
+      payload: {
+        issueId: blockedIssueId,
+        resolvedBlockerIssueId: blockerIssueId,
+        blockerIssueIds: [blockerIssueId],
+      },
+      status: "completed",
+      finishedAt: earlierWakeAt,
+      requestedAt: earlierWakeAt,
+      idempotencyKey: buildIssueBlockersResolvedWakeStateKey({
+        dependentIssueId: blockedIssueId,
+        blockerIssueIds: [blockerIssueId],
+        blockedTransitionAt: new Date("2026-07-01T10:00:00.000Z"),
+      }),
+    });
+
+    const result = await heartbeatService(db).reconcileResolvedDependencyWakes();
+
+    expect(result.healed).toBe(0);
+    expect(result.existingWakeSkipped).toBe(1);
   });
 
   it("does not re-heal when a completed old-key wake is from the current blocked cycle", async () => {
