@@ -3039,6 +3039,13 @@
       "when": 1796326866445,
       "tag": "0435_ask_agent_stale_wakes",
       "breakpoints": true
+    },
+    {
+      "idx": 436,
+      "version": "7",
+      "when": 1796461465345,
+      "tag": "0436_intelligence_settings",
+      "breakpoints": true
     }
   ]
 }
