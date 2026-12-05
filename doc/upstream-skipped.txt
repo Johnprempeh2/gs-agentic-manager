@@ -37,3 +37,4 @@ ad9f5edd4 #16798 upstream Honeycomb trace-design guidance; our observability gui
 8de28c12e #16712 upstream test-only evidence; take with its selected execution port if needed
 b85a69b33 #16800 upstream test-only evidence; take with its selected native port if needed
 377bc87df #19845 AI account defaults is a feature, not a fix (crown icon, per-provider set-default menu, canSetDefault, AiConnectionDefault.tsx/useAiConnectionDefaults.ts); server side depends on connectionManagementService/account.routing we do not have; we already cover default accounts via ownership personal|shared, isDefault, PUT /companies/:id/ai-connections/default (GRE-6996)
+7838a12f5 #23430 Pi 1.7.0 security bump (undici, minimatch): Pi distribution (pi-installation, pi-distribution, acpx-profiles.json) is not in our fork, so the vulnerable packages do not ship (GRE-7322)

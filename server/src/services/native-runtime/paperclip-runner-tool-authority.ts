@@ -4,6 +4,7 @@ import { assertAssignableAgent } from "../agent-assignability.js";
 import { authorizationService } from "../authorization.js";
 import { assertCanManageIssueMonitor, prepareIssueMonitorUpdate, setTaskMonitorSchema, summarizeIssueMonitor } from "../issue-monitors.js";
 import { normalizeIssueExecutionPolicy } from "../issue-execution-policy.js";
+import { isLowTrustQuarantined, isPositivelyLowTrustReaderForIssue, LOW_TRUST_QUARANTINED_BODY, redactQuarantinedBodyForHigherTrust } from "../source-trust.js";
 import { handoffPlanContext } from "./handoff-plan-context.js";
 import { callCreateSkillTool } from "../skill-tools.js";
 import { callProjectTool } from "../project-tools.js";
@@ -11,7 +12,7 @@ import { isConnectorTool, executeConnectorTool, type ConnectorAssignment } from 
 import { resolveNativeRuntimeMcpSnapshot } from "./runtime-context.js";
 import { connectionIntentService } from "../connection-intents.js";
 import { RUNTIME_CONNECTION_TOOL_DEFINITIONS } from "../connection-tool-definitions.js";
-import { connectionsSearchInputSchema, connectionRequestInputSchema, CONNECTION_INTENT_AGENT_GUIDANCE } from "@greatstone/shared";
+import { connectionsSearchInputSchema, connectionRequestInputSchema, CONNECTION_INTENT_AGENT_GUIDANCE, type SourceTrustMetadata } from "@greatstone/shared";
 import { createHash } from "node:crypto";
 import { paperclipChatFilePreparationDelivery } from "@greatstone/adapter-utils/chat-file-delivery";
 import {
@@ -38,6 +39,7 @@ import {
   chatEndpoints,
   chatConversations,
   documentRevisions,
+  documents,
   heartbeatRuns,
   issueApprovals,
   issueComments,
@@ -441,8 +443,8 @@ export class PaperclipRunnerToolAuthority {
             invocationSource: context.run.invocationSource,
           },
           connectionGuidance: CONNECTION_INTENT_AGENT_GUIDANCE,
-          acceptedPlan: await this.#acceptedPlan(context.run.contextSnapshot),
-          sourcePlanApproval: await handoffPlanContext(this.db, context.issue),
+          acceptedPlan: await this.#acceptedPlan(context.issue, context.run.contextSnapshot),
+          sourcePlanApproval: await this.#redactedSourcePlanApproval(context.issue),
           childReviewOutcomes: await childReviewOutcomes(this.db, this.binding.companyId, this.binding.issueId),
           ...(this.binding.nativeReview ? {
             assignedReview: (await getNativeReviewAssignment(this.db, {
@@ -453,6 +455,7 @@ export class PaperclipRunnerToolAuthority {
         };
       }
       case "get_task_history": {
+        const readerIsLowTrust = await this.#isLowTrustReader(context.issue);
         const limit = boundedLimit(input.limit);
         const comments = await this.db.select({
           id: issueComments.id,
@@ -460,6 +463,7 @@ export class PaperclipRunnerToolAuthority {
           authorAgentId: issueComments.authorAgentId,
           authorUserId: issueComments.authorUserId,
           createdAt: issueComments.createdAt,
+          sourceTrust: issueComments.sourceTrust,
         }).from(issueComments)
           .where(and(
             eq(issueComments.companyId, this.binding.companyId),
@@ -468,7 +472,8 @@ export class PaperclipRunnerToolAuthority {
           ))
           .orderBy(desc(issueComments.createdAt))
           .limit(limit);
-        return { comments: comments.reverse() };
+        const visible = readerIsLowTrust ? comments : comments.map(redactQuarantinedBodyForHigherTrust);
+        return { comments: visible.reverse() };
       }
       case "search_tasks": {
         const tasks = await issueService(this.db).list(this.binding.companyId);
@@ -480,14 +485,17 @@ export class PaperclipRunnerToolAuthority {
         ).slice(0, boundedLimit(input.limit)).map(redactedTask) };
       }
       case "list_documents":
-        return { documents: await documentService(this.db).listIssueDocuments(this.binding.issueId) };
+        return { documents: await this.#visibleDocuments(context.issue,
+          await documentService(this.db).listIssueDocuments(this.binding.issueId)) };
       case "read_document": {
         const document = await documentService(this.db).getIssueDocumentByKey(this.binding.issueId, requiredString(input.key));
         if (!document) throw new Error("paperclip_runner_document_not_found");
-        return { document };
+        const [visible] = await this.#visibleDocuments(context.issue, [document]);
+        return { document: visible };
       }
       case "list_document_revisions":
-        return { revisions: await documentService(this.db).listIssueDocumentRevisions(this.binding.issueId, requiredString(input.key)) };
+        return { revisions: await this.#visibleDocuments(context.issue,
+          await documentService(this.db).listIssueDocumentRevisions(this.binding.issueId, requiredString(input.key))) };
       case "write_document": return this.#writeDocument(input);
       case "list_agents":
         return { actors: (await agentService(this.db).list(this.binding.companyId)).map(redactedActor) };
@@ -1367,7 +1375,35 @@ export class PaperclipRunnerToolAuthority {
     return result;
   }
 
-  async #acceptedPlan(contextSnapshot: unknown): Promise<{
+  async #isLowTrustReader(issue: typeof issues.$inferSelect): Promise<boolean> {
+    return isPositivelyLowTrustReaderForIssue({
+      db: this.db,
+      issue,
+      actor: { actorType: "agent", actorId: this.binding.agentId, agentId: this.binding.agentId, runId: this.binding.runId },
+    });
+  }
+
+  // Higher-trust readers get the quarantine placeholder (and no title) for raw low-trust documents.
+  async #visibleDocuments<T extends { title: string | null; body?: string | null; sourceTrust?: SourceTrustMetadata | null }>(
+    issue: typeof issues.$inferSelect,
+    documents: T[],
+  ): Promise<T[]> {
+    if (!documents.some(document => isLowTrustQuarantined(document.sourceTrust))) return documents;
+    if (await this.#isLowTrustReader(issue)) return documents;
+    return documents.map(document =>
+      isLowTrustQuarantined(document.sourceTrust)
+        ? { ...redactQuarantinedBodyForHigherTrust(document), title: null }
+        : document);
+  }
+
+  async #redactedSourcePlanApproval(issue: typeof issues.$inferSelect) {
+    const sourcePlanApproval = await handoffPlanContext(this.db, issue);
+    if (!sourcePlanApproval || !isLowTrustQuarantined(sourcePlanApproval.sourceTrust)) return sourcePlanApproval;
+    if (await this.#isLowTrustReader(issue)) return sourcePlanApproval;
+    return { ...sourcePlanApproval, markdown: LOW_TRUST_QUARANTINED_BODY };
+  }
+
+  async #acceptedPlan(issue: typeof issues.$inferSelect, contextSnapshot: unknown): Promise<{
     documentId: string;
     revisionId: string;
     revisionNumber: number;
@@ -1387,6 +1423,7 @@ export class PaperclipRunnerToolAuthority {
       revisionId: documentRevisions.id,
       revisionNumber: documentRevisions.revisionNumber,
       markdown: documentRevisions.body,
+      sourceTrust: documents.sourceTrust,
     })
       .from(documentRevisions)
       .innerJoin(issueDocuments, and(
@@ -1395,12 +1432,17 @@ export class PaperclipRunnerToolAuthority {
         eq(issueDocuments.issueId, this.binding.issueId),
         eq(issueDocuments.key, "plan"),
       ))
+      .innerJoin(documents, eq(documents.id, documentRevisions.documentId))
       .where(and(
         eq(documentRevisions.id, revisionId),
         eq(documentRevisions.companyId, this.binding.companyId),
       ))
       .limit(1);
-    return revision ?? null;
+    if (!revision) return null;
+    if (isLowTrustQuarantined(revision.sourceTrust) && !(await this.#isLowTrustReader(issue))) {
+      return { ...revision, markdown: LOW_TRUST_QUARANTINED_BODY };
+    }
+    return revision;
   }
 
   async #latestAcceptedPlanRevisionId(): Promise<string | null> {
