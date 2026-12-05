@@ -119,6 +119,8 @@ describe("TokensPanel", () => {
   afterEach(() => {
     flushSync(() => root?.unmount());
     container.remove();
+    // Radix portals the revoke dialog onto body; clear leftovers between tests.
+    document.body.querySelectorAll("[data-slot='alert-dialog-portal']").forEach((node) => node.remove());
     vi.restoreAllMocks();
   });
 
@@ -131,13 +133,29 @@ describe("TokensPanel", () => {
     await flushReact();
   }
 
+  // Buttons are looked up on body because the revoke dialog is portalled out of `container`.
   function clickButton(label: string) {
-    const button = [...container.querySelectorAll("button")].find(
+    const button = [...document.body.querySelectorAll("button")].find(
       (el) => el.textContent?.trim() === label,
     );
     if (!button) throw new Error(`Button "${label}" not found`);
     return act(async () => {
       button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  }
+
+  function revokeDialog() {
+    return document.body.querySelector<HTMLElement>("[data-slot='alert-dialog-content']");
+  }
+
+  function revokeInput() {
+    return document.body.querySelector<HTMLInputElement>('input[aria-label="Type the token name to confirm"]');
+  }
+
+  function pressEscape() {
+    const target = document.activeElement ?? document.body;
+    return act(async () => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
   }
 
@@ -152,7 +170,7 @@ describe("TokensPanel", () => {
   }
 
   function setInput(selectorText: string, value: string) {
-    const input = container.querySelector<HTMLInputElement>(selectorText);
+    const input = document.body.querySelector<HTMLInputElement>(selectorText);
     if (!input) throw new Error(`Input ${selectorText} not found`);
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
     setter?.call(input, value);
@@ -215,7 +233,7 @@ describe("TokensPanel", () => {
 
     await clickButtonContaining("Token history");
     await clickButton("Revoke");
-    const confirmButton = [...container.querySelectorAll("button")].find(
+    const confirmButton = [...document.body.querySelectorAll("button")].find(
       (el) => el.textContent?.trim() === "Revoke token",
     ) as HTMLButtonElement;
     expect(confirmButton.disabled).toBe(true);
@@ -226,6 +244,46 @@ describe("TokensPanel", () => {
     await clickButton("Revoke token");
     await flushReact();
     expect(revokeGatewayTokenMock).toHaveBeenCalledWith("company-1", "token-1");
+  });
+
+  it("opens the revoke confirm as the shared alert dialog with a linked title and focus inside (GRE-7303)", async () => {
+    await render(<TokensPanel companyId="company-1" gateway={gateway({ tokens: [token()] })} />);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    await clickButtonContaining("Token history");
+    await clickButton("Revoke");
+    await flushReact();
+
+    const dialog = revokeDialog();
+    if (!dialog) throw new Error("revoke dialog not found");
+    expect(dialog.getAttribute("role")).toBe("alertdialog");
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe("Revoke this token?");
+    // Focus lands on the typed-name field and stays inside the dialog.
+    expect(document.activeElement).toBe(revokeInput());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("closes the revoke confirm on Escape and clears the typed name (GRE-7303)", async () => {
+    await render(<TokensPanel companyId="company-1" gateway={gateway({ tokens: [token()] })} />);
+
+    await clickButtonContaining("Token history");
+    await clickButton("Revoke");
+    await flushReact();
+    await setInput('input[aria-label="Type the token name to confirm"]', "cto-cur");
+    expect(revokeInput()?.value).toBe("cto-cur");
+
+    await pressEscape();
+    await flushReact();
+    expect(revokeDialog()).toBeNull();
+    expect(revokeGatewayTokenMock).not.toHaveBeenCalled();
+
+    // Reopening starts with an empty field, so a half-typed name never carries over.
+    await clickButton("Revoke");
+    await flushReact();
+    expect(revokeDialog()).not.toBeNull();
+    expect(revokeInput()?.value).toBe("");
   });
 
   it("paginates the folded token log and labels past expiry as expired", async () => {

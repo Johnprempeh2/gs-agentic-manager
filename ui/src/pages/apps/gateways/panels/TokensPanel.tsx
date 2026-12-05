@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, KeyRound, Plus } from "lucide-react";
 import type {
@@ -8,6 +8,14 @@ import type {
   ToolMcpGatewayWithTokens,
 } from "@greatstone/shared";
 import { toolsApi } from "@/api/tools";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -96,6 +104,7 @@ export function TokensPanel({
   const [historyPage, setHistoryPage] = useState(1);
   const [revokeName, setRevokeName] = useState("");
   const [confirmToken, setConfirmToken] = useState<{ id: string; name: string } | null>(null);
+  const revokeInputRef = useRef<HTMLInputElement>(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: gatewaysQueryKey(companyId) });
   const tokens = useMemo(
@@ -183,6 +192,11 @@ export function TokensPanel({
 
   function startRevoke(token: ToolMcpGatewayToken) {
     setConfirmToken({ id: token.id, name: token.name });
+    setRevokeName("");
+  }
+
+  function cancelRevoke() {
+    setConfirmToken(null);
     setRevokeName("");
   }
 
@@ -395,35 +409,41 @@ export function TokensPanel({
         </CollapsibleContent>
       </Collapsible>
 
-      {confirmToken ? (
-        <div className="fixed inset-0 z-dialog flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-md space-y-3 rounded-lg border border-border bg-card p-5 shadow-lg">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Revoke this token?</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
+      <AlertDialog
+        open={confirmToken !== null}
+        onOpenChange={(open) => {
+          if (!open) cancelRevoke();
+        }}
+      >
+        {confirmToken ? (
+          <AlertDialogContent
+            className="sm:max-w-md"
+            onOpenAutoFocus={(event) => {
+              // Radix focuses Cancel by default; the typed-name field is the first thing to use here.
+              event.preventDefault();
+              revokeInputRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>Revoke this token?</AlertDialogTitle>
+              <AlertDialogDescription>
                 Any client using <span className="font-medium text-foreground">{confirmToken.name}</span> goes
                 silent immediately. This can’t be undone. Type the token name to confirm.
-              </p>
-            </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
             <Input
+              ref={revokeInputRef}
               value={revokeName}
               onChange={(event) => setRevokeName(event.target.value)}
               placeholder={confirmToken.name}
               aria-label="Type the token name to confirm"
-              autoFocus
             />
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setConfirmToken(null);
-                  setRevokeName("");
-                }}
-              >
+            <AlertDialogFooter>
+              <Button type="button" variant="ghost" size="sm" onClick={cancelRevoke}>
                 Cancel
               </Button>
               <Button
+                type="button"
                 variant="destructive"
                 size="sm"
                 disabled={revokeName.trim() !== confirmToken.name || revokeMutation.isPending}
@@ -431,10 +451,10 @@ export function TokensPanel({
               >
                 {revokeMutation.isPending ? "Revoking…" : "Revoke token"}
               </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
     </div>
   );
 }
