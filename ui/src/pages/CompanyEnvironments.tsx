@@ -1985,9 +1985,11 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
 
   if (!environmentsEnabled) {
     return (
+      // Environments graduated (GRE-1623); only a managed config or the
+      // entitlement document can turn it off (GRE-1633), so there is no switch to link.
       <div className="max-w-6xl space-y-4">
         <div className="text-sm text-muted-foreground">
-          Enable Environments in instance experimental settings to manage shared execution targets.
+          Environment management is not part of this plan. Agents keep running in the environments already set up.
         </div>
       </div>
     );
