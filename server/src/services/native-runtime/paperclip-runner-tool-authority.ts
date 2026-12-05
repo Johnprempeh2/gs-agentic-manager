@@ -4,7 +4,7 @@ import { assertAssignableAgent } from "../agent-assignability.js";
 import { authorizationService } from "../authorization.js";
 import { assertCanManageIssueMonitor, prepareIssueMonitorUpdate, setTaskMonitorSchema, summarizeIssueMonitor } from "../issue-monitors.js";
 import { normalizeIssueExecutionPolicy } from "../issue-execution-policy.js";
-import { isLowTrustQuarantined, isPositivelyLowTrustReaderForIssue, redactQuarantinedBodyForHigherTrust } from "../source-trust.js";
+import { isLowTrustQuarantined, isPositivelyLowTrustReaderForIssue, LOW_TRUST_QUARANTINED_BODY, redactQuarantinedBodyForHigherTrust } from "../source-trust.js";
 import { handoffPlanContext } from "./handoff-plan-context.js";
 import { callCreateSkillTool } from "../skill-tools.js";
 import { callProjectTool } from "../project-tools.js";
@@ -39,6 +39,7 @@ import {
   chatEndpoints,
   chatConversations,
   documentRevisions,
+  documents,
   heartbeatRuns,
   issueApprovals,
   issueComments,
@@ -442,8 +443,8 @@ export class PaperclipRunnerToolAuthority {
             invocationSource: context.run.invocationSource,
           },
           connectionGuidance: CONNECTION_INTENT_AGENT_GUIDANCE,
-          acceptedPlan: await this.#acceptedPlan(context.run.contextSnapshot),
-          sourcePlanApproval: await handoffPlanContext(this.db, context.issue),
+          acceptedPlan: await this.#acceptedPlan(context.issue, context.run.contextSnapshot),
+          sourcePlanApproval: await this.#redactedSourcePlanApproval(context.issue),
           childReviewOutcomes: await childReviewOutcomes(this.db, this.binding.companyId, this.binding.issueId),
           ...(this.binding.nativeReview ? {
             assignedReview: (await getNativeReviewAssignment(this.db, {
@@ -493,7 +494,8 @@ export class PaperclipRunnerToolAuthority {
         return { document: visible };
       }
       case "list_document_revisions":
-        return { revisions: await documentService(this.db).listIssueDocumentRevisions(this.binding.issueId, requiredString(input.key)) };
+        return { revisions: await this.#visibleDocuments(context.issue,
+          await documentService(this.db).listIssueDocumentRevisions(this.binding.issueId, requiredString(input.key))) };
       case "write_document": return this.#writeDocument(input);
       case "list_agents":
         return { actors: (await agentService(this.db).list(this.binding.companyId)).map(redactedActor) };
@@ -1394,7 +1396,14 @@ export class PaperclipRunnerToolAuthority {
         : document);
   }
 
-  async #acceptedPlan(contextSnapshot: unknown): Promise<{
+  async #redactedSourcePlanApproval(issue: typeof issues.$inferSelect) {
+    const sourcePlanApproval = await handoffPlanContext(this.db, issue);
+    if (!sourcePlanApproval || !isLowTrustQuarantined(sourcePlanApproval.sourceTrust)) return sourcePlanApproval;
+    if (await this.#isLowTrustReader(issue)) return sourcePlanApproval;
+    return { ...sourcePlanApproval, markdown: LOW_TRUST_QUARANTINED_BODY };
+  }
+
+  async #acceptedPlan(issue: typeof issues.$inferSelect, contextSnapshot: unknown): Promise<{
     documentId: string;
     revisionId: string;
     revisionNumber: number;
@@ -1414,6 +1423,7 @@ export class PaperclipRunnerToolAuthority {
       revisionId: documentRevisions.id,
       revisionNumber: documentRevisions.revisionNumber,
       markdown: documentRevisions.body,
+      sourceTrust: documents.sourceTrust,
     })
       .from(documentRevisions)
       .innerJoin(issueDocuments, and(
@@ -1422,12 +1432,17 @@ export class PaperclipRunnerToolAuthority {
         eq(issueDocuments.issueId, this.binding.issueId),
         eq(issueDocuments.key, "plan"),
       ))
+      .innerJoin(documents, eq(documents.id, documentRevisions.documentId))
       .where(and(
         eq(documentRevisions.id, revisionId),
         eq(documentRevisions.companyId, this.binding.companyId),
       ))
       .limit(1);
-    return revision ?? null;
+    if (!revision) return null;
+    if (isLowTrustQuarantined(revision.sourceTrust) && !(await this.#isLowTrustReader(issue))) {
+      return { ...revision, markdown: LOW_TRUST_QUARANTINED_BODY };
+    }
+    return revision;
   }
 
   async #latestAcceptedPlanRevisionId(): Promise<string | null> {

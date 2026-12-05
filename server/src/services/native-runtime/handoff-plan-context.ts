@@ -1,5 +1,5 @@
 import { and, desc, eq, lte } from "drizzle-orm";
-import { documentRevisions, heartbeatRuns, issueDocuments, issues, issueThreadInteractions, type Db } from "@greatstone/db";
+import { documentRevisions, documents, heartbeatRuns, issueDocuments, issues, issueThreadInteractions, type Db } from "@greatstone/db";
 
 /** Approval evidence belongs to the source conversation and exact revision.
  * It informs scope; it does not approve the new task's document or waive gates. */
@@ -21,11 +21,14 @@ export async function handoffPlanContext(db: Db, task: typeof issues.$inferSelec
     const target = (interaction.payload as { target?: { type?: string; key?: string; revisionId?: string; issueId?: string } }).target;
     if (target?.type !== "issue_document" || target.key !== "plan" || !target.revisionId ||
         (target.issueId && target.issueId !== source.id)) continue;
-    const [revision] = await db.select({ markdown: documentRevisions.body, revisionId: documentRevisions.id })
+    const [revision] = await db.select({
+      markdown: documentRevisions.body, revisionId: documentRevisions.id, sourceTrust: documents.sourceTrust,
+    })
       .from(documentRevisions).innerJoin(issueDocuments, and(
         eq(issueDocuments.documentId, documentRevisions.documentId), eq(issueDocuments.companyId, task.companyId),
         eq(issueDocuments.issueId, source.id), eq(issueDocuments.key, "plan"),
-      )).where(and(eq(documentRevisions.id, target.revisionId), eq(documentRevisions.companyId, task.companyId)));
+      )).innerJoin(documents, eq(documents.id, documentRevisions.documentId))
+      .where(and(eq(documentRevisions.id, target.revisionId), eq(documentRevisions.companyId, task.companyId)));
     if (revision) return { sourceIssueId: source.id, interactionId: interaction.id, ...revision,
       guidance: "This source plan was accepted before this task was created. Execute the assigned scope within that plan; planning and handoff steps already completed in the source are not new work. This is not approval of changes to scope or of a new task document. Preserve other applicable gates." };
   }

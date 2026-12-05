@@ -208,6 +208,7 @@ export function documentService(db: Db) {
           createdByAgentId: documentRevisions.createdByAgentId,
           createdByUserId: documentRevisions.createdByUserId,
           createdAt: documentRevisions.createdAt,
+          sourceTrust: documents.sourceTrust,
         })
         .from(issueDocuments)
         .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
