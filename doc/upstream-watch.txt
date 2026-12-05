@@ -12,7 +12,6 @@
 #23271 2026-12-01 new agents get unscoped tool-management grants
 #23284 2026-12-01 local agent processes inherit the full server env
 #23407 2026-12-02 Compose Postgres port published beyond loopback
-#23430 2026-12-02 Pi runner security bump (undici, minimatch)
 #23451 2026-12-02 hardening set: GitHub tokens in streamed agent output
 #23452 2026-12-02 hardening set: managed checkout subprocess env isolation
 #23454 2026-12-02 hardening set: host helper subprocesses inherit env
@@ -29,4 +28,5 @@
 #23466 2026-12-02 hardening set: concurrent approval decisions lost on revision
 #23467 2026-12-02 hardening set: Slack provider prose in activity diagnostics
 #23468 2026-12-02 hardening set: runner API secret and lifecycle channels
-#23621 2026-12-04 low-trust sourceTrust quarantine on native comments and documents
+#23722 2026-12-05 local_trusted board access: refuse when netstat fails (agent-run boundary)
+#23727 2026-12-05 dependency CVE floors: cross-spawn, ws, tar, react-router
