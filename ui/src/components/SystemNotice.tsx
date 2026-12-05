@@ -60,41 +60,40 @@ const TONE_TOKENS: Record<SystemNoticeTone, ToneTokens> = {
     label: "text-muted-foreground",
     divider: "border-border/70",
   },
+  // Notice tier built from the three status steps (GRE-310, design guide §5):
+  // edge = strong hue at 40%, surface = strong hue at 10%, icon wrap = soft fill
+  // + foreground, label = foreground, divider = strong hue at 30%.
   info: {
-    container:
-      "border-sky-300/70 bg-sky-50/70 dark:border-sky-500/30 dark:bg-sky-500/10",
-    iconWrap: "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200",
+    container: "border-status-info/40 bg-status-info/10",
+    iconWrap: "bg-status-info-soft text-status-info-foreground",
     icon: Info,
-    iconClass: "text-sky-700 dark:text-sky-300",
-    label: "text-sky-800 dark:text-sky-200",
-    divider: "border-sky-300/50 dark:border-sky-500/30",
+    iconClass: "text-status-info",
+    label: "text-status-info-foreground",
+    divider: "border-status-info/30",
   },
   success: {
-    container:
-      "border-emerald-300/70 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10",
-    iconWrap: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200",
+    container: "border-status-success/40 bg-status-success/10",
+    iconWrap: "bg-status-success-soft text-status-success-foreground",
     icon: CircleCheck,
-    iconClass: "text-emerald-700 dark:text-emerald-300",
-    label: "text-emerald-800 dark:text-emerald-200",
-    divider: "border-emerald-300/50 dark:border-emerald-500/30",
+    iconClass: "text-status-success",
+    label: "text-status-success-foreground",
+    divider: "border-status-success/30",
   },
   warning: {
-    container:
-      "border-amber-300/70 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10",
-    iconWrap: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200",
+    container: "border-status-warning/40 bg-status-warning/10",
+    iconWrap: "bg-status-warning-soft text-status-warning-foreground",
     icon: TriangleAlert,
-    iconClass: "text-amber-700 dark:text-amber-300",
-    label: "text-amber-900 dark:text-amber-200",
-    divider: "border-amber-300/60 dark:border-amber-500/30",
+    iconClass: "text-status-warning",
+    label: "text-status-warning-foreground",
+    divider: "border-status-warning/30",
   },
   danger: {
-    container:
-      "border-red-400/60 bg-red-50/80 dark:border-red-500/35 dark:bg-red-500/10",
-    iconWrap: "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-200",
+    container: "border-status-danger/40 bg-status-danger/10",
+    iconWrap: "bg-status-danger-soft text-status-danger-foreground",
     icon: OctagonAlert,
-    iconClass: "text-red-700 dark:text-red-300",
-    label: "text-red-900 dark:text-red-200",
-    divider: "border-red-400/50 dark:border-red-500/30",
+    iconClass: "text-status-danger",
+    label: "text-status-danger-foreground",
+    divider: "border-status-danger/30",
   },
 };
 

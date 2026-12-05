@@ -235,22 +235,22 @@ export function InboxIssueMetaLeading({
         <Badge variant="ghost"
           className={cn(
             "px-1.5 sm:gap-1.5 sm:px-2",
-            "bg-blue-500/10",
+            "bg-status-running/10",
           )}
         >
           <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-blue-400 opacity-75" />
+            <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-status-running opacity-75" />
             <span
               className={cn(
                 "relative inline-flex h-2 w-2 rounded-full",
-                "bg-blue-500",
+                "bg-status-running",
               )}
             />
           </span>
           <span
             className={cn(
               "hidden text-(length:--text-micro) font-medium sm:inline",
-              "text-blue-600 dark:text-blue-400",
+              "text-status-running",
             )}
           >
             Live
