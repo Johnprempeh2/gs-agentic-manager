@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-const SCRIPT = new URL("./upstream-pending.sh", import.meta.url).pathname;
+// UPSTREAM_PENDING_SCRIPT runs the tests against another copy, for example the
+// script before a rewrite, to show both give the same output.
+const SCRIPT = process.env.UPSTREAM_PENDING_SCRIPT || new URL("./upstream-pending.sh", import.meta.url).pathname;
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 // upstream: taken (trailer), partial (trailer), skipped (skip file), backfilled
@@ -517,6 +519,83 @@ test("--sorted marks sorted commits, counts unsorted ones and warns on a malform
     // Without the flag the output is unchanged.
     assert.equal(r.stdout.replace(/^Unsorted: 1\.\n/m, "").replace(/  \[sorted: [^\]]*\]/g, ""), plainOut);
     assert.ok(!plainOut.includes("Unsorted") && !plainOut.includes("[sorted:"), plainOut);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The whole list at once, with every tag. GRE-7365 rewrote the commit walk as
+// one `git log` pass; this output is the one the script gave before it.
+test("full list and --count give the same output as before the one-pass walk", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const mig = "packages/db/src/migrations";
+    const add = (files, message) => {
+      for (const [file, body] of Object.entries(files)) {
+        mkdirSync(join(dir, file, ".."), { recursive: true });
+        writeFileSync(join(dir, file), body);
+        git(dir, "add", file);
+      }
+      git(dir, "commit", "--quiet", "-m", message);
+      return git(dir, "rev-parse", "HEAD");
+    };
+    add({ [`${mig}/0003_ours.sql`]: "ours\n", g: "ours\n" }, "feat: our migration and our g");
+    git(dir, "checkout", "--quiet", "upstream");
+    up.cve = add({ h: "h\n" }, "chore: bump a dependency (#12)\n\nFixes CVE-2026-12345 in a library.");
+    up.mig = add({ [`${mig}/0004_b.sql`]: "b\n", [`${mig}/0003_a.sql`]: "a\n", [`${mig}/meta/0003.json`]: "{}\n" }, "feat: two migrations (#13)");
+    up.watched = add({ i: "i\n" }, "fix(ui): watched pull request (#14)");
+    up.named = add({ j: "j\n" }, "feat: named by an advisory (#15)");
+    git(dir, "mv", "h", "k");
+    git(dir, "commit", "--quiet", "-m", "refactor: move h (no PR)");
+    up.moved = git(dir, "rev-parse", "HEAD");
+    git(dir, "update-ref", "refs/upstream/master", "upstream");
+    git(dir, "checkout", "--quiet", "main");
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#14 2026-12-01 watched for a fix\n");
+    writeFileSync(join(dir, "doc/upstream-adapt.txt"), `${up.named.slice(0, 9)} 2026-11-20 GRE-9 port by hand\n`);
+    writeFileSync(join(dir, "doc/upstream-advisories.txt"), "GHSA-gggg-gggg-gggg high 2026-04-16T00:00:00Z check\n");
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: lists");
+    const sorted = join(dir, "sort.txt");
+    writeFileSync(sorted, `${up.plain.slice(0, 9)} 2026-12-03 take keep pickers\n${up.cve.slice(0, 9)} 2026-12-03 skip not ours\n`);
+    const env = stubGh(dir, [advisory("GHSA-gggg-gggg-gggg", "2026-04-16T00:00:00Z", "Named", "Fixed by #15.")]);
+
+    const names = Object.entries(up).map(([key, sha]) => [sha.slice(0, 7), key]);
+    const tidy = (out) => {
+      for (const [short, key] of names) out = out.replaceAll(short, `<${key}>`);
+      return out.replace(/^(<\w+>) \d{4}-\d{2}-\d{2} /gm, "$1 D ").replace(/^(Upstream) \S+ vs .*$|^(Synced to:) .*$/gm, "$1$2 ...");
+    };
+    const args = ["--base", base, "--main", "main", "--today", "2026-12-05"];
+    const out = runEnv(dir, env, ...args, "--clash", "--advisories", "--sorted", sorted);
+    assert.equal(
+      tidy(out),
+      [
+        "Upstream ...",
+        "Synced to: ...",
+        "Upstream commits: 12. Pending: 7. Partial: 1.",
+        "Unsorted: 5.",
+        "Carried adapt: 1, oldest 15 days.",
+        "",
+        "## Security-looking (4)",
+        "<security> D fix(tool-access): enforce stored grant restrictions (#6)  [clean]",
+        "<cve> D chore: bump a dependency (#12)  [clean]  [sorted: skip 2026-12-03 not ours]",
+        "<watched> D fix(ui): watched pull request (#14)  [clean]  [watch: watched for a fix]",
+        "<named> D feat: named by an advisory (#15)  adapt (since 2026-11-20) GRE-9  [clean]  [GHSA-gggg-gggg-gggg]",
+        "",
+        "## Other (3)",
+        "<plain> D fix(ui): keep pickers in view (#7)  [conflict: g]  [sorted: take 2026-12-03 keep pickers]",
+        "<mig> D feat: two migrations (#13)  [migration: 0003 clash, 0004 free]  [clean]",
+        "<moved> D refactor: move h (no PR)  [conflict: k]",
+        "",
+        "## Partial (rest not yet taken or skipped) (1)",
+        "<partial> D fix(agents): partly taken (#2)  [clean]",
+        "",
+        "## Advisories (1 upstream: 0 new, 0 changed, 1 open)",
+        "OPEN GHSA-gggg-gggg-gggg high 2026-04-16T00:00:00Z Named",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(runEnv(dir, env, ...args, "--count").trim(), "7");
+    assert.equal(runEnv(dir, env, ...args, "--count", "--clash", "--advisories").trim(), "7");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

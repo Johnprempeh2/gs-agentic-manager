@@ -36,8 +36,8 @@
 # lists a pending commit as security when an advisory names its sha or PR
 # number. Needs `gh` and `node`. Findings do not change the exit code.
 # --advisories-only prints only that report, plus a "NAMES <ghsa> <sha|#PR>..."
-# line for each advisory that names commits. It skips the commit walk (minutes
-# on thousands of pending commits) and needs no upstream ref: use it for the
+# line for each advisory that names commits. It skips the commit walk and
+# needs no upstream ref: use it for the
 # daily check, and the full --advisories report for the Monday sync.
 # doc/upstream-adapt.txt lists commits Beacon decided to adapt (port by hand).
 # A pending commit listed there gets "adapt (since <date>) <task>", and the
@@ -420,11 +420,11 @@ while read -r mark sha; do
   if [ "$mark" = "-" ]; then add TAKEN "$sha"; fi
 done < <(git cherry "$MAIN" "$UPSTREAM" "$BASE")
 
-# The GHSA ids naming commit $1 (full sha) by sha prefix or by its "(#N)" PR.
+# The GHSA ids naming commit $1 (full sha) by sha prefix or by its PR $2
+# (the "(#N)" at the end of its subject, without the #; may be empty).
 advisory_for() {
-  local entry id token pr="" ids=""
+  local entry id token pr="${2:+#$2}" ids=""
   [ "${#ADVISORY_MATCH[@]}" -gt 0 ] || return 0
-  pr="$(git log -1 --format=%s "$1" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/#\1/p')"
   for entry in "${ADVISORY_MATCH[@]}"; do
     id="${entry%% *}" token="${entry#* }"
     case "$token" in
@@ -436,13 +436,11 @@ advisory_for() {
   [ -z "$ids" ] || printf '  [%s]' "$ids"
 }
 
-# "  [watch: <reason>]" when commit $1's subject ends in "(#<PR>)" for a PR in
+# "  [watch: <reason>]" when PR $1 (from a subject ending in "(#<PR>)") is in
 # doc/upstream-watch.txt, else nothing.
 watch_for() {
-  local pr entry
-  [ -n "$WATCH" ] || return 0
-  pr="$(git log -1 --format=%s "$1" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p')"
-  [ -n "$pr" ] || return 0
+  local pr="$1" entry
+  [ -n "$WATCH" ] && [ -n "$pr" ] || return 0
   case "$NL$WATCH" in *"$NL$pr "*) ;; *) return 0 ;; esac
   entry="$NL$WATCH"; entry="${entry#*"$NL$pr "}"; entry="${entry%%"$NL"*}"
   printf '  [watch: %s]' "${entry#* }"
@@ -450,8 +448,10 @@ watch_for() {
 
 # Security-looking: a security word in the subject, or a CVE/GHSA id anywhere.
 # Upstream bodies are long, so security words in the body match too much.
-SECURITY_SUBJECT_RE='\(auth|secur|vulnerab|xss|csrf|ssrf|inject|traversal|redact|leak|credential|secret|sanitiz|bypass|privilege|authoriz|authenticat|permission|grant|token|ownership'
-SECURITY_ID_RE='cve-[0-9]{4}-[0-9]+|ghsa-[0-9a-z]{4}-'
+# Matched in awk against the lower-cased text (awk reads them from ENVIRON, so
+# the backslash stays). No {n} intervals: older awks do not have them.
+export SECURITY_SUBJECT_RE='\(auth|secur|vulnerab|xss|csrf|ssrf|inject|traversal|redact|leak|credential|secret|sanitiz|bypass|privilege|authoriz|authenticat|permission|grant|token|ownership'
+export SECURITY_ID_RE='cve-[0-9][0-9][0-9][0-9]-[0-9]+|ghsa-[0-9a-z][0-9a-z][0-9a-z][0-9a-z]-'
 
 # The files in $2 (one per line) on one line, each followed by
 # "(skipped <sha>, ...)" when a skipped commit older than $1 touched it.
@@ -534,52 +534,102 @@ if [ "$REVISIT" -eq 1 ]; then
   exit 0
 fi
 
+# "X <full sha>" (taken or skipped) and "P <full sha>" (partial) lines, for the
+# awk filters below: a has() per commit is slow on thousands of commits.
+DECIDED_FACTS="$(printf '%s' "$TAKEN$SKIPPED" | awk 'NF { print "X " $0 }'; printf '%s' "$PARTIAL" | awk 'NF { print "P " $0 }')"
+
+# --count: the pending commits that are not taken, skipped or partial. No
+# per-commit git call.
+if [ "$COUNT_ONLY" -eq 1 ]; then
+  git rev-list --no-merges "$BASE..$UPSTREAM" ^"$MAIN" | awk '
+    NR == FNR { if ($1 == "X") drop[$2] = 1; else if ($1 == "P") part[$2] = 1; next }
+    !($1 in drop) && !($1 in part) { n++ }
+    END { print n + 0 }' <(printf '#\n%s\n' "$DECIDED_FACTS") -
+  exit 0
+fi
+
 MIGRATIONS_DIR="packages/db/src/migrations"
 # Our migration numbers on $MAIN, one per line.
-OUR_MIGRATIONS="$NL$(git ls-tree --name-only "$MAIN" "$MIGRATIONS_DIR/" \
-  | sed -nE 's#^.*/([0-9]{4})_[^/]*\.sql$#\1#p' | sort -u)$NL"
+OUR_MIGRATIONS="$(git ls-tree --name-only "$MAIN" "$MIGRATIONS_DIR/" \
+  | sed -nE 's#^.*/([0-9]{4})_[^/]*\.sql$#\1#p' | sort -u)"
 
-# "  [migration: NNNN clash|free, ...]" when $1 adds a migration, else nothing.
-migration() {
-  local nums n tags=""
-  nums="$(git diff-tree --no-commit-id -r --name-only --diff-filter=A "$1" -- "$MIGRATIONS_DIR/" \
-    | sed -nE "s#^$MIGRATIONS_DIR/([0-9]{4})_[^/]*\.sql\$#\1#p" | sort -u)"
-  [ -n "$nums" ] || return 0
-  for n in $nums; do
-    if has "$OUR_MIGRATIONS" "$n"; then tags="$tags, $n clash"; else tags="$tags, $n free"; fi
-  done
-  printf '  [migration: %s]' "${tags#, }"
-}
+# One `git log` pass over the pending commits. For each commit that is not
+# taken or skipped, awk prints one line, fields split by \x1f:
+#   <full sha> <P if partial, else -> <%h %cs %s>[migration tag] <PR or empty> <1 if security-looking, else 0>
+# The migration tag is "  [migration: NNNN clash|free, ...]" for each
+# NNNN_*.sql the commit adds in $MIGRATIONS_DIR (clash when $MAIN has its own
+# NNNN). The PR is the "(#N)" at the end of the subject. Security-looking: the
+# subject matches $SECURITY_SUBJECT_RE or the body $SECURITY_ID_RE.
+# --name-status, not --name-only --diff-filter=A: that filter drops the commits
+# that add no file. --no-renames: a moved file counts as added, as in diff-tree.
+FS1=$'\x1f'
+PENDING="$(git log --reverse --no-merges --no-renames --name-status \
+  --format='%x1e%H%x1f%h %cs %s%x1f%s%x1f%B%x1f' "$BASE..$UPSTREAM" ^"$MAIN" \
+  | MIGRATIONS_DIR="$MIGRATIONS_DIR" awk -v facts=<(printf '%s\n' "$DECIDED_FACTS"; printf '%s' "$OUR_MIGRATIONS" | awk 'NF { print "M " $0 }') '
+    BEGIN {
+      while ((getline l < facts) > 0) {
+        split(l, w, " ")
+        if (w[1] == "X") drop[w[2]] = 1
+        else if (w[1] == "P") part[w[2]] = 1
+        else if (w[1] == "M") ours[w[2]] = 1
+      }
+      dir = ENVIRON["MIGRATIONS_DIR"] "/"
+      RS = "\036"; FS = "\037"
+    }
+    NR == 1 || ($1 in drop) { next }
+    {
+      n = split($5, f, "\n"); k = 0
+      for (i = 1; i <= n; i++) {
+        if (substr(f[i], 1, 2) != "A\t") continue
+        path = substr(f[i], 3)
+        if (substr(path, 1, length(dir)) != dir) continue
+        rest = substr(path, length(dir) + 1)
+        if (rest !~ /^[0-9][0-9][0-9][0-9]_[^\/]*\.sql$/) continue
+        num = substr(rest, 1, 4)
+        if (num in seen) continue
+        seen[num] = 1; nums[++k] = num
+      }
+      for (i = 2; i <= k; i++) {
+        v = nums[i]
+        for (j = i - 1; j >= 1 && nums[j] > v; j--) nums[j + 1] = nums[j]
+        nums[j + 1] = v
+      }
+      tag = ""
+      for (i = 1; i <= k; i++) {
+        tag = tag (i > 1 ? ", " : "") nums[i] ((nums[i] in ours) ? " clash" : " free")
+        delete seen[nums[i]]
+      }
+      if (k) tag = "  [migration: " tag "]"
+      pr = ""
+      if (match($3, /\(#[0-9]+\)[[:space:]]*$/)) { pr = substr($3, RSTART + 2); sub(/\).*/, "", pr) }
+      sec = (tolower($3) ~ ENVIRON["SECURITY_SUBJECT_RE"] || tolower($4) ~ ENVIRON["SECURITY_ID_RE"]) ? 1 : 0
+      printf "%s\037%s\037%s%s\037%s\037%s\n", $1, (($1 in part) ? "P" : "-"), $2, tag, pr, sec
+    }')"
 
 security=() other=() partial=()
-while read -r sha; do
-  if has "$TAKEN" "$sha" || has "$SKIPPED" "$sha"; then continue; fi
+while IFS="$FS1" read -r sha part line pr sec; do
+  [ -n "$sha" ] || continue
   adapt_mark "$sha"
-  line="$(git log -1 --format='%h %cs %s' "$sha")$(migration "$sha")$MARK"
-  if [ "$COUNT_ONLY" -eq 0 ] && [ "$CLASH" -eq 1 ]; then
+  line="$line$MARK"
+  if [ "$CLASH" -eq 1 ]; then
     line="$line  [$(clash "$sha")]"
   fi
-  if has "$PARTIAL" "$sha"; then partial+=("$line"); continue; fi
+  if [ "$part" = "P" ]; then partial+=("$line"); continue; fi
   if [ -n "$SORTED_FILE" ]; then
     mark="$(sorted_mark "$sha")"
     if [ -n "$mark" ]; then line="$line$mark"; else UNSORTED=$((UNSORTED + 1)); fi
   fi
-  ghsa="$(advisory_for "$sha")$(watch_for "$sha")"
+  ghsa="$(advisory_for "$sha" "$pr")$(watch_for "$pr")"
   if [ -n "$ghsa" ]; then
     security+=("$line$ghsa")
-  elif git log -1 --format=%s "$sha" | grep -qiE "$SECURITY_SUBJECT_RE" \
-    || git log -1 --format=%B "$sha" | grep -qiE "$SECURITY_ID_RE"; then
+  elif [ "$sec" = "1" ]; then
     security+=("$line")
   else
     other+=("$line")
   fi
-done < <(git rev-list --reverse --no-merges "$BASE..$UPSTREAM" ^"$MAIN")
+done <<< "$PENDING"
 
 pending=$(( ${#security[@]} + ${#other[@]} ))
-if [ "$COUNT_ONLY" -eq 1 ]; then
-  echo "$pending"
-  exit 0
-fi
 
 total="$(git rev-list --count --no-merges "$BASE..$UPSTREAM")"
 echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --short "$MAIN"), since $BASE"
