@@ -115,6 +115,7 @@ import {
   ISSUE_BLOCKERS_RESOLVED_WAKE_REASON,
   buildIssueBlockersResolvedWakeStateKey,
   findExistingIssueBlockersResolvedWakeForReadyState,
+  findIssueBlockersResolvedWakeSinceBlockersDone,
 } from "../issue-dependency-wakeups.js";
 import {
   buildCardAnsweredWakeKey,
@@ -6190,6 +6191,19 @@ export function recoveryService(
             blockedTransitionAt: candidate.blockedTransitionAt,
           });
         if (existingWake) {
+          result.existingWakeSkipped += 1;
+          continue;
+        }
+        // GRE-7401: a task its agent re-blocked after the one wake for these
+        // done blockers stays blocked. A blocker-scoped pass is a fresh close.
+        if (
+          !opts?.blockerIssueId &&
+          (await findIssueBlockersResolvedWakeSinceBlockersDone(db, {
+            companyId,
+            dependentIssueId: candidate.id,
+            blockerIssueIds: readiness.blockerIssueIds,
+          }))
+        ) {
           result.existingWakeSkipped += 1;
           continue;
         }

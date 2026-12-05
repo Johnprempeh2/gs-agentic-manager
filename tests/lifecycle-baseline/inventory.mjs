@@ -84,6 +84,8 @@ export const lanes = {
       `${server}budget-top-ups.test.ts`,
       // GRE-1896: a task whose last blocker closes goes to todo and its owner gets one wake with the closing comment.
       `${server}blocker-done-returns-dependent-to-todo.test.ts`,
+      // GRE-7401: a self-blocked task is woken once per done blocker; a re-block on the same done blockers stays blocked.
+      `${server}self-blocked-done-blocker-wake.test.ts`,
       // GRE-2813: the weekly website release path stays readable through a scoped staging site and read key.
       `${server}website-data-bridge-routes.test.ts`,
       // GRE-3646: an ask_agent question to a non-assignee runs instead of being cancelled as a reassignment.

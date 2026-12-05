@@ -346,6 +346,7 @@ import {
   ISSUE_BLOCKERS_RESOLVED_WAKE_REASON,
   buildIssueBlockersResolvedWakeStateKey,
   findExistingIssueBlockersResolvedWakeForReadyState,
+  findIssueBlockersResolvedWakeSinceBlockersDone,
 } from "../services/issue-dependency-wakeups.js";
 import {
   buildCardAnsweredWakeKey,
@@ -16718,6 +16719,7 @@ export function issueRoutes(
           source: string;
           mutation: string;
           wakeCommentId?: string | null;
+          oncePerDoneBlocker?: boolean;
         }) => {
           const idempotencyKey = buildIssueBlockersResolvedWakeStateKey({
             dependentIssueId: input.dependentIssueId,
@@ -16733,6 +16735,16 @@ export function issueRoutes(
                 blockedTransitionAt: input.blockedTransitionAt,
               });
             if (existingWake) return;
+            if (
+              input.oncePerDoneBlocker &&
+              (await findIssueBlockersResolvedWakeSinceBlockersDone(db, {
+                companyId: issue.companyId,
+                dependentIssueId: input.dependentIssueId,
+                blockerIssueIds: input.blockerIssueIds,
+              }))
+            ) {
+              return;
+            }
           } catch (err) {
             logger.warn(
               { err, issueId: input.dependentIssueId, idempotencyKey },
@@ -17097,6 +17109,8 @@ export function issueRoutes(
               blockedTransitionAt: issue.blockedTransitionAt,
               source: "issue.blockers_restored",
               mutation: "blocked_dependency_restored",
+              // GRE-7401: the agent re-blocked it after its one wake; leave it blocked.
+              oncePerDoneBlocker: true,
             });
           }
         }
