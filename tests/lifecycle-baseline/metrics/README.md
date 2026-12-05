@@ -82,6 +82,16 @@ pass. A tree is parked when every open issue in it is covered or parked;
 parked trees are listed in the report and not counted in R1. A dead issue
 beside a parked chain still strands its tree.
 
+The parked-tree block (register row 292, GRE-7351; `parkedTreesWeek` in
+`metrics.json`) is report only and does not change R1 or its budget. It
+prints the count, the change against the newest saved report for the same
+company whose window ended at least 6 days earlier (with the trees that came
+and went), and per tree the days parked since its first backlog blocker was
+put there. A tree is flagged when its root, an open issue in it or a backlog
+blocker has a `due_date` on or before 14 days from now (overdue included), or,
+with no due date, a date in its title or description from today to 14 days
+out. Past dates in text are not flagged.
+
 An agent assignee alone is **not** a live path: agents act only when woken. The
 weekly number counts stranded trees whose last activity falls in the window,
 i.e. trees that stopped this week. The report also lists every stranded tree

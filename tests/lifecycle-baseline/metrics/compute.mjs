@@ -242,6 +242,8 @@ export function computeStrandedTrees(snapshot, { now, windowDays = 7, graceMinut
     if (isOpen(issue)) trees.get(root.id).open.push(issue);
   }
 
+  // GRE-7351: when each backlog blocker was parked (the activity that put it there).
+  const parkedAtById = new Map((snapshot.backlogParkers ?? []).filter((entry) => entry.parkedAt).map((entry) => [entry.issueId, ms(entry.parkedAt)]));
   const summary = (issue) => ({ id: issue.id, identifier: issue.identifier, status: issue.status, assigneeAgentId: issue.assigneeAgentId ?? null });
   const stranded = [];
   const parkedTrees = [];
@@ -251,12 +253,19 @@ export function computeStrandedTrees(snapshot, { now, windowDays = 7, graceMinut
     if (uncovered.length === 0) {
       if (parked.length > 0) {
         const roots = new Set(parked.flatMap((issue) => [...parkedBy.get(issue.id)]));
+        // The tree has waited since its first blocker was parked.
+        const since = [...roots].map((id) => parkedAtById.get(id) ?? ms(byId.get(id)?.updatedAt)).filter((value) => value != null);
+        const parkedSince = since.length ? Math.min(...since) : null;
+        const members = [...new Map([root, ...treeOpen, ...[...roots].map((id) => byId.get(id)).filter(Boolean)].map((issue) => [issue.id, issue])).values()];
         parkedTrees.push({
           rootIssueId: root.id,
           rootIdentifier: root.identifier,
           companyId: root.companyId,
           parkedIssues: parked.map(summary),
           parkedBy: [...roots].map((id) => byId.get(id)?.identifier ?? id),
+          parkedSince: parkedSince == null ? null : new Date(parkedSince).toISOString(),
+          daysParked: parkedSince == null ? null : Math.floor((nowMs - parkedSince) / 86_400_000),
+          nearDates: nearDates(members, nowMs),
         });
       }
       continue;
@@ -284,6 +293,117 @@ export function computeStrandedTrees(snapshot, { now, windowDays = 7, graceMinut
     parked: parkedTrees.length,
     parkedTrees,
   };
+}
+
+/**
+ * R1 detail — parked trees: dates near enough to matter (register row 292, GRE-7351).
+ *
+ * A parked tree is not counted in R1, so a date it carries can pass unseen.
+ * Flags each member (root, open issues, the backlog blockers) whose `dueDate`
+ * falls on or before `now + horizonDays`, overdue included. With no due date,
+ * a date written in the title or description counts when it falls from today
+ * to the horizon; past text dates are left out ("waiting since 24 Nov" is not
+ * a deadline). Report only: nothing here changes R1 or its budget.
+ */
+export const PARKED_DATE_HORIZON_DAYS = 14;
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const DAY = "(\\d{1,2})(?:st|nd|rd|th)?";
+const TEXT_DATE_PATTERNS = [
+  [/\b(20\d\d)-(\d\d)-(\d\d)\b/g, (m) => [m[1], Number(m[2]) - 1, m[3]]],
+  [new RegExp(`\\b${DAY}\\s+${MONTH}\\b\\.?(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => [m[3], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), m[1]]],
+  [new RegExp(`\\b${MONTH}\\.?\\s+${DAY}\\b(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => [m[3], MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), m[2]]],
+];
+
+const utcDay = (value) => Math.floor(value / 86_400_000) * 86_400_000;
+
+/** Calendar dates written in free text, as UTC midnights. A date with no year takes the one nearest `nowMs`. */
+export function datesInText(text, nowMs) {
+  const found = new Set();
+  for (const [pattern, parts] of TEXT_DATE_PATTERNS) {
+    for (const match of String(text ?? "").matchAll(pattern)) {
+      const [year, month, day] = parts(match);
+      const nowYear = new Date(nowMs).getUTCFullYear();
+      const candidates = year ? [Number(year)] : [nowYear - 1, nowYear, nowYear + 1];
+      const valid = candidates
+        .map((y) => Date.UTC(y, month, Number(day)))
+        .filter((value) => new Date(value).getUTCDate() === Number(day) && new Date(value).getUTCMonth() === month);
+      if (!valid.length) continue;
+      found.add(valid.reduce((best, value) => (Math.abs(value - nowMs) < Math.abs(best - nowMs) ? value : best)));
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+function nearDates(members, nowMs, horizonDays = PARKED_DATE_HORIZON_DAYS) {
+  const today = utcDay(nowMs);
+  const horizon = today + horizonDays * 86_400_000;
+  const flags = [];
+  for (const issue of members) {
+    const due = issue.dueDate ? Date.parse(`${String(issue.dueDate).slice(0, 10)}T00:00:00.000Z`) : null;
+    if (due != null && !Number.isNaN(due)) {
+      if (due <= horizon) flags.push({ identifier: issue.identifier, date: new Date(due).toISOString().slice(0, 10), source: "due date", overdue: due < today });
+      continue;
+    }
+    for (const source of ["title", "description"]) {
+      const date = datesInText(issue[source], nowMs).find((value) => value >= today && value <= horizon);
+      if (date != null) {
+        flags.push({ identifier: issue.identifier, date: new Date(date).toISOString().slice(0, 10), source, overdue: false });
+        break;
+      }
+    }
+  }
+  return flags.sort((a, b) => a.date.localeCompare(b.date) || String(a.identifier).localeCompare(String(b.identifier)));
+}
+
+/**
+ * The saved report to compare parked trees against: the newest one whose
+ * window ended at least `minAgeDays` before `now` (a weekly run can drift by
+ * hours, so six days, not seven).
+ */
+export function pickPriorReport(reports, now, { minAgeDays = 6 } = {}) {
+  const cutoff = ms(now) - minAgeDays * 86_400_000;
+  return reports
+    .filter((report) => typeof report?.r1?.parked === "number" && ms(report.windowEnd) != null && ms(report.windowEnd) <= cutoff)
+    .sort((a, b) => ms(b.windowEnd) - ms(a.windowEnd))[0] ?? null;
+}
+
+/** Parked-tree count against the prior report, with the trees that came and went. */
+export function computeParkedTreeWeek(r1, prior) {
+  const current = r1.parkedTrees.map((tree) => tree.rootIssueId);
+  const before = prior?.r1?.parkedTrees?.map((tree) => tree.rootIssueId) ?? null;
+  return {
+    count: r1.parked,
+    priorCount: prior ? prior.r1.parked : null,
+    change: prior ? r1.parked - prior.r1.parked : null,
+    priorWindowEnd: prior?.windowEnd ?? null,
+    newTrees: before ? r1.parkedTrees.filter((tree) => !before.includes(tree.rootIssueId)).map((tree) => tree.rootIdentifier ?? tree.rootIssueId) : null,
+    clearedTrees: before ? prior.r1.parkedTrees.filter((tree) => !current.includes(tree.rootIssueId)).map((tree) => tree.rootIdentifier ?? tree.rootIssueId) : null,
+    flagged: r1.parkedTrees.filter((tree) => tree.nearDates?.length).length,
+    horizonDays: PARKED_DATE_HORIZON_DAYS,
+  };
+}
+
+/** The "Parked trees" block of the weekly report, as markdown lines. */
+export function formatParkedTrees(r1, week) {
+  const signed = (value) => (value > 0 ? `+${value}` : `${value}`);
+  const change = week.change == null
+    ? "no report from a week ago to compare"
+    : `${signed(week.change)} since ${week.priorWindowEnd.slice(0, 10)} (was ${week.priorCount}; new ${week.newTrees.join(", ") || "none"}; cleared ${week.clearedTrees.join(", ") || "none"})`;
+  const dates = (tree) => (tree.nearDates?.length
+    ? ` · **DATE WITHIN ${week.horizonDays} DAYS:** ${tree.nearDates.map((flag) => `${flag.identifier} ${flag.date} (${flag.source}${flag.overdue ? ", overdue" : ""})`).join(", ")}`
+    : "");
+  const ordered = [...r1.parkedTrees].sort((a, b) => (b.nearDates?.length ? 1 : 0) - (a.nearDates?.length ? 1 : 0) || (b.daysParked ?? -1) - (a.daysParked ?? -1));
+  return [
+    "## Parked trees (not counted in R1)",
+    "",
+    `Parked trees: **${week.count}** · ${change} · ${week.flagged} with a date within ${week.horizonDays} days (register row 292).`,
+    "",
+    ...(ordered.length
+      ? ordered.map((tree) => `- ${tree.rootIdentifier ?? tree.rootIssueId}: ${tree.parkedIssues.map((issue) => `${issue.identifier} (${issue.status})`).join(", ")} wait on ${tree.parkedBy.join(", ")} (backlog, parked by a person) · parked ${tree.daysParked == null ? "for an unknown time" : `${tree.daysParked} days, since ${tree.parkedSince.slice(0, 10)}`}${dates(tree)}`)
+      : ["None."]),
+  ];
 }
 
 /**
