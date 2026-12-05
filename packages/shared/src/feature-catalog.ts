@@ -284,9 +284,9 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableDecisions: {
-    title: "Decisions",
+    title: "Decisions (compatibility)",
     description:
-      "Show the Decisions item in the main sidebar: the attention home that surfaces tasks awaiting input.",
+      "Deprecated compatibility key. Decisions graduated (GRE-66); the sidebar item always shows and stored values are ignored.",
     tier: "preference",
     cloudDefault: false,
     selfHostedDefault: true,
@@ -463,6 +463,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableCases", issue: "GRE-1622" },
   { key: "enableChatConnectors", issue: "GRE-1620" },
   { key: "enableConferenceRoomChat", issue: "GRE-1624" },
+  { key: "enableDecisions", issue: "GRE-66" },
   { key: "enableEnvironments", issue: "GRE-1623" },
   { key: "enableExperimentalFileViewer", issue: "GRE-1623" },
   { key: "enableExternalObjects", issue: "GRE-1622" },

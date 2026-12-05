@@ -95,7 +95,7 @@ export const CLIENT_DEFAULT_OK = {
     "Compatibility key; Conference Room Chat graduated (GRE-1624), is always on and the app ignores the value (Everest on GRE-2398).",
   enableMcpAggregators: "Compatibility key; MCP aggregators are always on and the app ignores the value.",
   enableRunnerPreviewIngress: "Deprecated compatibility key; runner ingress follows the Runner setting.",
-  enableDecisions: "Off in client installs (Cloud default). Turning it on needs a code change, not an edition value.",
+  enableDecisions: "Compatibility key; Decisions graduated (GRE-66), is always shown and the app ignores the value.",
   enableClassicTaskInterface: "Off by default; clients use the chat task page.",
   enableGoalsSidebarLink: "Compatibility key; Goals graduated (GRE-191), is always in the sidebar and the app ignores the value.",
   enableWorkspaceBranchReconcileForward:
