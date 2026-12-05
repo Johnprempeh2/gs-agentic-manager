@@ -887,7 +887,7 @@ describe("IssueThreadInteractionCard", () => {
   it("renders a plan confirmation as a distinct state-coloured plan card", () => {
     const pending = renderCard({ interaction: pendingRequestConfirmationInteraction });
     const pendingShell = pending.firstElementChild as HTMLElement;
-    expect(pendingShell.className).toContain("border-violet-500/80");
+    expect(pendingShell.className).toContain("border-status-review/80");
     expect(pendingShell.className).not.toContain("border-l-");
     expect(pending.textContent).toContain("Plan");
     expect(pending.textContent).toContain("In review");
@@ -905,7 +905,7 @@ describe("IssueThreadInteractionCard", () => {
     const accepted = renderCard({
       interaction: { ...pendingRequestConfirmationInteraction, status: "accepted" },
     });
-    expect((accepted.firstElementChild as HTMLElement).className).toContain("border-green-500/80");
+    expect((accepted.firstElementChild as HTMLElement).className).toContain("border-status-success/80");
     expect(accepted.textContent).toContain("Approved");
 
     act(() => root?.unmount());
@@ -915,7 +915,7 @@ describe("IssueThreadInteractionCard", () => {
     const resumeFailed = renderCard({
       interaction: planApprovalResumeFailedRequestConfirmationInteraction,
     });
-    expect((resumeFailed.firstElementChild as HTMLElement).className).toContain("border-amber-500/70");
+    expect((resumeFailed.firstElementChild as HTMLElement).className).toContain("border-status-warning/70");
     expect(resumeFailed.textContent).toContain("Approved: agent resume failed");
     expect(resumeFailed.textContent).toContain("Agent resume failed");
     expect(resumeFailed.textContent).toContain("GS Agentic Manager needs attention before the agent can resume this approved work.");
@@ -932,7 +932,7 @@ describe("IssueThreadInteractionCard", () => {
         result: { version: 1, outcome: "rejected", reason: "Tighten the spacing" },
       },
     });
-    expect((rejected.firstElementChild as HTMLElement).className).toContain("border-red-500/80");
+    expect((rejected.firstElementChild as HTMLElement).className).toContain("border-status-danger/80");
     expect(rejected.textContent).toContain("Changes requested");
   });
 
@@ -1227,7 +1227,7 @@ describe("IssueThreadInteractionCard tool-action card", () => {
     // (border-border), never a rose/red alarm colour (design review R2).
     const cardRoot = host.querySelector("div.rounded-lg.p-5.shadow-none");
     expect(cardRoot?.className).toContain("border-border");
-    expect(cardRoot?.className).not.toMatch(/border-(rose|red)/);
+    expect(cardRoot?.className).not.toMatch(/border-(rose|red|status-danger)/);
     // The header status icon is MinusCircle ("retracted"), never XCircle ("denied").
     const statusIcon = cardRoot?.querySelector("svg");
     expect(statusIcon?.getAttribute("class")).toContain("lucide-circle-minus");
