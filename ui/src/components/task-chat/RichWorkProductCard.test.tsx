@@ -18,7 +18,7 @@ function pullRequest(overrides: Partial<IssueWorkProduct> = {}): IssueWorkProduc
     type: "pull_request",
     provider: "github",
     externalId: "1253",
-    title: "Hold: billing fees (#1253)",
+    title: "Hold: billing fees (PR 1253)",
     url: "https://github.com/Johnprempeh2/gs-agentic-manager/pull/1253",
     status: "active",
     reviewState: "none",

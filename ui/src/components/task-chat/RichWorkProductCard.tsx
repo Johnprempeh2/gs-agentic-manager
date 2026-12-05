@@ -243,7 +243,7 @@ export function RichWorkProductCard({ workProduct, href, variant = "card" }: Ric
       workProduct.reviewState,
     );
   // The Draft badge carries the draft state, so a review chip can sit beside it
-  // instead of hiding it (PR #1253 was a draft nobody saw, GRE-7353).
+  // instead of hiding it (PR 1253 was a draft nobody saw, GRE-7353).
   const draft = isDraftPullRequest(workProduct);
   const chip = draft && stateChip?.label === "Draft" ? null : stateChip;
   const draftBadge = draft ? (
