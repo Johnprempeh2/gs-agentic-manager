@@ -1,7 +1,11 @@
 // Run: node cli/node_modules/tsx/dist/cli.mjs --test scripts/client-instance/editions.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { INSTANCE_FEATURE_CATALOG, INSTANCE_FEATURE_KEYS } from "../../packages/shared/src/feature-catalog.js";
+import {
+  GRADUATED_INSTANCE_FEATURE_KEYS,
+  INSTANCE_FEATURE_CATALOG,
+  INSTANCE_FEATURE_KEYS,
+} from "../../packages/shared/src/feature-catalog.js";
 import {
   applyCloudCatalogDefaults,
   applyManagedExperimentalOverlay,
@@ -58,6 +62,23 @@ test("every feature switch has one client-install decision (GRE-575)", () => {
   assert.deepEqual(unknown, [], `Not in the feature catalog: ${unknown.join(", ")}`);
   for (const [key, reason] of Object.entries(CLIENT_DEFAULT_OK)) {
     assert.ok(reason.trim().length > 0, `"default is OK" needs a reason: ${key}`);
+  }
+});
+
+test("a graduated key's client note never says it is off (row 318)", () => {
+  // enableBetaSkills and enableSimplifiedEnglishInteractions are graduated
+  // (stored values are ignored) but a real, named GRE-1633 house-style split
+  // still keeps them off in client installs: that is a true "Off" note, not
+  // the enableDecisions bug this check guards against (GRE-7451), where the
+  // note claimed an edition-specific "off" that no code actually read.
+  for (const { key } of GRADUATED_INSTANCE_FEATURE_KEYS) {
+    const note = CLIENT_DEFAULT_OK[key as keyof typeof CLIENT_DEFAULT_OK];
+    if (note === undefined || /GRE-1633/.test(note)) continue;
+    assert.match(
+      note,
+      /^(Compatibility key|Deprecated compatibility key)/,
+      `${key} graduated; its CLIENT_DEFAULT_OK note must start "Compatibility key" or "Deprecated compatibility key", not: ${note}`,
+    );
   }
 });
 
