@@ -7,10 +7,10 @@
 // local instance. Only loopback hosts are accepted: this never reads a shared
 // or production database.
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { computeAll } from "./compute.mjs";
+import { computeAll, computeParkedTreeWeek, formatParkedTrees, pickPriorReport } from "./compute.mjs";
 import { defaultDatabaseUrl } from "./default-database-url.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -43,11 +43,14 @@ const snapshot = await sql.begin("read only", async (tx) => {
       conversation_user_id as "conversationUserId", conversation_state as "conversationState",
       monitor_next_check_at as "monitorNextCheckAt", monitor_wake_requested_at as "monitorWakeRequestedAt", hidden_at as "hiddenAt",
       execution_run_id as "executionRunId", execution_policy as "executionPolicy", updated_at as "updatedAt", completed_at as "completedAt",
-      tabled_by_user_id as "tabledByUserId", unblock_descriptor as "unblockDescriptor"
+      tabled_by_user_id as "tabledByUserId", unblock_descriptor as "unblockDescriptor",
+      due_date::text as "dueDate", title,
+      -- GRE-7351: parked trees are checked for dates written in the text; closed issues are not read.
+      case when status in ('backlog', 'todo', 'in_progress', 'in_review', 'blocked') then left(description, 4000) end as description
     from issues where true ${scope("company_id")}`;
   // Who last put each backlog issue there: tabling, a status change or creation.
   const backlogParkers = await tx`
-    select distinct on (a.entity_id) a.entity_id as "issueId", a.actor_type as "actorType"
+    select distinct on (a.entity_id) a.entity_id as "issueId", a.actor_type as "actorType", a.created_at as "parkedAt"
     from activity_log a join issues i on i.id::text = a.entity_id
     where a.entity_type = 'issue' and i.status = 'backlog'
       and (a.action = 'issue.tabled' or a.details->>'status' = 'backlog') ${scope("i.company_id")}
@@ -141,6 +144,21 @@ const snapshot = await sql.begin("read only", async (tx) => {
 await sql.end();
 
 const metrics = computeAll(snapshot, { now, windowDays });
+// GRE-7351: compare parked trees with the saved report from a week ago.
+const metricsDir = join(root, ".lifecycle-baseline", "metrics");
+const savedReports = existsSync(metricsDir)
+  ? readdirSync(metricsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(metricsDir, entry.name, "metrics.json")))
+    .flatMap((entry) => {
+      try {
+        return [JSON.parse(readFileSync(join(metricsDir, entry.name, "metrics.json"), "utf8"))];
+      } catch {
+        return [];
+      }
+    })
+    .filter((saved) => saved.source?.companyId === (companyId ?? "all"))
+  : [];
+metrics.parkedTreesWeek = computeParkedTreeWeek(metrics.r1, pickPriorReport(savedReports, now));
 const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
 const report = {
   schema: "gsam.metrics/v1",
@@ -161,7 +179,7 @@ const markdown = [
   "",
   "| # | Number | Value | Sample |",
   "|---|---|---:|---|",
-  `| R1 | Stranded task trees stopped in window | ${metrics.r1.weekly} | ${metrics.r1.treesWithOpenWork} trees with open work; ${metrics.r1.total} stranded in total; ${metrics.r1.parked} parked behind a person's backlog decision |`,
+  `| R1 | Stranded task trees stopped in window | ${metrics.r1.weekly} | ${metrics.r1.treesWithOpenWork} trees with open work; ${metrics.r1.total} stranded in total; ${metrics.r1.parked} parked behind a person's backlog decision (${metrics.parkedTreesWeek.change == null ? "no week-ago report" : `${metrics.parkedTreesWeek.change >= 0 ? "+" : ""}${metrics.parkedTreesWeek.change} on last week`}; ${metrics.parkedTreesWeek.flagged} with a date within ${metrics.parkedTreesWeek.horizonDays} days) |`,
   `| R1 | Parked wakes on an issue with no live run, older than ${metrics.parkedWakes.minAgeMinutes} min | ${metrics.parkedWakes.total} | ${metrics.parkedWakes.byReason.length ? `top reasons: ${metrics.parkedWakes.byReason.slice(0, 5).map((entry) => `${entry.reason} ${entry.count}`).join(", ")}` : "none"} |`,
   `| R1 | Throttled rewakes (skipped, ${windowDays} days) | ${metrics.throttledRewakes.total} | ${metrics.throttledRewakes.issues} issue/agent pairs; highest streak ${metrics.throttledRewakes.maxStreak} |`,
   `| R2 | Platform failure rate | ${pct(metrics.r2.platformFailureRate)} | ${metrics.r2.platformFailed} failed / ${metrics.r2.platformFinished} finished, rejected logins and account refusals left out (all-in ${pct(metrics.r2.failureRate)}; ${metrics.r2.cancelled} cancelled, excluded) |`,
@@ -225,11 +243,7 @@ const markdown = [
     ? metrics.r1.stranded.map((tree) => `- ${tree.rootIdentifier ?? tree.rootIssueId}: uncovered ${tree.uncoveredIssues.map((issue) => `${issue.identifier} (${issue.status})`).join(", ")} of ${tree.openIssues.length} open; last activity ${tree.lastActivityAt}`)
     : ["None."]),
   "",
-  "## Parked trees (not counted in R1)",
-  "",
-  ...(metrics.r1.parkedTrees.length
-    ? metrics.r1.parkedTrees.map((tree) => `- ${tree.rootIdentifier ?? tree.rootIssueId}: ${tree.parkedIssues.map((issue) => `${issue.identifier} (${issue.status})`).join(", ")} wait on ${tree.parkedBy.join(", ")} (backlog, parked by a person)`)
-    : ["None."]),
+  ...formatParkedTrees(metrics.r1, metrics.parkedTreesWeek),
   "",
 ].join("\n");
 

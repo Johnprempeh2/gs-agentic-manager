@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, percentile, weightedMedian } from "./compute.mjs";
+import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedTreeWeek, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, datesInText, formatParkedTrees, percentile, pickPriorReport, weightedMedian } from "./compute.mjs";
 
 const now = "2026-09-27T12:00:00.000Z";
 const hoursAgo = (hours) => new Date(Date.parse(now) - hours * 3_600_000).toISOString();
@@ -258,6 +258,65 @@ test("R1: a chain behind a blocker a person parked in backlog is parked, not str
   const r1 = computeStrandedTrees(base({ issues: withDead, relations, backlogParkers: [{ issueId: "parked", actorType: "user" }] }));
   assert.deepEqual(r1.stranded.map((tree) => tree.uncoveredIssues.map((entry) => entry.identifier)), [["DEAD"]]);
   assert.equal(r1.parked, 1);
+});
+
+// GRE-7351 (register row 292): R1 = 0 on 3 Dec hid GRE-6092, parked behind
+// backlog GRE-6123 since 24 Nov, carrying a Mac test due before the 12 Dec install.
+const parkedTree = (rootFields = {}, blockerFields = {}) => ({
+  issues: [issue("blocker", { status: "backlog", ...blockerFields }), issue("root", { status: "blocked", ...rootFields })],
+  relations: [{ blockerIssueId: "blocker", blockedIssueId: "root" }],
+  backlogParkers: [{ issueId: "blocker", actorType: "user", parkedAt: "2026-09-17T09:00:00.000Z" }],
+});
+
+test("R1 parked trees: none parked prints a zero count and None", () => {
+  const r1 = computeStrandedTrees(base({ issues: [issue("root", { status: "done" })] }));
+  const week = computeParkedTreeWeek(r1, null);
+  assert.deepEqual([week.count, week.change, week.flagged], [0, null, 0]);
+  const lines = formatParkedTrees(r1, week);
+  assert.match(lines.join("\n"), /Parked trees: \*\*0\*\* · no report from a week ago to compare · 0 with a date within 14 days/);
+  assert.equal(lines.at(-1), "None.");
+});
+
+test("R1 parked trees: a near date on a member flags the tree, with its age and week-on-week change", () => {
+  // The Aura date is in the root's description; no due date is set.
+  const r1 = computeStrandedTrees(base(parkedTree({ description: "Mac test must pass before the 3 Oct Aura install. Waiting since 17 Sep." })));
+  assert.equal(r1.total, 0, "R1 itself is unchanged");
+  const [tree] = r1.parkedTrees;
+  assert.equal(tree.parkedSince, "2026-09-17T09:00:00.000Z");
+  assert.equal(tree.daysParked, 10);
+  assert.deepEqual(tree.nearDates, [{ identifier: "ROOT", date: "2026-10-03", source: "description", overdue: false }], "a past text date is not a deadline");
+
+  const prior = { windowEnd: "2026-09-20T12:00:00.000Z", r1: { parked: 0, parkedTrees: [] } };
+  const week = computeParkedTreeWeek(r1, pickPriorReport([prior, { windowEnd: hoursAgo(24), r1: { parked: 5, parkedTrees: [] } }], now));
+  assert.deepEqual([week.count, week.priorCount, week.change, week.newTrees, week.flagged], [1, 0, 1, ["ROOT"], 1]);
+  const text = formatParkedTrees(r1, week).join("\n");
+  assert.match(text, /Parked trees: \*\*1\*\* · \+1 since 2026-09-20 \(was 0; new ROOT; cleared none\) · 1 with a date within 14 days/);
+  assert.match(text, /- ROOT: ROOT \(blocked\) wait on BLOCKER .* parked 10 days, since 2026-09-17 · \*\*DATE WITHIN 14 DAYS:\*\* ROOT 2026-10-03 \(description\)/);
+
+  // A due date field wins over text, and an overdue one is still flagged.
+  const due = computeStrandedTrees(base(parkedTree({}, { dueDate: "2026-09-25" }))).parkedTrees[0].nearDates;
+  assert.deepEqual(due, [{ identifier: "BLOCKER", date: "2026-09-25", source: "due date", overdue: true }]);
+});
+
+test("R1 parked trees: a tree with no date, or one past the horizon, is not flagged", () => {
+  for (const [name, fields] of Object.entries({
+    none: {},
+    farDue: { dueDate: "2026-10-12" },
+    farText: { title: "Install on 2026-10-30" },
+    notADate: { title: "12 decisions to review" },
+  })) {
+    const r1 = computeStrandedTrees(base(parkedTree(fields)));
+    assert.equal(r1.parked, 1, name);
+    assert.deepEqual(r1.parkedTrees[0].nearDates, [], name);
+    assert.doesNotMatch(formatParkedTrees(r1, computeParkedTreeWeek(r1, null)).join("\n"), /DATE WITHIN/, name);
+  }
+});
+
+test("R1 parked trees: text dates in common forms; no year takes the nearest", () => {
+  const nowMs = Date.parse(now);
+  const iso = (values) => values.map((value) => new Date(value).toISOString().slice(0, 10));
+  assert.deepEqual(iso(datesInText("by 12 Dec, then Jan 3rd 2027 and 2026-10-01; 31 Feb is not real", nowMs)), ["2026-10-01", "2026-12-12", "2027-01-03"]);
+  assert.deepEqual(iso(datesInText("on 2 January", Date.parse("2026-12-20T00:00:00Z"))), ["2027-01-02"]);
 });
 
 test("R2: failure rate excludes cancellations; recovery is split by human intervention", () => {
