@@ -102,6 +102,7 @@ One call per topic with `"leaderboard": true`, using its `key` as `{board}`. Ski
 
 - `score` is what the topic's `scoreLabel` says (`Score` unless set) and what its `covers` describes: rank on that, from sourced figures (`null` if unpublished). For the AI preset, Frontier Models scores the Artificial Analysis Intelligence Index of each lab's current flagship.
 - Change a score only with dated, sourced evidence from today's sweep (a launch, a major feature, a pricing move, an outage). Keep the same names day to day so movement lines up; a renamed entry shows as new.
+- If the page a score depends on has rendered inconsistently for you before (a flaky redirect, a figure that changed between two loads of the same URL with no dated change behind it), open it twice, independently, before you change that score. If the two reads do not agree, hold yesterday's value instead of writing a new one.
 - `domain` is the maker's domain and drives the podium and table logos; set it on every entry, even when `url` points elsewhere (a docs page, a leaderboard).
 - `specs` feeds the Compare tab (the Frontier Models board, or the first board that has specs). Use `null` for figures that are not published.
 - Movement is computed by GSAM against the snapshot about a week earlier. Do not write deltas yourself.
@@ -129,4 +130,4 @@ A `409` means the same title exists: skip it. The board accepts, dismisses or tu
 
 ## 7. Report on your task
 
-Comment on your task with: the lead story, counts written (trends, tools, news, entries per board), recommendations created, and anything you dropped as unconfirmable.
+Comment on your task with: the lead story, counts written (trends, tools, news, entries per board), recommendations created, and anything you dropped as unconfirmable. If you used output from a research helper, state how many of its items you verified and how many you rejected; do not just say you checked it informally.
