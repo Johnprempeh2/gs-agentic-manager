@@ -7,6 +7,7 @@ import { assertAgentRunWriteAllowed } from "../agent-run-cancellation.js";
 import { externalConversationStateSql, nonIdleSlackIssueCondition, resumeSlackConversation } from "./slack-conversation-state.js";
 import { documentService } from "./documents.js";
 import { parseTaskSearch, taskSearchCtes, taskSearchScore } from "./task-search.js";
+import { resolveActorSourceTrustForIssue } from "./source-trust.js";
 import { createdFromIssueCondition } from "./issue-creation-origin.js";
 import { executionProjectionsForRuns } from "./execution-projection.js";
 import { SUPERSEDED_BY_BOARD_CLOSE_PAYLOAD_KEY } from "../modules/wake-queue/domain/values.js";
@@ -12971,10 +12972,22 @@ export function issueService(db: Db) {
         await dbOrTx.select({ id: issues.id }).from(issues).where(eq(issues.id, issueId)).for(REFERENCED_ROW_LOCK);
       }
       const issue = await dbOrTx
-        .select({ companyId: issues.companyId, conversationAgentId: issues.conversationAgentId, originKind: issues.originKind })
+        .select({
+          companyId: issues.companyId,
+          projectId: issues.projectId,
+          executionPolicy: issues.executionPolicy,
+          conversationAgentId: issues.conversationAgentId,
+          originKind: issues.originKind,
+        })
         .from(issues)
         .where(eq(issues.id, issueId))
-        .then((rows: Array<{ companyId: string; conversationAgentId: string | null; originKind: string }>) => rows[0] ?? null);
+        .then((rows: Array<{
+          companyId: string;
+          projectId: string | null;
+          executionPolicy: unknown;
+          conversationAgentId: string | null;
+          originKind: string;
+        }>) => rows[0] ?? null);
 
       if (!issue) throw notFound("Issue not found");
 
@@ -13213,6 +13226,26 @@ export function issueService(db: Db) {
         }
       }
       if (!comment) {
+        const resolvedSourceTrust =
+          options?.sourceTrust !== undefined
+            ? options.sourceTrust
+            : actor.agentId
+              ? await resolveActorSourceTrustForIssue({
+                  db: dbOrTx,
+                  issue: {
+                    id: issueId,
+                    companyId: issue.companyId,
+                    projectId: issue.projectId,
+                    executionPolicy: issue.executionPolicy,
+                  },
+                  actor: {
+                    actorType: "agent",
+                    actorId: actor.agentId,
+                    agentId: actor.agentId,
+                    runId: createdByRunId,
+                  },
+                })
+              : null;
         [comment] = await dbOrTx
           .insert(issueComments)
           .values({
@@ -13227,7 +13260,7 @@ export function issueService(db: Db) {
             clientRequestId: options?.clientRequestId ?? null,
             presentation,
             metadata,
-            sourceTrust: options?.sourceTrust ?? null,
+            sourceTrust: resolvedSourceTrust ?? null,
             ...(createdAt && !Number.isNaN(createdAt.getTime())
               ? { createdAt }
               : {}),
