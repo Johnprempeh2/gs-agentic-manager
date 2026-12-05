@@ -65,7 +65,9 @@
 # ignored. The Monday sync moves the skip lines into doc/upstream-skipped.txt.
 # A line in doc/upstream-adapt.txt whose commit is already skipped or taken
 # (skip file, taken file or a `taken` trailer) is stale: every run warns
-# "in adapt and skipped/taken: <sha>" on stderr. --check prints only those lines
+# "in adapt and skipped/taken: <sha>" on stderr. A line whose sha a commit
+# subject on <main> names as "upstream <sha>" (a port without the
+# Upstream-Commit line) gets "ported but still listed: <sha>". --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
 set -euo pipefail
@@ -294,23 +296,40 @@ if [ -f "$SKIP_FILE" ]; then
   done < "$SKIP_FILE"
 fi
 
-# Adapt lines whose commit is already skipped or taken, matched by sha prefix.
+# The shas a commit subject on $MAIN names as "upstream <sha>[, <sha>...]": a
+# port that may lack the Upstream-Commit line.
+PORTED="$(git log --format=%s "$BASE..$MAIN" \
+  | grep -oiE 'upstream [0-9a-f]{7,40}(, [0-9a-f]{7,40})*' | grep -oiE '[0-9a-f]{7,40}' || true)"
+
+# True when sha $1 and one of the shas in $2 (one per line) are prefixes of
+# each other.
+prefix_in() {
+  local a d
+  a="$(printf '%s' "$1" | tr 'A-F' 'a-f')"
+  while read -r d; do
+    [ -n "$d" ] || continue
+    d="$(printf '%s' "$d" | tr 'A-F' 'a-f')"
+    case "$a" in "$d"*) return 0 ;; esac
+    case "$d" in "$a"*) return 0 ;; esac
+  done <<< "$2"
+  return 1
+}
+
+# Adapt lines whose commit is already skipped or taken, or that a subject on
+# $MAIN names as ported, matched by sha prefix.
 OVERLAP=()
 if [ -f "$ADAPT_FILE" ]; then
   while read -r sha _; do
     case "$sha" in ''|'#'*) continue ;; esac
-    a="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
-    while read -r d; do
-      [ -n "$d" ] || continue
-      d="$(printf '%s' "$d" | tr 'A-F' 'a-f')"
-      case "$a" in "$d"*) ;; *) case "$d" in "$a"*) ;; *) continue ;; esac ;; esac
+    if prefix_in "$sha" "$DECIDED"; then
       OVERLAP+=("in adapt and skipped/taken: $sha")
-      break
-    done <<< "$DECIDED"
+    elif prefix_in "$sha" "$PORTED"; then
+      OVERLAP+=("ported but still listed: $sha")
+    fi
   done < "$ADAPT_FILE"
 fi
 if [ "$CHECK" -eq 1 ]; then
-  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped or taken."; exit 0; fi
+  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped, taken or ported."; exit 0; fi
   printf '%s\n' "${OVERLAP[@]}"
   exit 1
 fi

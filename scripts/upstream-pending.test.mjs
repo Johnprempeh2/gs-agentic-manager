@@ -377,7 +377,30 @@ test("--check flags an adapt line whose commit is skipped or taken, else passes"
     git(dir, "update-ref", "-d", "refs/upstream/master");
     r = check();
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, "ok: no adapt line is skipped or taken.\n");
+    assert.equal(r.stdout, "ok: no adapt line is skipped, taken or ported.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("warns 'ported but still listed' when a main subject names the adapt sha as upstream <sha>", () => {
+  const { dir, base, up } = fixture();
+  try {
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      `# comment\n${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n${up.security.slice(0, 9)} 2026-11-16 GRE-5527 port by hand\n`,
+    );
+    writeFileSync(join(dir, "ours-g"), "ours-g\n");
+    git(dir, "add", "ours-g");
+    // A port with the sha in the subject and no Upstream-Commit line.
+    git(dir, "commit", "--quiet", "-m", `Keep pickers in view (upstream ${up.plain.slice(0, 9)}, GRE-5527)`);
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8" });
+    assert.equal(full.status, 0, full.stderr);
+    assert.match(full.stderr, new RegExp(`^warning: ported but still listed: ${up.plain.slice(0, 9)}$`, "m"));
+    assert.ok(!full.stderr.includes(up.security.slice(0, 9)), full.stderr);
+    const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--check"], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, `ported but still listed: ${up.plain.slice(0, 9)}\n`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
