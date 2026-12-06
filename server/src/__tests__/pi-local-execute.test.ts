@@ -69,6 +69,10 @@ console.log(JSON.stringify({ type: "agent_end", messages: [] }));
       GSAM_AGENT_JWT_SECRET: "test-server-secret",
       [legacySigningSecretKey]: "test-legacy-secret",
       GSAM_RUNTIME_API_URL: "https://runtime.example.test",
+      BETTER_AUTH_SECRET: "test-auth-secret",
+      DATABASE_URL: "postgres://server:secret@db.example.test/gsam",
+      AWS_SECRET_ACCESS_KEY: "test-aws-secret",
+      RESEND_API_KEY: "test-resend-key",
     };
     const previous = Object.fromEntries(
       ["HOME", ...Object.keys(inherited)].map((key) => [key, process.env[key]]),
@@ -101,6 +105,10 @@ console.log(JSON.stringify({ type: "agent_end", messages: [] }));
       for (const { env } of captures) {
         expect(env).not.toHaveProperty("GSAM_AGENT_JWT_SECRET");
         expect(env).not.toHaveProperty(legacySigningSecretKey);
+        expect(env).not.toHaveProperty("BETTER_AUTH_SECRET");
+        expect(env).not.toHaveProperty("DATABASE_URL");
+        expect(env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+        expect(env).not.toHaveProperty("RESEND_API_KEY");
         expect(env.GSAM_RUNTIME_API_URL).toBe(inherited.GSAM_RUNTIME_API_URL);
         expect(env.AGENT_SETTING).toBe("kept");
       }

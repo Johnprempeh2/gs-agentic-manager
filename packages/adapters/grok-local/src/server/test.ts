@@ -8,6 +8,7 @@ import {
   asString,
   asStringArray,
   ensurePathInEnv,
+  mergeAgentHostEnv,
   parseObject,
 } from "@greatstone/adapter-utils/server-utils";
 import {
@@ -190,7 +191,7 @@ export async function testEnvironment(
         });
       }
     }
-  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
 
   try {
     await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);

@@ -10,6 +10,7 @@ import {
   asStringArray,
   parseObject,
   ensurePathInEnv,
+  mergeAgentHostEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import {
   ensureAdapterExecutionTargetCommandResolvable,
@@ -153,7 +154,7 @@ export async function testEnvironment(
       helloProbeTimeoutSec: asNumber(config.helloProbeTimeoutSec, targetIsSandbox ? 90 : 45),
     })),
   );
-  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
   let localRuntimeCommand: string | null = null;
   try {
     await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);
@@ -249,7 +250,7 @@ export async function testEnvironment(
         check.code !== "claude_managed_config_dir_failed",
     );
   let configuredModelIsCompatible = true;
-  const modelEnvForProbe = considerHostEnv ? { ...process.env, ...env } : env;
+  const modelEnvForProbe = considerHostEnv ? mergeAgentHostEnv(env) : env;
   let configuredModel = resolveClaudeModel(config.model, modelEnvForProbe);
   const configuredModelIsImplicitDefault = isImplicitClaudeDefaultModel(config.model, modelEnvForProbe);
   const minimumCliVersion =
