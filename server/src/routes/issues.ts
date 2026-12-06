@@ -206,6 +206,7 @@ import {
   type IssueWriteDenialCode,
   type IssueWriteDenialContext,
   ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
 } from "@greatstone/shared";
 import { trackAgentTaskCompleted } from "@greatstone/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
@@ -372,6 +373,7 @@ import {
   ISSUE_WAKE_DIAGNOSTICS_LOOKBACK_DAYS,
   ISSUE_WAKE_DIAGNOSTICS_MAX_ACTIVITY_RECORDS,
   ISSUE_WAKE_DIAGNOSTICS_MAX_WAKE_REQUESTS,
+  parseStatusFilter,
   readAcceptedPlanConfirmationTarget,
   type IssuePostCommitAction,
 } from "../services/issues.js";
@@ -773,6 +775,26 @@ function uuidQuery(req: Request, ...names: string[]): string | undefined {
     return value;
   }
   return undefined;
+}
+
+/** `projectId=none` asks for tasks with no project; any other value must be a UUID. */
+function projectIdQuery(req: Request): string | null | undefined {
+  if (req.query.projectId === "none") return null;
+  return uuidQuery(req, "projectId");
+}
+
+/** An unknown status is the caller's mistake: an empty list would read as "no tasks". */
+function statusQuery(req: Request): string[] | undefined {
+  const statuses = parseStatusFilter(req.query.status as string | string[] | undefined);
+  const valid: readonly string[] = ISSUE_STATUSES;
+  const unknown = statuses.filter((status) => !valid.includes(status));
+  if (unknown.length > 0) {
+    throw unprocessable(
+      `Unknown status ${unknown.map((status) => `"${status}"`).join(", ")}. Valid statuses: ${ISSUE_STATUSES.join(", ")}`,
+      { validStatuses: ISSUE_STATUSES },
+    );
+  }
+  return statuses.length > 0 ? statuses : undefined;
 }
 
 function buildAttachmentContentPath(attachmentId: string): string {
@@ -9274,7 +9296,7 @@ export function issueRoutes(
 
     const listFilters: IssueFilters = {
       attention: attention === "blocked" ? "blocked" : undefined,
-      status: req.query.status as string | string[] | undefined,
+      status: statusQuery(req),
       assigneeAgentId,
       participantAgentId: uuidQuery(req, "participantAgentId"),
       assigneeUserId,
@@ -9282,7 +9304,7 @@ export function issueRoutes(
       touchedByUserId,
       inboxArchivedByUserId,
       unreadForUserId,
-      projectId: uuidQuery(req, "projectId"),
+      projectId: projectIdQuery(req),
       workspaceId: uuidQuery(req, "workspaceId"),
       executionWorkspaceId: uuidQuery(req, "executionWorkspaceId"),
       parentId: uuidQuery(req, "parentId", "parentIssueId"),
@@ -9519,11 +9541,11 @@ export function issueRoutes(
 
     const blockedCountFilters = {
       attention: "blocked",
-      status: req.query.status as string | string[] | undefined,
+      status: statusQuery(req),
       assigneeAgentId: req.query.assigneeAgentId as string | undefined,
       participantAgentId: uuidQuery(req, "participantAgentId"),
       assigneeUserId: req.query.assigneeUserId as string | undefined,
-      projectId: uuidQuery(req, "projectId"),
+      projectId: projectIdQuery(req),
       workspaceId: uuidQuery(req, "workspaceId"),
       executionWorkspaceId: uuidQuery(req, "executionWorkspaceId"),
       parentId: uuidQuery(req, "parentId", "parentIssueId"),

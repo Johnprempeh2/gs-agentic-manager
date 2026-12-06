@@ -1960,7 +1960,8 @@ export interface IssueFilters {
   unreadForUserId?: string;
   /** Leave out tabled tasks and every task under them (the Desk). */
   excludeParked?: boolean;
-  projectId?: string;
+  /** A project id, or `null` for tasks with no project. */
+  projectId?: string | null;
   workspaceId?: string;
   executionWorkspaceId?: string;
   parentId?: string;
@@ -6857,7 +6858,9 @@ async function blockedInboxIssueConditions(
     );
   if (unreadForUserId)
     conditions.push(unreadForUserCondition(companyId, unreadForUserId));
-  if (filters?.projectId)
+  if (filters?.projectId === null)
+    conditions.push(isNull(issues.projectId));
+  else if (filters?.projectId)
     conditions.push(eq(issues.projectId, filters.projectId));
   if (filters?.teamId) conditions.push(eq(issues.teamId, filters.teamId));
   conditions.push(...issueDeadlineAndOwnerConditions(filters));
@@ -8623,7 +8626,9 @@ export function issueService(db: Db) {
       if (unreadForUserId) {
         conditions.push(unreadForUserCondition(companyId, unreadForUserId));
       }
-      if (filters?.projectId)
+      if (filters?.projectId === null)
+        conditions.push(isNull(issues.projectId));
+      else if (filters?.projectId)
         conditions.push(eq(issues.projectId, filters.projectId));
       if (filters?.teamId)
         conditions.push(eq(issues.teamId, filters.teamId));
@@ -8911,7 +8916,9 @@ export function issueService(db: Db) {
       }
       if (filters?.assigneeUserId)
         conditions.push(assigneeUserFilterCondition(filters.assigneeUserId, filters.assigneeUserIdAliases));
-      if (filters?.projectId)
+      if (filters?.projectId === null)
+        conditions.push(isNull(issues.projectId));
+      else if (filters?.projectId)
         conditions.push(eq(issues.projectId, filters.projectId));
       if (filters?.teamId)
         conditions.push(eq(issues.teamId, filters.teamId));
