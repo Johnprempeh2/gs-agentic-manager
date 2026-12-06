@@ -6,7 +6,6 @@
 # Remove a line when its commit is taken or skipped.
 # Format: #<PR> <YYYY-MM-DD added> <reason>
 #23161 2026-11-29 agents change their own sandbox and permission settings
-#23169 2026-11-30 tool gateway accepts a mismatched projectId
 #22508 2026-11-25 request actor leaks into skill source auto-sync
 #22580 2026-11-25 decodeDuplexLine does not enforce the frame size bound
 #23271 2026-12-01 new agents get unscoped tool-management grants
@@ -30,3 +29,4 @@
 #23468 2026-12-02 hardening set: runner API secret and lifecycle channels
 #23722 2026-12-05 local_trusted board access: refuse when netstat fails (agent-run boundary)
 #23727 2026-12-05 dependency CVE floors: cross-spawn, ws, tar, react-router
+#23931 2026-12-06 credential submission failure logs

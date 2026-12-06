@@ -1665,7 +1665,7 @@ export function createToolGatewayService(
           "run_context_mismatch",
         );
       }
-      if (projectId && issue.projectId && projectId !== issue.projectId) {
+      if (projectId && projectId !== issue.projectId) {
         throw new ToolGatewayHttpError(
           403,
           "Project context does not match issue context",
