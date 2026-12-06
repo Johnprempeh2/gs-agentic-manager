@@ -39,7 +39,13 @@ to it.
    names on purpose, add the `GSAM_SANDBOX_` prefix, for example
    `GSAM_SANDBOX_RUNNER_NETWORK_ACCESS=disabled pnpm dev:once --data-dir ./tmp/sandbox`
    (credentials and tokens are always refused; the start line says what was
-   applied). Stop it when you are done, from the
+   applied). To start it in the background and wait until it is up, run
+   `mkdir -p tmp; pnpm dev:once --data-dir ./tmp/sandbox > tmp/sandbox.log 2>&1 & echo $! > tmp/sandbox.pid`
+   then `scripts/sandbox-wait.sh ./tmp/sandbox`: it blocks until the sandbox
+   answers `/api/health` and prints its URL (exit 0), or exits 1 with the last
+   25 log lines when the start died or the timeout (`--timeout-seconds`,
+   default 900) passed. Do not arm a background monitor instead (GRE-7523).
+   Stop it when you are done, from the
    worktree root, with `pnpm dev:stop --data-dir ./tmp/sandbox` (the same
    `--data-dir` you started it with; it stops only the services registered for
    this worktree), or with `kill <pid>` using the runner PID you recorded
