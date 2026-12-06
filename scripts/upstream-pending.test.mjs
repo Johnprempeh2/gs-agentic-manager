@@ -623,3 +623,48 @@ test("full list and --count give the same output as before the one-pass walk", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("--not-live lists merged security syncs the newest live tag lacks; no tag gives a clear line", () => {
+  const { dir, base } = fixture();
+  try {
+    const merge = (n, title) => {
+      git(dir, "checkout", "--quiet", "-b", `pr-${n}`, "main");
+      writeFileSync(join(dir, `pr-${n}`), "x\n");
+      git(dir, "add", `pr-${n}`);
+      git(dir, "commit", "--quiet", "-m", title);
+      git(dir, "checkout", "--quiet", "main");
+      git(dir, "merge", "--quiet", "--no-ff", `pr-${n}`, "-m", `Merge pull request #${n} from x/pr-${n}\n\n${title}`);
+      return Number(git(dir, "log", "-1", "--format=%ct"));
+    };
+    // Hours count from the merge time to --now (GIT_COMMITTER_DATE is not
+    // honoured by every git wrapper, so the merge keeps its real time).
+    const args = (now = 0) => ["--not-live", "--base", base, "--main", "main", "--now", String(now)];
+    const when = (ct) => {
+      const d = new Date(ct * 1000);
+      const p2 = (n) => String(n).padStart(2, "0");
+      const mon = d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+      return `${d.getUTCDate()} ${mon} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())} UTC`;
+    };
+
+    assert.equal(run(dir, ...args()), "Security not live: unknown, no live-* tag here (fetch tags: git fetch origin --tags).\n");
+
+    merge(1300, "Security sync: older fix (upstream abc1234)");
+    git(dir, "tag", "live-2026-12-04.1");
+    assert.equal(run(dir, ...args()), "Security not live: 0\n");
+
+    merge(1305, "Plain sync");
+    git(dir, "tag", "-a", "-m", "live", "live-2026-12-05.1");
+    const ct = merge(1306, "Security sync: upstream #23621 low-trust quarantine (GRE-7322)");
+    merge(1307, "Not a security change");
+    const before = git(dir, "show-ref");
+    assert.equal(run(dir, ...args(ct + 20 * 3600 + 59)), `Security not live: #1306 (merged ${when(ct)}, 20 h)\n`);
+    assert.equal(git(dir, "show-ref"), before, "read-only");
+
+    // A newer tag that contains it clears the line; .10 sorts after .9.
+    git(dir, "tag", "live-2026-12-05.9", "pr-1305");
+    git(dir, "tag", "live-2026-12-05.10", "main");
+    assert.equal(run(dir, ...args()), "Security not live: 0\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

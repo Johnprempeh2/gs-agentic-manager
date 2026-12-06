@@ -5,6 +5,7 @@
 #   scripts/upstream-pending.sh [--upstream <ref>] [--main <ref>] [--base <sha>] [--count] [--clash]
 #                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
 #                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
+#                               [--not-live [--now <unix seconds>]]
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -70,6 +71,12 @@
 # Upstream-Commit line) gets "ported but still listed: <sha>". --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
+# --not-live prints one line for the daily note: the merged "Security sync" pull
+# requests on <main> (first-parent commits whose message says "security sync")
+# that the newest live-* tag (by version sort) does not contain, as
+# "Security not live: #<PR> (merged <d Mon HH:MM> UTC, <N> h), ..." or
+# "Security not live: 0". With no live-* tag it says so. Needs no upstream
+# ref; always exits 0. --now sets the time the hours are counted to.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -85,6 +92,8 @@ WATCH_ONLY=0
 TODAY="$(date +%Y-%m-%d)"
 SORTED_FILE=""
 CHECK=0
+NOT_LIVE=0
+NOW=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -100,7 +109,9 @@ while [ "$#" -gt 0 ]; do
     --today) TODAY="$2"; shift 2 ;;
     --sorted) SORTED_FILE="$2"; shift 2 ;;
     --check) CHECK=1; shift ;;
-    -h|--help) sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --not-live) NOT_LIVE=1; shift ;;
+    --now) NOW="$2"; shift 2 ;;
+    -h|--help) sed -n '2,79p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -230,6 +241,38 @@ fi
 if [ -z "$MAIN" ]; then
   if git rev-parse -q --verify origin/main^{commit} >/dev/null; then MAIN="origin/main"; else MAIN="main"; fi
 fi
+
+# --not-live: merged security syncs on $MAIN that the newest live-* tag lacks.
+# Walks the first-parent commits newest first and stops at the first security
+# sync the tag contains: every older one is in it too.
+if [ "$NOT_LIVE" -eq 1 ]; then
+  if ! git rev-parse -q --verify "$MAIN^{commit}" >/dev/null; then
+    echo "error: $MAIN is not a commit here." >&2
+    exit 1
+  fi
+  [ -n "$NOW" ] || NOW="$(date +%s)"
+  if ! [[ "$NOW" =~ ^[0-9]+$ ]]; then echo "error: --now $NOW is not unix seconds" >&2; exit 2; fi
+  live="$(git tag -l 'live-*' --sort=-version:refname | head -n 1)"
+  if [ -z "$live" ]; then
+    echo "Security not live: unknown, no live-* tag here (fetch tags: git fetch origin --tags)."
+    exit 0
+  fi
+  items=()
+  while IFS="$(printf '\037')" read -r sha ct day subject; do
+    [ -n "$sha" ] || continue
+    if git merge-base --is-ancestor "$sha" "$live"; then break; fi
+    pr="$(printf '%s' "$subject" | sed -nE 's/^Merge pull request #([0-9]+).*/\1/p; s/.*\(#([0-9]+)\)[[:space:]]*$/\1/p')"
+    [ -n "$pr" ] && pr="#$pr" || pr="$(git rev-parse --short "$sha")"
+    items+=("$pr (merged ${day#0} UTC, $(( (NOW - ct) / 3600 )) h)")
+  done < <(TZ=UTC git log --first-parent -i --grep='security sync' \
+    --date=format-local:'%d %b %H:%M' --format='%H%x1f%ct%x1f%ad%x1f%s' "$BASE..$MAIN")
+  if [ "${#items[@]}" -eq 0 ]; then echo "Security not live: 0"; exit 0; fi
+  out=""
+  for i in "${items[@]}"; do out="${out:+$out, }$i"; done
+  echo "Security not live: $out"
+  exit 0
+fi
+
 for ref in "$UPSTREAM" "$MAIN" "$BASE"; do
   [ "$CHECK" -eq 0 ] || [ "$ref" != "$UPSTREAM" ] || continue
   if ! git rev-parse -q --verify "$ref^{commit}" >/dev/null; then
