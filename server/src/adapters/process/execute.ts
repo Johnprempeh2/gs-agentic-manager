@@ -39,8 +39,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   if (authToken) env.GSAM_API_KEY = authToken;
   // runtimeEnv is only used to resolve the command path and log HOME below;
   // the child env is built inside runChildProcess from
-  // sanitizeInheritedPaperclipEnv(process.env) + env, so a GSAM_API_KEY
-  // on the server process never reaches the child.
+  // projectAgentInheritedHostEnv(process.env) + env, so a GSAM_API_KEY or any
+  // other server secret on the server process never reaches the child.
   const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
   const resolvedCommand = await resolveCommandForLogs(command, cwd, runtimeEnv);
   const loggedEnv = buildInvocationEnvForLogs(env, {
