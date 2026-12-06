@@ -10,6 +10,7 @@ import {
   websiteSitemapOption,
 } from "@greatstone/db";
 import {
+  PUBLIC_NETLIFY_SITE_ID,
   WEBSITE_PAGE_STATUSES,
   type WebsiteHomeActivity,
   type WebsiteHomeRelease,
@@ -21,6 +22,7 @@ import {
 import { websitePublishApprovals } from "./publish-approval.js";
 import { websiteReleaseTrain } from "./release-train.js";
 import type { SiteRow } from "./module.js";
+import { pcDevPreviewUrl } from "./pc-staging.js";
 
 const ACTIVITY_LIMIT = 8;
 
@@ -168,7 +170,7 @@ export function websiteHomeService(db: Db) {
   /** `gsamOrigins`: the origins GSAM is served from, so a frame-ancestors list naming GSAM counts as allowed. */
   async function summary(site: SiteRow, gsamOrigins: readonly string[] = []): Promise<WebsiteHomeSummary> {
     const { companyId } = site;
-    const addresses = websitePreviewAddresses(site);
+    const addresses = websitePreviewAddresses({ ...site, devPreviewUrl: pcDevPreviewUrl(site, PUBLIC_NETLIFY_SITE_ID) });
     const pageCounts = await db
       .select({ status: websitePage.status, n: count() })
       .from(websitePage)

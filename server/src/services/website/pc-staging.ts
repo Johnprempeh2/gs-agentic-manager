@@ -9,6 +9,16 @@
 // - a release's shared stylesheet and footer follow main's code, read from the PC copy's /_chrome.json.
 // Unset, everything works as before.
 
+/**
+ * John, 6 Dec: the In development preview, Open development site and Compare show the PC copy, not the Netlify editor
+ * alias. A site's own In development address (devPreviewUrl) still wins; this fills it only for the public site.
+ */
+export function pcDevPreviewUrl(site: { netlifySiteId: string | null; devPreviewUrl: string | null }, publicNetlifySiteId: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (site.devPreviewUrl) return site.devPreviewUrl;
+  const pc = site.netlifySiteId === publicNetlifySiteId ? pcStagingUrl(env) : null;
+  return pc ? `${pc}/` : null;
+}
+
 export function pcStagingUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env.GSAM_WEBSITE_STAGING_URL?.trim();
   if (!raw) return null;
