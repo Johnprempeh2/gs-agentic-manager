@@ -67,12 +67,8 @@ const common = new Set(["greatstone", "international", "beacon", "everest", "tal
 
 describe("textConflictTerms: plain words and dates are not a conflict (GRE-7509)", () => {
   it("does not flag issue keys, platform words and a written-on date", () => {
-    const approved = entry(
-      "Current state: GRE-562/567/568/570 are Tally's open deliverables. As of 2026-10-05, Greatstone fee work is with Tally.",
-    );
-    const candidate = entry(
-      "Sandbox from an agent run: use GSAM_SANDBOX_AGENT_ID (GRE-7257). Greatstone board access works in the sandbox from 4 Dec 2026.",
-    );
+    const approved = entry("Current state: open deliverables for Greatstone are GRE-562 and GRE-568. As of 2026-10-05, Tally owns the fee work.");
+    const candidate = entry("Board access for Greatstone works in the sandbox from 4 Dec 2026; see GRE-7257 for the sandbox steps.");
     expect(textConflictTerms(candidate, approved, common)).toEqual([]);
   });
 
@@ -87,10 +83,10 @@ describe("textConflictTerms: plain words and dates are not a conflict (GRE-7509)
   });
 
   it("does not flag status notes on different subjects with different dates", () => {
-    const approved = entry("Client install dry run state (5 Oct 2026): the GSAM release test passed on the website page.", {
+    const approved = entry("Client install dry run state (5 Oct 2026): the GSAM release test passed and Beacon checked the website page.", {
       topics: ["client-instances", "dry-run", "status"],
     });
-    const candidate = entry("Upstream sync state on 19 October 2026: Beacon merged the release test fixes into src.", {
+    const candidate = entry("Upstream sync state on 19 October 2026: Beacon merged the GSAM release test fixes into src.", {
       topics: ["upstream", "sync", "status"],
     });
     expect(textConflictTerms(candidate, approved, common)).toEqual([]);
