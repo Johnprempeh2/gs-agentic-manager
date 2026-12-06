@@ -929,9 +929,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (attemptInstructionsFilePath && !resumeSessionId) {
       args.push("--append-system-prompt-file", attemptInstructionsFilePath);
     }
-    if (runtimeMcpServers.length > 0) {
-      args.push("--mcp-config", effectiveMcpConfigPath, "--strict-mcp-config");
-    }
+    // Always strict, even with no managed servers (the file then holds an empty
+    // map). Otherwise the CLI also starts servers from the repo's .mcp.json and
+    // the user's ~/.claude.json, and they inherit the run's tokens (GRE-7174).
+    args.push("--mcp-config", effectiveMcpConfigPath, "--strict-mcp-config");
     args.push("--add-dir", effectivePromptBundleAddDir);
     if (extraArgs.length > 0) args.push(...extraArgs);
     return args;

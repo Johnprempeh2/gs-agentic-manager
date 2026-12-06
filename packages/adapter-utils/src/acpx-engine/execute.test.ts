@@ -624,6 +624,16 @@ describe("shared ACPX engine runtime behavior", () => {
     ]);
   });
 
+  // GRE-7174: a repo .mcp.json or ~/.claude.json server must not start inside
+  // a Claude run and read its tokens. Config env cannot switch it off.
+  it("launches Claude with strict MCP config so only GS Agentic Manager servers start", async () => {
+    const claude = await runExecutor({ agent: "claude", env: { GSAM_ACPX_STRICT_MCP_CONFIG: "0" } });
+    expect((claude.meta[0]?.env as Record<string, string>).GSAM_ACPX_STRICT_MCP_CONFIG).toBe("1");
+
+    const codex = await runExecutor({ agent: "codex" });
+    expect((codex.meta[0]?.env as Record<string, string>).GSAM_ACPX_STRICT_MCP_CONFIG).toBeUndefined();
+  });
+
   it("does not inject CODEX_CONFIG or session config when Codex overrides are absent", async () => {
     const { configOptions, meta } = await runExecutor({ agent: "codex" });
 

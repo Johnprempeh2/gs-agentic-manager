@@ -2040,6 +2040,11 @@ async function buildRuntime(input: {
   if (requestedModel && acpxAgent === "claude" && !env.ANTHROPIC_MODEL) {
     env.ANTHROPIC_MODEL = requestedModel;
   }
+  // Without this, Claude Code also starts MCP servers from the repo's
+  // .mcp.json, plugins and ~/.claude.json, and they inherit this run's tokens.
+  // Our claude-agent-acp patch maps it to strictMcpConfig, so only the servers
+  // passed in session/new start (GRE-7174). Set after config env so it wins.
+  if (acpxAgent === "claude") env.GSAM_ACPX_STRICT_MCP_CONFIG = "1";
   if (acpxAgent === "codex") {
     const codexStartupConfig = buildCodexStartupConfig({
       existingConfig: env.CODEX_CONFIG,
