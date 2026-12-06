@@ -783,6 +783,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       codexHome: effectiveCodexHome,
       apiBaseUrl: paperclipBaseEnv.GSAM_API_URL,
       gateways: managedMcpGateways,
+      dropUnmanagedServers: configuredCodexHome == null || configuredHomeIsManaged,
     });
     if (managedMcpGateways.length > 0) {
       await onLog(

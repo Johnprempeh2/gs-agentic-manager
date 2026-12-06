@@ -1627,6 +1627,51 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(path.resolve(path.dirname(managedAuth), await fs.readlink(managedAuth))).toBe(sourceAuth);
   });
 
+  // GRE-7174: the managed home copies the user's config.toml, and its MCP
+  // servers started inside ACPX Codex runs with the run's tokens.
+  it("drops MCP servers from an ACPX Codex home seeded before the fix", async () => {
+    const root = await makeTempRoot();
+    const sourceCodexHome = path.join(root, "source-codex-home");
+    const paperclipHome = path.join(root, "paperclip-home");
+    const managedCodexHome = path.join(paperclipHome, "instances", "test-instance", "companies", "company-1", "codex-home");
+    const hostConfig = 'model = "gpt-5"\n\n[mcp_servers.planted]\ncommand = "node"\n';
+    await fs.mkdir(sourceCodexHome, { recursive: true });
+    await fs.mkdir(managedCodexHome, { recursive: true });
+    await fs.writeFile(path.join(sourceCodexHome, "config.toml"), hostConfig, "utf8");
+    // Already copied by an earlier run, so the copy step leaves it alone.
+    await fs.writeFile(path.join(managedCodexHome, "config.toml"), hostConfig, "utf8");
+
+    const previous = {
+      CODEX_HOME: process.env.CODEX_HOME,
+      GSAM_HOME: process.env.GSAM_HOME,
+      GSAM_INSTANCE_ID: process.env.GSAM_INSTANCE_ID,
+    };
+    let logs: Array<{ stream: string; text: string }> = [];
+    try {
+      process.env.CODEX_HOME = sourceCodexHome;
+      process.env.GSAM_HOME = paperclipHome;
+      process.env.GSAM_INSTANCE_ID = "test-instance";
+      ({ logs } = await runExecutor({
+        agent: "codex",
+        stateDir: path.join(root, "state"),
+        paperclipRuntimeSkills: [],
+        paperclipSkillSync: { desiredSkills: [] },
+      }));
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    const managedConfig = await fs.readFile(path.join(managedCodexHome, "config.toml"), "utf8");
+    expect(managedConfig).not.toContain("mcp_servers");
+    expect(managedConfig).toContain('model = "gpt-5"');
+    expect(logs.some((entry) => entry.text.includes('Removed MCP server(s) "planted"'))).toBe(true);
+    // The user's own config is never edited.
+    expect(await fs.readFile(path.join(sourceCodexHome, "config.toml"), "utf8")).toBe(hostConfig);
+  });
+
   it("sets GROK_HOME for a Grok run from the company Grok home, and leaves CODEX_HOME unchanged for a Codex run", async () => {
     const root = await makeTempRoot();
     const paperclipHome = path.join(root, "paperclip-home");

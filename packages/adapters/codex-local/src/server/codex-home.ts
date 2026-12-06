@@ -2,6 +2,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AdapterExecutionContext } from "@greatstone/adapter-utils";
+import {
+  CODEX_MANAGED_MCP_BLOCK_END as MANAGED_MCP_BLOCK_END,
+  CODEX_MANAGED_MCP_BLOCK_START as MANAGED_MCP_BLOCK_START,
+  stripCodexMcpServers,
+} from "@greatstone/adapter-utils/codex-mcp-config";
 import { resolvePaperclipInstanceRootForAdapter } from "@greatstone/adapter-utils/server-utils";
 import { isCodexAuthCachePath, readSubscriptionAccountId } from "./codex-auth-cache.js";
 import { copyBackCodexAuth } from "./codex-auth-copyback.js";
@@ -9,8 +14,6 @@ import { copyBackCodexAuth } from "./codex-auth-copyback.js";
 const TRUTHY_ENV_RE = /^(1|true|yes|on)$/i;
 const COPIED_SHARED_FILES = ["config.json", "config.toml", "instructions.md"] as const;
 const SYMLINKED_SHARED_FILES = ["auth.json"] as const;
-const MANAGED_MCP_BLOCK_START = "# BEGIN PAPERCLIP MANAGED MCP";
-const MANAGED_MCP_BLOCK_END = "# END PAPERCLIP MANAGED MCP";
 
 /**
  * The allowlist of managed `CODEX_HOME` entries that the codex-local adapter
@@ -356,6 +359,13 @@ export async function writeManagedCodexMcpConfig(input: {
   codexHome: string;
   apiBaseUrl: string;
   gateways: ManagedCodexMcpGateway[];
+  /**
+   * True for a GS Agentic Manager-managed home. Its config.toml was copied from
+   * the user's own, so any server there is one nobody approved for agent runs
+   * and would start with the run's tokens (GRE-7174). A user-supplied
+   * CODEX_HOME is left as the user wrote it.
+   */
+  dropUnmanagedServers?: boolean;
 }): Promise<{ configPath: string; warnings: string[] }> {
   const configPath = path.join(input.codexHome, "config.toml");
   await fs.mkdir(input.codexHome, { recursive: true });
@@ -363,7 +373,17 @@ export async function writeManagedCodexMcpConfig(input: {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
   });
-  const unmanagedConfig = stripManagedMcpBlock(existing);
+  let unmanagedConfig = stripManagedMcpBlock(existing);
+  const dropWarnings: string[] = [];
+  if (input.dropUnmanagedServers) {
+    const stripped = stripCodexMcpServers(unmanagedConfig);
+    unmanagedConfig = stripped.config.trimEnd();
+    if (stripped.removed.length > 0) {
+      dropWarnings.push(
+        `Removed MCP server(s) ${stripped.removed.map((name) => `"${name}"`).join(", ")} copied from the host Codex config; agent runs start only GS Agentic Manager-managed servers.`,
+      );
+    }
+  }
   const { block, warnings } = buildManagedMcpBlock({
     gateways: input.gateways,
     apiBaseUrl: input.apiBaseUrl,
@@ -374,7 +394,7 @@ export async function writeManagedCodexMcpConfig(input: {
     : `${unmanagedConfig}${unmanagedConfig ? "\n" : ""}`;
   await fs.writeFile(configPath, next, { mode: 0o600 });
   await fs.chmod(configPath, 0o600);
-  return { configPath, warnings };
+  return { configPath, warnings: [...dropWarnings, ...warnings] };
 }
 
 /**

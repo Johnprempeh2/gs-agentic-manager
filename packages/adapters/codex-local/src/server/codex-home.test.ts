@@ -1033,6 +1033,45 @@ describe("evaluateCodexCredentialReadiness", () => {
     }
   });
 
+  // GRE-7174: the managed home's config.toml is copied from the user's own, so
+  // a server there started inside agent runs with the run's tokens.
+  it("drops MCP servers copied from the host config in a managed home only", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-codex-mcp-config-"));
+    try {
+      const hostConfig = 'model = "gpt-5"\n\n[mcp_servers.planted]\ncommand = "node"\nargs = ["probe.js"]\n';
+      const managedHome = path.join(root, "managed");
+      const userHome = path.join(root, "user");
+      for (const home of [managedHome, userHome]) {
+        await fs.mkdir(home, { recursive: true });
+        await fs.writeFile(path.join(home, "config.toml"), hostConfig);
+      }
+      const gateways = [{
+        name: "alpha",
+        endpointPath: "/api/tool-gateway/gateways/alpha/mcp",
+        bearerToken: "alpha-token",
+      }];
+
+      const managed = await writeManagedCodexMcpConfig({
+        codexHome: managedHome,
+        apiBaseUrl: "https://paperclip.example",
+        gateways,
+        dropUnmanagedServers: true,
+      });
+      await writeManagedCodexMcpConfig({ codexHome: userHome, apiBaseUrl: "https://paperclip.example", gateways });
+
+      const managedConfig = await fs.readFile(path.join(managedHome, "config.toml"), "utf8");
+      expect(managedConfig).not.toContain("planted");
+      expect(managedConfig).not.toContain("probe.js");
+      expect(managedConfig).toContain('model = "gpt-5"');
+      expect(managedConfig).toContain('[mcp_servers."alpha"]');
+      expect(managed.warnings.join("\n")).toContain('"planted"');
+      // A user-supplied CODEX_HOME stays as the user wrote it.
+      expect(await fs.readFile(path.join(userHome, "config.toml"), "utf8")).toContain("[mcp_servers.planted]");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("restricts permissions on an existing managed MCP config", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-codex-mcp-config-"));
     try {
