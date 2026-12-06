@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { THEME_COLORS } from "@/lib/theme-color";
 
 type Theme = "light" | "dark";
 
@@ -17,8 +18,6 @@ interface ThemeContextValue {
 }
 
 const THEME_STORAGE_KEY = "paperclip.theme";
-const DARK_THEME_COLOR = "#121212";
-const LIGHT_THEME_COLOR = "#f2f4ee";
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 function resolveThemeFromDocument(): Theme {
@@ -44,7 +43,7 @@ function applyTheme(theme: Theme) {
   root.style.colorScheme = isDark ? "dark" : "light";
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta instanceof HTMLMetaElement) {
-    themeColorMeta.setAttribute("content", isDark ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
+    themeColorMeta.setAttribute("content", THEME_COLORS[theme]);
   }
 }
 

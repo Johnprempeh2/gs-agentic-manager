@@ -72,8 +72,8 @@ function composite(
  * Shared readable-text pair (slate-50 / gray-900) for "pick light or dark
  * text over an arbitrary background" logic. Byte-identical values were
  * previously duplicated in lib/worktree-branding.ts (DECISION-SHEET.md A2);
- * this is the single source. NOT the same thing as ThemeContext.tsx's
- * <meta theme-color> pair (#121212/#f2f4ee, matching index.html), which stays separate.
+ * this is the single source. NOT the same thing as the <meta theme-color>
+ * pair in lib/theme-color.ts (matching index.html), which stays separate.
  */
 export const READABLE_TEXT_LIGHT = "#f8fafc";
 export const READABLE_TEXT_DARK = "#111827";

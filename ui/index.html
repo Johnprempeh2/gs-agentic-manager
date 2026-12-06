@@ -24,8 +24,9 @@
     <script>
       (() => {
         const key = "paperclip.theme";
+        // Keep equal to THEME_COLORS in src/lib/theme-color.ts (checked by theme-color.test.ts).
         const darkThemeColor = "#121212";
-        const lightThemeColor = "#f2f4ee";
+        const lightThemeColor = "#e9ede3";
         try {
           const stored = window.localStorage.getItem(key);
           const prefersDark =

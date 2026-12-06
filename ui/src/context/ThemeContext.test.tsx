@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ThemeProvider, useTheme } from "./ThemeContext";
+import { THEME_COLORS } from "@/lib/theme-color";
 
 const THEME_STORAGE_KEY = "paperclip.theme";
 
@@ -175,6 +176,35 @@ describe("ThemeContext", () => {
     act(() => {
       root.unmount();
     });
+  });
+
+  it("paints the browser bar (meta theme-color) with the page background of the active theme", () => {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = "#000000";
+    document.head.appendChild(meta);
+    document.documentElement.classList.add("dark");
+    installMatchMedia(true);
+
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <Probe />
+        </ThemeProvider>,
+      );
+    });
+    expect(meta.content).toBe(THEME_COLORS.dark);
+
+    act(() => {
+      setTheme?.("light");
+    });
+    expect(meta.content).toBe(THEME_COLORS.light);
+
+    act(() => {
+      root.unmount();
+    });
+    meta.remove();
   });
 
   it("prints in daylight and restores the dark theme afterwards", () => {
