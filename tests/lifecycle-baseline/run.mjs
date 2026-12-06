@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 import { lanes } from "./inventory.mjs";
 import { summarize, markdown } from "./report.mjs";
+import { childEnv, ensureBuiltPackages } from "./preflight.mjs";
 const root = resolve(import.meta.dirname, "../..");
 const args = process.argv.slice(2);
 const selected = args.filter((a) => !a.startsWith("--"));
@@ -28,9 +29,10 @@ const git = (...args) =>
 const stamp = new Date().toISOString().replaceAll(":", "-");
 const output = join(root, ".lifecycle-baseline", stamp);
 mkdirSync(output, { recursive: true });
+const preflight = ensureBuiltPackages(root);
 const results = {};
 const execution = {};
-let failed = false;
+let failed = preflight.some((p) => p.status === "missing");
 for (const layer of layers) {
   const file = join(output, `${layer}.json`);
   const result = spawnSync(
@@ -47,7 +49,7 @@ for (const layer of layers) {
     {
       cwd: root,
       env: {
-        ...process.env,
+        ...childEnv(process.env),
         LIFECYCLE_BASELINE_LAYER: layer,
         LIFECYCLE_BASELINE_OBSERVATIONS: join(
           output,
@@ -94,6 +96,7 @@ const report = {
   fingerprint: hash.digest("hex"),
   measuredAt: new Date().toISOString(),
   layers,
+  preflight,
   execution,
   scenarios: summarize(results),
 };
