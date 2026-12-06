@@ -60,3 +60,52 @@ describe("textConflictTerms (GRE-934)", () => {
     expect(textConflictTerms(entry("Alder care plan is changing soon."), approved)).toEqual([]);
   });
 });
+
+// GRE-7509: shapes of the false flags cleared by hand on 3 to 6 Dec 2026. The
+// common set is what flagPossibleConflicts loads: the company's and agents' names.
+const common = new Set(["greatstone", "international", "beacon", "everest", "tally", "scout", "mikey", "keystone", "mason"]);
+
+describe("textConflictTerms: plain words and dates are not a conflict (GRE-7509)", () => {
+  it("does not flag issue keys, platform words and a written-on date", () => {
+    const approved = entry("Current state: open deliverables for Greatstone are GRE-562 and GRE-568. As of 2026-10-05, Tally owns the fee work.");
+    const candidate = entry("Board access for Greatstone works in the sandbox from 4 Dec 2026; see GRE-7257 for the sandbox steps.");
+    expect(textConflictTerms(candidate, approved, common)).toEqual([]);
+  });
+
+  it("does not flag two notes that only share who wrote them and when", () => {
+    const approved = entry("Website front door spec approved by John on 3 Oct 2026. GRE-416 revision 2 is the source.", {
+      topics: ["website", "front door", "decisions"],
+    });
+    const candidate = entry("Every agent uses the shared Netlify token; never ask John for a login. John decided on 19 Oct 2026 (GRE-1556).", {
+      topics: ["netlify", "deploy"],
+    });
+    expect(textConflictTerms(candidate, approved, common)).toEqual([]);
+  });
+
+  it("does not flag status notes on different subjects with different dates", () => {
+    const approved = entry("Client install dry run state (5 Oct 2026): the GSAM release test passed and Beacon checked the website page.", {
+      topics: ["client-instances", "dry-run", "status"],
+    });
+    const candidate = entry("Upstream sync state on 19 October 2026: Beacon merged the GSAM release test fixes into src.", {
+      topics: ["upstream", "sync", "status"],
+    });
+    expect(textConflictTerms(candidate, approved, common)).toEqual([]);
+  });
+
+  it("still flags a different date for the same named thing", () => {
+    expect(textConflictTerms(entry("Alder go-live is 9 Jan 2027."), entry("Alder go-live is 5 Dec 2026.", { entities: ["Alder"] }), common)).toContain(
+      "9 Jan 2027 vs 5 Dec 2026",
+    );
+    expect(textConflictTerms(entry("Launch of the Kestrel portal is 9 Jan 2027."), entry("Launch of the Kestrel portal is 5 Dec 2026."), common)).toContain(
+      "9 Jan 2027 vs 5 Dec 2026",
+    );
+  });
+
+  it("still flags the MT-10c and MT-10d price conflicts (GRE-934, GRE-957)", () => {
+    const r110 = entry("Alder care plan is £180/month.", { entities: ["Alder Bakery"], topics: ["care plan pricing"] });
+    expect(textConflictTerms(entry("Alder care plan is £150/month."), r110, common)).toContain("£150/month vs £180/month");
+    expect(textConflictTerms(entry("Alder care plan is £150/month.", { entities: ["Birch"], topics: ["onboarding"] }), r110, common)).toContain(
+      "£150/month vs £180/month",
+    );
+  });
+});

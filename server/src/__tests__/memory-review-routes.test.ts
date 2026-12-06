@@ -315,6 +315,33 @@ describeEmbeddedPostgres("organization memory review workflow (GRE-886)", () => 
     expect(queue.body.groups[0].conflicts).toHaveLength(2);
   });
 
+  it("does not open a conflict on issue keys, platform words, agent names or written-on dates (GRE-7509)", async () => {
+    const { board, asAgent, base, org, companyId } = await setup("PlainWords");
+    const beacon = await seedAgent(companyId, "Beacon");
+    await grant(companyId, beacon.id, "memory:contribute");
+    const agent = asAgent(beacon.id);
+    const approve = async (body: Record<string, unknown>) => {
+      const created = await contribute(agent, base, { scopeId: org.id, ...body });
+      expect((await request(board).post(`${base}/records/${created.record.id}/review`).send({ action: "approve", reason: "Known" })).status).toBe(200);
+      return created.record.id as string;
+    };
+    await approve({ content: "Website front door spec approved by John on 3 Oct 2026. GRE-416 revision 2 is the source.", topics: ["website", "front door"] });
+    await approve({ content: "Beacon leads beta checks.", entities: ["Beacon", "Delta"], topics: ["roles"] });
+    const goLive = await approve({ content: "Alder go-live is 5 Dec 2026.", entities: ["Alder"], topics: ["go-live"] });
+
+    const plain = [
+      { content: "Every agent uses the shared Netlify token; never ask John for a login. John decided on 19 Oct 2026 (GRE-1556).", topics: ["netlify"] },
+      { content: "Website home is locked for motion work.", topics: ["website", "motion"] },
+      { content: "Beacon runs the upstream sync.", entities: ["Beacon"] },
+    ];
+    for (const body of plain) expect((await contribute(agent, base, { scopeId: org.id, ...body })).possibleConflicts).toEqual([]);
+
+    const real = await contribute(agent, base, { scopeId: org.id, content: "Alder go-live is 9 Jan 2027." });
+    expect(real.possibleConflicts).toEqual([
+      expect.objectContaining({ otherRecordId: goLive, sharedTerms: expect.arrayContaining(["9 Jan 2027 vs 5 Dec 2026"]) }),
+    ]);
+  });
+
   it("shows a dispute on recall, ranked after approved knowledge", async () => {
     const { board, asAgent, base, org, companyId } = await setup("Dispute");
     const mason = await seedAgent(companyId, "Mason");
