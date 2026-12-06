@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type {
   ToolMcpGatewayClientSnippet,
+  ToolMcpGatewayTokenAction,
   ToolMcpGatewayTokenCreated,
   ToolMcpGatewayWithTokens,
 } from "@greatstone/shared";
@@ -31,11 +32,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useToast } from "@/context/ToastContext";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+import { AllowedActionsField } from "./AllowedActionsField";
 import {
   defaultGatewayTokenName,
   formatHydratedSnippetConfig,
+  ISSUABLE_TOKEN_ACTIONS,
   maskedTokenLabel,
   orderedSnippets,
+  tokenActionsLabel,
   tokenStatus,
 } from "./gateway-helpers";
 import { gatewaysQueryKey } from "./NewGatewayDialog";
@@ -105,6 +109,7 @@ export function ConnectClientDialog({
 
   const [active, setActive] = useState<PanelKey>(snippets[0]?.client ?? "raw_url");
   const [selectedTokenId, setSelectedTokenId] = useState("");
+  const [allowedActions, setAllowedActions] = useState<ToolMcpGatewayTokenAction[]>(ISSUABLE_TOKEN_ACTIONS);
   const selectedToken = availableTokens.find((token) => token.id === selectedTokenId) ?? null;
 
   useEffect(() => {
@@ -122,7 +127,7 @@ export function ConnectClientDialog({
         name,
         clientLabel: name,
         ownerNote: "",
-        allowedActions: ["tools/list", "tools/call"],
+        allowedActions,
         expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
       });
     },
@@ -216,7 +221,7 @@ export function ConnectClientDialog({
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{option.label}</span>
                   <span className="truncate font-mono text-(length:--text-micro) text-muted-foreground">
-                    {maskedTokenLabel(option.token)}
+                    {maskedTokenLabel(option.token)} · {tokenActionsLabel(option.token)}
                   </span>
                 </span>
               )}
@@ -248,6 +253,13 @@ export function ConnectClientDialog({
               Copy header
             </Button>
           ) : null}
+          <div className="w-full">
+            <AllowedActionsField
+              label="Allowed actions for a new token"
+              value={allowedActions}
+              onChange={setAllowedActions}
+            />
+          </div>
         </div>
 
         {!selectedToken ? (
