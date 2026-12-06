@@ -1,0 +1,212 @@
+import express from "express";
+import request from "supertest";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import {
+  activityLog,
+  agents,
+  authUsers,
+  companyMemberships,
+  issueComments,
+  issueParticipants,
+  issueReadStates,
+  issues,
+  principalPermissionGrants,
+} from "@greatstone/db";
+import { TEAM_CHAT_ORIGIN_KIND } from "@greatstone/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+import { errorHandler } from "../middleware/index.js";
+import { agentMessageRoutes } from "../routes/agent-messages.js";
+import { agentMessageService, resolveExecutives } from "../services/agent-messages.js";
+import {
+  describeEmbeddedPostgres,
+  resetCompanyIssueFixtures,
+  seedCompanyWithBoardAccess,
+  useEmbeddedPostgres,
+} from "./helpers/route-test-harness.js";
+
+const row = (id: string, extra: Partial<{ role: string; status: string; reportsTo: string | null; createdAt: Date }> = {}) => ({
+  id, name: id, role: "general", status: "idle", reportsTo: null, createdAt: new Date("2026-01-01"), ...extra,
+});
+
+describe("resolveExecutives", () => {
+  it("takes the ceo and its direct reports, not the agents below them", () => {
+    const rows = [
+      row("everest", { role: "ceo" }),
+      row("sales", { reportsTo: "everest" }),
+      row("rep", { reportsTo: "sales" }),
+      row("gone", { reportsTo: "everest", status: "terminated" }),
+    ];
+    const { leadId, executiveIds } = resolveExecutives(rows);
+    expect(leadId).toBe("everest");
+    expect([...executiveIds].sort()).toEqual(["everest", "sales"]);
+  });
+
+  it("without a ceo, leads from the root with the most reports", () => {
+    const rows = [row("lonely"), row("top"), row("a", { reportsTo: "top" }), row("b", { reportsTo: "top" })];
+    expect(resolveExecutives(rows).leadId).toBe("top");
+  });
+});
+
+describeEmbeddedPostgres("agent messages", () => {
+  const ctx = useEmbeddedPostgres("gsam-agent-messages-", {
+    resetEach: async (db) => {
+      await db.delete(activityLog);
+      await db.delete(issueReadStates);
+      await db.delete(issueParticipants);
+      await db.delete(issueComments);
+      await db.delete(issues);
+      await db.delete(agents);
+      await resetCompanyIssueFixtures(db);
+    },
+  });
+
+  const pushes: Array<{ userId: string; title: string; url: string }> = [];
+  const groupAlerts: string[] = [];
+  let clock = new Date();
+  beforeEach(() => {
+    pushes.length = 0;
+    groupAlerts.length = 0;
+    clock = new Date();
+  });
+
+  const service = () => agentMessageService(ctx.db, {
+    push: { sendToUser: async (_companyId, userId, message) => { pushes.push({ userId, title: message.title, url: message.url }); return { targets: 1, delivered: 1 }; } },
+    chats: { notifyPeople: async (issue) => { groupAlerts.push(issue.id); return 1; } },
+    now: () => clock,
+  });
+
+  async function addPerson(companyId: string, name: string) {
+    const userId = `user-${name}-${randomUUID().slice(0, 6)}`;
+    await ctx.db.insert(authUsers).values({ id: userId, name, email: `${userId}@test.local`, createdAt: new Date(), updatedAt: new Date() });
+    await ctx.db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: userId, status: "active", membershipRole: "operator", updatedAt: new Date() });
+    return userId;
+  }
+
+  async function addAgent(companyId: string, name: string, extra: { role?: string; reportsTo?: string } = {}) {
+    const [agent] = await ctx.db
+      .insert(agents)
+      .values({ companyId, name, role: extra.role ?? "general", reportsTo: extra.reportsTo ?? null, status: "idle", adapterType: "process", adapterConfig: {}, runtimeConfig: {}, permissions: {} })
+      .returning();
+    return agent!;
+  }
+
+  async function seed() {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "AgentMessages");
+    const john = await addPerson(companyId, "John");
+    const ben = await addPerson(companyId, "Ben");
+    const everest = await addAgent(companyId, "Everest", { role: "ceo" });
+    const sales = await addAgent(companyId, "Sales Lead", { reportsTo: everest.id });
+    const rep = await addAgent(companyId, "Rep", { reportsTo: sales.id });
+    return { companyId, john, ben, everest, sales, rep };
+  }
+
+  function agentApp(companyId: string, agentId: string) {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      (req as any).actor = { type: "agent", agentId, companyId, source: "agent_key" };
+      next();
+    });
+    app.use("/api", agentMessageRoutes(ctx.db, { service: service() }));
+    app.use(errorHandler);
+    return app;
+  }
+
+  it("opens Everest's direct chat on the first message, marks it and pushes it", async () => {
+    const { companyId, john, everest } = await seed();
+    const res = await request(agentApp(companyId, everest.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "The Aura quote needs your yes before 3pm.", priority: "urgent" });
+    expect(res.status).toBe(201);
+    expect(res.body.chat.kind).toBe("direct");
+    const [chat] = await ctx.db.select().from(issues).where(eq(issues.id, res.body.issueId));
+    expect(chat!.conversationAgentId).toBe(everest.id);
+    expect(chat!.conversationUserId).toBe(john);
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
+    expect(comment!.authorAgentId).toBe(everest.id);
+    expect(comment!.metadata?.outreach).toEqual({ priority: "urgent", subjectKey: null });
+    expect(pushes).toEqual([{ userId: john, title: "Everest: urgent", url: expect.stringContaining(`/chats/everest#comment-${res.body.commentId}`) }]);
+    const logged = await ctx.db.select().from(activityLog).where(eq(activityLog.action, "agent.message_sent"));
+    expect(logged).toHaveLength(1);
+  });
+
+  it("reuses the direct chat the person already has", async () => {
+    const { companyId, john, sales } = await seed();
+    const first = await service().send(companyId, sales.id, { userId: john, body: "One", priority: "normal" });
+    const second = await service().send(companyId, sales.id, { userId: john, body: "Two", priority: "normal" });
+    expect(second.issueId).toBe(first.issueId);
+    expect(second.updated).toBe(false);
+  });
+
+  it("refuses agents below the executives and names who to report to", async () => {
+    const { companyId, john, rep } = await seed();
+    const res = await request(agentApp(companyId, rep.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "Hello" });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain("Report this to Sales Lead");
+    expect(pushes).toEqual([]);
+  });
+
+  it("updates the earlier message on the same subject within the hour, and sends anew after it", async () => {
+    const { companyId, john, everest } = await seed();
+    const first = await service().send(companyId, everest.id, { userId: john, body: "Draft 1 ready", priority: "normal", subjectKey: "GRE-1" });
+    clock = new Date(clock.getTime() + 20 * 60_000);
+    const again = await service().send(companyId, everest.id, { userId: john, body: "Draft 2 ready", priority: "normal", subjectKey: "GRE-1" });
+    expect(again.updated).toBe(true);
+    expect(again.commentId).toBe(first.commentId);
+    const comments = await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, first.issueId));
+    expect(comments.map((c) => c.body)).toEqual(["Draft 2 ready"]);
+    clock = new Date(clock.getTime() + 90 * 60_000);
+    const later = await service().send(companyId, everest.id, { userId: john, body: "Draft 3 ready", priority: "normal", subjectKey: "GRE-1" });
+    expect(later.updated).toBe(false);
+  });
+
+  it("posts in a named group chat only when both are members", async () => {
+    const { companyId, john, ben, everest, sales } = await seed();
+    const [group] = await ctx.db.insert(issues).values({
+      companyId, title: "Website", originKind: TEAM_CHAT_ORIGIN_KIND, status: "todo", priority: "medium",
+    }).returning();
+    await ctx.db.insert(issueParticipants).values([
+      { companyId, issueId: group!.id, principalType: "user", principalId: john },
+      { companyId, issueId: group!.id, principalType: "agent", principalId: everest.id },
+    ] as never);
+    const chats = await service().listChats(companyId, everest.id, john);
+    expect(chats.map((c) => [c.kind, c.title])).toEqual([["direct", "Chat with Everest"], ["group", "Website"]]);
+
+    const sent = await service().send(companyId, everest.id, { userId: john, body: "New copy is up", priority: "normal", chatId: group!.id });
+    expect(sent.chat).toEqual({ kind: "group", title: "Website" });
+    expect(groupAlerts).toEqual([group!.id]);
+    expect(pushes).toEqual([]);
+
+    // Ben is not in it, and Sales Lead is not a member.
+    await expect(service().send(companyId, everest.id, { userId: ben, body: "x", priority: "normal", chatId: group!.id })).rejects.toThrow(/both you and this person/);
+    await expect(service().send(companyId, sales.id, { userId: john, body: "x", priority: "normal", chatId: group!.id })).rejects.toThrow(/both you and this person/);
+  });
+
+  it("leaves out people whose owner limited them to other agents", async () => {
+    const { companyId, john, ben, everest, sales } = await seed();
+    await ctx.db.insert(principalPermissionGrants).values({
+      companyId, principalType: "user", principalId: ben, permissionKey: "agents:allowlist", scope: { agentIds: [sales.id] },
+    } as never);
+    const people = await service().listPeople(companyId, everest.id);
+    expect(people.map((p) => p.userId)).toContain(john);
+    expect(people.map((p) => p.userId)).not.toContain(ben);
+    await expect(service().send(companyId, everest.id, { userId: ben, body: "x", priority: "normal" })).rejects.toThrow(/No active person/);
+    const ok = await service().send(companyId, sales.id, { userId: ben, body: "Hello Ben", priority: "fyi" });
+    const [comment] = await ctx.db.select().from(issueComments).where(and(eq(issueComments.id, ok.commentId)));
+    expect(comment!.metadata?.outreach?.priority).toBe("fyi");
+  });
+
+  it("answers 401 to a person and 422 without userId on the chat list", async () => {
+    const { companyId, everest } = await seed();
+    expect((await request(agentApp(companyId, everest.id)).get("/api/agents/me/messages/chats")).status).toBe(422);
+    const board = express();
+    board.use(express.json());
+    board.use((req, _res, next) => { (req as any).actor = { type: "board", userId: "u", companyIds: [companyId] }; next(); });
+    board.use("/api", agentMessageRoutes(ctx.db, { service: service() }));
+    board.use(errorHandler);
+    expect((await request(board).get("/api/agents/me/messages/people")).status).toBe(401);
+  });
+});

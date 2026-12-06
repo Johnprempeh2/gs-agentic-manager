@@ -18,6 +18,7 @@ const WRITES = [
   "connection_request",
   "deep_dive_log_interview",
   "deep_dive_propose_record",
+  "messaging_send",
   "paperclipControlIssueWorkspaceServices",
   "paperclipCreateApproval",
   "paperclipCreateIssue",

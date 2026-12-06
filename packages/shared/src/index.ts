@@ -70,6 +70,7 @@ export {
   type StrategyBoardActionTask,
 } from "./strategy-board.js";
 export * from "./team-chat.js";
+export * from "./agent-messages.js";
 export * from "./unblock-waiting.js";
 export * from "./prompt-injection-prevention.js";
 export * from "./prototype-review.js";

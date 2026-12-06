@@ -1177,6 +1177,8 @@ export interface IssueCommentMetadata {
   sourceRunId?: string | null;
   sourceIdentityContextId?: string | null;
   authorizationReason?: string | null;
+  /** Server-set on a message an executive agent sent first (agent messages); never accepted from a request. */
+  outreach?: { priority: "urgent" | "normal" | "fyi"; subjectKey?: string | null };
   /** Display snapshot only. Retry authority comes from the current recovery action. */
   recovery?: {
     kind: "disposition_repair_escalated";

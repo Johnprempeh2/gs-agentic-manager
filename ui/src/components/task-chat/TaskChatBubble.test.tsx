@@ -55,6 +55,17 @@ describe("TaskChatBubble attachment chips", () => {
     expect(container.textContent).not.toContain("Sent from iMessage");
   });
 
+  it("marks an agent message sent first, with Urgent only when urgent", () => {
+    const render = (item: TaskChatMessageItem) =>
+      flushSync(() => root!.render(<ThemeProvider><TaskChatBubble item={item} /></ThemeProvider>));
+    render({ id: "o1", kind: "message", author: "agent", text: "The quote needs you", outreach: { priority: "urgent" } });
+    expect(container.querySelector("[data-testid='task-chat-outreach']")?.textContent).toBe("Urgent · Messaged first");
+    render({ id: "o2", kind: "message", author: "agent", text: "Draft ready", outreach: { priority: "normal", subjectKey: "GRE-1" } });
+    expect(container.querySelector("[data-testid='task-chat-outreach']")?.textContent).toBe("Messaged first");
+    render({ id: "o3", kind: "message", author: "agent", text: "A reply" });
+    expect(container.querySelector("[data-testid='task-chat-outreach']")).toBeNull();
+  });
+
   it("shows another member's name on a left neutral bubble and keeps own messages right (GRE-1012)", () => {
     const renderItem = (item: TaskChatMessageItem) =>
       flushSync(() => root!.render(<ThemeProvider><TaskChatBubble item={item} /></ThemeProvider>));

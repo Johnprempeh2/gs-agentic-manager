@@ -1,0 +1,329 @@
+import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import {
+  agents,
+  authUsers,
+  companies,
+  companyMemberships,
+  issueComments,
+  issueParticipants,
+  issues,
+  principalPermissionGrants,
+  type Db,
+} from "@greatstone/db";
+import {
+  AGENT_MESSAGE_HOURLY_SAFETY_LIMIT,
+  AGENT_MESSAGE_SUBJECT_WINDOW_MS,
+  TEAM_CHAT_ORIGIN_KIND,
+  normalizeAgentUrlKey,
+  teamChatSnippet,
+  type AgentMessageChat,
+  type AgentMessagePerson,
+  type AgentMessageResult,
+  type IssueCommentMetadata,
+  type SendAgentMessage,
+} from "@greatstone/shared";
+import { forbidden, notFound, tooManyRequests, unprocessable } from "../errors.js";
+import { logger } from "../middleware/logger.js";
+import { logActivity } from "./activity-log.js";
+import { issueService } from "./issues.js";
+import { pushNotificationService } from "./push-notifications.js";
+import { teamChatService } from "./team-chats.js";
+
+/**
+ * Agent messages (John, 6 Dec 2026): Everest and the executive agents message
+ * people first; agents below them report up. Executives = the company lead
+ * plus the agents reporting straight to it, so the org chart decides who
+ * speaks. Messages land in the agent's direct chat with the person, or in a
+ * group chat both are members of when the agent names it.
+ */
+
+const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
+const HOUR_MS = 60 * 60_000;
+
+type OrgRow = { id: string; name: string; role: string; status: string; reportsTo: string | null; createdAt: Date };
+
+/**
+ * The lead and the executives under it. Mirrors the UI's resolveLeadAgent: a
+ * `ceo` agent if there is one, else the top of the chart with the most direct
+ * reports, else the oldest agent with no manager.
+ */
+export function resolveExecutives(rows: readonly OrgRow[]): { leadId: string | null; executiveIds: Set<string> } {
+  const active = rows.filter((row) => !DEAD_AGENT_STATUSES.includes(row.status));
+  const reports = new Map<string, number>();
+  for (const row of active) if (row.reportsTo) reports.set(row.reportsTo, (reports.get(row.reportsTo) ?? 0) + 1);
+  const roots = active
+    .filter((row) => !row.reportsTo)
+    .sort((a, b) => (reports.get(b.id) ?? 0) - (reports.get(a.id) ?? 0) || a.createdAt.getTime() - b.createdAt.getTime());
+  const lead = active.find((row) => row.role === "ceo") ?? roots[0] ?? null;
+  if (!lead) return { leadId: null, executiveIds: new Set() };
+  return {
+    leadId: lead.id,
+    executiveIds: new Set([lead.id, ...active.filter((row) => row.reportsTo === lead.id).map((row) => row.id)]),
+  };
+}
+
+/** The executive an agent reports up to (walking the chart), for the refusal message. */
+export function executiveAbove(rows: readonly OrgRow[], agentId: string, executiveIds: Set<string>): OrgRow | null {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const seen = new Set<string>();
+  let current = byId.get(agentId)?.reportsTo ?? null;
+  while (current && !seen.has(current)) {
+    if (executiveIds.has(current)) return byId.get(current) ?? null;
+    seen.add(current);
+    current = byId.get(current)?.reportsTo ?? null;
+  }
+  return null;
+}
+
+export function agentMessageService(
+  db: Db,
+  options: {
+    push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">;
+    chats?: Pick<ReturnType<typeof teamChatService>, "notifyPeople">;
+    now?: () => Date;
+  } = {},
+) {
+  const issuesSvc = issueService(db);
+  const push = options.push ?? pushNotificationService(db);
+  const chats = options.chats ?? teamChatService(db);
+  const now = options.now ?? (() => new Date());
+
+  async function orgChart(companyId: string): Promise<OrgRow[]> {
+    return db
+      .select({ id: agents.id, name: agents.name, role: agents.role, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+      .from(agents)
+      .where(eq(agents.companyId, companyId));
+  }
+
+  /** Throws 403 unless the agent may message people; returns its row. */
+  async function assertExecutive(companyId: string, agentId: string): Promise<OrgRow> {
+    const rows = await orgChart(companyId);
+    const self = rows.find((row) => row.id === agentId);
+    if (!self || DEAD_AGENT_STATUSES.includes(self.status)) throw forbidden("This agent is not active");
+    const { executiveIds } = resolveExecutives(rows);
+    if (executiveIds.has(agentId)) return self;
+    const above = executiveAbove(rows, agentId, executiveIds);
+    throw forbidden(
+      above
+        ? `Only Everest and the executive agents message people directly. Report this to ${above.name} instead, who decides what reaches them.`
+        : "Only Everest and the executive agents message people directly. Report this to your manager instead.",
+    );
+  }
+
+  /** Active company members, minus people whose owner limited them to other agents. */
+  async function people(companyId: string, agentId: string): Promise<AgentMessagePerson[]> {
+    const rows = await db
+      .select({ userId: companyMemberships.principalId, name: authUsers.name })
+      .from(companyMemberships)
+      .innerJoin(authUsers, eq(authUsers.id, companyMemberships.principalId))
+      .where(and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active"),
+      ));
+    if (!rows.length) return [];
+    const limits = await db
+      .select({ principalId: principalPermissionGrants.principalId, scope: principalPermissionGrants.scope })
+      .from(principalPermissionGrants)
+      .where(and(
+        eq(principalPermissionGrants.companyId, companyId),
+        eq(principalPermissionGrants.principalType, "user"),
+        eq(principalPermissionGrants.permissionKey, "agents:allowlist"),
+        inArray(principalPermissionGrants.principalId, rows.map((row) => row.userId)),
+      ));
+    const barred = new Set(limits
+      .filter((grant) => {
+        const ids = (grant.scope as { agentIds?: unknown } | null)?.agentIds;
+        return !(Array.isArray(ids) && ids.includes(agentId));
+      })
+      .map((grant) => grant.principalId));
+    return rows
+      .filter((row) => !barred.has(row.userId))
+      .map((row) => ({ userId: row.userId, name: row.name ?? "Team member" }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function sharedGroups(companyId: string, agentId: string, userId: string) {
+    const agentChats = db
+      .select({ issueId: issueParticipants.issueId })
+      .from(issueParticipants)
+      .where(and(eq(issueParticipants.principalType, "agent"), eq(issueParticipants.principalId, agentId)));
+    return db
+      .select({ id: issues.id, title: issues.title, originId: issues.originId, updatedAt: issues.updatedAt })
+      .from(issues)
+      .innerJoin(issueParticipants, and(
+        eq(issueParticipants.issueId, issues.id),
+        eq(issueParticipants.principalType, "user"),
+        eq(issueParticipants.principalId, userId),
+      ))
+      .where(and(
+        eq(issues.companyId, companyId),
+        eq(issues.originKind, TEAM_CHAT_ORIGIN_KIND),
+        isNull(issues.hiddenAt),
+        inArray(issues.id, agentChats),
+      ))
+      .orderBy(desc(issues.updatedAt));
+  }
+
+  async function assertMayMessage(companyId: string, agentId: string, userId: string) {
+    const allowed = await people(companyId, agentId);
+    if (!allowed.some((person) => person.userId === userId)) {
+      throw notFound("No active person with that id you may message in this company");
+    }
+  }
+
+  return {
+    assertExecutive,
+
+    async listPeople(companyId: string, agentId: string) {
+      await assertExecutive(companyId, agentId);
+      return people(companyId, agentId);
+    },
+
+    /** Where the agent can reach this person: its direct chat, then shared group chats, newest first. */
+    async listChats(companyId: string, agentId: string, userId: string): Promise<AgentMessageChat[]> {
+      const self = await assertExecutive(companyId, agentId);
+      await assertMayMessage(companyId, agentId, userId);
+      const direct = await issuesSvc.getConversation(companyId, agentId, userId);
+      const groups = await sharedGroups(companyId, agentId, userId);
+      return [
+        {
+          kind: "direct",
+          issueId: direct && !direct.hiddenAt ? direct.id : null,
+          title: `Chat with ${self.name}`,
+          lastActivityAt: direct && !direct.hiddenAt ? direct.updatedAt.toISOString() : null,
+        },
+        ...groups.map((group) => ({
+          kind: "group" as const,
+          issueId: group.id,
+          title: group.title,
+          lastActivityAt: group.updatedAt.toISOString(),
+        })),
+      ];
+    },
+
+    async send(
+      companyId: string,
+      agentId: string,
+      input: SendAgentMessage,
+      meta: { runId?: string | null } = {},
+    ): Promise<AgentMessageResult> {
+      const self = await assertExecutive(companyId, agentId);
+      await assertMayMessage(companyId, agentId, input.userId);
+      const at = now();
+
+      // Pick the chat: a named group both are in, else the direct chat (opened on first use).
+      let chat: { id: string; identifier: string | null; title: string; originKind: string | null; originId: string | null; kind: "direct" | "group" };
+      if (input.chatId) {
+        const group = (await sharedGroups(companyId, agentId, input.userId)).find((row) => row.id === input.chatId);
+        if (!group) throw unprocessable("That chat does not have both you and this person in it. Leave chatId out to use your direct chat.");
+        chat = { id: group.id, identifier: null, title: group.title, originKind: TEAM_CHAT_ORIGIN_KIND, originId: group.originId, kind: "group" };
+      } else {
+        let direct = await issuesSvc.getConversation(companyId, agentId, input.userId);
+        if (direct?.hiddenAt) throw unprocessable("This person has closed their chat with you. Use a shared group chat instead.");
+        if (!direct) {
+          direct = await issuesSvc.create(companyId, {
+            title: `Chat with ${self.name}`,
+            assigneeAgentId: agentId,
+            conversationAgentId: agentId,
+            conversationUserId: input.userId,
+            conversationState: "waiting",
+            status: "in_review",
+            createdByUserId: input.userId,
+          } as never) as NonNullable<typeof direct>;
+          await logActivity(db, {
+            companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+            action: "issue.conversation_opened", entityType: "issue", entityId: direct.id,
+            details: { agentId, userId: input.userId, openedBy: "agent_message" },
+          });
+        }
+        chat = { id: direct.id, identifier: direct.identifier ?? null, title: direct.title, originKind: direct.originKind ?? null, originId: direct.originId ?? null, kind: "direct" };
+      }
+
+      // Loop guard (not a quota).
+      const [{ count }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(issueComments)
+        .where(and(
+          eq(issueComments.issueId, chat.id),
+          eq(issueComments.authorAgentId, agentId),
+          gte(issueComments.createdAt, new Date(at.getTime() - HOUR_MS)),
+          sql`${issueComments.metadata} -> 'outreach' is not null`,
+        ));
+      if (count >= AGENT_MESSAGE_HOURLY_SAFETY_LIMIT) {
+        throw tooManyRequests(`You have sent ${count} messages to this person in the last hour. Wait, or put the rest in one message.`);
+      }
+
+      const outreach: NonNullable<IssueCommentMetadata["outreach"]> = { priority: input.priority, subjectKey: input.subjectKey ?? null };
+      // The comment service rebuilds an agent comment's metadata, so the
+      // outreach marker is set on the saved row afterwards.
+      const markOutreach = async (id: string, existing: IssueCommentMetadata | null) => {
+        await db
+          .update(issueComments)
+          .set({ metadata: { ...(existing ?? { version: 1 as const, sections: [] }), outreach } })
+          .where(eq(issueComments.id, id));
+      };
+
+      // Same subject inside the hour: update the earlier message instead of adding another.
+      let updated = false;
+      let commentId: string;
+      const earlier = input.subjectKey
+        ? (await db
+          .select({ id: issueComments.id, metadata: issueComments.metadata })
+          .from(issueComments)
+          .where(and(
+            eq(issueComments.issueId, chat.id),
+            eq(issueComments.authorAgentId, agentId),
+            isNull(issueComments.deletedAt),
+            gte(issueComments.createdAt, new Date(at.getTime() - AGENT_MESSAGE_SUBJECT_WINDOW_MS)),
+            sql`${issueComments.metadata} -> 'outreach' ->> 'subjectKey' = ${input.subjectKey}`,
+          ))
+          .orderBy(desc(issueComments.createdAt))
+          .limit(1))[0]
+        : undefined;
+      if (earlier) {
+        await db.update(issueComments).set({ body: input.body, updatedAt: at }).where(eq(issueComments.id, earlier.id));
+        await markOutreach(earlier.id, earlier.metadata);
+        await db.update(issues).set({ updatedAt: at }).where(eq(issues.id, chat.id));
+        commentId = earlier.id;
+        updated = true;
+      } else {
+        const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" });
+        await markOutreach(comment.id, comment.metadata);
+        commentId = comment.id;
+      }
+
+      await logActivity(db, {
+        companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+        action: "agent.message_sent", entityType: "issue", entityId: chat.id,
+        details: { toUserId: input.userId, commentId, chatKind: chat.kind, priority: input.priority, subjectKey: input.subjectKey ?? null, updated },
+      });
+
+      // Every message notifies; the person's own quiet hours and pause still apply.
+      try {
+        if (chat.kind === "group") {
+          await chats.notifyPeople(
+            { id: chat.id, companyId, identifier: chat.identifier, title: chat.title, originKind: chat.originKind, originId: chat.originId },
+            { id: commentId, body: input.body },
+            { type: "agent", id: agentId },
+          );
+        } else {
+          const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, companyId));
+          const ref = normalizeAgentUrlKey(self.name) ?? agentId;
+          await push.sendToUser(companyId, input.userId, {
+            title: input.priority === "urgent" ? `${self.name}: urgent` : self.name,
+            body: teamChatSnippet(input.body),
+            url: `/${company?.prefix ?? ""}/chats/${encodeURIComponent(ref)}#comment-${commentId}`,
+            tag: `chat:${chat.id}`,
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, issueId: chat.id }, "agent message push failed");
+      }
+
+      return { issueId: chat.id, commentId, chat: { kind: chat.kind, title: chat.title }, updated };
+    },
+  };
+}
+
+export type AgentMessageService = ReturnType<typeof agentMessageService>;

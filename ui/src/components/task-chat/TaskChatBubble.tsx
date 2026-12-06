@@ -231,6 +231,15 @@ function TaskChatBubbleContent({
       )}
     >
       {beforeTurn ? <div className="w-full pb-1">{beforeTurn}</div> : null}
+      {item.author === "agent" && item.outreach ? (
+        // An executive agent spoke first (agent messages, 6 Dec 2026).
+        <span className="px-1 text-(length:--text-micro) text-muted-foreground" data-testid="task-chat-outreach">
+          {item.outreach.priority === "urgent" ? (
+            <span className="font-semibold text-status-danger">Urgent · </span>
+          ) : null}
+          Messaged first
+        </span>
+      ) : null}
       {isOtherHuman && item.authorName && item.showAuthorName !== false ? (
         <span
           className="flex items-center gap-2 px-1"

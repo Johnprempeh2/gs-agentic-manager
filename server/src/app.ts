@@ -89,6 +89,7 @@ import { registerWebsitePublishStarter } from "./services/website/publish-approv
 import { websitePublishStarter } from "./services/website/publish.js";
 import { intelligenceRoutes } from "./routes/intelligence.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
+import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
 import { agentRoutes } from "./routes/agents.js";
 import type { SetupTokenSessionService } from "./services/setup-token-session.js";
@@ -820,6 +821,8 @@ export async function createApp(
   registerWebsitePublishStarter(websitePublishStarter(db));
   api.use(intelligenceRoutes(db));
   api.use(teamChatRoutes(db));
+  // Everest and the executive agents message people first (John, 6 Dec 2026).
+  api.use(agentMessageRoutes(db));
   api.use(teamsCatalogRoutes(db));
   // The setup-token login session service. The router builds it and hands it
   // back through the callback below, so the shutdown hook can cancel every live
