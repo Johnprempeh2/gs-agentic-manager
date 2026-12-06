@@ -70,7 +70,7 @@ The skill/reference inventory and eval cases are the only normative behavior sou
 | skill:skills/paperclip/SKILL.md:planning-required-when-planning-requested:624 | optional_agent_tool | skills/paperclip/SKILL.md:624 |
 | skill:skills/paperclip/SKILL.md:key-endpoints-hot-routes:657 | optional_agent_tool | skills/paperclip/SKILL.md:657 |
 | skill:skills/paperclip/SKILL.md:searching-issues:686 | optional_agent_tool | skills/paperclip/SKILL.md:686 |
-| skill:skills/paperclip/SKILL.md:full-reference:696 | optional_agent_tool | skills/paperclip/SKILL.md:696 |
+| skill:skills/paperclip/SKILL.md:full-reference:698 | optional_agent_tool | skills/paperclip/SKILL.md:698 |
 | skill:skills/paperclip/references/artifacts.md:generated-artifacts-and-work-products:1 | always_agent_tool | skills/paperclip/references/artifacts.md:1 |
 | skill:skills/paperclip/references/artifacts.md:workspace-only-file-references:15 | optional_agent_tool | skills/paperclip/references/artifacts.md:15 |
 | skill:skills/paperclip/references/cases.md:cases:1 | optional_agent_tool | skills/paperclip/references/cases.md:1 |

@@ -449,9 +449,9 @@
       ]
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:full-reference:696",
+      "id": "skill:skills/paperclip/SKILL.md:full-reference:698",
       "sourceKind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md:696",
+      "sourceAnchor": "skills/paperclip/SKILL.md:698",
       "title": "Full Reference",
       "expectedSemantics": "Skill guidance headed “Full Reference”.",
       "primaryDisposition": "optional_agent_tool",

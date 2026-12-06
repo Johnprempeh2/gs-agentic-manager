@@ -797,6 +797,61 @@ function statusQuery(req: Request): string[] | undefined {
   return statuses.length > 0 ? statuses : undefined;
 }
 
+/**
+ * Every query name `GET /companies/:companyId/issues` reads. An unknown name is
+ * the caller's mistake: `assigneeId=` used to be ignored and returned every
+ * company task instead of the caller's own (GRE-7555).
+ */
+const ISSUE_LIST_QUERY_NAMES = [
+  "afterId",
+  "assigneeAgentId",
+  "assigneeUserId",
+  "attention",
+  "createdByAgentId",
+  "createdFromIssueId",
+  "descendantOf",
+  "dueBefore",
+  "excludeParked",
+  "excludeRoutineExecutions",
+  "executionWorkspaceId",
+  "hasPlanDocument",
+  "inboxArchivedByUserId",
+  "includeBlockedBy",
+  "includeBlockedInboxAttention",
+  "includeBlocks",
+  "includeLiveDescendantSummary",
+  "includePluginOperations",
+  "includeRoutineExecutions",
+  "labelId",
+  "limit",
+  "offset",
+  "originId",
+  "originKind",
+  "originKindPrefix",
+  "overdue",
+  "parentId",
+  "parentIssueId",
+  "participantAgentId",
+  "priority",
+  "projectId",
+  "q",
+  "sortDir",
+  "sortField",
+  "status",
+  "teamId",
+  "touchedByUserId",
+  "unreadForUserId",
+  "updatedSince",
+  "view",
+  "work",
+  "workspaceId",
+] as const;
+
+function unknownIssueListQueryNames(req: Request): string[] {
+  const valid: readonly string[] = ISSUE_LIST_QUERY_NAMES;
+  return Object.keys(req.query).filter((name) => !valid.includes(name));
+}
+
 function buildAttachmentContentPath(attachmentId: string): string {
   return `/api/attachments/${attachmentId}/content`;
 }
@@ -9075,6 +9130,14 @@ export function issueRoutes(
     if (isTaskBridgeKeyActor(req)) {
       res.status(403).json({
         error: "Task bridge keys cannot use company-wide issue list APIs",
+      });
+      return;
+    }
+    const unknownQueryNames = unknownIssueListQueryNames(req);
+    if (unknownQueryNames.length > 0) {
+      res.status(400).json({
+        error: `Unknown query name ${unknownQueryNames.map((name) => `"${name}"`).join(", ")}. Valid names: ${ISSUE_LIST_QUERY_NAMES.join(", ")}`,
+        validQueryNames: ISSUE_LIST_QUERY_NAMES,
       });
       return;
     }
