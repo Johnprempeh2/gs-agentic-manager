@@ -76,11 +76,11 @@ function statusBadge(status: string) {
       return { label: "For Review", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" };
     case "approved":
     case "merged":
-      return { label: "Completed", className: "bg-green-500/10 text-green-600 dark:text-green-400" };
+      return { label: "Completed", className: "bg-status-success-soft text-status-success-foreground" };
     case "changes_requested":
       return { label: "Changes Requested", className: "bg-orange-500/10 text-orange-600 dark:text-orange-400" };
     case "failed":
-      return { label: "Failed", className: "bg-red-500/10 text-red-600 dark:text-red-400" };
+      return { label: "Failed", className: "bg-status-danger-soft text-status-danger-foreground" };
     default:
       return { label: status, className: "bg-muted text-muted-foreground" };
   }
@@ -302,11 +302,12 @@ function DocumentViewer({
       {needsAction && (
         <div className="border-t border-border px-4 py-3 bg-background shrink-0">
           <p className="text-(length:--text-micro) text-muted-foreground mb-2">This document needs your review.</p>
+          {/* Shared decision pattern (design guide, "Decision buttons"): filled primary yes, outline destructive-text no. */}
           <div className="flex items-center gap-3">
-            <Button size="lg" className="h-11 px-8 text-base font-semibold flex-1 rounded-lg bg-green-700 hover:bg-green-800 text-white border-0" onClick={onApprove}>
+            <Button size="lg" className="flex-1" onClick={onApprove}>
               Approve
             </Button>
-            <Button size="lg" className="h-11 px-8 text-base font-semibold flex-1 rounded-lg bg-red-900 hover:bg-red-950 text-white border-0" onClick={() => {
+            <Button size="lg" variant="outline" className="flex-1 text-destructive hover:text-destructive" onClick={() => {
               onReject?.();
               onBack();
             }}>
@@ -316,10 +317,10 @@ function DocumentViewer({
         </div>
       )}
       {isApproved && (
-        <div className="border-t border-green-500/30 bg-green-500/5 px-4 py-3 shrink-0">
+        <div className="border-t border-status-success/30 bg-status-success-soft px-4 py-3 shrink-0">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-green-500" />
-            <p className="text-(length:--text-compact) font-medium text-green-700 dark:text-green-400">
+            <CheckCircle2 className="h-4 w-4 text-status-success" />
+            <p className="text-(length:--text-compact) font-medium text-status-success-foreground">
               Approved: hire tasks created
             </p>
           </div>
