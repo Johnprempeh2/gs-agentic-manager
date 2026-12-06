@@ -103,7 +103,21 @@ describe("WebsiteDeployPanel", () => {
     expect(runLabel({ ...run, action: "deploy", status: "completed", conclusion: "failure" })).toBe("Deploy to live failed");
     expect(runLabel({ ...run, action: "direct", status: "completed", conclusion: "success" })).toBe("Deployed straight to live");
     expect(runLabel({ ...run, action: "rollback", status: "completed", conclusion: "success" })).toBe("Rolled back");
+    // The site is live once the live job ends well, while the editor preview rebuilds or after it failed.
+    expect(runLabel({ ...run, action: "direct", status: "in_progress", conclusion: null, liveDone: true })).toBe("Deployed straight to live");
+    expect(runLabel({ ...run, action: "direct", status: "completed", conclusion: "success", liveDone: true, warning: "w" })).toBe("Deployed straight to live");
     expect(waitingCount(status({ commits: [] }))).toBe(1);
+  });
+
+  it("shows a failed editor preview as a warning on a Deploy that worked", async () => {
+    const el = await mount(status({ runs: [{ id: 2, action: "direct", request: "r", status: "completed", conclusion: "success", createdAt: "", url: "https://github.com/x",
+      liveDone: true, warning: "greatstoneint.com is live and checked.",
+      steps: [{ name: "Deploy to greatstoneint.com", status: "completed", conclusion: "success" }, { name: "Refresh the editor preview", status: "completed", conclusion: "warning" }] }] }));
+    const run = el.querySelector("[data-testid=website-deploy-run]");
+    expect(run?.textContent).toContain("Deployed straight to live");
+    expect(run?.textContent).toContain("greatstoneint.com is live and checked.");
+    expect(run?.querySelector("[aria-label=Warning]")).not.toBeNull();
+    expect(run?.querySelector("[aria-label=Failed]")).toBeNull();
   });
 
   it("labels Staging and Live side by side, each with its commit, release, time and address", async () => {
