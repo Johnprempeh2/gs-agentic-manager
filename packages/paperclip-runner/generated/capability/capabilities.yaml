@@ -263,9 +263,9 @@
       "expectedMockState": "runtime_decision_record"
     },
     {
-      "id": "skill:skills/paperclip/SKILL.md:696",
+      "id": "skill:skills/paperclip/SKILL.md:698",
       "kind": "skill_heading",
-      "sourceAnchor": "skills/paperclip/SKILL.md#L696:full-reference",
+      "sourceAnchor": "skills/paperclip/SKILL.md#L698:full-reference",
       "heading": "Full Reference",
       "primaryDisposition": "control_plane_owned",
       "semanticOperation": "runtime_reconciliation",
