@@ -10,6 +10,7 @@ import type {
   ToolMcpGatewayWithTokens,
 } from "@greatstone/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toolsApi } from "@/api/tools";
 import { ConnectClientDialog } from "./ConnectClientDialog";
 
 const copyTextMock = vi.hoisted(() => vi.fn());
@@ -138,6 +139,14 @@ function gateway(token: ToolMcpGatewayToken): ToolMcpGatewayWithTokens {
   };
 }
 
+// Radix checkboxes measure themselves; jsdom has no ResizeObserver.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(globalThis as any).ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 describe("ConnectClientDialog", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
@@ -186,5 +195,62 @@ describe("ConnectClientDialog", () => {
       `${window.location.origin}/api/tool-gateway/gateways/public-1/mcp`,
     ));
     expect(container.textContent).not.toContain("pcgw_FULL_SECRET");
+  });
+
+  async function renderWithoutTokens() {
+    const persisted = storedToken();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(toolsApi.createGatewayToken).mockResolvedValue({ ...persisted, token: "pcgw_NEW" });
+    flushSync(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ConnectClientDialog
+            gateway={gateway(persisted)}
+            open
+            onOpenChange={vi.fn()}
+            createdTokens={[]}
+            onTokenCreated={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  }
+
+  function clickIssue() {
+    const issue = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Issue a token");
+    if (!issue) throw new Error("issue button missing");
+    flushSync(() => issue.click());
+  }
+
+  it("issues a token with both actions by default (GRE-7561)", async () => {
+    await renderWithoutTokens();
+    clickIssue();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+
+    expect(toolsApi.createGatewayToken).toHaveBeenCalledWith(
+      "company-1",
+      "gateway-1",
+      expect.objectContaining({ allowedActions: ["tools/list", "tools/call"] }),
+    );
+  });
+
+  it("issues a list-only token when tools/call is turned off (GRE-7561)", async () => {
+    await renderWithoutTokens();
+    const callBox = container.querySelector<HTMLButtonElement>('button[role="checkbox"][aria-label="tools/call"]');
+    if (!callBox) throw new Error("tools/call checkbox missing");
+    flushSync(() => callBox.click());
+    expect(
+      container.querySelector<HTMLButtonElement>('button[role="checkbox"][aria-label="tools/list"]')?.disabled,
+    ).toBe(true);
+
+    clickIssue();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+
+    expect(toolsApi.createGatewayToken).toHaveBeenCalledWith(
+      "company-1",
+      "gateway-1",
+      expect.objectContaining({ allowedActions: ["tools/list"] }),
+    );
   });
 });

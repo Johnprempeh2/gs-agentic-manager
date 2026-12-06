@@ -17,7 +17,9 @@ import {
   isGatewayOn,
   maskedTokenLabel,
   orderedSnippets,
+  tokenActionsLabel,
   tokenStatus,
+  toggleTokenAction,
 } from "./gateway-helpers";
 
 const NOW = new Date("2026-06-16T12:00:00.000Z").getTime();
@@ -239,5 +241,24 @@ describe("deriveGatewayApps", () => {
 
   it("returns nothing without a profile", () => {
     expect(deriveGatewayApps(undefined, applications, connections)).toEqual([]);
+  });
+});
+
+describe("toggleTokenAction (GRE-7561)", () => {
+  it("turns tools/call off to make a list-only token", () => {
+    expect(toggleTokenAction(["tools/list", "tools/call"], "tools/call", false)).toEqual(["tools/list"]);
+  });
+
+  it("keeps the fixed order when an action is turned back on", () => {
+    expect(toggleTokenAction(["tools/call"], "tools/list", true)).toEqual(["tools/list", "tools/call"]);
+  });
+
+  it("never leaves a token with no actions", () => {
+    expect(toggleTokenAction(["tools/list"], "tools/list", false)).toEqual(["tools/list"]);
+  });
+
+  it("labels a token by its allowed actions", () => {
+    expect(tokenActionsLabel(token({ allowedActions: ["tools/list"] }))).toBe("tools/list");
+    expect(tokenActionsLabel(token())).toBe("tools/list, tools/call");
   });
 });
