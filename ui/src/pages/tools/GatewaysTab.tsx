@@ -12,6 +12,8 @@ import { agentsApi } from "@/api/agents";
 import { projectsApi } from "@/api/projects";
 import { toolsApi } from "@/api/tools";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/context/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -285,8 +287,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
           <div className="grid gap-3 md:grid-cols-(--gtc-60)">
             <label className="space-y-1.5 text-sm">
               <span className="text-xs font-medium text-muted-foreground">Gateway name</span>
-              <input
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              <Input
                 value={createDraft.name}
                 onChange={(event) => setCreateDraft((current) => ({ ...current, name: event.target.value }))}
                 placeholder="Engineering laptops"
@@ -315,8 +316,8 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
           </div>
           <label className="space-y-1.5 text-sm">
             <span className="text-xs font-medium text-muted-foreground">Description</span>
-            <textarea
-              className="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            <Textarea
+              className="min-h-20"
               value={createDraft.description}
               onChange={(event) => setCreateDraft((current) => ({ ...current, description: event.target.value }))}
               placeholder="Who this endpoint is for and when it should be rotated."
@@ -406,8 +407,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                     <div className="grid gap-3 md:grid-cols-2">
                       <label className="space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">Token name</span>
-                        <input
-                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        <Input
                           value={tokenDraft.name}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
@@ -421,8 +421,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                       </label>
                       <label className="space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">Client label</span>
-                        <input
-                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        <Input
                           value={tokenDraft.clientLabel}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
@@ -438,8 +437,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                     <div className="grid gap-3 md:grid-cols-[1fr_auto]">
                       <label className="space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">Owner note</span>
-                        <input
-                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        <Input
                           value={tokenDraft.ownerNote}
                           onChange={(event) =>
                             setTokenDrafts((current) => ({
@@ -453,8 +451,7 @@ export function GatewaysTab({ companyId }: { companyId: string }) {
                       </label>
                       <label className="space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">Expires</span>
-                        <input
-                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        <Input
                           type="date"
                           value={tokenDraft.expiresAt}
                           onChange={(event) =>
