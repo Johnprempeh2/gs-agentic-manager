@@ -110,3 +110,5 @@ Escape hatch:
 
 `paperclipApiRequest` is limited to paths under `/api` and JSON bodies. It is
 meant for endpoints that do not yet have a dedicated MCP tool.
+Use `api_search` first to find the endpoint: it searches the server's
+`/api/openapi.json` by words and returns method and path ready to pass in.

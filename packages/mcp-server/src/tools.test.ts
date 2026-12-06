@@ -637,4 +637,23 @@ describe("paperclip MCP tools", () => {
     await getTool("studio_list_videos").execute({ favourite: true });
     expect(String(fetchMock.mock.calls[3]![0])).toContain("favourite=true");
   });
+  it("api_search finds admin endpoints in the OpenAPI spec, ready for paperclipApiRequest", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mockJsonResponse({
+      paths: {
+        "/api/companies/{companyId}/member-teams": {
+          get: { summary: "List the company's teams of people" },
+          post: { summary: "Create a team of people", requestBody: { content: { "application/json": { schema: { type: "object" } } } } },
+        },
+        "/api/issues/{id}": { get: { summary: "Get an issue" } },
+      },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const tool = getTool("api_search");
+    const result = await tool.execute({ query: "team CREATE" });
+    expect(String(fetchMock.mock.calls[0]![0])).toBe("http://localhost:3100/api/openapi.json");
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      total: 1,
+      results: [{ method: "POST", path: "/companies/{companyId}/member-teams", summary: "Create a team of people", body: { type: "object" } }],
+    });
+  });
 });
