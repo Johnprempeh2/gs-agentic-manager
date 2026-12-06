@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { assets, companySecrets, documentRevisions, documents, websiteEntry, websitePage, websiteSite } from "@greatstone/db";
 import {
+  PUBLIC_NETLIFY_SITE_ID,
   WEBSITE_CONTENT_MAX_BYTES,
   websiteEntrySummary,
   type CreateWebsiteEntry,
@@ -25,6 +26,7 @@ import {
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { secretService } from "../secrets.js";
 import { WEBSITE_MESSAGES } from "./messages.js";
+import { pcDevPreviewUrl } from "./pc-staging.js";
 import { websiteMediaExt } from "./media-file.js";
 import { checkWebsiteConnection, websiteConnectRefusal, type WebsiteConnectionChecker, type WebsiteConnectInput } from "./connect-check.js";
 
@@ -62,7 +64,7 @@ export function toWebsiteSite(row: SiteRow, secretName: string | null = null): W
     editorOrigins: row.editorOrigins,
     editorFrameOrigin: row.editorFrameOrigin,
     livePreviewUrl: row.livePreviewUrl,
-    devPreviewUrl: row.devPreviewUrl,
+    devPreviewUrl: pcDevPreviewUrl(row, PUBLIC_NETLIFY_SITE_ID),
     checkPaths: row.checkPaths,
     liveReleaseId: row.liveReleaseId,
     archivedAt: row.archivedAt?.toISOString() ?? null,
