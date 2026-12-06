@@ -303,6 +303,7 @@ import {
 import { privateJsonEtag } from "../middleware/private-json-etag.js";
 import { createRequestPromiseMemo } from "../lib/request-promise-memo.js";
 import { createConcurrencyLimiter } from "../lib/concurrency-limiter.js";
+import { parseStatusFilter } from "../lib/status-filter.js";
 import {
   assertBoard,
   assertCompanyAccess,
@@ -373,7 +374,6 @@ import {
   ISSUE_WAKE_DIAGNOSTICS_LOOKBACK_DAYS,
   ISSUE_WAKE_DIAGNOSTICS_MAX_ACTIVITY_RECORDS,
   ISSUE_WAKE_DIAGNOSTICS_MAX_WAKE_REQUESTS,
-  parseStatusFilter,
   readAcceptedPlanConfirmationTarget,
   type IssuePostCommitAction,
 } from "../services/issues.js";

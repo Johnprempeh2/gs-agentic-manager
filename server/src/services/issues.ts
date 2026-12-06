@@ -214,6 +214,7 @@ import { buildIssueChanges } from "./issue-change-receipt.js";
 import { projectSafeChatPublication } from "./chat-publication-projection.js";
 import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-interaction-resolution.js";
 import { listOpenBlockedDependents } from "./issue-blocker-handoff.js";
+import { parseStatusFilter } from "../lib/status-filter.js";
 
 const ALL_ISSUE_STATUSES = [
   "backlog",
@@ -1914,24 +1915,7 @@ export function deriveIssueCommentRunLogAttribution(
   return derivedByCommentId;
 }
 
-// Express's default `qs` parser binds repeated query keys to a `string[]`,
-// so a request like `?status=todo&status=in_progress` arrives here as an
-// array. Single-key + comma-separated forms remain valid too; normalize the
-// supported shapes once so the service contract matches runtime reality.
-export function parseStatusFilter(
-  input: string | readonly string[] | undefined,
-): string[] {
-  if (input === undefined || input === null) return [];
-  const entries = Array.isArray(input)
-    ? input
-    : typeof input === "string"
-      ? [input]
-      : [];
-  return entries
-    .flatMap((entry) => (typeof entry === "string" ? entry.split(",") : []))
-    .map((status) => status.trim())
-    .filter(Boolean);
-}
+export { parseStatusFilter };
 
 export interface IssueFilters {
   attention?: "blocked";
