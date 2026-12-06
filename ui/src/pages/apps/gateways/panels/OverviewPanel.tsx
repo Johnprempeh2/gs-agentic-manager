@@ -10,6 +10,7 @@ import {
   activeTokenCount,
   allowedToolsLabel,
   expiringTokenCount,
+  formatOwner,
   formatScope,
   type GatewayAppRow,
   gatewayAppDisplayName,
@@ -92,6 +93,7 @@ export function OverviewPanel({
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
+          <Chip>Owner · {formatOwner(gateway, agentNames)}</Chip>
           <Chip>Scope · {formatScope(gateway, projectNames, agentNames)}</Chip>
           <Chip>Profile · {profile?.name ?? "Unavailable"}</Chip>
           <Chip>{active} active {active === 1 ? "token" : "tokens"}</Chip>
