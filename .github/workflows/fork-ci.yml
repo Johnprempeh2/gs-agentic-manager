@@ -158,6 +158,11 @@ jobs:
       - name: Mac installer release tag
         run: node --test scripts/install-sh.test.mjs
 
+      # GRE-7523: the sandbox wait helper's ready, timeout and dead-start
+      # exits, against a stub server (about 5 seconds).
+      - name: Sandbox wait helper
+        run: node --test scripts/sandbox-wait.test.mjs
+
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The
       # ui-budgets job in metric-budgets.yml stays manual.
