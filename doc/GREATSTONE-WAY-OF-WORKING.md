@@ -293,6 +293,12 @@ Merging does not change the live app. A version goes live in these steps.
    summary; other pull requests skip it. A `check` line fails that job (not
    the Fork CI result): Harbor clears it with a note on the pull request
    before the merge. Green or skipped: say "licences ok" in the ready check.
+
+   **Graduated switch list (GRE-7534).** If the pull request changes
+   `GRADUATED_INSTANCE_FEATURE_KEYS` in `packages/shared/src/feature-catalog.ts`,
+   comment on GRE-83 naming the product brief row Harbor must update. (Eleven
+   switches graduated in October, but the brief still called them beta until
+   Harbor caught it in rev 9.)
 2. **Merge (Keystone).** `gh pr merge` when the verdict is "Ready to merge" and
    CI is green (Fork CI, or `local-ci` when GitHub could not start it; see
    "The merge rule"); for a big change, also after Flint's checks pass. Keystone never
