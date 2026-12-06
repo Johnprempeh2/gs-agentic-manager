@@ -190,7 +190,14 @@ describe("TokensPanel", () => {
     expect(container.textContent).toContain("Active");
   });
 
-  it("autofills a token name, reuses it as the client label, and reveals the token once", async () => {
+  function formInput(form: HTMLFormElement, label: string) {
+    const field = [...form.querySelectorAll("label")].find((el) => el.textContent?.includes(label));
+    const input = field?.querySelector<HTMLInputElement>("input");
+    if (!input) throw new Error(`Input "${label}" not found`);
+    return input;
+  }
+
+  it("autofills a token name, falls back to it when the client label is empty, and reveals the token once", async () => {
     const created = { ...token({ id: "new-token" }), token: "pcgw_live_FULLSECRETVALUE" };
     createGatewayTokenMock.mockResolvedValue(created);
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -201,9 +208,10 @@ describe("TokensPanel", () => {
     await clickButton("Issue token");
     const form = container.querySelector("form");
     if (!form) throw new Error("token form not found");
-    const nameInput = form.querySelector<HTMLInputElement>('input:not([type="date"])');
-    if (!nameInput) throw new Error("token name input not found");
+    const nameInput = formInput(form, "Token name");
     expect(nameInput.value).toMatch(/^cto-agents-\d{12}$/);
+    expect(formInput(form, "Client label").value).toBe("");
+    expect(form.textContent).not.toContain("Also used as the client label");
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -225,6 +233,54 @@ describe("TokensPanel", () => {
 
     await clickButton("Copy");
     expect(writeText).toHaveBeenCalledWith("pcgw_live_FULLSECRETVALUE");
+  });
+
+  it("issues a token with a client label that differs from its name (GRE-7562)", async () => {
+    createGatewayTokenMock.mockResolvedValue({ ...token({ id: "new-token" }), token: "pcgw_live_FULLSECRETVALUE" });
+    await render(<TokensPanel companyId="company-1" gateway={gateway()} />);
+
+    await clickButton("Issue token");
+    const form = container.querySelector("form");
+    if (!form) throw new Error("token form not found");
+    const labelInput = formInput(form, "Client label");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(labelInput, "  Cursor on John's laptop  ");
+    await act(async () => {
+      labelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const name = formInput(form, "Token name").value;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+
+    expect(createGatewayTokenMock).toHaveBeenCalledWith(
+      "company-1",
+      "gateway-1",
+      expect.objectContaining({ name, clientLabel: "Cursor on John's laptop" }),
+    );
+  });
+
+  it("shows the client label on a token row only when it differs from the name (GRE-7562)", async () => {
+    await render(
+      <TokensPanel
+        companyId="company-1"
+        gateway={gateway({
+          tokens: [
+            token({ id: "labelled", name: "cto-cursor", clientLabel: "Cursor" }),
+            token({ id: "same", name: "cto-plain", clientLabel: "cto-plain", createdAt: "2026-05-01T00:00:00.000Z" }),
+          ],
+        })}
+      />,
+    );
+    await clickButtonContaining("Token history");
+
+    const table = container.querySelector("table");
+    if (!table) throw new Error("token table not found");
+    const rows = [...table.querySelectorAll("tbody tr")];
+    expect(rows[0]?.textContent).toContain("Client: Cursor");
+    expect(rows[0]?.textContent).toContain("Local IDE");
+    expect(rows[1]?.textContent).not.toContain("Client:");
   });
 
   it("gates revoke behind a typed confirmation matching the token name", async () => {
