@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   SELF_HANDOFF_GRACE_MS,
+  buildSelfHandoffGraceStopNote,
   decideReassignmentRunStop,
   listChangedFilesWithGit,
   parseChangedFiles,
@@ -18,6 +19,26 @@ const base = {
   actorAgentId: "agent-board",
   actorRunId: null,
 };
+
+describe("buildSelfHandoffGraceStopNote (GRE-7614)", () => {
+  it("names the run and quotes its last summary", () => {
+    const note = buildSelfHandoffGraceStopNote({ id: "run-a", resultJson: { summary: "PR open.\nWalk still running." } });
+    expect(note).toContain("`run-a`");
+    expect(note).toContain("was not done");
+    expect(note).toContain('"PR open. Walk still running."');
+  });
+
+  it("prefers the native summary and says no summary when there is none", () => {
+    expect(buildSelfHandoffGraceStopNote({ id: "r", resultJson: { summary: "old", nativeResult: { summary: "new" } } }))
+      .toContain('"new"');
+    expect(buildSelfHandoffGraceStopNote({ id: "r", resultJson: null })).toContain("Its last summary: no summary.");
+  });
+
+  it("does not publish raw narration as the summary", () => {
+    expect(buildSelfHandoffGraceStopNote({ id: "r", resultJson: { summary: "Let me check the walk output" } }))
+      .toContain("no summary");
+  });
+});
 
 describe("decideReassignmentRunStop (GRE-36)", () => {
   it("lets a run that hands its own task over finish its turn, with a bounded grace", () => {
