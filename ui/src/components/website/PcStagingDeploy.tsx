@@ -39,6 +39,9 @@ export function shipList(status: WebsiteProductionStatus) {
   return { code, pages, entries, total: code.length + pages.length + entries.length };
 }
 
+// A desktop-width page shrunk to the card: 1000 by 700 at 16 percent fills the 160 by 112 picture.
+const FRAME_STYLE = { width: 1000, height: 700, transform: "scale(0.16)" } as const;
+
 function PagePicture({ base, path, label }: { base: string; path: string; label: string }) {
   // A live picture of the page on PC staging: the real page, scaled down, not clickable. Opens full size in a new tab.
   return (
@@ -51,7 +54,8 @@ function PagePicture({ base, path, label }: { base: string; path: string; label:
           tabIndex={-1}
           aria-hidden
           sandbox="allow-scripts allow-same-origin"
-          className="pointer-events-none absolute left-0 top-0 h-[700px] w-[1000px] origin-top-left scale-[0.16]"
+          className="pointer-events-none absolute left-0 top-0 origin-top-left"
+          style={FRAME_STYLE}
         />
       </div>
       <p className="truncate text-xs text-muted-foreground group-hover:text-foreground">{path}</p>
