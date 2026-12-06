@@ -214,6 +214,24 @@ export function projectAgentInheritedHostEnv(
 }
 
 /**
+ * The env an adapter hands to a child it starts outside `runChildProcess`
+ * (runtime install, command probes, model listing) or passes as explicit spawn
+ * env: the allowlisted host slice with `explicitEnv` on top, string values
+ * only, server authority removed. Use this instead of `{ ...process.env, ...env }`.
+ */
+export function mergeAgentHostEnv(
+  explicitEnv: NodeJS.ProcessEnv,
+  serverEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...projectAgentInheritedHostEnv(serverEnv, explicitEnv) };
+  for (const [key, value] of Object.entries(explicitEnv)) {
+    if (typeof value === "string") merged[key] = value;
+  }
+  stripServerAuthorityEnv(merged, serverEnv);
+  return merged;
+}
+
+/**
  * Remove server authority from a fully merged child env, whatever put it
  * there (an adapter that spread `process.env`, a config binding). The auth and
  * JWT secrets always go; DATABASE_URL goes when it is the server's own value.

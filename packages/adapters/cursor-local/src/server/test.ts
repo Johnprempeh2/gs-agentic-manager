@@ -9,6 +9,7 @@ import {
   asStringArray,
   parseObject,
   ensurePathInEnv,
+  mergeAgentHostEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import {
   ensureAdapterExecutionTargetCommandResolvable,
@@ -171,7 +172,7 @@ export async function testEnvironment(
   });
   command = finalSandboxCommand.command;
   env = finalSandboxCommand.env;
-  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
   try {
     await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);
     checks.push({

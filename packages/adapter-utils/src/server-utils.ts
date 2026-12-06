@@ -17,6 +17,7 @@ import { sanitizeRemoteExecutionEnv } from "./remote-execution-env.js";
 import { projectAgentInheritedHostEnv, stripServerAuthorityEnv } from "./agent-host-env.js";
 export {
   AGENT_INHERIT_ENV_KEYS_VAR,
+  mergeAgentHostEnv,
   projectAgentInheritedHostEnv,
   stripServerAuthorityEnv,
 } from "./agent-host-env.js";
