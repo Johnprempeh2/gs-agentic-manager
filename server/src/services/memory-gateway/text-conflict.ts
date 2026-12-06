@@ -7,6 +7,10 @@
  *
  * Pattern-based and local: no engine model call and no outbound traffic. It
  * misses things and marks harmless pairs; callers get MEMORY_CONFLICT_NOTE.
+ *
+ * GRE-7509: issue keys, platform words and the company's own names say
+ * nothing about which subject a record is on, and a date or time counts only
+ * when both texts put the same words just before it ("contract ends on").
  */
 
 export type TextConflictInput = {
@@ -16,7 +20,55 @@ export type TextConflictInput = {
   topics: string[];
 };
 
-type StatedValue = { key: string; value: string; display: string };
+/** `label`: the last few words before the value in its clause, which say what the value is of. */
+type StatedValue = { key: string; value: string; display: string; label: string[] };
+
+/** Issue and pull request references, such as GRE-562 or PR #1253. */
+const ISSUE_REF = /\b[A-Z][A-Z0-9]{1,9}-\d+\b|\bPR\s?#\d+\b|#\d+\b/gi;
+
+/**
+ * Words on most platform records, from the false flags of 3 to 6 Dec 2026
+ * (GRE-7509). The caller adds the company's name and its agents' names.
+ */
+const GENERIC_TERMS = new Set(
+  (
+    "gsam paperclip greatstone website site web test tests testing release releases page pages src status state " +
+    "agent agents issue issues task tasks ticket tickets upstream run runs pr prs pull request requests work " +
+    "current update updated note notes live open set never still lead review main branch repo code file files " +
+    "doc docs ui api app server today yesterday tomorrow date dated"
+  ).split(" "),
+);
+
+/** A word or tag that does not show two records are on the same subject. */
+export function isCommonTerm(term: string, common: ReadonlySet<string> = new Set()) {
+  const value = term.trim().toLowerCase();
+  if (!value || value.replace(ISSUE_REF, "").trim() === "") return true;
+  const parts = value.split(/[^a-z0-9]+/).filter(Boolean);
+  return parts.length > 0 && parts.every((part) => GENERIC_TERMS.has(part) || common.has(part) || /^\d+$/.test(part));
+}
+
+/** Kinds whose value is a point in time: they need the same label to count. */
+const WHEN_KEYS = new Set(["date", "time"]);
+
+/** Words that say when or by whom something was written, not what a date is of. */
+const STAMP_WORDS = new Set(
+  (
+    "approved decided agreed confirmed said says written wrote added noted recorded checked verified reviewed " +
+    "merged created changed corrected correction source comment comments seen found reported asked told"
+  ).split(" "),
+);
+
+/**
+ * The last three words before a value in its clause, which say what the value
+ * is of ("contract ends on"). Words that say who wrote it are left out here,
+ * and names when the texts are compared: "John on 3 Oct" is who, not what.
+ */
+function labelBefore(text: string) {
+  const clause = text.split(/[.;:!?()[\]\n,]/).pop() ?? "";
+  return words(clause)
+    .filter((word) => !STAMP_WORDS.has(word))
+    .slice(-3);
+}
 
 const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?`;
 const SCALE = String.raw`(?:\s?(k|m|bn)\b)?`;
@@ -93,7 +145,7 @@ function extractValues(text: string): { values: StatedValue[]; rest: string } {
       const found = read(match, rest.slice(end));
       if (!found) continue;
       const stop = end + (found.extra ?? 0);
-      values.push({ key: found.key, value: found.value, display: rest.slice(start, stop).trim() });
+      values.push({ key: found.key, value: found.value, display: rest.slice(start, stop).trim(), label: labelBefore(rest.slice(0, start)) });
       spans.push([start, stop]);
     }
     for (const [start, stop] of spans) rest = rest.slice(0, start) + " ".repeat(stop - start) + rest.slice(stop);
@@ -152,7 +204,9 @@ export function statedValues(input: Pick<TextConflictInput, "title" | "content">
 }
 
 function words(text: string) {
-  return (text.toLowerCase().match(/[a-z][a-z'-]+/g) ?? []).filter((word) => word.length >= 3 && !STOPWORDS.has(word));
+  return (text.replace(ISSUE_REF, " ").toLowerCase().match(/[a-z][a-z'-]+/g) ?? [])
+    .map((word) => word.replace(/'s$|[-']+$/, ""))
+    .filter((word) => word.length >= 3 && !STOPWORDS.has(word));
 }
 
 /**
@@ -161,15 +215,17 @@ function words(text: string) {
  * so it only helps a match. Tags count as subject words but never as strong
  * names, because a wrong tag must not hide a conflict.
  */
-function subjectOf(input: TextConflictInput) {
+function subjectOf(input: TextConflictInput, common: ReadonlySet<string>) {
   const text = [input.title, input.content].filter(Boolean).join(". ");
-  const { values, rest } = extractValues(text);
-  const tokens = new Set([...words(rest), ...input.entities.flatMap(words), ...input.topics.flatMap(words)]);
-  const names = new Set<string>(input.entities.flatMap(words));
+  const { values, rest: withRefs } = extractValues(text);
+  const rest = withRefs.replace(ISSUE_REF, (ref) => " ".repeat(ref.length));
+  const subjectWords = (value: string) => words(value).filter((word) => !isCommonTerm(word, common));
+  const tokens = new Set([...subjectWords(rest), ...input.entities.flatMap(subjectWords), ...input.topics.flatMap(subjectWords)]);
+  const names = new Set<string>(input.entities.flatMap(subjectWords));
   const strongNames = new Set<string>();
   for (const match of rest.matchAll(/[A-Z][a-zA-Z'-]+/g)) {
-    const word = match[0].toLowerCase();
-    if (word.length < 3 || STOPWORDS.has(word)) continue;
+    const word = match[0].toLowerCase().replace(/'s$|[-']+$/, "");
+    if (word.length < 3 || STOPWORDS.has(word) || isCommonTerm(word, common)) continue;
     names.add(word);
     const before = rest.slice(0, match.index).trimEnd();
     if (before.length > 0 && !/[.!?:;\n]$/.test(before)) strongNames.add(word);
@@ -185,9 +241,13 @@ function intersect<T>(a: Set<T>, b: Set<T>) {
  * Terms for a reviewer when the candidate's text states a different value of
  * the same kind as the approved record on the same subject; empty otherwise.
  */
-export function textConflictTerms(candidate: TextConflictInput, approved: TextConflictInput): string[] {
-  const a = subjectOf(candidate);
-  const b = subjectOf(approved);
+export function textConflictTerms(
+  candidate: TextConflictInput,
+  approved: TextConflictInput,
+  common: ReadonlySet<string> = new Set(),
+): string[] {
+  const a = subjectOf(candidate, common);
+  const b = subjectOf(approved, common);
   if (a.values.length === 0 || b.values.length === 0) return [];
 
   // Different names in both texts mean different subjects.
@@ -207,7 +267,11 @@ export function textConflictTerms(candidate: TextConflictInput, approved: TextCo
     const known = new Set(approvedValues.map((value) => value.value));
     const differing = a.values.filter((value) => value.key === key && !known.has(value.value));
     for (const value of differing) {
-      differences.push(`${value.display} vs ${[...new Set(approvedValues.map((other) => other.display))].join(" / ")}`);
+      // A date or time is often just when the note was written: it counts only against one stated for the same thing.
+      const label = value.label.filter((word) => !isCommonTerm(word, common) && !a.strongNames.has(word) && !b.strongNames.has(word));
+      const against = WHEN_KEYS.has(key) ? approvedValues.filter((other) => other.label.some((word) => label.includes(word))) : approvedValues;
+      if (against.length === 0) continue;
+      differences.push(`${value.display} vs ${[...new Set(against.map((other) => other.display))].join(" / ")}`);
     }
   }
   if (differences.length === 0) return [];

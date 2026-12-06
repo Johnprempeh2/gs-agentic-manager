@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { agents, companyMemberships, memoryConflicts, memoryRecords, memoryRelationships, memoryReviewEvents } from "@greatstone/db";
+import { agents, companies, companyMemberships, memoryConflicts, memoryRecords, memoryRelationships, memoryReviewEvents } from "@greatstone/db";
 import type { MemoryCallerApp, MemoryConflictLink, MemoryRecordStatus, MemoryReviewEventAction } from "@greatstone/shared";
-import { textConflictTerms } from "./text-conflict.js";
+import { isCommonTerm, textConflictTerms } from "./text-conflict.js";
 
 // Review events and conflict detection (GRE-886, plan 8.5). Shared by the
 // contribute path and the review service so both write the same rows.
@@ -176,20 +176,24 @@ function intersect(a: Set<string>, b: Set<string>) {
  * Names and topics two records share, when that suggests they speak about the
  * same thing. A shared topic counts only if the records do not name different
  * entities; with no topics, a shared entity counts. A matching title counts.
+ * Issue keys, platform words and the company's own names (`common`) never
+ * count on their own (GRE-7509).
  * This is a cheap, fallible lead for a reviewer, not proof of a contradiction.
  */
 export function possibleConflictTerms(
   candidate: Pick<RecordRow, "title" | "entities" | "topics">,
   approved: Pick<RecordRow, "title" | "entities" | "topics">,
+  common: ReadonlySet<string> = new Set(),
 ): string[] {
   const entitiesA = normalised(candidate.entities);
   const entitiesB = normalised(approved.entities);
   const topicsA = normalised(candidate.topics);
   const topicsB = normalised(approved.topics);
-  const sharedEntities = intersect(entitiesA, entitiesB);
-  const sharedTopics = intersect(topicsA, topicsB);
+  const specific = (terms: string[]) => terms.filter((term) => !isCommonTerm(term, common));
+  const sharedEntities = specific(intersect(entitiesA, entitiesB));
+  const sharedTopics = specific(intersect(topicsA, topicsB));
   const terms = new Set<string>();
-  const entitiesAgree = entitiesA.size === 0 || entitiesB.size === 0 || sharedEntities.length > 0;
+  const entitiesAgree = entitiesA.size === 0 || entitiesB.size === 0 || intersect(entitiesA, entitiesB).length > 0;
   if (sharedTopics.length > 0 && entitiesAgree) {
     sharedTopics.forEach((term) => terms.add(term));
     sharedEntities.forEach((term) => terms.add(term));
@@ -199,6 +203,16 @@ export function possibleConflictTerms(
   const titleA = candidate.title?.trim().toLowerCase();
   if (titleA && titleA === approved.title?.trim().toLowerCase()) terms.add(titleA);
   return [...terms];
+}
+
+/** Words of the company's name and its agents' names: they are on too many records to mark a subject. */
+export async function companyCommonTerms(database: DbOrTransaction, companyId: string): Promise<Set<string>> {
+  const [company, agentRows] = await Promise.all([
+    database.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId)),
+    database.select({ name: agents.name }).from(agents).where(eq(agents.companyId, companyId)),
+  ]);
+  const names = [...company, ...agentRows].map((row) => row.name.toLowerCase());
+  return new Set(names.flatMap((name) => name.split(/[^a-z0-9]+/)).filter((word) => word.length >= 3));
 }
 
 /**
@@ -226,9 +240,10 @@ export async function flagPossibleConflicts(
       ),
     );
   const links: MemoryConflictLink[] = [];
+  const common = approved.length > 0 ? await companyCommonTerms(database, record.companyId) : new Set<string>();
   for (const other of approved) {
-    const tagTerms = possibleConflictTerms(record, other);
-    const sharedTerms = tagTerms.length > 0 ? tagTerms : textConflictTerms(record, other);
+    const tagTerms = possibleConflictTerms(record, other, common);
+    const sharedTerms = tagTerms.length > 0 ? tagTerms : textConflictTerms(record, other, common);
     if (sharedTerms.length === 0) continue;
     const [conflict] = await database
       .insert(memoryConflicts)
