@@ -160,6 +160,7 @@ describeEmbeddedPostgres("website Deploy and Roll back routes", () => {
       workflowReady: true,
       problems: [],
       direct: { supported: true, main: { sha: MAIN, title: "Shop filters" }, commits: [{ sha: MAIN, title: "Shop filters" }] },
+      pcStaging: null,
     };
   });
 
@@ -266,6 +267,22 @@ describeEmbeddedPostgres("website Deploy and Roll back routes", () => {
     expect([...blobs.keys()]).not.toContain("current");
     const [row] = await db.select().from(websiteRelease).where(eq(websiteRelease.status, "sent_live"));
     expect([row!.status, row!.number, row!.publishedByUserId]).toEqual(["sent_live", started.body.release, john.userId]);
+  });
+
+  it("serves staging on the PC the release Deploy straight to live would make, without saving or uploading it", async () => {
+    const { company, site, ben } = await seedWorld();
+    await approvedPage(company.id, site.id);
+    const url = `/api/companies/${company.id}/website/sites/${site.id}/staging-release`;
+    const preview = (await request(app(ben)).get(url).expect(200)).body as { siteId: string; number: number; sha256: string; file: string; media: unknown[] };
+    expect(preview.siteId).toBe(site.id);
+    expect(preview.number).toBe(1);
+    expect(preview.sha256).toBe(createHash("sha256").update(preview.file).digest("hex"));
+    expect(JSON.parse(preview.file)).toMatchObject({ siteId: site.id, release: 1 });
+    expect(JSON.parse(preview.file).pages.map((p: { slug: string }) => p.slug)).toEqual(["/about"]);
+    // Nothing saved, nothing sent: no release row, no blob, no workflow.
+    expect(await db.select().from(websiteRelease)).toEqual([]);
+    expect(blobs.size).toBe(0);
+    expect(dispatched).toEqual([]);
   });
 
   it("refuses Deploy straight to live before the website takes it, when main moved, without typing live, or while a run goes", async () => {

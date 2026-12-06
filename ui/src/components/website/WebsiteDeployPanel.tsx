@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { errorStateMessage } from "../ErrorState";
+import { PcStagingDeploy } from "./PcStagingDeploy";
 
 // Deploy and Roll back of greatstoneint.com (John, 11 Nov 2026). Staging is checked and shown first; Deploy puts
 // exactly that commit and content release live through the website repo's production workflow. Only John sees
@@ -204,6 +205,36 @@ export function WebsiteDeployPanel({ companyId, site }: { companyId: string; sit
   const contents = directContents(status);
   // A side reads "Could not read" when its commit is missing and GSAM reported a problem reading it.
   const unread = (side: "staging" | "live") => status.problems.some((p) => (side === "staging" ? /staging/ : /live site|live content/).test(p));
+
+  if (status.pcStaging) {
+    return (
+      <section className="space-y-3 rounded-lg border border-border p-3 text-sm" data-testid="website-deploy-panel" aria-label="Staging and live">
+        <h3 className="font-semibold">Staging and live</h3>
+        <PcStagingDeploy companyId={companyId} site={site} status={status} running={!!running} onStarted={() => setStarting(true)} />
+        {shown ? <RunProgress run={shown} /> : null}
+        {status.canDeploy && status.rollback ? (
+          <Button type="button" size="sm" variant="ghost" disabled={!!running || !status.workflowReady || rollback.isPending} onClick={() => setConfirm("rollback")}>
+            Roll back the live site
+          </Button>
+        ) : null}
+        {rollback.error ? <p role="alert" className="text-xs text-status-danger">{errorStateMessage(rollback.error)}</p> : null}
+        <AlertDialog open={confirm === "rollback"} onOpenChange={(open) => !open && !rollback.isPending && setConfirm(null)}>
+          <AlertDialogContent data-testid="website-confirm-rollback">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Roll back live: greatstoneint.com?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {`Puts back the live site from ${when(status.rollback?.publishedAt ?? null) || "before the last Deploy"}${status.rollback?.commit ? ` (code ${short(status.rollback.commit)})` : ""}, with the content it served. No rebuild; it takes about a minute.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={rollback.isPending}>Cancel</AlertDialogCancel>
+              <Button type="button" variant="destructive" disabled={rollback.isPending} onClick={() => rollback.mutate()}>{rollback.isPending ? "Starting" : "Roll back live"}</Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-3 rounded-lg border border-border p-3 text-sm" data-testid="website-deploy-panel" aria-label="Staging and live">

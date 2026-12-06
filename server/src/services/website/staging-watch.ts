@@ -18,6 +18,7 @@ import { secretService } from "../secrets.js";
 import { contentPointer, lastGuardedCommit, STAGING_DOMAIN, STAGING_NETLIFY_SITE_ID, WEBSITE_PROJECT_ID, WEBSITE_REPO } from "./deploy-changes.js";
 import { websiteTeamAgent } from "./pending-alert.js";
 import { reportedRelease } from "./publish.js";
+import { pcStagingUrl } from "./pc-staging.js";
 
 export const STAGING_WATCH_TITLE = "Put website main on staging";
 export const STAGING_WATCH_ALERT_TITLE = "Staging watch cannot reach";
@@ -287,6 +288,8 @@ const sweepState = { failures: 0 };
 
 /** Runs with the execution-control sweeps; checks GitHub and Netlify at most every two minutes. */
 export async function runStagingWatch(db: Db, now = Date.now()) {
+  // Staging on the PC (John, 6 Dec): the PC copy follows main by itself, so no Netlify staging upload is asked for.
+  if (pcStagingUrl()) return;
   if (now - lastCheck < CHECK_EVERY_MS) return;
   lastCheck = now;
   // The public site's row: its token reads both sites, and its property names the website team.

@@ -452,6 +452,12 @@ export const WEBSITE_MODULE_API_ROUTES = {
    * (website:deploy, a signed-in person; never an agent).
    */
   productionDeployDirect: "/companies/:companyId/website/sites/:siteId/production/deploy-direct",
+  /**
+   * GET → `WebsiteStagingRelease` (website:view): staging on the PC (6 Dec). The content release a Deploy straight to
+   * live would make now from the approved content, built but not saved or uploaded. The PC copy of the site serves it;
+   * its pictures come from `mediaFile`.
+   */
+  stagingRelease: "/companies/:companyId/website/sites/:siteId/staging-release",
   /** GET → text/css: the site stylesheet for schema 2 pages, for agents (website:view). */
   siteStylesheet: "/companies/:companyId/website/sites/:siteId/stylesheet",
   /** POST a schema 2 release file → `{ updated, created, unchanged, chrome }`: import the site's pages as HTML drafts (people, website:edit). */
@@ -696,6 +702,11 @@ export interface WebsiteProductionStatus {
   /** When GSAM could not read part of this, in plain words. */
   problems: string[];
   /**
+   * Staging on the PC (John, 6 Dec): when set, staging is the copy the PC runs at `url` (main plus approved content,
+   * on the tailnet), Netlify staging is no longer updated, and Deploy is Deploy straight to live.
+   */
+  pcStaging: { url: string } | null;
+  /**
    * Deploy straight to live (John, 13 Nov): main's head and approved content, skipping staging. `supported` is
    * false until the website's deploy-ticket.mjs on main accepts direct tickets.
    */
@@ -707,6 +718,19 @@ export interface WebsiteProductionStatus {
     /** Approved pages and entries not yet on any release, by name. */
     approved: { pages: string[]; entries: string[] };
   };
+}
+
+/** Staging on the PC (6 Dec): what the PC copy of greatstoneint.com serves. */
+export interface WebsiteStagingRelease {
+  siteId: string;
+  /** One past the last real release; never names a saved one. */
+  number: number;
+  sha256: string;
+  /** The release file, exactly as a Deploy straight to live would upload it. */
+  file: string;
+  checks: WebsiteReleaseCheck[];
+  /** Pictures the release names, by site key (`media/<sha256>.<ext>`). */
+  media: { key: string; contentType: string }[];
 }
 
 export interface WebsiteDeployChanges {

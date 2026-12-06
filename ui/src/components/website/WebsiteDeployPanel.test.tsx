@@ -15,6 +15,7 @@ vi.mock("../../api/website", async () => {
 });
 
 import { directContents, runLabel, waitingCount, WebsiteDeployPanel } from "./WebsiteDeployPanel";
+import { pagePath } from "./PcStagingDeploy";
 
 const site = { id: "site-1", companyId: "co-1", netlifySiteId: "3b1e97e6-e184-4251-badd-deed532be3ab" } as WebsiteSite;
 const STAGED = "a".repeat(40);
@@ -32,6 +33,7 @@ function status(over: Partial<WebsiteProductionStatus> = {}): WebsiteProductionS
     workflowReady: true,
     publicKey: "k".repeat(43),
     problems: [],
+    pcStaging: null,
     direct: {
       supported: true,
       main: { sha: MAIN, title: "Shop filters" },
@@ -162,5 +164,29 @@ describe("WebsiteDeployPanel", () => {
 
   it("words the direct contents when nothing is approved", () => {
     expect(directContents(status({ direct: { supported: true, main: null, commits: [], approved: { pages: [], entries: [] } } })).content).toContain("No approved changes are waiting");
+  });
+
+  it("with staging on the PC: one Deploy to live, the list of what it ships, and a live picture of each page", async () => {
+    api.deployDirect.mockResolvedValue({ request: "r3", release: 12 });
+    const el = await mount(status({ pcStaging: { url: "https://gsam.tail83d26c.ts.net:5180" } }));
+    expect(el.textContent).toContain("Staging (on the PC)");
+    expect(el.textContent).toContain("On staging, not live yet (5)");
+    expect(el.textContent).toContain("About us (/about)");
+    expect(el.textContent).toContain("fffffff Shop filters");
+    const picture = el.querySelector("[data-testid=website-ship-pictures] iframe") as HTMLIFrameElement;
+    expect(picture.getAttribute("src")).toBe("https://gsam.tail83d26c.ts.net:5180/about");
+    // No staging Deploy and no typed confirm: one button.
+    expect(buttons(el).map((b) => b.textContent)).toEqual(["Deploy to live", "Roll back the live site"]);
+    await act(async () => { buttons(el).find((b) => b.textContent === "Deploy to live")!.click(); });
+    const dialog = document.body.querySelector("[data-testid=website-confirm-live]")!;
+    expect(dialog.textContent).toContain("5 changes");
+    await act(async () => { buttons(dialog).find((b) => b.textContent === "Deploy to live")!.click(); });
+    expect(api.deployDirect).toHaveBeenCalledWith("co-1", "site-1", MAIN);
+    expect(api.deploy).not.toHaveBeenCalled();
+  });
+
+  it("reads a page's path from its listed name", () => {
+    expect(pagePath("About us (/about)")).toBe("/about");
+    expect(pagePath("product: deep-dive")).toBeNull();
   });
 });

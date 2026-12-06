@@ -26,6 +26,7 @@ import type { WebsitePublishStarter } from "./publish-approval.js";
 import { checkWebsiteConnection, type WebsiteConnectionChecker } from "./connect-check.js";
 import { createNetlifyPublishClient, type NetlifyDeploy, type WebsiteNetlifyClient } from "./netlify-publish-client.js";
 import { STAGING_DOMAIN, STAGING_NETLIFY_SITE_ID } from "./deploy-changes.js";
+import { pcStagingUrl } from "./pc-staging.js";
 
 // Website Publish and rollback (GRE-2108; plan GRE-1831 rev 7 section 3.2;
 // ADR GRE-1914 sections 4 and 5).
@@ -562,8 +563,9 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     if (schema === WEBSITE_HTML_RELEASE_SCHEMA) {
       // John, 8 Nov: the shared stylesheet and footer follow the site's code, not the copy taken at import.
       // A staged release follows staging's code, not the public site's older copy (GRE-5992).
+      // Staging on the PC (6 Dec): it runs main, so its /_chrome.json is the code a Deploy straight to live ships.
       const target = publishTarget(site);
-      const origin = target.staged ? `https://${target.domain}` : siteAssetOrigin(site.livePreviewUrl);
+      const origin = target.staged ? (pcStagingUrl() ?? `https://${target.domain}`) : siteAssetOrigin(site.livePreviewUrl);
       const fetched = origin ? await fetchPage(`${origin}/_chrome.json`).catch(() => null) : null;
       checks.push({ ...applyChromeRefresh(chromeParts, fetched), ...(origin ? { details: `Details: read ${origin}/_chrome.json.` } : {}) });
       checks.push(
@@ -1220,8 +1222,31 @@ export function websitePublishService(db: Db, options: WebsitePublishOptions = {
     return { staged, failed };
   }
 
+  /**
+   * Staging on the PC (6 Dec): the release a Deploy straight to live would make now, built the same way but not
+   * saved, uploaded or numbered for good. Its number is one past the last release, so it never names a real one.
+   */
+  async function stagingPreview(site: SiteRow) {
+    if (!publishTarget(site).staged) throw conflict("Staging on the PC is only for greatstoneint.com.", { code: "website_deploy_wrong_site" });
+    const [row] = await db
+      .select({ max: sql<number>`coalesce(max(${websiteRelease.number}), 0)` })
+      .from(websiteRelease)
+      .where(and(eq(websiteRelease.companyId, site.companyId), eq(websiteRelease.siteId, site.id)));
+    const number = Number(row?.max ?? 0) + 1;
+    const built = await buildRelease(site, number);
+    return {
+      siteId: site.id,
+      number,
+      sha256: built.sha256,
+      file: built.file,
+      checks: built.checks,
+      media: built.media.map((m) => ({ key: m.key, contentType: m.contentType })),
+    };
+  }
+
   return {
     expireStuckReleases,
+    stagingPreview,
     getSite,
     getRelease,
     listReleases,

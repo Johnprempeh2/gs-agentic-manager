@@ -21,6 +21,7 @@ const base: WebsiteProductionStatus = {
   workflowReady: true,
   publicKey: "Qm9vdHN0cmFwLXB1YmxpYy1rZXktZm9yLWxheW91dC0",
   problems: [],
+  pcStaging: null,
   direct: {
     supported: true,
     main: { sha: "b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5", title: "Consultancy page: new hero copy" },
@@ -57,3 +58,4 @@ export const CouldNotRead: Story = {
 };
 export const WaitingForWebsiteUpdate: Story = { render: () => withStatus({ ...base, direct: { ...base.direct, supported: false } }) };
 export const NotJohn: Story = { render: () => withStatus({ ...base, canDeploy: false, publicKey: null }) };
+export const StagingOnThePc: Story = { render: () => withStatus({ ...base, pcStaging: { url: "https://gsam.tail83d26c.ts.net:5180" } }) };

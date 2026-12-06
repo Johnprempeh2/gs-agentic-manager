@@ -10,6 +10,7 @@ import {
   WEBSITE_MODULE_API_ROUTES,
   PUBLIC_NETLIFY_SITE_ID,
   type WebsiteProductionStatus,
+  type WebsiteStagingRelease,
   websiteCollectionDefinition,
   websiteCollectionFieldSchema,
   WEBSITE_SITEMAP_API_ROUTES,
@@ -989,6 +990,20 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     await client.dispatch("rollback", id, ticket);
     await log(req, site.companyId, "website.production_rollback_started", "website_site", site.id, { request: id, deployId: req.body.deployId });
     res.status(202).json({ request: id });
+  });
+
+  // Staging on the PC (John, 6 Dec): the copy the PC runs reads the approved content from here, free, and reloads it
+  // after every approval. Built like Deploy straight to live's release, but nothing is saved or uploaded.
+  router.get(WEBSITE_MODULE_API_ROUTES.stagingRelease, async (req, res) => {
+    const site = await siteFor(req, res, "website:view");
+    if (!site) return;
+    if (site.netlifySiteId !== PUBLIC_NETLIFY_SITE_ID) {
+      res.status(404).json({ error: NOT_FOUND });
+      return;
+    }
+    const body: WebsiteStagingRelease = await publish.stagingPreview(site);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(body);
   });
 
   router.get(WEBSITE_MODULE_API_ROUTES.siteStylesheet, async (req, res) => {

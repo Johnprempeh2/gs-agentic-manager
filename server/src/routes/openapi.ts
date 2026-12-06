@@ -17129,6 +17129,14 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   method: "get",
+  path: `${siteParams}/staging-release`,
+  tags: ["website"],
+  summary: "greatstoneint.com only, staging on the PC: the content release Deploy straight to live would make now from the approved content, built but not saved or uploaded, for the PC copy of the site (website:view)",
+  responses: websiteModuleResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
   path: `${siteParams}/stylesheet`,
   tags: ["website"],
   summary: "The site stylesheet for HTML pages (release schema 2), as CSS, so agents can use its classes and tokens (website:view)",
