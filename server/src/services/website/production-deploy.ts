@@ -11,6 +11,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sig
 import type { WebsiteProductionRun, WebsiteProductionStatus } from "@greatstone/shared";
 import { netlifyBlobUrl } from "./netlify-publish-client.js";
 import { lastGuardedCommit, STAGING_DOMAIN, STAGING_NETLIFY_SITE_ID, WEBSITE_REPO } from "./deploy-changes.js";
+import { pcStagingUrl } from "./pc-staging.js";
 import { deployBlockers } from "./deploy-readiness.js";
 import type { secretService } from "../secrets.js";
 
@@ -204,7 +205,8 @@ export function productionClient(tokens: ProductionTokens, fetchImpl: typeof fet
     let mainCommits: Commit[] = [];
     if (liveCommit && main && liveCommit !== main.sha) mainCommits = await soft("main's commit list from GitHub", () => compare(liveCommit, main.sha), []);
     const blockers = await deployBlockers(tokens.netlifyToken, tokens.storeName, fetchImpl);
-    if (!stagingCommit) blockers.push("GSAM cannot tell which commit staging serves, so there is nothing safe to deploy.");
+    const pc = pcStagingUrl();
+    if (!stagingCommit && !pc) blockers.push("GSAM cannot tell which commit staging serves, so there is nothing safe to deploy.");
     return {
       staging: { commit: stagingCommit, release: stagingPointer?.release ?? null, changedAt: stagingDeploy?.published_at ?? stagingDeploy?.created_at ?? null, url: STAGING_URL },
       live: { commit: liveCommit, release: livePointer?.release ?? null, deployId: liveId, publishedAt: site?.published_deploy?.published_at ?? null, url: LIVE_URL },
@@ -215,6 +217,7 @@ export function productionClient(tokens: ProductionTokens, fetchImpl: typeof fet
       workflowReady: history.ready,
       problems,
       direct: { supported, main, commits: mainCommits },
+      pcStaging: pc ? { url: pc } : null,
     };
   }
 
