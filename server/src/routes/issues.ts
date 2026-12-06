@@ -11185,12 +11185,17 @@ export function issueRoutes(
       });
       return;
     }
-    const doc = await documentsSvc.getIssueDocumentByKey(
-      issue.id,
-      keyParsed.data,
-    );
+    // The key wins; a UUID that matches no key is tried as the document id the
+    // list endpoint returns (GRE-7556). Writes stay key-only.
+    const doc =
+      (await documentsSvc.getIssueDocumentByKey(issue.id, keyParsed.data)) ??
+      (isUuidLike(keyParsed.data)
+        ? await documentsSvc.getIssueDocumentById(issue.id, keyParsed.data)
+        : null);
     if (!doc) {
-      res.status(404).json({ error: "Document not found" });
+      res
+        .status(404)
+        .json({ error: "Document not found: use the document key or id" });
       return;
     }
     if (!shouldIncludeDocumentAnnotations(req)) {
@@ -11200,7 +11205,7 @@ export function issueRoutes(
     const annotations =
       await documentAnnotationsSvc.listThreadsForIssueDocument(
         issue.id,
-        keyParsed.data,
+        doc.key,
         {
           status: "open",
           includeComments: shouldIncludeDocumentAnnotationComments(req),

@@ -191,6 +191,18 @@ export function documentService(db: Db) {
       return row ? mapIssueDocumentRow(row, true) : null;
     },
 
+    // Read by the document id the list endpoint returns (GRE-7556). Scoped to
+    // the issue, so an id from another issue's document is not found.
+    getIssueDocumentById: async (issueId: string, documentId: string) => {
+      const row = await db
+        .select(issueDocumentSelect)
+        .from(issueDocuments)
+        .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
+        .where(and(eq(issueDocuments.issueId, issueId), eq(documents.id, documentId)))
+        .then((rows) => rows[0] ?? null);
+      return row ? mapIssueDocumentRow(row, true) : null;
+    },
+
     listIssueDocumentRevisions: async (issueId: string, rawKey: string) => {
       const key = normalizeDocumentKey(rawKey);
       return db
