@@ -419,6 +419,7 @@ import {
   WORKTREE_INSTANCE_ROOT_METADATA_KEY,
 } from "./workspace-instance-cleanup.js";
 import { issueService } from "./issues.js";
+import { warnIfRunWorkspaceOwnedByFinishedIssue } from "./foreign-workspace-warning.js";
 import { agentTeamService } from "./agent-teams.js";
 import {
   blockRunnerGoalRecovery,
@@ -25394,6 +25395,32 @@ export function heartbeatService(
           { runId: run.id },
           { authorType: "system" },
         );
+      }
+      // Row 329 part A: warn once when the workspace belongs to another task
+      // that is already finished. Warning only; the run keeps this workspace.
+      if (issueId && persistedExecutionWorkspace) {
+        try {
+          const foreignOwner = await warnIfRunWorkspaceOwnedByFinishedIssue(db, {
+            companyId: agent.companyId,
+            issueId,
+            runId: run.id,
+            workspace: persistedExecutionWorkspace,
+          });
+          if (foreignOwner) {
+            await appendRunEvent(run, {
+              eventType: "workspace.foreign_owner",
+              stream: "system",
+              level: "warn",
+              message: `Execution workspace belongs to ${foreignOwner.ownerIdentifier ?? foreignOwner.ownerIssueId} (${foreignOwner.ownerStatus}), branch ${foreignOwner.branchName ?? "unknown"}`,
+              payload: { ...foreignOwner },
+            });
+          }
+        } catch (error) {
+          logger.warn(
+            { runId: run.id, issueId, error: error instanceof Error ? error.message : String(error) },
+            "Could not check execution workspace ownership",
+          );
+        }
       }
       const projectRepositoryPaths: string[] = [];
       if (executionWorkspace.projectId && resolvedWorkspace.source === "project_primary" && !resolvedWorkspace.baseCwdFallback) {
