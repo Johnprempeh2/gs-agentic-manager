@@ -182,6 +182,26 @@ describeEmbeddedPostgres("shared issue documents", () => {
     expect(await ctx.db.select().from(issueDocumentLinks)).toHaveLength(0);
   });
 
+  it("reads a document by its key or by the id the list returns (GRE-7556)", async () => {
+    const s = await seed();
+    const base = `/api/issues/${s.ownerIssue.id}/documents`;
+    const list = await request(s.board).get(base).expect(200);
+    const listed = list.body.find((doc: { key: string }) => doc.key === "plan");
+
+    const byKey = await request(s.board).get(`${base}/plan`).expect(200);
+    const byId = await request(s.board).get(`${base}/${listed.id}`).expect(200);
+    expect(byId.body).toEqual(byKey.body);
+    await request(s.board).get(`${base}/${listed.id.toUpperCase()}`).expect(200);
+
+    // Another issue's document id is not found through this issue.
+    await request(s.board).get(`/api/issues/${s.stageIssue.id}/documents/${listed.id}`).expect(404);
+
+    for (const unknown of ["missing", randomUUID()]) {
+      const res = await request(s.board).get(`${base}/${unknown}`).expect(404);
+      expect(res.body.error).toBe("Document not found: use the document key or id");
+    }
+  });
+
   it("lets the named maker write the document and refuses other agents", async () => {
     const s = await seed();
     const docUrl = `/api/issues/${s.ownerIssue.id}/documents/plan`;

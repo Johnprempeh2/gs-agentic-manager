@@ -28,17 +28,19 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { RelativeTime } from "@/pages/tools/shared";
 import { gatewaysQueryKey } from "../NewGatewayDialog";
+import { AllowedActionsField } from "../AllowedActionsField";
 import {
   defaultGatewayTokenName,
+  ISSUABLE_TOKEN_ACTIONS,
   maskedTokenLabel,
   TOKEN_STATUS_LABEL,
   toDate,
+  tokenActionsLabel,
   tokenStatus,
   type TokenStatus,
 } from "../gateway-helpers";
 import { CLIENT_BRAND_NAME } from "@/lib/client-brand";
 
-const DEFAULT_ACTIONS: ToolMcpGatewayTokenAction[] = ["tools/list", "tools/call"];
 const TOKEN_PAGE_SIZE = 10;
 
 function defaultExpiry(): string {
@@ -105,6 +107,7 @@ export function TokensPanel({
   const [clientLabel, setClientLabel] = useState("");
   const [ownerNote, setOwnerNote] = useState("");
   const [expiresAt, setExpiresAt] = useState(defaultExpiry());
+  const [allowedActions, setAllowedActions] = useState<ToolMcpGatewayTokenAction[]>(ISSUABLE_TOKEN_ACTIONS);
   const [created, setCreated] = useState<ToolMcpGatewayTokenCreated | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -132,7 +135,7 @@ export function TokensPanel({
         // An empty client label falls back to the token name.
         clientLabel: clientLabel.trim() || name.trim(),
         ownerNote: ownerNote.trim(),
-        allowedActions: DEFAULT_ACTIONS,
+        allowedActions,
         expiresAt: expiresAt ? `${expiresAt}T23:59:59.000Z` : null,
       }),
     onSuccess: async (token) => {
@@ -143,6 +146,7 @@ export function TokensPanel({
       setClientLabel("");
       setOwnerNote("");
       setExpiresAt(defaultExpiry());
+      setAllowedActions(ISSUABLE_TOKEN_ACTIONS);
       pushToast({
         title: "Token issued",
         body: "Copy it now. You won’t see the full value again after leaving this page.",
@@ -257,6 +261,7 @@ export function TokensPanel({
               placeholder="Who uses this token or why it exists"
             />
           </label>
+          <AllowedActionsField value={allowedActions} onChange={setAllowedActions} />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setMinting(false)}>
               Cancel
@@ -319,6 +324,7 @@ export function TokensPanel({
                     <tr className="border-b border-border bg-muted/40 text-left text-(length:--text-micro) font-semibold uppercase tracking-wide text-muted-foreground">
                       <th className="px-4 py-2.5">Token</th>
                       <th className="px-4 py-2.5">Owner</th>
+                      <th className="px-4 py-2.5">Actions</th>
                       <th className="px-4 py-2.5">Created</th>
                       <th className="px-4 py-2.5">Last used</th>
                       <th className="px-4 py-2.5">Expiry</th>
@@ -337,6 +343,7 @@ export function TokensPanel({
                             <div className="font-mono text-xs text-muted-foreground">{maskedTokenLabel(token)}</div>
                           </td>
                           <td className="px-4 py-3 text-muted-foreground">{token.ownerNote || "None"}</td>
+                          <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{tokenActionsLabel(token)}</td>
                           <td className="px-4 py-3 text-muted-foreground"><RelativeTime value={token.createdAt} /></td>
                           <td className="px-4 py-3 text-muted-foreground">
                             {token.lastUsedAt ? <RelativeTime value={token.lastUsedAt} /> : "Never"}
@@ -377,6 +384,7 @@ export function TokensPanel({
                       </div>
                       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
                         <TokenField label="Owner" value={token.ownerNote || "None"} />
+                        <TokenField label="Actions" value={<span className="font-mono text-xs">{tokenActionsLabel(token)}</span>} />
                         <TokenField label="Created" value={<RelativeTime value={token.createdAt} />} />
                         <TokenField label="Last used" value={token.lastUsedAt ? <RelativeTime value={token.lastUsedAt} /> : "Never"} />
                         <TokenField label="Expiry" value={<ExpiryValue token={token} />} />

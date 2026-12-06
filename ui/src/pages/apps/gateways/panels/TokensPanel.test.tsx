@@ -25,6 +25,13 @@ vi.mock("@/context/ToastContext", () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+// Radix checkboxes measure themselves; jsdom has no ResizeObserver.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(globalThis as any).ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 async function act(callback: () => void | Promise<void>) {
   let result: void | Promise<void> = undefined;
@@ -169,6 +176,12 @@ describe("TokensPanel", () => {
     });
   }
 
+  function actionCheckbox(action: string) {
+    const box = container.querySelector<HTMLButtonElement>(`button[role="checkbox"][aria-label="${action}"]`);
+    if (!box) throw new Error(`Checkbox ${action} not found`);
+    return box;
+  }
+
   function setInput(selectorText: string, value: string) {
     const input = document.body.querySelector<HTMLInputElement>(selectorText);
     if (!input) throw new Error(`Input ${selectorText} not found`);
@@ -225,6 +238,7 @@ describe("TokensPanel", () => {
         name: nameInput.value,
         clientLabel: nameInput.value,
         ownerNote: "",
+        allowedActions: ["tools/list", "tools/call"],
       }),
     );
     expect(container.textContent).toContain("New token: copy now");
@@ -281,6 +295,51 @@ describe("TokensPanel", () => {
     expect(rows[0]?.textContent).toContain("Client: Cursor");
     expect(rows[0]?.textContent).toContain("Local IDE");
     expect(rows[1]?.textContent).not.toContain("Client:");
+  });
+
+  it("issues a list-only token when tools/call is turned off, and keeps the last action on (GRE-7561)", async () => {
+    createGatewayTokenMock.mockResolvedValue({
+      ...token({ id: "new-token", allowedActions: ["tools/list"] }),
+      token: "pcgw_live_LISTONLY",
+    });
+    await render(<TokensPanel companyId="company-1" gateway={gateway()} />);
+
+    await clickButton("Issue token");
+    const listBox = actionCheckbox("tools/list");
+    const callBox = actionCheckbox("tools/call");
+    expect(listBox.getAttribute("aria-checked")).toBe("true");
+    expect(callBox.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => callBox.click());
+    expect(actionCheckbox("tools/call").getAttribute("aria-checked")).toBe("false");
+    // tools/list is now the only action, so it cannot be turned off.
+    expect(actionCheckbox("tools/list").disabled).toBe(true);
+
+    const form = container.querySelector("form");
+    if (!form) throw new Error("token form not found");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+
+    expect(createGatewayTokenMock).toHaveBeenCalledWith(
+      "company-1",
+      "gateway-1",
+      expect.objectContaining({ allowedActions: ["tools/list"] }),
+    );
+  });
+
+  it("shows each token's allowed actions in the history (GRE-7561)", async () => {
+    await render(
+      <TokensPanel
+        companyId="company-1"
+        gateway={gateway({ tokens: [token({ id: "list-only", name: "reader", allowedActions: ["tools/list"] })] })}
+      />,
+    );
+    await clickButtonContaining("Token history");
+    const cells = [...container.querySelectorAll("td")].map((cell) => cell.textContent);
+    expect(cells).toContain("tools/list");
+    expect(cells).not.toContain("tools/list, tools/call");
   });
 
   it("gates revoke behind a typed confirmation matching the token name", async () => {

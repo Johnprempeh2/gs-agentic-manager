@@ -3,6 +3,7 @@ import type {
   ToolConnection,
   ToolMcpGatewayClientSnippet,
   ToolMcpGatewayToken,
+  ToolMcpGatewayTokenAction,
   ToolMcpGatewayWithTokens,
   ToolProfileWithDetails,
 } from "@greatstone/shared";
@@ -206,6 +207,26 @@ export function orderedSnippets(
 
 export function formatSnippetConfig(config: Record<string, unknown>): string {
   return JSON.stringify(config, null, 2);
+}
+
+/** Actions a person can choose when issuing a gateway token; both are on by default. */
+export const ISSUABLE_TOKEN_ACTIONS: ToolMcpGatewayTokenAction[] = ["tools/list", "tools/call"];
+
+/**
+ * Turns one allowed action on or off, keeping the fixed order and at least one action.
+ * Turning off the last action is ignored, because the API rejects an empty list.
+ */
+export function toggleTokenAction(
+  current: ToolMcpGatewayTokenAction[],
+  action: ToolMcpGatewayTokenAction,
+  on: boolean,
+): ToolMcpGatewayTokenAction[] {
+  const next = ISSUABLE_TOKEN_ACTIONS.filter((item) => (item === action ? on : current.includes(item)));
+  return next.length > 0 ? next : current;
+}
+
+export function tokenActionsLabel(token: Pick<ToolMcpGatewayToken, "allowedActions">): string {
+  return token.allowedActions.length > 0 ? token.allowedActions.join(", ") : "None";
 }
 
 export function defaultGatewayTokenName(
