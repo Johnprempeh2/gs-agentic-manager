@@ -1,4 +1,23 @@
 import { scenarios } from "./inventory.mjs";
+// GRE-7513: failures caused by the run environment, not by the behaviour under test.
+const environmentFaults = [
+  /Failed to resolve entry for package/i,
+  /empty ident name/i,
+  /Author identity unknown/i,
+  /Please tell me who you are/i,
+  /unable to auto-detect email address/i,
+];
+export function isEnvironmentFault(failureMessages) {
+  const text = (failureMessages ?? []).join("\n");
+  return environmentFaults.some((pattern) => pattern.test(text));
+}
+// A failed assertion counts against behaviour unless the environment broke it.
+export function classifyFailed(assertions) {
+  const failed = assertions.filter((a) => a.status === "failed");
+  return failed.every((a) => isEnvironmentFault(a.failureMessages))
+    ? "harness_evidence_failure"
+    : "assertion_failure";
+}
 export function summarize(laneResults) {
   return scenarios.map((scenario) => ({
     ...scenario,
@@ -15,7 +34,7 @@ export function summarize(laneResults) {
         !file || assertions.length === 0
           ? "harness_evidence_failure"
           : assertions.some((a) => a.status === "failed")
-            ? "assertion_failure"
+            ? classifyFailed(assertions)
             : assertions.some((a) => a.status !== "passed")
               ? "unavailable_prerequisite"
               : file.status === "failed" &&
@@ -65,6 +84,11 @@ export function markdown(report) {
     lines.push(
       `| ${layer} | ${e.total} | ${e.passed} | ${e.failed} | ${e.pending} | ${e.exitCode} |`,
     );
+  if (report.preflight?.length) {
+    lines.push("", "## Preflight", "");
+    for (const p of report.preflight)
+      lines.push(`- ${p.name} (\`${p.entry}\`): ${p.status}${p.error ? ` — ${p.error}` : ""}`);
+  }
   lines.push("", "## Failures and unavailable coverage", "");
   for (const s of report.scenarios)
     for (const c of s.coverage.filter(

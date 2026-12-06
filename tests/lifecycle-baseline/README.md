@@ -71,6 +71,11 @@ comparing revisions. The scripted report marks live coverage `not_run`; use the 
 record for provider measurements. Authored definitions and passing grader
 calibration are not proof of real provider behavior. A test
 suite that cannot load is an evidence/harness failure, not a product finding.
+Before the lanes run, `preflight.mjs` builds workspace packages the tests import
+through `dist` (`@greatstone/plugin-sdk`) when missing, and the child env drops
+empty `GIT_AUTHOR_*` / `GIT_COMMITTER_*` variables. A failed assertion whose
+message is an unresolved package entry or a git identity error is reported as
+`harness_evidence_failure`, not `assertion_failure` (GRE-7513).
 Skips are unavailable coverage, never a pass. Failed assertions require triage;
 raw runner/provider text is not uploaded by this command.
 
