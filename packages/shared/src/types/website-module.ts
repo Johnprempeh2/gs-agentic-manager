@@ -677,8 +677,12 @@ export interface WebsiteProductionRun {
   conclusion: string | null;
   createdAt: string;
   url: string;
-  /** The steps of the newest run, while it runs and once it ends. */
+  /** The steps of the newest run, while it runs and once it ends. `warning`: a side step that failed without failing the Deploy. */
   steps?: { name: string; status: string; conclusion: string | null }[];
+  /** The public site's part ended well (the live job), even while the editor preview still rebuilds. */
+  liveDone?: boolean;
+  /** Something that went wrong after the site was live and checked, in plain words; the Deploy still worked. */
+  warning?: string | null;
 }
 
 /** What the Deploy panel shows (John, 11 Nov 2026): Live, Staging, the difference and the checks. */

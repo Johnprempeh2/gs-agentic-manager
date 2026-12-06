@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { productionClient, retryOnce, rollbackTarget, supportsDirect, toProductionRun } from "./production-deploy.js";
+import { EDITOR_PREVIEW_STEP, EDITOR_PREVIEW_WARNING, productionClient, retryOnce, rollbackTarget, runSteps, supportsDirect, toProductionRun } from "./production-deploy.js";
 
 describe("production deploy helpers", () => {
+  it("takes the live job's steps and shows a failed editor preview as a warning, not a failed Deploy (6 Dec)", () => {
+    const done = { status: "completed", conclusion: "success" };
+    const live = { name: "live", ...done, steps: [{ name: "Set up job", ...done }, { name: "Deploy to greatstoneint.com (checked live, put back on failure)", ...done }, { name: "Post Set up Node", ...done }] };
+    expect(runSteps([live, { name: "editor", status: "completed", conclusion: "failure" }])).toEqual({
+      steps: [{ name: "Deploy to greatstoneint.com (checked live, put back on failure)", ...done }, { name: EDITOR_PREVIEW_STEP, status: "completed", conclusion: "warning" }],
+      liveDone: true,
+      warning: EDITOR_PREVIEW_WARNING,
+    });
+    const running = runSteps([live, { name: "editor", status: "in_progress", conclusion: null }]);
+    expect([running.liveDone, running.warning, running.steps?.at(-1)?.conclusion]).toEqual([true, null, null]);
+    // An older run with one job, or a live job that failed: no warning, not done.
+    const failed = runSteps([{ name: "live", status: "completed", conclusion: "failure", steps: [] }]);
+    expect([failed.liveDone, failed.warning, failed.steps]).toEqual([false, null, []]);
+  });
+
   it("rolls back to the newest other production deploy that was published, never a draft, a failure or the live one", () => {
     const sha = "a".repeat(40);
     const deploys = [

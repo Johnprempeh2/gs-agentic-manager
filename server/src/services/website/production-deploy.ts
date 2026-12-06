@@ -95,6 +95,29 @@ export function toProductionRun(run: { id: number; display_title?: string; statu
   return { id: run.id, action: named[1] as WebsiteProductionRun["action"], request: named[2]!, status, conclusion: run.conclusion ?? null, createdAt: run.created_at, url: run.html_url };
 }
 
+type RunJob = { name: string; status: string; conclusion: string | null; steps?: { name: string; status: string; conclusion: string | null }[] };
+export const EDITOR_PREVIEW_STEP = "Refresh the editor preview";
+export const EDITOR_PREVIEW_WARNING = "greatstoneint.com is live and checked. Only the GSAM editor's copy of the site did not refresh. It refreshes on the next Deploy.";
+
+/**
+ * The newest run's steps from its jobs (6 Dec): the `live` job's steps, then the `editor` job (the GSAM editor's copy,
+ * rebuilt after live with continue-on-error) as one step. An editor failure is a warning, not a failed Deploy.
+ */
+export function runSteps(jobs: RunJob[]): Pick<WebsiteProductionRun, "steps" | "liveDone" | "warning"> {
+  const live = jobs.find((job) => job.name === "live") ?? jobs[0];
+  const steps = (live?.steps ?? [])
+    .filter((step) => !/^(Set up job|Complete job|Post )/.test(step.name))
+    .map(({ name, status, conclusion }) => ({ name, status, conclusion }));
+  const editor = jobs.find((job) => job.name === "editor");
+  const editorFailed = editor?.status === "completed" && editor.conclusion !== "success" && editor.conclusion !== "skipped";
+  if (editor) steps.push({ name: EDITOR_PREVIEW_STEP, status: editor.status, conclusion: editorFailed ? "warning" : editor.conclusion });
+  return {
+    steps,
+    liveDone: live?.status === "completed" && live.conclusion === "success",
+    warning: editorFailed ? EDITOR_PREVIEW_WARNING : null,
+  };
+}
+
 /** The website's deploy-ticket.mjs on main says it takes direct tickets: `TICKET_MODES = ['staging', 'direct']`. */
 export function supportsDirect(source: string) {
   return /TICKET_MODES\s*=\s*\[[^\]]*['"]direct['"]/.test(source);
@@ -164,10 +187,7 @@ export function productionClient(tokens: ProductionTokens, fetchImpl: typeof fet
     const newest = mapped[0];
     if (newest) {
       const jobs = await github(`/actions/runs/${newest.id}/jobs`);
-      if (jobs.ok) {
-        const steps = ((await jobs.json()) as { jobs?: { steps?: { name: string; status: string; conclusion: string | null }[] }[] }).jobs?.[0]?.steps ?? [];
-        newest.steps = steps.filter((step) => !/^(Set up job|Complete job|Post )/.test(step.name)).map(({ name, status, conclusion }) => ({ name, status, conclusion }));
-      }
+      if (jobs.ok) Object.assign(newest, runSteps(((await jobs.json()) as { jobs?: RunJob[] }).jobs ?? []));
     }
     return { ready: true, runs: mapped };
   }

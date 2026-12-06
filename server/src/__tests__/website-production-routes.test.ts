@@ -269,6 +269,19 @@ describeEmbeddedPostgres("website Deploy and Roll back routes", () => {
     expect([row!.status, row!.number, row!.publishedByUserId]).toEqual(["sent_live", started.body.release, john.userId]);
   });
 
+  it("lists only approved items that differ from the live content release", async () => {
+    const { company, site, john, base } = await seedWorld();
+    await approvedPage(company.id, site.id);
+    const [page] = await db.select().from(websitePage).where(eq(websitePage.siteId, site.id));
+    // Live is content release 8 (the fixture). With no record of it, every approved item is listed.
+    expect(((await request(app(john)).get(base).expect(200)).body as WebsiteProductionStatus).direct.approved.pages).toEqual(["About us (/about)"]);
+    await db.insert(websiteRelease).values({
+      companyId: company.id, siteId: site.id, number: 8, kind: "publish", status: "sent_live",
+      manifest: { pages: [{ pageId: page!.id, revisionId: page!.approvedRevisionId }], entries: [] },
+    });
+    expect(((await request(app(john)).get(base).expect(200)).body as WebsiteProductionStatus).direct.approved).toEqual({ pages: [], entries: [] });
+  });
+
   it("serves staging on the PC the release Deploy straight to live would make, without saving or uploading it", async () => {
     const { company, site, ben } = await seedWorld();
     await approvedPage(company.id, site.id);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Loader2, RotateCw, X } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Loader2, RotateCw, X } from "lucide-react";
 import type { WebsiteProductionRun, WebsiteProductionStatus, WebsiteSite } from "@greatstone/shared";
 import { websiteModuleApi } from "../../api/website";
 import { queryKeys } from "../../lib/queryKeys";
@@ -40,8 +40,11 @@ export function runLabel(run: WebsiteProductionRun) {
     return run.conclusion === "success" ? "Rolled back" : run.conclusion === "cancelled" ? "Roll back cancelled" : "Roll back failed";
   }
   const what = run.action === "direct" ? "Deploy straight to live" : "Deploy to live";
+  const done = run.action === "direct" ? "Deployed straight to live" : "Deployed to live";
+  // The site is live once the live job ends well, even while the editor preview still rebuilds or if it failed.
+  if (run.liveDone) return done;
   if (run.status !== "completed") return run.status === "queued" ? `${what} waiting to start` : run.action === "direct" ? "Deploying straight to live" : "Deploying to live";
-  if (run.conclusion === "success") return run.action === "direct" ? "Deployed straight to live" : "Deployed to live";
+  if (run.conclusion === "success") return done;
   return `${what} ${run.conclusion === "cancelled" ? "cancelled" : "failed"}`;
 }
 
@@ -112,11 +115,13 @@ function StepIcon({ status, conclusion }: { status: string; conclusion: string |
   if (status !== "completed") return <Loader2 className="size-3.5 animate-spin" aria-label="In progress" />;
   if (conclusion === "success") return <Check className="size-3.5 text-status-success" aria-label="Done" />;
   if (conclusion === "skipped") return <span className="size-3.5" aria-label="Skipped" />;
+  if (conclusion === "warning") return <AlertTriangle className="size-3.5 text-status-warning" aria-label="Warning" />;
   return <X className="size-3.5 text-status-danger" aria-label="Failed" />;
 }
 
 function RunProgress({ run }: { run: WebsiteProductionRun }) {
-  const failed = run.status === "completed" && run.conclusion !== "success";
+  const failed = run.status === "completed" && run.conclusion !== "success" && !run.liveDone;
+  const ended = run.status === "completed" || Boolean(run.liveDone);
   return (
     <div
       role="status"
@@ -124,7 +129,8 @@ function RunProgress({ run }: { run: WebsiteProductionRun }) {
       className={cn(
         "space-y-2 rounded-lg border p-3 text-sm",
         failed && "border-status-danger/40 bg-status-danger-soft",
-        run.status === "completed" && !failed && "border-status-success/40 bg-status-success-soft",
+        ended && !failed && !run.warning && "border-status-success/40 bg-status-success-soft",
+        ended && !failed && run.warning && "border-status-warning/40 bg-status-warning-soft",
       )}
     >
       <p className="font-semibold text-foreground">{runLabel(run)}</p>
@@ -144,7 +150,9 @@ function RunProgress({ run }: { run: WebsiteProductionRun }) {
             ? "If the upload had started, the earlier site was put back automatically. greatstoneint.com is as it was. The details say which step stopped."
             : "The details say which step stopped. Check greatstoneint.com now."}
         </p>
-      ) : run.status !== "completed" ? (
+      ) : run.warning ? (
+        <p className="text-xs">{run.warning}</p>
+      ) : run.status !== "completed" && !run.liveDone ? (
         <p className="text-xs text-muted-foreground">You can leave this page. It carries on.</p>
       ) : null}
       <a href={run.url} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-2">Details on GitHub</a>

@@ -5,7 +5,7 @@ import publicImport from "../services/website/public-import-v1.json" with { type
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@greatstone/db";
-import { assets, companyMemberships, principalPermissionGrants, websiteEntry, websitePage, websiteProperties } from "@greatstone/db";
+import { assets, companyMemberships, principalPermissionGrants, websiteEntry, websitePage, websiteProperties, websiteRelease } from "@greatstone/db";
 import {
   WEBSITE_MODULE_API_ROUTES,
   PUBLIC_NETLIFY_SITE_ID,
@@ -899,15 +899,30 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
     return userId;
   }
 
-  /** Approved pages and entries not yet on a release: what Deploy straight to live sends with main's head. */
-  async function approvedContent(site: SiteRow) {
-    const pages = await db.select({ title: websitePage.title, slug: websitePage.slug }).from(websitePage)
+  /**
+   * Approved pages and entries that differ from what is live: what Deploy straight to live sends with main's head.
+   * Compared with the live content release's manifest (6 Dec: every approved item stays "approved" after it ships,
+   * so the list held all 300 site items). With no live release on record, every approved item is listed.
+   */
+  async function approvedContent(site: SiteRow, liveRelease: number | null) {
+    const [live] = liveRelease === null ? [] : await db.select({ manifest: websiteRelease.manifest }).from(websiteRelease)
+      .where(and(eq(websiteRelease.companyId, site.companyId), eq(websiteRelease.siteId, site.id), eq(websiteRelease.number, liveRelease)));
+    const manifest = (live?.manifest ?? {}) as { pages?: { pageId: string; revisionId: string }[]; entries?: { entryId: string; revisionId: string }[] };
+    const livePages = new Map((manifest.pages ?? []).map((p) => [p.pageId, p.revisionId]));
+    const liveEntries = new Map((manifest.entries ?? []).map((e) => [e.entryId, e.revisionId]));
+    const known = Boolean(live);
+    const pages = await db.select({ id: websitePage.id, revision: websitePage.approvedRevisionId, title: websitePage.title, slug: websitePage.slug }).from(websitePage)
       .where(and(eq(websitePage.companyId, site.companyId), eq(websitePage.siteId, site.id), eq(websitePage.status, "approved"), isNull(websitePage.archivedAt)))
       .orderBy(asc(websitePage.slug));
-    const entries = await db.select({ collection: websiteEntry.collection, key: websiteEntry.entryKey }).from(websiteEntry)
+    const entries = await db.select({ id: websiteEntry.id, revision: websiteEntry.approvedRevisionId, collection: websiteEntry.collection, key: websiteEntry.entryKey }).from(websiteEntry)
       .where(and(eq(websiteEntry.companyId, site.companyId), eq(websiteEntry.siteId, site.id), eq(websiteEntry.status, "approved"), isNull(websiteEntry.archivedAt)))
       .orderBy(asc(websiteEntry.collection), asc(websiteEntry.entryKey));
-    return { pages: pages.map((p) => `${p.title} (/${p.slug.replace(/^\//, "")})`), entries: entries.map((e) => `${e.collection}: ${e.key}`) };
+    const changed = <T extends { id: string; revision: string | null }>(rows: T[], liveMap: Map<string, string>) =>
+      known ? rows.filter((row) => liveMap.get(row.id) !== row.revision) : rows;
+    return {
+      pages: changed(pages, livePages).map((p) => `${p.title} (/${p.slug.replace(/^\//, "")})`),
+      entries: changed(entries, liveEntries).map((e) => `${e.collection}: ${e.key}`),
+    };
   }
 
   const runningRefusal = () => conflict("A Deploy or Roll back is already running. Wait for it to finish.", { code: "website_deploy_running" });
@@ -924,7 +939,7 @@ export function websiteModuleRoutes(db: Db, options: WebsiteModuleRouteOptions =
       const status = await (await productionFor(site)).status();
       // The public half is not a secret, but only the person who sets up the GitHub side needs it.
       const publicKey = userId ? rawPublicKey(await deploySigningKey(secretService(db), site.companyId, userId)) : null;
-      const body: WebsiteProductionStatus = { ...status, direct: { ...status.direct, approved: await approvedContent(site) }, canDeploy: Boolean(userId), publicKey };
+      const body: WebsiteProductionStatus = { ...status, direct: { ...status.direct, approved: await approvedContent(site, status.live.release) }, canDeploy: Boolean(userId), publicKey };
       res.json(body);
     } catch (err) {
       logger.warn({ siteId: site.id, err: err instanceof Error ? err.message : String(err) }, "Website production status unavailable");
