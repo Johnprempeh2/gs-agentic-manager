@@ -76,6 +76,12 @@ function TokenField({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+// Shown only when the client label differs from the token name.
+function ClientLabel({ token }: { token: ToolMcpGatewayToken }) {
+  if (!token.clientLabel || token.clientLabel === token.name) return null;
+  return <div className="truncate text-xs text-muted-foreground">Client: {token.clientLabel}</div>;
+}
+
 function ExpiryValue({ token }: { token: ToolMcpGatewayToken }) {
   const expiresAt = toDate(token.expiresAt);
   if (!expiresAt) return <>No expiry</>;
@@ -98,6 +104,7 @@ export function TokensPanel({
   const { pushToast } = useToast();
   const [minting, setMinting] = useState(false);
   const [name, setName] = useState("");
+  const [clientLabel, setClientLabel] = useState("");
   const [ownerNote, setOwnerNote] = useState("");
   const [expiresAt, setExpiresAt] = useState(defaultExpiry());
   const [allowedActions, setAllowedActions] = useState<ToolMcpGatewayTokenAction[]>(ISSUABLE_TOKEN_ACTIONS);
@@ -125,7 +132,8 @@ export function TokensPanel({
     mutationFn: () =>
       toolsApi.createGatewayToken(companyId, gateway.id, {
         name: name.trim(),
-        clientLabel: name.trim(),
+        // An empty client label falls back to the token name.
+        clientLabel: clientLabel.trim() || name.trim(),
         ownerNote: ownerNote.trim(),
         allowedActions,
         expiresAt: expiresAt ? `${expiresAt}T23:59:59.000Z` : null,
@@ -135,6 +143,7 @@ export function TokensPanel({
       setRevealed(true);
       setMinting(false);
       setName("");
+      setClientLabel("");
       setOwnerNote("");
       setExpiresAt(defaultExpiry());
       setAllowedActions(ISSUABLE_TOKEN_ACTIONS);
@@ -209,7 +218,7 @@ export function TokensPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl space-y-1">
           <p className="text-sm text-muted-foreground">
-            Issue a reusable token for an external client. Its name is also used as the client label.
+            Issue a reusable token for an external client.
           </p>
           <p className="text-xs text-muted-foreground">
             {CLIENT_BRAND_NAME} creates a fresh one-hour runtime token when an agent run starts, then revokes it when the
@@ -225,11 +234,19 @@ export function TokensPanel({
 
       {minting ? (
         <form className="space-y-3" onSubmit={submit}>
-          <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+          <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
             <label className="space-y-1.5 text-sm">
               <span className="text-xs font-medium text-muted-foreground">Token name</span>
               <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
-              <span className="text-xs text-muted-foreground">Also used as the client label.</span>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="text-xs font-medium text-muted-foreground">Client label (optional)</span>
+              <Input
+                value={clientLabel}
+                onChange={(event) => setClientLabel(event.target.value)}
+                placeholder={name.trim() || "Same as token name"}
+                maxLength={160}
+              />
             </label>
             <label className="space-y-1.5 text-sm">
               <span className="text-xs font-medium text-muted-foreground">Expires</span>
@@ -322,9 +339,10 @@ export function TokensPanel({
                         <tr key={token.id} className="border-b border-border last:border-0">
                           <td className="px-4 py-3">
                             <div className="font-medium text-foreground">{token.name}</div>
+                            <ClientLabel token={token} />
                             <div className="font-mono text-xs text-muted-foreground">{maskedTokenLabel(token)}</div>
                           </td>
-                          <td className="px-4 py-3 text-muted-foreground">{token.clientLabel || token.ownerNote || "None"}</td>
+                          <td className="px-4 py-3 text-muted-foreground">{token.ownerNote || "None"}</td>
                           <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{tokenActionsLabel(token)}</td>
                           <td className="px-4 py-3 text-muted-foreground"><RelativeTime value={token.createdAt} /></td>
                           <td className="px-4 py-3 text-muted-foreground">
@@ -359,12 +377,13 @@ export function TokensPanel({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="font-medium text-foreground">{token.name}</div>
+                          <ClientLabel token={token} />
                           <div className="font-mono text-xs text-muted-foreground">{maskedTokenLabel(token)}</div>
                         </div>
                         <StatusBadge status={status} />
                       </div>
                       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                        <TokenField label="Owner" value={token.clientLabel || token.ownerNote || "None"} />
+                        <TokenField label="Owner" value={token.ownerNote || "None"} />
                         <TokenField label="Actions" value={<span className="font-mono text-xs">{tokenActionsLabel(token)}</span>} />
                         <TokenField label="Created" value={<RelativeTime value={token.createdAt} />} />
                         <TokenField label="Last used" value={token.lastUsedAt ? <RelativeTime value={token.lastUsedAt} /> : "Never"} />
