@@ -293,6 +293,7 @@ describe("work filter (GRE-1144)", () => {
     expect(normalizeIssueFilterState({ work: "day_to_day" }).work).toBe("day_to_day");
     expect(normalizeIssueFilterState({ work: "urgent" }).work).toBeNull();
     expect(normalizeIssueFilterState({}).work).toBeNull();
+    expect(normalizeIssueFilterState({ statuses: ["todo", "open", "blocked"] }).statuses).toEqual(["todo", "blocked"]);
   });
 });
 
