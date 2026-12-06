@@ -382,27 +382,33 @@ export function mailboxService(
       .where(eq(toolConnections.id, connection.id));
   }
 
-  /** Run one IMAP call. A sign-in failure marks the mailbox for reconnecting. */
+  /**
+   * Run one IMAP call. A sign-in failure marks the mailbox for reconnecting;
+   * a working call clears any earlier failure (GRE-7599).
+   */
   async function withClient<T>(
     connection: Connection,
     work: (client: ReturnType<MailboxClientFactory>) => Promise<T>,
   ) {
+    let result: T;
     try {
       const first = await account(connection);
       try {
-        return await work(clientFactory(first));
+        result = await work(clientFactory(first));
       } catch (error) {
         // A cached access token can be revoked before it expires. Retry once
         // with a freshly refreshed one; a second refusal is final.
         if (!(error instanceof MailboxAuthError) || !first.accessToken) throw error;
         forgetAccessToken(connection.id);
-        return await work(clientFactory(await account(connection)));
+        result = await work(clientFactory(await account(connection)));
       }
     } catch (error) {
       if (error instanceof MailboxAuthError)
         await setHealth(connection, false, error.message);
       throw error;
     }
+    if (connection.healthStatus !== "ok") await setHealth(connection, true, "Connected");
+    return result;
   }
 
   async function assertAgents(companyId: string, agentIds: string[]) {

@@ -36,6 +36,7 @@ import {
 } from "../services/connector-runtime.js";
 import { executeMailboxTool } from "../services/connectors/mailbox.js";
 import { issueService } from "../services/issues.js";
+import { toolAccessService } from "../services/tool-access.js";
 
 const PASSWORD = "app-pw-9f3c-never-leak";
 
@@ -356,7 +357,37 @@ describe("mailbox connections (GRE-1343)", () => {
     f.asBoard();
     const [after] = (await request(f.app).get(`/api/companies/${f.companyId}/mailboxes`)).body;
     expect(after.healthStatus).toBe("failed");
+    expect(after.healthMessage).toMatch(/sign-in failed/i);
     expect((await request(f.app).post(`/api/companies/${f.companyId}/mailboxes/${mailbox.id}/test`)).status).toBe(422);
+  });
+
+  it("shows the mailbox check's health, not the tool-integration check's (GRE-7599)", async () => {
+    const f = await fixture();
+    const { body: mailbox } = await f.connect();
+    const health = async () => {
+      f.asBoard();
+      const [row] = (await request(f.app).get(`/api/companies/${f.companyId}/mailboxes`)).body;
+      return row as { healthStatus: string; healthMessage: string | null };
+    };
+
+    // The scheduled tool health sweep and a direct tool check leave a mailbox alone.
+    const tools = toolAccessService(db);
+    const swept = await tools.sweepConnectionHealth({ staleAfterMs: 0, limit: 100 });
+    expect(swept.failedConnectionIds).not.toContain(mailbox.id);
+    await tools.checkHealth(mailbox.id, { actorType: "system", actorId: "tool_health_sweep" });
+    expect(await health()).toMatchObject({ healthStatus: "ok", healthMessage: "Connected" });
+
+    // A mailbox already marked "error" by the old sweep recovers on its next working call.
+    await db
+      .update(toolConnections)
+      .set({ healthStatus: "error", healthMessage: "This connection has no supported tool integration." })
+      .where(eq(toolConnections.id, mailbox.id));
+    f.asAgent();
+    const search = await request(f.app)
+      .post(`/api/companies/${f.companyId}/mailboxes/${mailbox.id}/search`)
+      .send({ subject: "Q3" });
+    expect(search.status).toBe(200);
+    expect(await health()).toMatchObject({ healthStatus: "ok", healthMessage: "Connected" });
   });
 
   it("attaches a found email as .eml, or one attachment, to the agent's own task", async () => {

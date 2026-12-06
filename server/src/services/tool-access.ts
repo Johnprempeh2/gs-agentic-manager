@@ -297,6 +297,8 @@ function connectionActorUserId(actor?: ActorInfo): string | null {
 }
 
 const ACTIVE_BROKER_RUN_STATUSES = new Set(["running"]);
+/** Same value as MAILBOX_PROVIDER in mailboxes.ts, which imports this file. */
+const IMAP_MAILBOX_PROVIDER = "imap_mailbox";
 const REMOTE_HTTP_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REMOTE_HTTP_REDIRECTS = 5;
 const MAX_OAUTH_DCR_CLIENT_ID_LENGTH = 4_096;
@@ -7216,6 +7218,15 @@ export function toolAccessService(
     return connection.transport === "rest_api" && connection.config.provider === "agentmail";
   }
 
+  /**
+   * GRE-7599: an IMAP mailbox's health comes from its own sign-in and folder
+   * check in the mailbox service. The tool-integration check has nothing to
+   * probe there and must not overwrite it.
+   */
+  function isImapMailboxConnection(connection: typeof toolConnections.$inferSelect) {
+    return connection.transport === "rest_api" && connection.config.provider === IMAP_MAILBOX_PROVIDER;
+  }
+
   async function validateAgentMailConnection(
     connection: typeof toolConnections.$inferSelect,
   ) {
@@ -7435,7 +7446,8 @@ export function toolAccessService(
     } = {},
   ): Promise<ToolConnectionHealthCheckResult> {
     const connection = await getConnectionRow(connectionId);
-    if (connection.connectionPurpose === "ai") return { connection: toConnection(connection), runtimeSlot: null };
+    if (connection.connectionPurpose === "ai" || isImapMailboxConnection(connection))
+      return { connection: toConnection(connection), runtimeSlot: null };
     const asAgent = options.asAgent;
     try {
       assertSupportedConnection(connection);
@@ -7615,6 +7627,7 @@ export function toolAccessService(
   ): Promise<ToolCatalogRefreshResult> {
     const connection = await getConnectionRow(connectionId);
     if (connection.connectionPurpose === "ai") throw unprocessable("AI connections do not have a tool catalog");
+    if (isImapMailboxConnection(connection)) throw unprocessable("Mailbox connections do not have a tool catalog");
     const refreshedAt = now();
     let descriptors: McpToolDescriptor[];
     try {
@@ -8255,6 +8268,9 @@ export function toolAccessService(
           ne(toolConnections.transport, "chat_sdk"),
           ne(toolConnections.transport, "runtime_auth"),
           ne(toolApplications.type, "paperclip_plugin"),
+          // Mailboxes keep their own health (GRE-7599); skipping them here also
+          // stops their unchanged check time from keeping them first in line.
+          sql`coalesce(${toolConnections.config}->>'provider', '') <> ${IMAP_MAILBOX_PROVIDER}`,
           or(isNull(toolConnections.healthCheckedAt), lte(toolConnections.healthCheckedAt, cutoff)),
         ),
       )
