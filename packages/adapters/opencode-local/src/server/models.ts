@@ -4,6 +4,7 @@ import type { AdapterModel } from "@greatstone/adapter-utils";
 import {
   asString,
   ensurePathInEnv,
+  projectAgentInheritedHostEnv,
   runChildProcess,
 } from "@greatstone/adapter-utils/server-utils";
 import { isValidOpenCodeModelId } from "../index.js";
@@ -161,7 +162,7 @@ export async function discoverOpenCodeModels(
   // Prevent OpenCode from writing an opencode.json into the working directory.
   const runtimeEnv = normalizeEnv(
     ensurePathInEnv({
-      ...process.env,
+      ...projectAgentInheritedHostEnv(process.env, env),
       ...env,
       ...(resolvedHome ? { HOME: resolvedHome } : {}),
       OPENCODE_DISABLE_PROJECT_CONFIG: "true",

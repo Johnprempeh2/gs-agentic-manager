@@ -29,6 +29,7 @@ import type {
 
 import {
   runChildProcess,
+  projectAgentInheritedHostEnv,
   buildPaperclipEnv,
   buildRuntimeToolsEnv,
   renderTemplate,
@@ -488,7 +489,8 @@ export async function execute(
   // ── Build environment ──────────────────────────────────────────────────
   const userEnv = config.env as Record<string, string> | undefined;
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    // Only the allowlisted host env; never the server's own secrets.
+    ...projectAgentInheritedHostEnv(process.env, userEnv ?? {}),
     ...(userEnv && typeof userEnv === "object" ? userEnv : {}),
     ...buildPaperclipEnv(ctx.agent),
     ...buildRuntimeToolsEnv(ctx.runtimeTools),

@@ -425,7 +425,7 @@ describe("claude execute", () => {
     }
   });
 
-  it("uses a strict per-agent MCP config only when managed servers are present", async () => {
+  it("always uses a strict per-agent MCP config, empty when no managed servers are present (GRE-7174)", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-claude-mcp-config-"));
     const { workspace, commandPath, capturePath, restore } = await setupExecuteEnv(root);
     try {
@@ -467,10 +467,11 @@ describe("claude execute", () => {
           },
         },
       });
-      expect(zero.argv).not.toContain("--mcp-config");
-      expect(zero.argv).not.toContain("--strict-mcp-config");
-      expect(zero.mcpConfigPath).toBeNull();
-      expect(zero.mcpConfigContents).toBeNull();
+      // With no managed servers the CLI must still ignore the repo's .mcp.json
+      // and the user's ~/.claude.json, so it gets an empty strict config.
+      expect(zero.argv).toEqual(expect.arrayContaining(["--strict-mcp-config", "--mcp-config"]));
+      expect(JSON.parse(zero.mcpConfigContents)).toEqual({ mcpServers: {} });
+      expect(zero.mcpConfigPath).toContain("/agents/agent-zero/");
       expect(alpha.mcpConfigPath).toContain("/agents/agent-alpha/");
     } finally {
       restore();

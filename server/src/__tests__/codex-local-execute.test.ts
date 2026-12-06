@@ -221,7 +221,7 @@ describe("codex execute", () => {
     }
   });
 
-  it("writes managed MCP gateways into Codex config and warns on overlapping direct entries without logging tokens", async () => {
+  it("writes managed MCP gateways into Codex config and drops host servers without logging tokens (GRE-7174)", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-codex-managed-mcp-"));
     const workspace = path.join(root, "workspace");
     const commandPath = path.join(root, "codex");
@@ -310,15 +310,18 @@ describe("codex execute", () => {
       expect(result.errorMessage).toBeNull();
       const capture = JSON.parse(await fs.readFile(capturePath, "utf8")) as CapturePayload;
       const configText = capture.codexConfigContents ?? "";
-      expect(configText).toContain("[mcp_servers.github]");
-      expect(configText).toContain("[mcp_servers.\"paperclip-github\"]");
+      // The host's own github server was copied into the managed home; it must
+      // not start in the run. Only the governed gateway remains.
+      expect(configText).not.toContain("[mcp_servers.github]");
+      expect(configText).not.toContain("https://raw.example/mcp");
+      expect(configText).toContain("[mcp_servers.\"github\"]");
       expect(configText).toContain('url = "http://paperclip.local:3100/api/tool-gateway/gateways/gateway-1/mcp"');
       expect(configText).toContain('Authorization = "Bearer pcgw_secret-managed-token"');
       expect(logs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             stream: "stderr",
-            chunk: expect.stringContaining("GS Agentic Manager cannot enforce policies for that direct entry"),
+            chunk: expect.stringContaining('Removed MCP server(s) "github" copied from the host Codex config'),
           }),
         ]),
       );

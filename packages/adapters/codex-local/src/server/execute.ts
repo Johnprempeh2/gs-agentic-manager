@@ -41,6 +41,7 @@ import {
   ensurePaperclipSkillSymlink,
   GSAM_SKILL_DISPLAY_NAMES,
   ensurePathInEnv,
+  mergeAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -782,6 +783,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       codexHome: effectiveCodexHome,
       apiBaseUrl: paperclipBaseEnv.GSAM_API_URL,
       gateways: managedMcpGateways,
+      dropUnmanagedServers: configuredCodexHome == null || configuredHomeIsManaged,
     });
     if (managedMcpGateways.length > 0) {
       await onLog(
@@ -1003,7 +1005,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       }
     }
     const effectiveEnv = Object.fromEntries(
-      Object.entries({ ...process.env, ...env }).filter(
+      Object.entries(mergeAgentHostEnv(env)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );

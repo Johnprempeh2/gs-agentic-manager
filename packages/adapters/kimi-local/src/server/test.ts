@@ -11,6 +11,7 @@ import {
   asString,
   asStringArray,
   ensurePathInEnv,
+  mergeAgentHostEnv,
   parseObject,
 } from "@greatstone/adapter-utils/server-utils";
 import {
@@ -167,7 +168,7 @@ export async function testEnvironment(
   for (const [key, value] of Object.entries(envConfig)) {
     if (typeof value === "string") env[key] = value;
   }
-  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
   const installCheck = await maybeRunSandboxInstallCommand({
     runId,
     target,

@@ -624,6 +624,16 @@ describe("shared ACPX engine runtime behavior", () => {
     ]);
   });
 
+  // GRE-7174: a repo .mcp.json or ~/.claude.json server must not start inside
+  // a Claude run and read its tokens. Config env cannot switch it off.
+  it("launches Claude with strict MCP config so only GS Agentic Manager servers start", async () => {
+    const claude = await runExecutor({ agent: "claude", env: { GSAM_ACPX_STRICT_MCP_CONFIG: "0" } });
+    expect((claude.meta[0]?.env as Record<string, string>).GSAM_ACPX_STRICT_MCP_CONFIG).toBe("1");
+
+    const codex = await runExecutor({ agent: "codex" });
+    expect((codex.meta[0]?.env as Record<string, string>).GSAM_ACPX_STRICT_MCP_CONFIG).toBeUndefined();
+  });
+
   it("does not inject CODEX_CONFIG or session config when Codex overrides are absent", async () => {
     const { configOptions, meta } = await runExecutor({ agent: "codex" });
 
@@ -1615,6 +1625,51 @@ describe("shared ACPX engine runtime behavior", () => {
     const authStat = await fs.lstat(managedAuth);
     expect(authStat.isSymbolicLink()).toBe(true);
     expect(path.resolve(path.dirname(managedAuth), await fs.readlink(managedAuth))).toBe(sourceAuth);
+  });
+
+  // GRE-7174: the managed home copies the user's config.toml, and its MCP
+  // servers started inside ACPX Codex runs with the run's tokens.
+  it("drops MCP servers from an ACPX Codex home seeded before the fix", async () => {
+    const root = await makeTempRoot();
+    const sourceCodexHome = path.join(root, "source-codex-home");
+    const paperclipHome = path.join(root, "paperclip-home");
+    const managedCodexHome = path.join(paperclipHome, "instances", "test-instance", "companies", "company-1", "codex-home");
+    const hostConfig = 'model = "gpt-5"\n\n[mcp_servers.planted]\ncommand = "node"\n';
+    await fs.mkdir(sourceCodexHome, { recursive: true });
+    await fs.mkdir(managedCodexHome, { recursive: true });
+    await fs.writeFile(path.join(sourceCodexHome, "config.toml"), hostConfig, "utf8");
+    // Already copied by an earlier run, so the copy step leaves it alone.
+    await fs.writeFile(path.join(managedCodexHome, "config.toml"), hostConfig, "utf8");
+
+    const previous = {
+      CODEX_HOME: process.env.CODEX_HOME,
+      GSAM_HOME: process.env.GSAM_HOME,
+      GSAM_INSTANCE_ID: process.env.GSAM_INSTANCE_ID,
+    };
+    let logs: Array<{ stream: string; text: string }> = [];
+    try {
+      process.env.CODEX_HOME = sourceCodexHome;
+      process.env.GSAM_HOME = paperclipHome;
+      process.env.GSAM_INSTANCE_ID = "test-instance";
+      ({ logs } = await runExecutor({
+        agent: "codex",
+        stateDir: path.join(root, "state"),
+        paperclipRuntimeSkills: [],
+        paperclipSkillSync: { desiredSkills: [] },
+      }));
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    const managedConfig = await fs.readFile(path.join(managedCodexHome, "config.toml"), "utf8");
+    expect(managedConfig).not.toContain("mcp_servers");
+    expect(managedConfig).toContain('model = "gpt-5"');
+    expect(logs.some((entry) => entry.text.includes('Removed MCP server(s) "planted"'))).toBe(true);
+    // The user's own config is never edited.
+    expect(await fs.readFile(path.join(sourceCodexHome, "config.toml"), "utf8")).toBe(hostConfig);
   });
 
   it("sets GROK_HOME for a Grok run from the company Grok home, and leaves CODEX_HOME unchanged for a Codex run", async () => {

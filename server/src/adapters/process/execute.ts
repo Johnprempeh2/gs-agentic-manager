@@ -10,6 +10,7 @@ import {
   isPaperclipRuntimeEnvKey,
   buildInvocationEnvForLogs,
   ensurePathInEnv,
+  mergeAgentHostEnv,
   resolveCommandForLogs,
   runChildProcess,
 } from "../utils.js";
@@ -38,10 +39,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   env.GSAM_RUN_ID = runId;
   if (authToken) env.GSAM_API_KEY = authToken;
   // runtimeEnv is only used to resolve the command path and log HOME below;
-  // the child env is built inside runChildProcess from
-  // sanitizeInheritedPaperclipEnv(process.env) + env, so a GSAM_API_KEY
-  // on the server process never reaches the child.
-  const runtimeEnv = ensurePathInEnv({ ...process.env, ...env });
+  // the child env is built inside runChildProcess from the same allowlist, so
+  // no server secret reaches the child.
+  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
   const resolvedCommand = await resolveCommandForLogs(command, cwd, runtimeEnv);
   const loggedEnv = buildInvocationEnvForLogs(env, {
     runtimeEnv,

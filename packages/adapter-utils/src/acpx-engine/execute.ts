@@ -78,6 +78,7 @@ import {
 } from "@greatstone/adapter-utils/server-utils";
 import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { wrapWithAgentSecretShield } from "../local-process-sandbox.js";
+import { stripCodexMcpServers } from "../codex-mcp-config.js";
 import { redactDiagnosticText } from "../command-redaction.js";
 import { collectRunSecretValues, redactRunSecretValues } from "../run-secret-values.js";
 import { createEphemeralSessionEnvironmentStore } from "./ephemeral-session-environment.js";
@@ -1045,6 +1046,22 @@ async function prepareManagedCodexHome(input: {
   for (const name of ["config.json", "config.toml", "instructions.md"]) {
     const source = path.join(sourceHome, name);
     if (await pathExists(source)) await ensureCopiedFile(path.join(targetHome, name), source);
+  }
+  // The copied config.toml may list the user's own MCP servers; they would
+  // start in agent runs with the run's tokens. ACPX passes GS Agentic Manager's
+  // servers in session/new, so drop every server here, on every run, so homes
+  // seeded before this fix are cleaned too (GRE-7174).
+  const configPath = path.join(targetHome, "config.toml");
+  if (await pathExists(configPath)) {
+    const existing = await fs.readFile(configPath, "utf8");
+    const stripped = stripCodexMcpServers(existing);
+    if (stripped.removed.length > 0) {
+      await fs.writeFile(configPath, stripped.config, { mode: 0o600 });
+      await onLog(
+        "stdout",
+        `[gsam] Removed MCP server(s) ${stripped.removed.map((name) => `"${name}"`).join(", ")} copied from the host Codex config; agent runs start only GS Agentic Manager-managed servers.\n`,
+      );
+    }
   }
 
   await onLog(
@@ -2040,6 +2057,11 @@ async function buildRuntime(input: {
   if (requestedModel && acpxAgent === "claude" && !env.ANTHROPIC_MODEL) {
     env.ANTHROPIC_MODEL = requestedModel;
   }
+  // Without this, Claude Code also starts MCP servers from the repo's
+  // .mcp.json, plugins and ~/.claude.json, and they inherit this run's tokens.
+  // Our claude-agent-acp patch maps it to strictMcpConfig, so only the servers
+  // passed in session/new start (GRE-7174). Set after config env so it wins.
+  if (acpxAgent === "claude") env.GSAM_ACPX_STRICT_MCP_CONFIG = "1";
   if (acpxAgent === "codex") {
     const codexStartupConfig = buildCodexStartupConfig({
       existingConfig: env.CODEX_CONFIG,

@@ -14,6 +14,13 @@ import os from "node:os";
 import path from "node:path";
 import { CONNECTION_INTENT_AGENT_GUIDANCE } from "@greatstone/shared";
 import { sanitizeRemoteExecutionEnv } from "./remote-execution-env.js";
+import { projectAgentInheritedHostEnv, stripServerAuthorityEnv } from "./agent-host-env.js";
+export {
+  AGENT_INHERIT_ENV_KEYS_VAR,
+  mergeAgentHostEnv,
+  projectAgentInheritedHostEnv,
+  stripServerAuthorityEnv,
+} from "./agent-host-env.js";
 import {
   buildLocalProcessSandboxSpawnTarget,
   wrapWithAgentSecretShield,
@@ -4941,8 +4948,10 @@ export async function runChildProcess(
     // Agents may run code we do not control (upstream runtime images, external
     // skills) that still reads the legacy names, so they get both.
     const agentEnv = withLegacyEnvAliases(opts.env);
+    // The child inherits only an allowlisted slice of the server env, never
+    // the server's own secrets (database URL, auth secret, cloud keys).
     const rawMerged: NodeJS.ProcessEnv = {
-      ...sanitizeInheritedPaperclipEnv(process.env),
+      ...projectAgentInheritedHostEnv(process.env, agentEnv),
       ...agentEnv,
     };
 
@@ -4978,6 +4987,9 @@ export async function runChildProcess(
         for (const [key, value] of Object.entries(childEnv)) {
           if (value === undefined) delete childEnv[key];
         }
+        // Explicit env can still carry server authority when a caller spread
+        // process.env into it; drop it here, last, whatever the source.
+        stripServerAuthorityEnv(childEnv);
         const captureFiles =
           opts.outputCapture &&
           !opts.remoteExecution &&
