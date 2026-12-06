@@ -1,4 +1,4 @@
-import { ISSUE_WORK_FILTERS, isStrategicWorkGoalKind } from "@greatstone/shared";
+import { ISSUE_STATUSES, ISSUE_WORK_FILTERS, isStrategicWorkGoalKind } from "@greatstone/shared";
 import type { ExternalObjectSummary, Issue, IssueWorkFilter } from "@greatstone/shared";
 
 export type IssueFilterWorkspaceLookup = {
@@ -130,7 +130,10 @@ export function normalizeIssueFilterState(value: unknown): IssueFilterState {
   if (!value || typeof value !== "object") return { ...defaultIssueFilterState };
   const candidate = value as Partial<Record<keyof IssueFilterState, unknown>>;
   return {
-    statuses: normalizeIssueFilterValueArray(candidate.statuses),
+    // The server rejects an unknown status, so a stale saved one must not reach the list query.
+    statuses: normalizeIssueFilterValueArray(candidate.statuses).filter((status) =>
+      (ISSUE_STATUSES as readonly string[]).includes(status),
+    ),
     priorities: normalizeIssueFilterValueArray(candidate.priorities),
     assignees: normalizeIssueFilterValueArray(candidate.assignees),
     creators: normalizeIssueFilterValueArray(candidate.creators),
