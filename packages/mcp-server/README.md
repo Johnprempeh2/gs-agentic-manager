@@ -48,6 +48,12 @@ Image studio tools:
 - `studio_favourite_image` (write): star or unstar a finished image as a favourite
 - `studio_favourite_video` (write): star or unstar a finished clip as a favourite
 
+Agent message tools (Everest and the executive agents only; others get a 403 naming who to report to):
+
+- `messaging_list_people`
+- `messaging_list_chats`: the agent's direct chat with a person, then group chats both are in
+- `messaging_send` (write): message a person first, with priority (urgent, normal, fyi), an optional subject key that updates an earlier message on the same subject within the hour, and an optional group chatId
+
 Run-scoped connection tools:
 
 - `connections_search`

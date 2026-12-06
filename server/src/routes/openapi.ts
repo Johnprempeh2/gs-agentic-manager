@@ -439,6 +439,7 @@ import {
   updateDeepDiveRoadmapItemSchema,
   linkDeepDiveFileSchema,
   patchDeepDiveFileSchema,
+  sendAgentMessageSchema,
 } from "@greatstone/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_API_PATH,
@@ -4049,6 +4050,32 @@ registry.registerPath({
   summary: "List approval requests the current agent filed that are still open, oldest first",
   request: { query: z.object({ all: z.enum(["true", "1"]).optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/messages/people",
+  tags: ["agents"],
+  summary: "List the people Everest or an executive agent may message (agents below executives get 403)",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/messages/chats",
+  tags: ["agents"],
+  summary: "List where the current executive agent can reach one person: its direct chat, then shared group chats",
+  request: { query: z.object({ userId: z.string().min(1) }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/messages",
+  tags: ["agents"],
+  summary: "Message a person first, in the agent's direct chat with them or a named shared group chat (Everest and executive agents only)",
+  request: { body: { content: { "application/json": { schema: sendAgentMessageSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
 const AgentSecretListResponseSchema = z.object({

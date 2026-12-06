@@ -1,0 +1,43 @@
+import { Router, type Request } from "express";
+import type { Db } from "@greatstone/db";
+import { sendAgentMessageSchema } from "@greatstone/shared";
+import { unauthorized, unprocessable } from "../errors.js";
+import { validate } from "../middleware/validate.js";
+import { agentMessageService, type AgentMessageService } from "../services/agent-messages.js";
+
+// Agent messages (John, 6 Dec 2026): Everest and the executive agents message
+// people first. Agents below them get a 403 that names who to report to.
+
+function agentActor(req: Request) {
+  if (req.actor.type !== "agent" || !req.actor.agentId || !req.actor.companyId) {
+    throw unauthorized("Agent authentication required");
+  }
+  return { agentId: req.actor.agentId, companyId: req.actor.companyId, runId: req.actor.runId ?? null };
+}
+
+export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService } = {}) {
+  const router = Router();
+  const messages = opts.service ?? agentMessageService(db);
+
+  /** People this agent may message. */
+  router.get("/agents/me/messages/people", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    res.json(await messages.listPeople(companyId, agentId));
+  });
+
+  /** Where this agent can reach one person: its direct chat, then shared group chats. */
+  router.get("/agents/me/messages/chats", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    const userId = typeof req.query.userId === "string" ? req.query.userId.trim() : "";
+    if (!userId) throw unprocessable("userId is required");
+    res.json(await messages.listChats(companyId, agentId, userId));
+  });
+
+  /** Message a person first. */
+  router.post("/agents/me/messages", validate(sendAgentMessageSchema), async (req, res) => {
+    const { agentId, companyId, runId } = agentActor(req);
+    res.status(201).json(await messages.send(companyId, agentId, req.body, { runId }));
+  });
+
+  return router;
+}
