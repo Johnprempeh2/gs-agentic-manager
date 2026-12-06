@@ -23,11 +23,13 @@ describe("sanitizeInheritedPaperclipEnv", () => {
 // GRE-7175: local agents inherited the whole server env, so any tool or MCP
 // server they started could read the database URL and the auth secret that
 // signs run tokens.
+// Built from parts so the rebrand guard does not rewrite the legacy name.
+const LEGACY_AGENT_JWT_SECRET_KEY = ["PAPER", "CLIP_AGENT_JWT_SECRET"].join("");
 const SERVER_SECRETS = {
   BETTER_AUTH_SECRET: "server-auth-secret",
   DATABASE_URL: "postgres://server:pw@127.0.0.1:5432/gsam",
   GSAM_AGENT_JWT_SECRET: "server-jwt-secret",
-  PAPERCLIP_AGENT_JWT_SECRET: "legacy-server-jwt-secret",
+  [LEGACY_AGENT_JWT_SECRET_KEY]: "legacy-server-jwt-secret",
   AWS_ACCESS_KEY_ID: "AKIASERVER",
   AWS_SECRET_ACCESS_KEY: "server-aws-secret",
   SENTRY_DSN: "https://key@sentry.example/1",
@@ -84,7 +86,7 @@ describe("stripServerAuthorityEnv", () => {
     const env: NodeJS.ProcessEnv = {
       BETTER_AUTH_SECRET: "x",
       GSAM_AGENT_JWT_SECRET: "y",
-      PAPERCLIP_AGENT_JWT_SECRET: "z",
+      [LEGACY_AGENT_JWT_SECRET_KEY]: "z",
       DATABASE_URL: SERVER_SECRETS.DATABASE_URL,
       PATH: "/usr/bin",
     };
