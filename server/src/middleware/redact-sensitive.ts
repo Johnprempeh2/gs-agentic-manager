@@ -43,6 +43,11 @@ const SENSITIVE_KEYS = new Set<string>([
   "secret",
   "client_secret",
   "clientsecret",
+  "oauthclientsecret",
+  "oauth_client_secret",
+  "x-api-key",
+  "x-auth-token",
+  "x-access-token",
   "access_token",
   "accesstoken",
   "refresh_token",
@@ -120,7 +125,13 @@ function isSensitiveKey(key: string): boolean {
   const lower = key.toLowerCase();
   // Any `*token` key (a website site's `netlifyToken`, GRE-2137) is treated as
   // credential-bearing, so a new provider field does not need its own entry.
-  return SENSITIVE_KEYS.has(lower) || lower.endsWith("token");
+  if (SENSITIVE_KEYS.has(lower) || lower.endsWith("token")) return true;
+  // A flattened path (`headers.x-api-key`, `body.credentials.clientSecret`) is
+  // sensitive when any segment is, and every `headers.*` path is (upstream #23929).
+  if (!lower.includes(".")) return false;
+  const segments = lower.split(".");
+  if (segments[0] === "headers" && segments.length > 1) return true;
+  return segments.some((segment) => SENSITIVE_KEYS.has(segment) || segment.endsWith("token"));
 }
 
 function isUrlishKey(key: string): boolean {

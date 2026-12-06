@@ -2273,4 +2273,21 @@ describeEmbeddedPostgres("tool gateway service", () => {
     expect(serialized).not.toContain("sk-secret-value");
     expect(serialized).toContain("***REDACTED***");
   });
+
+  it("rejects a session projectId when the issue has no project (upstream #23169)", async () => {
+    const { company, agent, issue, run } = await createRunFixture(db);
+    const [project] = await db.insert(projects).values({ companyId: company.id, name: "Other project" }).returning();
+    const gateway = createTestToolGatewayService(db);
+
+    await expect(gateway.createSession({
+      companyId: company.id,
+      agentId: agent.id,
+      runId: run.id,
+      issueId: issue.id,
+      projectId: project!.id,
+    })).rejects.toMatchObject({
+      status: 403,
+      reasonCode: "run_context_mismatch",
+    } satisfies Partial<ToolGatewayHttpError>);
+  });
 });
