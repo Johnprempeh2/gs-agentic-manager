@@ -631,7 +631,7 @@ function TreeBranch({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="h-6 w-6 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
+                className="h-6 w-6 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100"
                 aria-label={`Folder actions for ${label}`}
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
@@ -912,7 +912,7 @@ export function MoveToFolderDialog({
             <button
               type="button"
               title="New folder inside…"
-              className="opacity-0 transition-opacity group-hover:opacity-100"
+              className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"
               onClick={(event) => {
                 event.stopPropagation();
                 setCreatingParent(folder.id);

@@ -600,7 +600,7 @@ function SystemNoticeCommentContent({
     <div id={anchorId} className="group">
       <div className="py-1">
         <SystemNotice {...props} />
-        <div className="mt-1 flex items-center justify-end gap-1.5 px-1 opacity-0 transition-opacity group-hover:opacity-100">
+        <div className="mt-1 flex items-center justify-end gap-1.5 px-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
           <Tooltip>
             <TooltipTrigger asChild>
               <a

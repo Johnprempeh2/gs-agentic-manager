@@ -59,7 +59,7 @@ export function ReplySnippetsButton({
               </button>
               <button
                 type="button"
-                className="shrink-0 rounded p-1 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                className="shrink-0 rounded p-1 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                 aria-label={`Remove saved reply: ${snippetLabel(snippet)}`}
                 onClick={() => setSnippets((current) => removeReplySnippet(current, snippet))}
               >
