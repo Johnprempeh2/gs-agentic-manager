@@ -316,7 +316,10 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // Greatstone (GRE-1622): Cases graduated; a stored off value is ignored.
       // A managed config or the entitlement document can still pin it off.
       enableCases: true,
-      enableDeepDive: parsed.data.enableDeepDive ?? false,
+      // Greatstone (GRE-7699): Deep Dive graduated; a stored off value is
+      // ignored. A managed config or the entitlement document can still pin it
+      // off (client editions do).
+      enableDeepDive: true,
       // Greatstone (GRE-7700): Strategy graduated; a stored off value is
       // ignored. A managed config or the entitlement document can still pin
       // it off (client editions do), and Cloud reads it off with no pin.
@@ -391,7 +394,7 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableMemoryConnectors: true,
     enablePipelines: false,
     enableCases: true,
-    enableDeepDive: false,
+    enableDeepDive: true,
     enableStrategy: true,
     enableStrategyBoard: false,
     strategyBoardSecretaryAgentId: null,
@@ -464,10 +467,10 @@ export function applyManagedExperimentalOverlay(
     if (key === "enableNativeRunner") continue;
     // Greatstone (GRE-1437): Isolated Workspaces is always on; a managed "off" is ignored.
     if (key === "enableIsolatedWorkspaces") continue;
-    // Greatstone (GRE-1622, GRE-1621): Cases, External Objects, Summaries,
-    // Status Cards, Agent Chat, Task Plan Decomposition and Built-in Agents
-    // graduated but keep the managed value: client editions pin them off
-    // (GRE-1633), so they fall through.
+    // Greatstone (GRE-1622, GRE-1621, GRE-7699): Cases, External Objects,
+    // Summaries, Status Cards, Agent Chat, Task Plan Decomposition, Built-in
+    // Agents and Deep Dive graduated but keep the managed value: client editions
+    // pin them off (GRE-1633), so they fall through.
     // Greatstone (GRE-1624): Conference Room Chat is always on; a managed "off" is ignored.
     if (key === "enableConferenceRoomChat") continue;
     // Greatstone (GRE-196): retired flags stay off even if a managed config sets them.

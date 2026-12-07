@@ -69,9 +69,9 @@ const support = await getEmbeddedPostgresTestSupport();
   });
 
   it("writes nothing when the managed value equals the value without the overlay", async () => {
-    const svc = instanceSettingsService(db, { runtimeEnv: managedEnv({ enableDeepDive: false }) });
+    const svc = instanceSettingsService(db, { runtimeEnv: managedEnv({ enableSandboxDuplexBridge: false }) });
     await svc.getExperimental();
     const rows = await overlayRows();
-    expect(rows.filter((row) => row.details?.key === "enableDeepDive")).toHaveLength(0);
+    expect(rows.filter((row) => row.details?.key === "enableSandboxDuplexBridge")).toHaveLength(0);
   });
 });

@@ -146,12 +146,12 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableDeepDive: {
-    title: "Deep Dive",
+    title: "Deep Dive (compatibility)",
     description:
-      "Record a client deep dive as Cases: the nine Investigation Streams by the five GIF questions, with depth, status and visibility per stream.",
+      "Deprecated compatibility key. Deep Dive is always on (GRE-7699); stored values are ignored. A managed config or the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableStrategy: {
     title: "Strategy (compatibility)",
@@ -464,6 +464,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableChatConnectors", issue: "GRE-1620" },
   { key: "enableConferenceRoomChat", issue: "GRE-1624" },
   { key: "enableDecisions", issue: "GRE-66" },
+  { key: "enableDeepDive", issue: "GRE-7699" },
   { key: "enableEnvironments", issue: "GRE-1623" },
   { key: "enableExperimentalFileViewer", issue: "GRE-1623" },
   { key: "enableExternalObjects", issue: "GRE-1622" },

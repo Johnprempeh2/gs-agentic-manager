@@ -254,6 +254,8 @@ test("graduated switches from the real catalog show graduated, whatever their st
     "enableCases",
     "enableChatConnectors",
     "enableConferenceRoomChat",
+    "enableDecisions",
+    "enableDeepDive",
     "enableEnvironments",
     "enableExperimentalFileViewer",
     "enableExternalObjects",

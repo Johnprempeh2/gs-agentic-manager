@@ -38,6 +38,8 @@ export const MANAGED_FEATURES_OFF = [
   "enableManagedSandboxOnly",
   "enablePipelines",
   "enableCases",
+  // GRE-7699 graduated Deep Dive for Greatstone and self-hosted; client
+  // editions keep the gate (same rule as GRE-1633), Managed plus can pass it on.
   "enableDeepDive",
   // Intelligence page (Daily Pulse and AI hub): Greatstone internal for now.
   "enableIntelligence",

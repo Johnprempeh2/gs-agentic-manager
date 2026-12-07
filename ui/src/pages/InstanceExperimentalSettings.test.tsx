@@ -588,34 +588,11 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     }
   });
 
-  it("turns Deep Dive on alone now that Cases are always on (GRE-1622)", async () => {
+  it("no longer shows a Deep Dive toggle (graduated, GRE-7699)", async () => {
     await renderPage();
 
-    const toggle = container.querySelector<HTMLButtonElement>(DEEP_DIVE_TOGGLE_SELECTOR);
-    expect(toggle?.getAttribute("aria-checked")).toBe("false");
-
-    await act(async () => {
-      toggle?.click();
-    });
-    await flushReact();
-
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableDeepDive: true });
-    expect(toggle?.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("turns Deep Dive off alone", async () => {
-    currentExperimentalSettings = {
-      ...currentExperimentalSettings,
-      enableDeepDive: true,
-    };
-    await renderPage();
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(DEEP_DIVE_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableDeepDive: false });
+    expect(container.querySelector(DEEP_DIVE_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Deep Dive");
   });
 
   it("no longer shows a Strategy toggle (graduated, GRE-7700)", async () => {

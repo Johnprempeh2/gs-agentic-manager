@@ -63,7 +63,7 @@ describe("instance settings service", () => {
       enableSmokeLab: false,
       enablePipelines: false,
       enableCases: true,
-      enableDeepDive: false,
+      enableDeepDive: true,
       enableStrategy: true,
       enableStrategyBoard: false,
       strategyBoardSecretaryAgentId: null,

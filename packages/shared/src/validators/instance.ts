@@ -130,8 +130,9 @@ export const instanceExperimentalSettingsSchema = z.object({
   // Greatstone (GRE-1622): compatibility only. Cases are always on; old
   // stored and managed values must still parse.
   enableCases: z.boolean().default(true),
-  // Greatstone: Deep Dive record (Book V), stored as Cases.
-  enableDeepDive: z.boolean().default(false),
+  // Greatstone (GRE-7699): compatibility only. Deep Dive is on by default; old
+  // stored values must still parse. A managed value still applies.
+  enableDeepDive: z.boolean().default(true),
   // Greatstone (GRE-7700): compatibility only. The Strategy module (GRE-1382)
   // is always on; old stored values must still parse. Client editions and the
   // signed entitlement document still turn it off unless it is sold.

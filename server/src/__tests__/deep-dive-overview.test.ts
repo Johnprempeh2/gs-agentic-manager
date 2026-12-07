@@ -199,9 +199,26 @@ describeEmbeddedPostgres("Deep Dive overview (GRE-2372)", () => {
     await api(outsider).get(`/api/companies/${theirs.id}/deep-dive/overview?${rq(theirs.id)}`).expect(403);
   });
 
-  it("is off while the Deep Dive is off", async () => {
+  // GRE-7699: Deep Dive graduated, so a stored off is ignored; a client plan
+  // (managed config) can still turn it off.
+  it("ignores a stored off but is off while a client plan turns Deep Dive off", async () => {
     const company = await seedCompany("DOF");
     await instanceSettingsService(db).updateExperimental({ enableDeepDive: false });
-    await api().get(`/api/companies/${company.id}/deep-dive/overview?${rq(company.id)}`).expect(403);
+    await api().get(`/api/companies/${company.id}/deep-dive/overview?${rq(company.id)}`).expect(200);
+
+    const previous = process.env.GSAM_MANAGED_CONFIG;
+    process.env.GSAM_MANAGED_CONFIG = JSON.stringify({
+      v: 1,
+      mode: "cloud",
+      catalogVersion: "2026.720.0",
+      features: { enableDeepDive: false },
+      plugins: { autoInstall: [] },
+    });
+    try {
+      await api().get(`/api/companies/${company.id}/deep-dive/overview?${rq(company.id)}`).expect(403);
+    } finally {
+      if (previous === undefined) delete process.env.GSAM_MANAGED_CONFIG;
+      else process.env.GSAM_MANAGED_CONFIG = previous;
+    }
   });
 });

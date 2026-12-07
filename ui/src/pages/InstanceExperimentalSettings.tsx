@@ -278,7 +278,6 @@ export function InstanceExperimentalSettings() {
   const enableIntelligence = experimentalQuery.data?.enableIntelligence === true;
   const enableGoalsSidebarLink = experimentalQuery.data?.enableGoalsSidebarLink === true;
   const enablePromptInjectionModelChecks = experimentalQuery.data?.enablePromptInjectionModelChecks === true;
-  const enableDeepDive = experimentalQuery.data?.enableDeepDive === true;
   // GRE-1382: the Board add-on needs the Strategy module. Strategy graduated
   // (GRE-7700), so only a managed config can hold it off.
   const enableStrategy = experimentalQuery.data?.enableStrategy === true;
@@ -363,20 +362,6 @@ export function InstanceExperimentalSettings() {
             disabled={toggleMutation.isPending}
           />
         ) : null}
-
-
-
-        <ExperimentalToggleCard
-          title="Deep Dive"
-          description="Record a client deep dive as Cases: the nine Investigation Streams by the five GIF questions, with status, depth and visibility for each stream. Adds the Deep Dive page."
-          footnote="Turning it off hides the page; the deep dive cases are kept."
-          checked={enableDeepDive}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableDeepDive: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableDeepDive"
-          managed={managedKeys.enableDeepDive}
-          ariaLabel="Toggle deep dive experimental setting"
-        />
 
         <ExperimentalToggleCard
           title="First task: propose with a plan document"

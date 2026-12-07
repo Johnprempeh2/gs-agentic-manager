@@ -182,7 +182,11 @@ export interface InstanceExperimentalSettings {
    * A managed config or the entitlement document can still turn Cases off.
    */
   enableCases: boolean;
-  /** Greatstone: the Deep Dive page (Book V streams and GIF), stored as Cases. */
+  /**
+   * Greatstone (GRE-7699): compatibility key. The Deep Dive page (Book V streams
+   * and GIF, stored as Cases) graduated; a stored value is ignored. A managed
+   * config or the entitlement document can still turn Deep Dive off.
+   */
   enableDeepDive: boolean;
   /**
    * Greatstone (GRE-7700): compatibility key. The Strategy module (the KPI

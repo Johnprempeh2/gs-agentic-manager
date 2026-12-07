@@ -248,6 +248,20 @@ describe("instanceSettingsService managed overlay", () => {
     });
   });
 
+  it("ignores a stored Deep Dive off, but keeps a managed off for client editions (GRE-7699)", async () => {
+    const off = { enableDeepDive: false };
+    const stored = instanceSettingsService(stubDb(settingsRow(off)).db, { runtimeEnv: {} });
+    expect(await stored.getExperimental()).toMatchObject({ enableDeepDive: true });
+
+    const managed = instanceSettingsService(stubDb(settingsRow({})).db, { runtimeEnv: managedEnv(JSON.stringify({
+      v: 1, mode: "cloud", catalogVersion: "graduated", features: off, plugins: { autoInstall: [] },
+    })) });
+    expect(await managed.getExperimental()).toMatchObject({
+      ...off,
+      managedKeys: { enableDeepDive: { managed: true, managedBy: "paperclip-cloud" } },
+    });
+  });
+
   it("fails closed at construction on a malformed managed config", () => {
     const { db } = stubDb(settingsRow({}));
     expect(() => instanceSettingsService(db, { runtimeEnv: managedEnv("{bad") })).toThrow(
