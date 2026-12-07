@@ -17,7 +17,7 @@ import { childReviewOutcomes } from "./native-runtime/child-review-outcomes.js";
 import { buildReassignmentHandover, type ChangedFilesLister } from "./reassignment-handover.js";
 
 export class StaleExecutionContinuationError extends Error {
-  constructor(readonly code: "continuation_task_ownership_changed") {
+  constructor(readonly code: "continuation_task_ownership_changed" | "continuation_task_closed") {
     super(code);
     this.name = "StaleExecutionContinuationError";
   }
@@ -136,12 +136,11 @@ export async function buildExecutionContinuation(input: {
     .select()
     .from(issues)
     .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
-  if (
-    !issue ||
-    issue.assigneeAgentId !== input.agentId ||
-    ["done", "cancelled"].includes(issue.status)
-  )
+  if (!issue || issue.assigneeAgentId !== input.agentId)
     throw new StaleExecutionContinuationError("continuation_task_ownership_changed");
+  // Same owner, closed task: say so, so the cancel is not read as a handover.
+  if (["done", "cancelled"].includes(issue.status))
+    throw new StaleExecutionContinuationError("continuation_task_closed");
   const rows = await db
     .select()
     .from(issueComments)
