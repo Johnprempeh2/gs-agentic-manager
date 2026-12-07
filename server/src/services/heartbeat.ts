@@ -8891,6 +8891,35 @@ function buildRunEventRuntimeProgress(input: {
 }
 
 /** The board directive and plan brief when the issue is a board question chat (GRE-1186), else null. */
+/**
+ * Tells the agent when this Messages chat is also the person's phone chat
+ * (iMessage or WhatsApp), so it knows its replies here reach their phone.
+ */
+export async function phoneMirrorNoteFor(db: Db, companyId: string, issueId: string): Promise<string | null> {
+  const rows = await db.execute<{ provider: string; bound: boolean }>(sql`
+    select e.provider,
+      exists (select 1 from chat_conversations c where c.endpoint_id = e.id and c.issue_id = i.id
+        and c.state in ('active', 'waiting')) as bound
+    from issues i
+    join chat_endpoints e on e.company_id = i.company_id and e.assigned_agent_id = i.conversation_agent_id
+      and e.provider in ('imessage-photon', 'whatsapp-web') and e.status in ('active', 'verifying')
+    where i.id = ${issueId} and i.company_id = ${companyId} and i.conversation_user_id is not null
+      and (exists (select 1 from chat_conversations c where c.endpoint_id = e.id and c.issue_id = i.id
+          and c.state in ('active', 'waiting'))
+        or exists (select 1 from chat_identity_links l where l.endpoint_id = e.id
+          and l.paperclip_user_id = i.conversation_user_id and l.revoked_at is null))
+  `);
+  const list = [...rows];
+  if (list.length === 0) return null;
+  const label = (provider: string) => provider === "whatsapp-web" ? "WhatsApp" : "iMessage";
+  const bound = list.filter((row) => row.bound).map((row) => label(row.provider));
+  const linked = list.filter((row) => !row.bound).map((row) => label(row.provider));
+  const lines = ["", "Phone chat:"];
+  if (bound.length) lines.push(`This chat is also this person's ${bound.join(" and ")} chat with you. Everything you write here is texted to their phone, and their texts arrive here. To text them, reply here or use the messaging send tool; nothing else is needed. Files you attach here are sent too. Approval requests you send reach them with an APPROVE/REJECT code they can text back.`);
+  if (linked.length) lines.push(`This person has linked ${linked.join(" and ")} to you. As soon as they text you once from it, this chat continues there and your messages here reach their phone. Until then you cannot start that chat yourself, so ask them to send you one text.`);
+  return lines.join("\n");
+}
+
 async function boardQuestionDirectiveFor(db: Db, companyId: string, issueId: string): Promise<string | null> {
   const [row] = await db
     .select({ originKind: issues.originKind, conversationAgentId: issues.conversationAgentId })
@@ -24099,7 +24128,18 @@ export function heartbeatService(
       const teamChatContext = issueRef && isTeamChat(issueContext)
         ? await teamChatService(db).transcript(issueRef.id)
         : null;
+      const phoneMirrorNote = issueRef && isConversation(issueContext)
+        ? await (async () => {
+          try {
+            return await phoneMirrorNoteFor(db, agent.companyId, issueRef.id);
+          } catch (err) {
+            logger.warn({ err, issueId: issueRef.id }, "phone chat note unavailable");
+            return null;
+          }
+        })()
+        : null;
       let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext });
+      if (phoneMirrorNote) taskMarkdown += `\n${phoneMirrorNote}`;
       if (isConversation(issueContext) && !taskSession && issueId) {
         markPrestart("wake_payload");
         const replay = await conversationReplay(db, agent.companyId, issueId, wakeCommentId);
@@ -24112,6 +24152,9 @@ export function heartbeatService(
         teamChatContext,
         includeDescription: false,
       });
+      const taskMarkdownCompactWithPhone = phoneMirrorNote && taskMarkdownCompact
+        ? `${taskMarkdownCompact}\n${phoneMirrorNote}`
+        : taskMarkdownCompact;
       if (issueRef) {
         context.paperclipIssue = {
           id: issueRef.id,
@@ -24133,8 +24176,8 @@ export function heartbeatService(
       } else {
         delete context.paperclipTaskMarkdown;
       }
-      if (taskMarkdownCompact && taskMarkdownCompact !== taskMarkdown) {
-        context.paperclipTaskMarkdownCompact = taskMarkdownCompact;
+      if (taskMarkdownCompactWithPhone && taskMarkdownCompactWithPhone !== taskMarkdown) {
+        context.paperclipTaskMarkdownCompact = taskMarkdownCompactWithPhone;
       } else {
         delete context.paperclipTaskMarkdownCompact;
       }
