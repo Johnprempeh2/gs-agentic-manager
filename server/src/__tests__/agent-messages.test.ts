@@ -25,7 +25,7 @@ import {
   useEmbeddedPostgres,
 } from "./helpers/route-test-harness.js";
 
-const row = (id: string, extra: Partial<{ role: string; status: string; reportsTo: string | null; createdAt: Date }> = {}) => ({
+const row = (id: string, extra: Partial<{ role: string; title: string | null; status: string; reportsTo: string | null; createdAt: Date }> = {}) => ({
   id, name: id, role: "general", status: "idle", reportsTo: null, createdAt: new Date("2026-01-01"), ...extra,
 });
 
@@ -40,6 +40,20 @@ describe("resolveExecutives", () => {
     const { leadId, executiveIds } = resolveExecutives(rows);
     expect(leadId).toBe("everest");
     expect([...executiveIds].sort()).toEqual(["everest", "sales"]);
+  });
+
+  it("lets the C-suite and team leads message people, but not other direct reports of the lead", () => {
+    const rows = [
+      row("everest", { role: "ceo" }),
+      row("mikey", { role: "general", title: "Chief Marketing Officer", reportsTo: "everest" }),
+      row("ops", { title: "COO", reportsTo: "everest" }),
+      row("finance", { role: "cfo", reportsTo: "everest" }),
+      row("mica", { role: "designer", reportsTo: "everest" }),
+      row("junior", { role: "designer", reportsTo: "mica" }),
+      row("helper", { reportsTo: "everest" }),
+      row("coach", { title: "Coach", reportsTo: "everest" }),
+    ];
+    expect([...resolveExecutives(rows).executiveIds].sort()).toEqual(["everest", "finance", "mica", "mikey", "ops"]);
   });
 
   it("without a ceo, leads from the root with the most reports", () => {

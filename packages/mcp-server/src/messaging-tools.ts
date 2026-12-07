@@ -8,7 +8,7 @@ import { makeTool, type ToolDefinition } from "./tools.js";
 // and its source anchors are unchanged.
 
 const MESSAGE_PERSON_DESCRIPTION = [
-  "Message a person first, without waiting for them to write. Only Everest and the executive agents (the lead and the agents reporting straight to it) may;",
+  "Message a person first, without waiting for them to write. Only Everest (the lead), the C-suite and team leads (agents with reports) may;",
   "other agents get a 403 naming the executive to report to instead.",
   "Send what the person needs to know or decide, when it matters: a decision waiting on them, work ready for their review, something broken, a result they asked for.",
   "Every message notifies their phone, so lead with the point in one or two sentences.",
@@ -22,7 +22,7 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
   return [
     makeTool(
       "messaging_list_people",
-      "List the people you may message first (userId and name). Only Everest and the executive agents may message people.",
+      "List the people you may message first (userId and name). Only Everest, the C-suite and team leads may message people.",
       mcpToolHints("read"),
       z.object({}),
       async () => client.requestJson("GET", "/agents/me/messages/people"),
