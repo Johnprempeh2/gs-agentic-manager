@@ -11,6 +11,7 @@ const plan: KpiPlan = {
   amberThresholdPct: null,
   redThresholdPct: null,
   createdAt: "2026-01-01T09:00:00.000Z",
+  unit: "USD",
 };
 const MID_YEAR = "2026-07-02"; // day 182 of 364: plan is exactly 150
 const reading = (value: number, readingDate = MID_YEAR) => ({ value, readingDate });
@@ -109,6 +110,54 @@ describe("computeKpiStatus", () => {
     expect(result).toMatchObject({ status: "red", plannedValue: 150 });
     // One reading only: it is the baseline, so it is on plan.
     expect(computeKpiStatus(noBaseline, reading(140), reading(140), MID_YEAR).status).toBe("green");
+  });
+
+  describe("count KPIs (GRE-7632)", () => {
+    // 0 → 1 install over 4 days: one day in, the straight-line plan is 0.25.
+    const installs: KpiPlan = {
+      ...plan, unit: "installs", baselineValue: 0, baselineDate: "2026-01-01", targetValue: 1, targetDate: "2026-01-05",
+    };
+    // 0 → 4 clients over 10 days: four days in, the straight-line plan is 1.6.
+    const clients: KpiPlan = {
+      ...plan, unit: "clients", baselineValue: 0, baselineDate: "2026-01-01", targetValue: 4, targetDate: "2026-01-11",
+    };
+
+    it("is not red when a fractional plan rounds down to zero", () => {
+      expect(computeKpiStatus(installs, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+        status: "green", reason: "on_track", plannedValue: 0, gapPercent: 0,
+      });
+    });
+
+    it("is red when the plan rounds down to a whole thing not yet delivered", () => {
+      expect(computeKpiStatus(clients, reading(0, "2026-01-05"), null, "2026-01-05")).toMatchObject({
+        status: "red", reason: "behind_plan", plannedValue: 1,
+      });
+      expect(computeKpiStatus(clients, reading(1, "2026-01-05"), null, "2026-01-05").status).toBe("green");
+    });
+
+    it("rounds toward the baseline when down is good", () => {
+      // 4 → 0 open issues over 10 days: four days in, the plan is 2.4, so 3 is on plan.
+      const issues = { ...clients, unit: "issues", baselineValue: 4, targetValue: 0, kpiDirection: "down" as const };
+      expect(computeKpiStatus(issues, reading(3, "2026-01-05"), null, "2026-01-05")).toMatchObject({
+        status: "green", plannedValue: 3,
+      });
+    });
+
+    it("treats a KPI with no unit and whole values as a count", () => {
+      expect(computeKpiStatus({ ...installs, unit: null }, reading(0, "2026-01-02"), null, "2026-01-02").status).toBe("green");
+    });
+
+    it("keeps today's math for a percentage, hours or fractional KPI", () => {
+      for (const unit of ["%", "hours", "per 100 runs"]) {
+        expect(computeKpiStatus({ ...installs, unit }, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+          status: "red", plannedValue: 0.25, gapPercent: 100,
+        });
+      }
+      const fractional = { ...installs, targetValue: 1.5 };
+      expect(computeKpiStatus(fractional, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+        status: "red", plannedValue: 0.375,
+      });
+    });
   });
 
   it("gives a draft KPI no status, even with a target and a reading (GRE-1161)", () => {
