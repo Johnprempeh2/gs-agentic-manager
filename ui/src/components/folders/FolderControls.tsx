@@ -333,7 +333,7 @@ export function FolderRailItem({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
+            className="h-6 w-6 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100"
             aria-label={`Folder actions for ${folder.name}`}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />

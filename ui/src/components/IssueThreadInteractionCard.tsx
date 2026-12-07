@@ -2761,7 +2761,7 @@ function RequestConfirmationCard({
                     <button
                       type="button"
                       aria-label={`Remove ${shot.name}`}
-                      className="absolute right-0.5 top-0.5 rounded-full bg-background/90 p-0.5 text-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                      className="absolute right-0.5 top-0.5 rounded-full bg-background/90 p-0.5 text-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"
                       onClick={() =>
                         setShots((current) => current.filter((_, i) => i !== index))
                       }
