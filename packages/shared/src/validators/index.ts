@@ -40,6 +40,8 @@ export {
 export {
   instanceSettingsSchema,
   instanceGeneralSettingsSchema,
+  voiceCallSettingsSchema,
+  VOICE_CALL_SPEECH_PROVIDERS,
   strategyBoardEmailSettingsSchema,
   patchInstanceGeneralSettingsSchema,
   type InstanceGeneralSettings,

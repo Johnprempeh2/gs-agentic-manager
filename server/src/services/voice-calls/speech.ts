@@ -1,0 +1,161 @@
+/**
+ * Speech for voice calls, behind one interface so each install picks its own:
+ * the local voice service (faster-whisper and Kokoro, GPU or CPU, free) or
+ * hosted OpenAI speech on an API key (metered).
+ */
+
+export const DEFAULT_VOICE_SPEECH_URL = "http://127.0.0.1:8890";
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface SpeechClient {
+  provider: "local" | "openai";
+  health(): Promise<{ ok: boolean; detail?: string }>;
+  transcribe(audio: Buffer, contentType: string, signal?: AbortSignal): Promise<string>;
+  synthesize(text: string, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }>;
+}
+
+/** The local voice service (scripts/voice-service): free, on this machine or a container next to it. */
+export function createLocalSpeechClient(
+  baseUrl: string,
+  opts: { voice?: string; token?: string; fetchImpl?: FetchLike } = {},
+): SpeechClient {
+  const root = baseUrl.replace(/\/+$/, "");
+  const baseFetch = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+  // A shared token, required by the service whenever it listens beyond localhost.
+  const fetchImpl: FetchLike = (input, init) =>
+    baseFetch(input, opts.token ? { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), Authorization: `Bearer ${opts.token}` } } : init);
+  return {
+    provider: "local",
+    async health() {
+      try {
+        const response = await fetchImpl(`${root}/health`, { signal: AbortSignal.timeout(1500) });
+        if (!response.ok) return { ok: false, detail: `The voice service answered ${response.status}` };
+        return { ok: true };
+      } catch {
+        return { ok: false, detail: "The voice service is not running" };
+      }
+    },
+    async transcribe(audio, contentType, signal) {
+      const response = await fetchImpl(`${root}/stt`, {
+        method: "POST",
+        headers: { "Content-Type": contentType || "application/octet-stream" },
+        body: new Uint8Array(audio),
+        signal,
+      });
+      if (!response.ok) throw new Error(`Speech to text failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
+      const body = (await response.json()) as { text?: string };
+      return (body.text ?? "").trim();
+    },
+    async synthesize(text, signal) {
+      const response = await fetchImpl(`${root}/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(opts.voice ? { text, voice: opts.voice } : { text }),
+        signal,
+      });
+      if (!response.ok) throw new Error(`Text to speech failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
+      return {
+        audio: Buffer.from(await response.arrayBuffer()),
+        contentType: response.headers.get("content-type") ?? "audio/wav",
+      };
+    },
+  };
+}
+
+export const DEFAULT_OPENAI_SPEECH = {
+  transcribeModel: "gpt-4o-mini-transcribe",
+  speechModel: "gpt-4o-mini-tts",
+  voice: "marin",
+} as const;
+
+/** Hosted speech on an OpenAI API key, for installs that do not run the voice service. Metered. */
+export function createOpenAiSpeechClient(opts: {
+  apiKey: string;
+  voice?: string;
+  transcribeModel?: string;
+  speechModel?: string;
+  baseUrl?: string;
+  fetchImpl?: FetchLike;
+}): SpeechClient {
+  const root = (opts.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+  const fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+  const auth = { Authorization: `Bearer ${opts.apiKey}` };
+  return {
+    provider: "openai",
+    async health() {
+      return { ok: true };
+    },
+    async transcribe(audio, contentType, signal) {
+      const form = new FormData();
+      const extension = contentType.includes("wav") ? "wav" : contentType.includes("ogg") ? "ogg" : "webm";
+      form.append("file", new Blob([new Uint8Array(audio)], { type: contentType || "audio/wav" }), `turn.${extension}`);
+      form.append("model", opts.transcribeModel ?? DEFAULT_OPENAI_SPEECH.transcribeModel);
+      form.append("language", "en");
+      const response = await fetchImpl(`${root}/audio/transcriptions`, { method: "POST", headers: auth, body: form, signal });
+      if (!response.ok) throw new Error(`Speech to text failed (${response.status})`);
+      const body = (await response.json()) as { text?: string };
+      return (body.text ?? "").trim();
+    },
+    async synthesize(text, signal) {
+      const response = await fetchImpl(`${root}/audio/speech`, {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: opts.speechModel ?? DEFAULT_OPENAI_SPEECH.speechModel,
+          voice: opts.voice ?? DEFAULT_OPENAI_SPEECH.voice,
+          input: text,
+          response_format: "wav",
+          instructions: "Warm, quick and natural, like a sharp colleague on the phone. British English.",
+        }),
+        signal,
+      });
+      if (!response.ok) throw new Error(`Text to speech failed (${response.status})`);
+      return { audio: Buffer.from(await response.arrayBuffer()), contentType: "audio/wav" };
+    },
+  };
+}
+
+/**
+ * Splits streamed text into speakable sentences, so the first sentence can be
+ * voiced while the rest is still being written.
+ */
+export class SentenceChunker {
+  private buffer = "";
+
+  push(delta: string): string[] {
+    this.buffer += delta;
+    const out: string[] = [];
+    for (;;) {
+      const match = /[.!?…](?=\s|$)|\n/.exec(this.buffer);
+      if (!match) break;
+      const end = match.index + match[0].length;
+      // Need the following character to know the sentence really ended
+      // (so "3.5" or "e.g." mid-stream is not cut).
+      if (end >= this.buffer.length && match[0] !== "\n") break;
+      const sentence = this.buffer.slice(0, end).trim();
+      this.buffer = this.buffer.slice(end);
+      if (sentence.length > 0) out.push(sentence);
+    }
+    return out;
+  }
+
+  flush(): string[] {
+    const rest = this.buffer.trim();
+    this.buffer = "";
+    return rest ? [rest] : [];
+  }
+}
+
+/** Markdown and symbols read badly aloud; strip them before speaking. */
+export function speakable(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "the link")
+    .replace(/[*_#>|]+/g, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

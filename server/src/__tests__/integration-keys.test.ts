@@ -27,7 +27,7 @@ describe("integration keys", () => {
   it("marks missing keys, unbuilt features and sign-in only ones", () => {
     const items = integrationKeyItems({ GSAM_TOOL_OAUTH_GOOGLE_CLIENT_ID: "x" });
     const state = Object.fromEntries(items.map((item) => [item.id, item.state]));
-    expect(state).toEqual({ higgsfield: "needs_key", google: "needs_key", microsoft: "not_built", hubspot: "sign_in" });
+    expect(state).toEqual({ higgsfield: "needs_key", google: "needs_key", microsoft: "not_built", "voice-openai": "needs_key", hubspot: "sign_in" });
     expect(items.find((item) => item.id === "higgsfield")!.getKey).toEqual({
       url: "https://console.higgsfield.ai",
       label: "Open the Higgsfield console",

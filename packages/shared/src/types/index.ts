@@ -159,6 +159,8 @@ export type {
   InstanceExperimentalSettings,
   InstanceExperimentalSettingsWithManaged,
   InstanceGeneralSettings,
+  VoiceCallSettings,
+  VoiceCallSpeechProvider,
   InstanceSettings,
   InstanceSystemMemory,
   ManagedExperimentalFeatureKey,

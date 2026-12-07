@@ -1,0 +1,22 @@
+# GSAM local voice service, NVIDIA GPU build (needs the NVIDIA container toolkit).
+# Speech to text: faster-whisper large-v3-turbo (float16). Voice: Kokoro, British English.
+#   docker build -t gsam-voice-gpu -f scripts/voice-service/Dockerfile.gpu scripts/voice-service
+#   docker run -d --gpus all --name gsam-voice --network <gsam-network> \
+#     -e GSAM_VOICE_SERVICE_TOKEN=<random> gsam-voice-gpu
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv espeak-ng curl && rm -rf /var/lib/apt/lists/*
+RUN useradd --create-home voice
+WORKDIR /home/voice/app
+COPY requirements.txt server.py ./
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 torch \
+ && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
+USER voice
+ENV PATH=/opt/venv/bin:$PATH \
+    GSAM_VOICE_HOST=0.0.0.0 \
+    GSAM_VOICE_PORT=8890 \
+    GSAM_VOICE_DEVICE=cuda \
+    GSAM_VOICE_STT_MODEL=large-v3-turbo
+EXPOSE 8890
+HEALTHCHECK --interval=30s --timeout=3s --start-period=180s CMD curl -fsS -H "Authorization: Bearer ${GSAM_VOICE_SERVICE_TOKEN}" http://127.0.0.1:8890/health || exit 1
+CMD ["python", "server.py"]

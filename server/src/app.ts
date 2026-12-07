@@ -821,7 +821,7 @@ export async function createApp(
   // "Approve and Publish" on a website_publish card starts the Publish (GRE-2139).
   registerWebsitePublishStarter(websitePublishStarter(db));
   api.use(intelligenceRoutes(db));
-  api.use(voiceCallRoutes(db));
+  api.use(voiceCallRoutes(db, { serverPort: opts.serverPort }).router);
   api.use(teamChatRoutes(db));
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));

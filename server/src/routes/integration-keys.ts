@@ -57,6 +57,17 @@ export function integrationKeyItems(env: NodeJS.ProcessEnv): IntegrationKeyItem[
       note: "Setting these does nothing yet. Say the word and the sync can be built. Deadlines already reach Outlook one way through the calendar feed.",
     },
     {
+      id: "voice-openai",
+      name: "Hosted speech for voice calls (OpenAI)",
+      unlocks: "Lets people call agents by voice on a server that does not run the free local voice service. Chosen under Settings, Voice calls.",
+      state: set(env, "GSAM_VOICE_OPENAI_API_KEY") ? "ready" : "needs_key",
+      variables: [{ name: "GSAM_VOICE_OPENAI_API_KEY", set: set(env, "GSAM_VOICE_OPENAI_API_KEY") }],
+      howToGet:
+        "In the OpenAI platform, make a project API key with access to audio. Billed per use: speech to text and text to speech together cost roughly 1 to 3 pence for each minute of talking.",
+      getKey: { url: "https://platform.openai.com/api-keys", label: "Open OpenAI API keys" },
+      note: "Not needed with the local voice service, which is free. Nothing is charged until Settings chooses hosted speech.",
+    },
+    {
       id: "hubspot",
       name: "HubSpot live connection",
       unlocks: "Keeps companies, contacts and deals in step with HubSpot instead of uploading exports.",

@@ -42,6 +42,23 @@ export const strategyBoardEmailSettingsSchema = z.object({
   whyRequests: z.boolean().default(true),
 }).strict();
 
+export const VOICE_CALL_SPEECH_PROVIDERS = ["local", "openai", "off"] as const;
+
+/**
+ * Voice calls with agents. Absent => speak through the local voice service
+ * when it is running, with the agent's own AI account as the brain.
+ */
+export const voiceCallSettingsSchema = z.object({
+  // local: the voice service on this machine or next to it (GPU or CPU).
+  // openai: hosted speech on GSAM_VOICE_OPENAI_API_KEY (metered). off: no calls.
+  speech: z.enum(VOICE_CALL_SPEECH_PROVIDERS).optional(),
+  // Claude model for the brain: haiku answers fastest, sonnet thinks deeper.
+  brainModel: z.string().trim().min(1).max(64).regex(/^[a-z0-9.\-\[\]]+$/i).optional(),
+  // Voice name for the chosen speech provider (local: bf_emma, bm_george...; openai: marin, cedar...).
+  voice: z.string().trim().min(1).max(64).regex(/^[a-z0-9_\-]+$/i).optional(),
+  maxMinutes: z.number().int().min(1).max(120).optional(),
+}).strict();
+
 export const instanceGeneralSettingsSchema = z.object({
   censorUsernameInLogs: z.boolean().default(false),
   keyboardShortcuts: z.boolean().default(false),
@@ -74,6 +91,8 @@ export const instanceGeneralSettingsSchema = z.object({
   // Everyone who signs in with a password must turn on two-step sign-in.
   // Absent => off. Enforced by the two-step guard in front of the API.
   requireTwoStepSignIn: z.boolean().optional(),
+  // Voice calls with agents. Absent => defaults (see voiceCallSettingsSchema).
+  voiceCalls: voiceCallSettingsSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = z

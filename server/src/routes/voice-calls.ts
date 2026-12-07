@@ -1,26 +1,122 @@
-import { createHash } from "node:crypto";
-import { Router } from "express";
+import express, { Router, type Request, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { agents, authUsers, companies, type Db } from "@greatstone/db";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { logActivity } from "../services/activity-log.js";
-import { mintVoiceCallSecret, resolveVoiceCallConfig, type VoiceCallConfig } from "../services/voice-calls.js";
-import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
+import { boardAuthService } from "../services/board-auth.js";
+import { logger } from "../middleware/logger.js";
+import {
+  VoiceCallManager,
+  resolveVoiceCallSettings,
+  speechClientFor,
+  transcriptMarkdown,
+  voiceCallReadiness,
+  type VoiceCall,
+} from "../services/voice-calls/calls.js";
+import { brainCredentialsForCall } from "../services/voice-calls/brain-credentials.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
+import { SentenceChunker, speakable } from "../services/voice-calls/speech.js";
+import { VOICE_CALL_TOOLS, runVoiceTool } from "../services/voice-calls/tools.js";
+import { gsamRequest } from "../services/voice-calls/loopback.js";
+import { assertBoard, assertCompanyAccess } from "./authz.js";
+import {
+  acceptMcpMessage,
+  classifyMcpMessage,
+  sendMcpGetNotAllowed,
+  sendMcpInvalidRequest,
+  sendMcpMethodNotFound,
+} from "./mcp-streamable-http.js";
 
-// Voice calls with an agent. The server mints a short-lived OpenAI Realtime
-// secret carrying the agent's persona and tool list; the browser connects over
-// WebRTC and runs the tools against GSAM's own API as the signed-in person.
+// Voice calls with an agent, run on this machine: the browser sends each
+// spoken turn as audio, the local voice service turns it into text, a Claude
+// Code process on the subscription answers (with this call's GSAM tools), and
+// each sentence is spoken back by the local voice service as soon as it is
+// written. See doc/VOICE-CALLS.md.
 
-export function voiceCallRoutes(db: Db, options: { env?: NodeJS.ProcessEnv; resolveConfig?: () => VoiceCallConfig | null } = {}) {
+const TOOL_LABELS: Record<string, string> = {
+  search_gsam: "Searching GSAM",
+  list_tasks: "Checking tasks",
+  get_task: "Opening the task",
+  list_agents: "Checking the team",
+  company_overview: "Checking the numbers",
+  pending_approvals: "Checking approvals",
+  hand_to_agent: "Handing it over",
+  end_call: "Ending the call",
+};
+
+function toolLabel(name: string) {
+  const short = name.split("__").pop() ?? name;
+  return TOOL_LABELS[short] ?? "Working on it";
+}
+
+function londonStamp(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Europe/London",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${get("year")}${get("month")}${get("day")}-${get("hour")}${get("minute")}`;
+}
+
+export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS.ProcessEnv; manager?: VoiceCallManager }) {
   const router = Router();
-  const resolveConfig = options.resolveConfig ?? (() => resolveVoiceCallConfig(options.env ?? process.env));
+  const env = opts.env ?? process.env;
+  const selfBaseUrl = () => (env.GSAM_API_URL?.trim() || `http://127.0.0.1:${opts.serverPort}`).replace(/\/+$/, "");
+  const boardAuth = boardAuthService(db);
 
-  router.get("/companies/:companyId/voice-calls/status", (req, res) => {
+  const saveTranscript = async (call: VoiceCall, reason: string) => {
+    try {
+      if (call.transcript.length > 0) {
+        const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
+        await gsamRequest(call.tools, `/issues/${chat.id}/documents/voice-call-${londonStamp(call.startedAt)}`, {
+          method: "PUT",
+          body: { title: `Voice call, ${call.startedAt.toISOString().slice(0, 10)}`, format: "markdown", body: transcriptMarkdown(call) },
+        });
+      }
+    } catch (error) {
+      logger.warn({ err: error, callId: call.id }, "Could not save the voice call transcript");
+    }
+    try {
+      await boardAuth.revokeBoardApiKey(call.boardKeyId, { userId: call.userId, revokedVia: "board_api_key_lifecycle" });
+    } catch (error) {
+      logger.warn({ err: error, callId: call.id }, "Could not revoke the voice call key");
+    }
+    await logActivity(db, {
+      companyId: call.companyId,
+      actorType: "user",
+      actorId: call.userId,
+      agentId: call.agentId,
+      runId: null,
+      action: "voice_call.ended",
+      entityType: "agent",
+      entityId: call.agentId,
+      details: { reason, turns: call.transcript.length, minutes: Math.round((Date.now() - call.startedAt.getTime()) / 60_000) },
+    }).catch(() => undefined);
+  };
+
+  const manager = opts.manager ?? new VoiceCallManager(saveTranscript);
+  const instanceSettings = instanceSettingsService(db);
+  const currentSettings = async () => resolveVoiceCallSettings(env, (await instanceSettings.getGeneral()).voiceCalls);
+
+  const ownCall = (req: Request) => {
+    const call = manager.get(req.params.callId as string);
+    if (!call) throw notFound("This call has ended");
+    if (req.actor.type !== "board" || req.actor.userId !== call.userId) throw forbidden("Not your call");
+    return call;
+  };
+
+  router.get("/companies/:companyId/voice-calls/status", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const config = resolveConfig();
+    const settings = await currentSettings();
+    const ready = await voiceCallReadiness(settings, speechClientFor(settings));
     res.setHeader("Cache-Control", "private, no-store");
-    res.json(config ? { enabled: true, model: config.model, maxMinutes: config.maxMinutes } : { enabled: false, model: null, maxMinutes: null });
+    res.json({
+      enabled: ready.ok,
+      detail: ready.ok ? null : ready.detail ?? null,
+      speech: settings.speech,
+      model: settings.brainModel,
+      maxMinutes: settings.maxMinutes,
+    });
   });
 
   router.post("/companies/:companyId/voice-calls", async (req, res) => {
@@ -29,13 +125,14 @@ export function voiceCallRoutes(db: Db, options: { env?: NodeJS.ProcessEnv; reso
     assertCompanyAccess(req, companyId);
     const userId = req.actor.userId;
     if (!userId) throw forbidden("Board user context required");
-    const config = resolveConfig();
-    if (!config) throw forbidden("Voice calls are not switched on for this organisation");
+    const settings = await currentSettings();
+    const speech = speechClientFor(settings);
+    const ready = await voiceCallReadiness(settings, speech);
+    if (!ready.ok || !speech) throw forbidden(`Voice calls are not available: ${ready.detail ?? "the voice service is not running"}`);
     const agentId = typeof req.body?.agentId === "string" ? req.body.agentId.trim() : "";
     if (!agentId) throw badRequest("agentId is required");
-
     const [agent] = await db
-      .select({ id: agents.id, name: agents.name, title: agents.title })
+      .select({ id: agents.id, name: agents.name, title: agents.title, companyId: agents.companyId, adapterType: agents.adapterType, runtimeConfig: agents.runtimeConfig })
       .from(agents)
       .where(and(eq(agents.id, agentId), eq(agents.companyId, companyId)))
       .limit(1);
@@ -43,34 +140,191 @@ export function voiceCallRoutes(db: Db, options: { env?: NodeJS.ProcessEnv; reso
     const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId)).limit(1);
     const [user] = await db.select({ name: authUsers.name }).from(authUsers).where(eq(authUsers.id, userId)).limit(1);
 
-    const minted = await mintVoiceCallSecret(
-      config,
-      {
-        agentName: agent.name,
-        agentTitle: agent.title,
-        companyName: company?.name ?? "the company",
-        userName: user?.name?.split(/\s+/)[0] ?? null,
-      },
-      // A hashed id lets OpenAI's abuse checks tell callers apart without seeing who they are.
-      { safetyIdentifier: createHash("sha256").update(`gsam-voice:${userId}`).digest("hex") },
-    );
+    // One call per person: a new call replaces an old one left open in another tab.
+    for (const existing of manager.calls.values()) {
+      if (existing.userId === userId) await manager.end(existing.id, "replaced");
+    }
 
-    const actor = getActorInfo(req);
+    // The brain runs on the agent's own AI account for this person (or this
+    // machine's Claude sign-in when the agent has none).
+    const credentials = await brainCredentialsForCall(db, { agent, userId, model: settings.brainModel });
+    const key = await boardAuth.createNamedBoardApiKey({
+      userId,
+      name: `Voice call with ${agent.name}`,
+      expiresAt: new Date(Date.now() + (settings.maxMinutes + 5) * 60_000),
+    });
+    const call = manager.start({
+      settings,
+      speech,
+      brainEnv: credentials.env,
+      cleanup: credentials.cleanup,
+      companyId,
+      userId,
+      agentId: agent.id,
+      persona: { agentName: agent.name, agentTitle: agent.title, companyName: company?.name ?? "the company", userName: user?.name?.split(/\s+/)[0] ?? null },
+      boardKey: { id: key.id, token: key.token },
+      selfBaseUrl: selfBaseUrl(),
+    });
     await logActivity(db, {
       companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
+      actorType: "user",
+      actorId: userId,
       agentId: agent.id,
       runId: null,
       action: "voice_call.started",
       entityType: "agent",
       entityId: agent.id,
-      details: { model: config.model, maxMinutes: config.maxMinutes },
+      details: { callId: call.id, brainModel: settings.brainModel, speech: settings.speech, account: credentials.accountLabel },
     });
-
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({ ...minted, agentName: agent.name });
+    res.status(201).json({ callId: call.id, agentName: agent.name, maxMinutes: settings.maxMinutes });
   });
 
-  return router;
+  // One spoken turn. Body: the recorded audio (or empty with ?greet=1 to have
+  // the agent open the call). Answers newline-delimited JSON as it happens:
+  // heard, status, say (with audio), end, error, done.
+  router.post(
+    "/voice-calls/:callId/turns",
+    express.raw({ type: () => true, limit: "8mb" }),
+    async (req, res) => {
+      const call = ownCall(req);
+      manager.touch(call);
+      const abort = new AbortController();
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          abort.abort();
+          call.brain.interrupt();
+        }
+      });
+
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders();
+      const write = (event: Record<string, unknown>) => {
+        if (!abort.signal.aborted) res.write(`${JSON.stringify(event)}\n`);
+      };
+
+      try {
+        if (call.brain.answering) {
+          call.brain.interrupt();
+          await call.brain.settle();
+        }
+        let prompt: string;
+        if (req.query.greet === "1") {
+          prompt = "(The call has just connected. Greet the person by name in one short, natural sentence and ask what they need. Do not use tools.)";
+        } else {
+          const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+          if (audio.length < 1000) {
+            write({ type: "heard", text: "" });
+            write({ type: "done" });
+            return res.end();
+          }
+          const heard = await call.speech.transcribe(audio, req.header("content-type") ?? "audio/webm", abort.signal);
+          write({ type: "heard", text: heard });
+          if (!heard || /^[\s.,!?]*$/.test(heard)) {
+            write({ type: "done" });
+            return res.end();
+          }
+          call.transcript.push({ who: "person", text: heard, at: new Date() });
+          prompt = heard;
+        }
+
+        // Speak sentences in order, but synthesise each as soon as it is written.
+        const chunker = new SentenceChunker();
+        let spoken = "";
+        let chain: Promise<void> = Promise.resolve();
+        let seq = 0;
+        const speak = (sentence: string) => {
+          const text = speakable(sentence);
+          if (!text) return;
+          spoken += (spoken ? " " : "") + text;
+          const index = seq++;
+          const audio = call.speech.synthesize(text, abort.signal).catch((error: unknown) => {
+            logger.warn({ err: error }, "Voice synthesis failed");
+            return null;
+          });
+          chain = chain.then(async () => {
+            const result = await audio;
+            write({ type: "say", seq: index, text, audio: result ? result.audio.toString("base64") : null, contentType: result?.contentType ?? null });
+          });
+        };
+
+        for await (const event of call.brain.ask(prompt, abort.signal)) {
+          if (event.type === "text") {
+            for (const sentence of chunker.push(event.delta)) speak(sentence);
+          } else if (event.type === "tool") {
+            // A tool call ends a sentence the model may not have closed.
+            for (const sentence of chunker.flush()) speak(sentence);
+            write({ type: "status", text: toolLabel(event.name) });
+          } else if (event.type === "done") {
+            for (const sentence of chunker.flush()) speak(sentence);
+            if (event.isError && !abort.signal.aborted && !spoken) {
+              write({ type: "error", text: call.brain.lastError?.message ?? "The agent could not answer" });
+            }
+          }
+        }
+        await chain;
+        if (spoken) call.transcript.push({ who: "agent", text: spoken, at: new Date() });
+        manager.touch(call);
+        if (call.endRequested) {
+          write({ type: "end" });
+          void manager.end(call.id, "agent_hung_up");
+        }
+        write({ type: "done" });
+      } catch (error) {
+        if (!abort.signal.aborted) {
+          logger.warn({ err: error, callId: call.id }, "Voice call turn failed");
+          write({ type: "error", text: error instanceof Error ? error.message : "The turn failed" });
+          write({ type: "done" });
+        }
+      }
+      if (!res.writableEnded) res.end();
+    },
+  );
+
+  router.delete("/voice-calls/:callId", async (req, res) => {
+    const call = ownCall(req);
+    await manager.end(call.id, "hung_up");
+    res.status(204).end();
+  });
+
+  // The call's own MCP endpoint, used only by its Claude Code process. It
+  // authenticates with the call's board key, so it is never reachable with a
+  // browser session.
+  router.get("/voice-calls/:callId/mcp", (_req, res) => sendMcpGetNotAllowed(res));
+  router.post("/voice-calls/:callId/mcp", async (req: Request, res: Response) => {
+    const call = manager.get(req.params.callId as string);
+    if (!call || req.actor.type !== "board" || req.actor.keyId !== call.boardKeyId) throw forbidden("Not this call's key");
+    const message = classifyMcpMessage(req.body);
+    if (message.kind === "invalid") return sendMcpInvalidRequest(res);
+    if (message.kind !== "request") return acceptMcpMessage(res);
+    const { id, method } = message;
+    const send = (result: unknown) => res.json({ jsonrpc: "2.0", id, result });
+    if (method === "initialize") {
+      return send({ protocolVersion: "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "gsam-voice-call", version: "1" } });
+    }
+    if (method === "ping") return send({});
+    if (method === "tools/list") {
+      return send({
+        tools: VOICE_CALL_TOOLS.map((tool) => ({
+          name: tool.name,
+          description: tool.name === "hand_to_agent" ? tool.description.replace("the agent's written chat", `${call.agentName}'s written chat`) : tool.description,
+          inputSchema: tool.inputSchema,
+        })),
+      });
+    }
+    if (method !== "tools/call") return sendMcpMethodNotFound(res, id);
+    const params = message.params as { name?: unknown; arguments?: unknown } | undefined;
+    manager.touch(call);
+    const result = await runVoiceTool(
+      typeof params?.name === "string" ? params.name : "",
+      (params?.arguments ?? {}) as Record<string, unknown>,
+      call.tools,
+    );
+    return send({ isError: result.isError, content: [{ type: "text", text: result.text }] });
+  });
+
+  return { router, manager };
 }
