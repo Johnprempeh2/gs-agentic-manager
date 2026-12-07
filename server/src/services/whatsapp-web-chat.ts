@@ -45,11 +45,14 @@ export function whatsappWebConfig(): WhatsAppWebConfig | null {
   }
 }
 
+/** A pilot task, locked down. A mirrored Messages chat keeps the agent's normal powers. */
 export function whatsappWebIssueBinding(companyId: string, issueId: string) {
   return sql<boolean>`exists (
     select 1 from ${chatConversations} as conversation
     join ${chatEndpoints} as endpoint on endpoint.id = conversation.endpoint_id
       and endpoint.company_id = conversation.company_id
+    join issues as bound on bound.id = conversation.issue_id
+      and bound.conversation_agent_id is null
     where conversation.company_id = ${companyId}
       and conversation.issue_id = ${issueId}
       and endpoint.provider = 'whatsapp-web'

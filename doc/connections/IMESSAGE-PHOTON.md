@@ -51,6 +51,23 @@ limits (429), temporary provider outages (503), and invalid upstream responses
 (502). An outage does not mean valid credentials need replacement. A failed
 reconnect leaves the existing credential binding intact.
 
+## One conversation with Messages
+
+A DM from a linked person continues that person's Messages chat with the
+assigned agent instead of starting a separate task. Everything in that chat
+reaches the phone: the agent's replies whatever started the turn, its
+proactive messages and round-ups, and what the person typed in the app
+(prefixed "You, in GSAM:"). Messages from the phone appear in the app chat.
+An approval request names what is being approved and a six-character code:
+"Reply APPROVE 3F9A2C to approve or REJECT 3F9A2C to reject." Only that exact
+reply from the linked person decides it, through the approve or reject route as
+that person (a one-minute key, revoked at once), so every approval check
+applies. The reply shows in the Messages chat and does not start agent work. Only messages after the phone was
+linked are sent; history stays in the app. In this chat `/new` starts a
+fresh session, as it does in the app, `/close` is ordinary text, and
+`/status` names the chat. The WhatsApp Web pilot works the same way for its
+owner. Groups and unlinked guests keep the task behaviour below.
+
 ## Conversation and access rules
 
 DMs are enabled by default. Dedicated groups start disabled; shared channels
