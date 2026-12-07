@@ -77,6 +77,9 @@ describe("KPI status text", () => {
       "Deadline passed and the target is not met: 138 USD against 200 USD.",
     );
     expect(kpiStatusSentence({ ...base, status: null, reason: "no_reading" }, null)).toBe("No reading yet.");
+    expect(
+      kpiStatusSentence({ ...base, status: "green", reason: "plan_below_one", planBelowOneUntil: "2027-01-15" }, "enquiries"),
+    ).toBe("On plan: the plan is under 1 until 15 Jan 2027.");
     expect(kpiStatusSentence({ ...base, status: null, reason: "no_plan" }, null)).toMatch(/Set a target and a deadline/);
   });
 

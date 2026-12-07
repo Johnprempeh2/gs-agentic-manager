@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn, formatDateTime, formatNumber, formatShortDate } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, formatNumber, formatShortDate } from "@/lib/utils";
 
 /** Each colour reuses a status token, so light and dark both follow the theme. */
 const RAG_COLOR: Record<KpiRagStatus, string> = {
@@ -126,6 +126,10 @@ export function kpiStatusSentence(status: KpiStatus, unit: string | null): strin
       return `Deadline passed and the target is not met: ${value} against ${planned}.`;
     case "on_track":
       return `On plan: ${value} against a plan of ${planned} on that date.`;
+    case "plan_below_one":
+      return status.planBelowOneUntil
+        ? `On plan: the plan is under 1 until ${formatDate(`${status.planBelowOneUntil}T00:00:00`)}.`
+        : "On plan: the plan is under 1 so far.";
     case "behind_plan":
       return `${status.gapPercent}% behind plan: ${value} against a plan of ${planned} on that date.`;
   }
