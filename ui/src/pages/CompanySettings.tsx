@@ -479,7 +479,7 @@ export function CompanySettings() {
             </Field>
           </div>
 
-          <InstanceGeneralSettings embedded sections={["aiAccessRoute", "signOut"]} />
+          <InstanceGeneralSettings embedded sections={["aiAccessRoute", "voiceCalls", "signOut"]} />
 
           <CompanyPauseSection company={selectedCompany} />
 

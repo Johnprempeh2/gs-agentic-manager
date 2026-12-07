@@ -1,0 +1,234 @@
+import { randomUUID } from "node:crypto";
+import { VoiceBrain } from "./brain.js";
+import type { VoiceCallSettings, VoiceCallSpeechProvider } from "@greatstone/shared";
+import { createLocalSpeechClient, createOpenAiSpeechClient, DEFAULT_VOICE_SPEECH_URL, type SpeechClient } from "./speech.js";
+import type { VoiceToolContext } from "./tools.js";
+
+/**
+ * Live voice calls held in memory on this server. A call owns one Claude Code
+ * process (the brain) and one short-lived board key that its tools use. Both
+ * go when the call ends, goes quiet, or reaches its time limit.
+ */
+
+export interface ResolvedVoiceCallSettings {
+  speech: VoiceCallSpeechProvider;
+  speechUrl: string;
+  speechToken: string | null;
+  voice: string | null;
+  openAiKey: string | null;
+  brainCommand: string;
+  brainModel: string;
+  maxMinutes: number;
+  idleMinutes: number;
+  allowHostApiKey: boolean;
+  /** Set by the operator (GSAM_VOICE_CALLS=off): no calls whatever Settings say. */
+  operatorOff: boolean;
+}
+
+/**
+ * The operator's environment gives defaults and secrets; the owner's choices
+ * in Settings (instance general settings, voiceCalls) win where set.
+ */
+export function resolveVoiceCallSettings(env: NodeJS.ProcessEnv = process.env, stored: VoiceCallSettings | undefined = undefined): ResolvedVoiceCallSettings {
+  const int = (raw: string | undefined, fallback: number, max: number) => {
+    const parsed = Number.parseInt(raw ?? "", 10);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
+  };
+  const envSpeech = env.GSAM_VOICE_SPEECH?.trim().toLowerCase();
+  const speech: VoiceCallSpeechProvider =
+    stored?.speech ?? (envSpeech === "openai" || envSpeech === "off" || envSpeech === "local" ? envSpeech : "local");
+  return {
+    speech,
+    speechUrl: env.GSAM_VOICE_SPEECH_URL?.trim() || DEFAULT_VOICE_SPEECH_URL,
+    speechToken: env.GSAM_VOICE_SPEECH_TOKEN?.trim() || null,
+    voice: stored?.voice ?? env.GSAM_VOICE_VOICE?.trim() ?? null,
+    openAiKey: env.GSAM_VOICE_OPENAI_API_KEY?.trim() || null,
+    brainCommand: env.GSAM_VOICE_BRAIN_COMMAND?.trim() || "claude",
+    // Haiku answers fastest; sonnet thinks deeper.
+    brainModel: stored?.brainModel ?? (env.GSAM_VOICE_BRAIN_MODEL?.trim() || "haiku"),
+    maxMinutes: stored?.maxMinutes ?? int(env.GSAM_VOICE_MAX_MINUTES, 30, 120),
+    idleMinutes: int(env.GSAM_VOICE_IDLE_MINUTES, 5, 60),
+    allowHostApiKey: env.GSAM_VOICE_BRAIN_ALLOW_API_KEY === "true",
+    operatorOff: env.GSAM_VOICE_CALLS === "off",
+  };
+}
+
+export function speechClientFor(settings: ResolvedVoiceCallSettings): SpeechClient | null {
+  if (settings.operatorOff || settings.speech === "off") return null;
+  if (settings.speech === "openai") {
+    return settings.openAiKey ? createOpenAiSpeechClient({ apiKey: settings.openAiKey, voice: settings.voice ?? undefined }) : null;
+  }
+  return createLocalSpeechClient(settings.speechUrl, { voice: settings.voice ?? undefined, token: settings.speechToken ?? undefined });
+}
+
+export async function voiceCallReadiness(settings: ResolvedVoiceCallSettings, speech: SpeechClient | null): Promise<{ ok: boolean; detail?: string }> {
+  if (settings.operatorOff) return { ok: false, detail: "Voice calls are switched off on this server" };
+  if (settings.speech === "off") return { ok: false, detail: "Voice calls are off in Settings" };
+  if (!speech) return { ok: false, detail: "Hosted speech needs GSAM_VOICE_OPENAI_API_KEY on the server" };
+  return speech.health();
+}
+
+export interface VoicePersona {
+  agentName: string;
+  agentTitle: string | null;
+  companyName: string;
+  userName: string | null;
+  now?: Date;
+}
+
+export function voiceCallSystemPrompt(persona: VoicePersona): string {
+  const now = persona.now ?? new Date();
+  const today = new Intl.DateTimeFormat("en-GB", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London",
+  }).format(now);
+  const who = persona.userName ?? "a member of the team";
+  const role = persona.agentTitle ? `, ${persona.agentTitle}` : "";
+  return [
+    `You are ${persona.agentName}${role} at ${persona.companyName}, on a live phone-style voice call with ${who} inside GSAM, the company's AI organisation. It is ${today} in London.`,
+    "Everything you write is spoken aloud by a text-to-speech voice, the moment you write it.",
+    "Talk like a quick, warm, sharp human colleague on the phone. British English. Short sentences. One to three sentences per reply unless asked for more. No markdown, no bullet points, no headings, no emojis, no URLs, no task IDs read as letters unless asked. Say numbers naturally.",
+    "Your first words must come instantly: start every reply with a few natural words before anything else, for example 'Sure, let me look.' or 'Good question.', then use tools if you need them, then give the answer.",
+    "Use your GSAM tools before answering anything about specific tasks, clients, people, agents, numbers or approvals. Never invent names, keys or figures. If nothing is found, say so.",
+    "You cannot do long work on the call. When the person wants something done or changed, say back the brief in one sentence and ask if you should hand it over. Only after a clear yes, call hand_to_agent with a complete written brief, then say it is in the chat.",
+    "Never approve, reject, delete or spend anything yourself.",
+    "If the person interrupts you, drop what you were saying and answer the new point.",
+    "When they say goodbye or that they are done, say a short goodbye and call end_call.",
+  ].join("\n");
+}
+
+export interface TranscriptLine {
+  who: "person" | "agent";
+  text: string;
+  at: Date;
+}
+
+export interface VoiceCall {
+  id: string;
+  companyId: string;
+  userId: string;
+  agentId: string;
+  agentName: string;
+  boardKeyId: string;
+  tools: VoiceToolContext;
+  brain: VoiceBrain;
+  speech: SpeechClient;
+  /** Removes the call's private AI sign-in copy, when it used one. */
+  cleanup: (() => Promise<void>) | null;
+  startedAt: Date;
+  lastActiveAt: Date;
+  transcript: TranscriptLine[];
+  endRequested: boolean;
+  handedOffIssueId: string | null;
+  maxMinutes: number;
+  idleMinutes: number;
+  timer: NodeJS.Timeout;
+}
+
+export interface StartVoiceCallInput {
+  settings: ResolvedVoiceCallSettings;
+  speech: SpeechClient;
+  /** Env for the brain (the agent's own AI account), or null to use this machine's sign-in. */
+  brainEnv: NodeJS.ProcessEnv | null;
+  cleanup: (() => Promise<void>) | null;
+  companyId: string;
+  userId: string;
+  agentId: string;
+  persona: VoicePersona;
+  boardKey: { id: string; token: string };
+  selfBaseUrl: string;
+}
+
+export class VoiceCallManager {
+  readonly calls = new Map<string, VoiceCall>();
+
+  constructor(private readonly onEnded: (call: VoiceCall, reason: string) => Promise<void> | void = () => {}) {}
+
+  start(input: StartVoiceCallInput): VoiceCall {
+    const id = randomUUID();
+    const { settings } = input;
+    const call: VoiceCall = {
+      id,
+      companyId: input.companyId,
+      userId: input.userId,
+      agentId: input.agentId,
+      agentName: input.persona.agentName,
+      boardKeyId: input.boardKey.id,
+      tools: {
+        baseUrl: input.selfBaseUrl,
+        token: input.boardKey.token,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        agentName: input.persona.agentName,
+        onEndCall: () => {
+          call.endRequested = true;
+        },
+        onHandOff: (issueId) => {
+          call.handedOffIssueId = issueId;
+        },
+      },
+      brain: new VoiceBrain({
+        command: settings.brainCommand,
+        model: settings.brainModel,
+        systemPrompt: voiceCallSystemPrompt(input.persona),
+        mcpUrl: `${input.selfBaseUrl}/api/voice-calls/${id}/mcp`,
+        mcpToken: input.boardKey.token,
+        // The agent's own AI account comes with its own key or sign-in; this
+        // machine's login is used only when the agent has none, and then a
+        // stray API key in the server env is never used unless allowed.
+        env: input.brainEnv ? { ...process.env, ...input.brainEnv } : undefined,
+        allowApiKey: input.brainEnv ? true : settings.allowHostApiKey,
+      }),
+      speech: input.speech,
+      cleanup: input.cleanup,
+      startedAt: new Date(),
+      lastActiveAt: new Date(),
+      transcript: [],
+      endRequested: false,
+      handedOffIssueId: null,
+      maxMinutes: settings.maxMinutes,
+      idleMinutes: settings.idleMinutes,
+      timer: setInterval(() => this.sweep(id), 15_000),
+    };
+    call.timer.unref();
+    this.calls.set(id, call);
+    call.brain.start();
+    return call;
+  }
+
+  get(id: string): VoiceCall | undefined {
+    return this.calls.get(id);
+  }
+
+  touch(call: VoiceCall) {
+    call.lastActiveAt = new Date();
+  }
+
+  private sweep(id: string) {
+    const call = this.calls.get(id);
+    if (!call) return;
+    const now = Date.now();
+    if (now - call.startedAt.getTime() > call.maxMinutes * 60_000) void this.end(id, "time_limit");
+    else if (now - call.lastActiveAt.getTime() > call.idleMinutes * 60_000 && !call.brain.answering) void this.end(id, "idle");
+  }
+
+  async end(id: string, reason: string) {
+    const call = this.calls.get(id);
+    if (!call) return;
+    this.calls.delete(id);
+    clearInterval(call.timer);
+    call.brain.stop();
+    await call.cleanup?.().catch(() => undefined);
+    await this.onEnded(call, reason);
+  }
+
+  async endAll(reason = "server_stopping") {
+    await Promise.all([...this.calls.keys()].map((id) => this.end(id, reason)));
+  }
+}
+
+export function transcriptMarkdown(call: Pick<VoiceCall, "agentName" | "startedAt" | "transcript">, endedAt = new Date()): string {
+  const fmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+  const minutes = Math.max(1, Math.round((endedAt.getTime() - call.startedAt.getTime()) / 60_000));
+  const lines = call.transcript.map((line) => `**${line.who === "person" ? "You" : call.agentName}:** ${line.text}`);
+  return [`# Voice call with ${call.agentName}`, "", `${fmt.format(call.startedAt)}, about ${minutes} min.`, "", ...lines, ""].join("\n");
+}

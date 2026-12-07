@@ -258,6 +258,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       ...(parsed.data.budgetHardStopMode ? { budgetHardStopMode: parsed.data.budgetHardStopMode } : {}),
       // Absent => off; only carry through when an owner turned it on.
       ...(parsed.data.requireTwoStepSignIn ? { requireTwoStepSignIn: true } : {}),
+      ...(parsed.data.voiceCalls ? { voiceCalls: parsed.data.voiceCalls } : {}),
     };
   }
   return {

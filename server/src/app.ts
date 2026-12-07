@@ -88,6 +88,7 @@ import { websiteEnquiryPipedriveCopy } from "./services/website/enquiry-pipedriv
 import { registerWebsitePublishStarter } from "./services/website/publish-approval.js";
 import { websitePublishStarter } from "./services/website/publish.js";
 import { intelligenceRoutes } from "./routes/intelligence.js";
+import { voiceCallRoutes } from "./routes/voice-calls.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
@@ -820,6 +821,7 @@ export async function createApp(
   // "Approve and Publish" on a website_publish card starts the Publish (GRE-2139).
   registerWebsitePublishStarter(websitePublishStarter(db));
   api.use(intelligenceRoutes(db));
+  api.use(voiceCallRoutes(db, { serverPort: opts.serverPort }).router);
   api.use(teamChatRoutes(db));
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));

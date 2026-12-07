@@ -32,6 +32,7 @@ const apiPrefixes: Record<string, string> = {
   "client-support.ts": "/api",
   "crm-sync.ts": "/api",
   "intelligence.ts": "/api",
+  "voice-calls.ts": "/api",
   "team-chats.ts": "/api",
   "agent-messages.ts": "/api",
   "mailboxes.ts": "/api",

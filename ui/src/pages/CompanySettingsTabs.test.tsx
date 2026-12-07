@@ -116,7 +116,7 @@ describe("CompanySettings tabs", () => {
     expect(container.textContent).toContain("Organisation name");
     expect(container.textContent).toContain("Require board approval for new hires");
     expect(container.textContent).toContain("Archive organisation");
-    expect(sections()).toEqual(["aiAccessRoute,signOut"]);
+    expect(sections()).toEqual(["aiAccessRoute,voiceCalls,signOut"]);
     expect(container.querySelector('[data-testid="governance"]')).toBeNull();
   });
 

@@ -1150,6 +1150,8 @@ export type {
   InstanceExperimentalSettings,
   InstanceExperimentalSettingsWithManaged,
   InstanceGeneralSettings,
+  VoiceCallSettings,
+  VoiceCallSpeechProvider,
   InstanceSettings,
   InstanceSystemMemory,
   ManagedExperimentalFeatureKey,
@@ -2173,6 +2175,8 @@ export {
 export {
   instanceSettingsSchema,
   instanceGeneralSettingsSchema,
+  voiceCallSettingsSchema,
+  VOICE_CALL_SPEECH_PROVIDERS,
   strategyBoardEmailSettingsSchema,
   patchInstanceGeneralSettingsSchema,
   type PatchInstanceGeneralSettings,

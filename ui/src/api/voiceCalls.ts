@@ -1,0 +1,68 @@
+import { api } from "./client";
+
+export interface VoiceCallStatus {
+  enabled: boolean;
+  detail: string | null;
+  speech: "local" | "openai" | "off";
+  model: string | null;
+  maxMinutes: number | null;
+}
+
+export interface VoiceCallStarted {
+  callId: string;
+  agentName: string;
+  maxMinutes: number;
+}
+
+/** One line of a spoken turn's answer stream. */
+export type VoiceTurnEvent =
+  | { type: "heard"; text: string }
+  | { type: "status"; text: string }
+  | { type: "say"; seq: number; text: string; audio: string | null; contentType: string | null }
+  | { type: "error"; text: string }
+  | { type: "end" }
+  | { type: "done" };
+
+export const voiceCallsApi = {
+  status: (companyId: string) => api.get<VoiceCallStatus>(`/companies/${companyId}/voice-calls/status`),
+  start: (companyId: string, agentId: string) =>
+    api.post<VoiceCallStarted>(`/companies/${companyId}/voice-calls`, { agentId }),
+  end: (callId: string) => api.delete<void>(`/voice-calls/${callId}`),
+  /**
+   * Sends one spoken turn (or, with no audio, asks the agent to open the call)
+   * and calls onEvent for each line of the streamed answer.
+   */
+  turn: async (
+    callId: string,
+    audio: Blob | null,
+    onEvent: (event: VoiceTurnEvent) => void,
+    signal: AbortSignal,
+  ) => {
+    const response = await fetch(`/api/voice-calls/${callId}/turns${audio ? "" : "?greet=1"}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": audio?.type || "application/octet-stream" },
+      body: audio ?? new Blob([]),
+      signal,
+    });
+    if (!response.ok || !response.body) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `The call stopped (${response.status})`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) onEvent(JSON.parse(line) as VoiceTurnEvent);
+        newline = buffer.indexOf("\n");
+      }
+    }
+  },
+};

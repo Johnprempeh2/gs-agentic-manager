@@ -79,6 +79,18 @@ export interface InstanceGeneralSettings {
    * off. While on, a session without two-step reaches only sign-in and setup.
    */
   requireTwoStepSignIn?: boolean;
+  /** Voice calls with agents. Absent = local voice service, agent's own AI account. */
+  voiceCalls?: VoiceCallSettings;
+}
+
+export type VoiceCallSpeechProvider = "local" | "openai" | "off";
+
+/** How this install runs voice calls with agents. */
+export interface VoiceCallSettings {
+  speech?: VoiceCallSpeechProvider;
+  brainModel?: string;
+  voice?: string;
+  maxMinutes?: number;
 }
 
 /** Board emails by kind (GRE-1187). Off = that kind stays in-app only. */

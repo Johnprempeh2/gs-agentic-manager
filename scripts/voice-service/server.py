@@ -1,0 +1,178 @@
+"""GSAM local voice service: speech to text and text to speech on this machine.
+
+  POST /stt   body: recorded audio (webm/ogg/wav)   -> {"text": "..."}
+  POST /tts   body: {"text": "...", "voice"?: "..."} -> audio/wav
+  GET  /health                                      -> {"ok": true, ...}
+
+Speech to text: faster-whisper (large-v3-turbo by default) on the GPU.
+Text to speech: Kokoro-82M with a British voice, on the GPU.
+Listens on 127.0.0.1 only; GSAM's server is the only caller.
+
+Settings (environment):
+  GSAM_VOICE_HOST / GSAM_VOICE_PORT   default 127.0.0.1 / 8890
+  GSAM_VOICE_STT_MODEL                default large-v3-turbo
+  GSAM_VOICE_DEVICE                   cuda or cpu (default: cuda, falls back to cpu)
+  GSAM_VOICE_TTS_VOICE                default bf_emma (others: bf_isabella, bm_george, bm_lewis)
+  GSAM_VOICE_TTS_SPEED                default 1.08
+  GSAM_VOICE_SERVICE_TOKEN            when set, every request must send "Authorization: Bearer <token>"
+                                      (set the same value as GSAM_VOICE_SPEECH_TOKEN on the GSAM server).
+                                      Required whenever the service listens beyond 127.0.0.1.
+"""
+
+from __future__ import annotations
+
+import hmac
+import io
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+import soundfile as sf
+
+HOST = os.environ.get("GSAM_VOICE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("GSAM_VOICE_PORT", "8890"))
+STT_MODEL = os.environ.get("GSAM_VOICE_STT_MODEL", "large-v3-turbo")
+DEVICE = os.environ.get("GSAM_VOICE_DEVICE", "cuda")
+VOICE = os.environ.get("GSAM_VOICE_TTS_VOICE", "bf_emma")
+SPEED = float(os.environ.get("GSAM_VOICE_TTS_SPEED", "1.08"))
+SAMPLE_RATE = 24000
+MAX_BODY = 8 * 1024 * 1024
+TOKEN = os.environ.get("GSAM_VOICE_SERVICE_TOKEN", "").strip()
+
+if HOST not in ("127.0.0.1", "localhost", "::1") and not TOKEN:
+    sys.exit("[voice] refusing to listen beyond this machine without GSAM_VOICE_SERVICE_TOKEN")
+
+
+def log(message: str) -> None:
+    print(f"[voice] {message}", file=sys.stderr, flush=True)
+
+
+def load_stt():
+    from faster_whisper import WhisperModel
+
+    if DEVICE == "cuda":
+        try:
+            return WhisperModel(STT_MODEL, device="cuda", compute_type="float16"), "cuda"
+        except Exception as error:  # noqa: BLE001
+            log(f"GPU speech-to-text failed ({error}); using CPU")
+    return WhisperModel(STT_MODEL, device="cpu", compute_type="int8"), "cpu"
+
+
+def load_tts():
+    from kokoro import KPipeline
+
+    device = "cuda" if DEVICE == "cuda" else "cpu"
+    try:
+        return KPipeline(lang_code="b", device=device), device  # "b" = British English
+    except Exception as error:  # noqa: BLE001
+        log(f"GPU text-to-speech failed ({error}); using CPU")
+        return KPipeline(lang_code="b", device="cpu"), "cpu"
+
+
+stt_model, stt_device = load_stt()
+tts_pipeline, tts_device = load_tts()
+stt_lock = threading.Lock()
+tts_lock = threading.Lock()
+
+
+def transcribe(audio: bytes) -> str:
+    with stt_lock:
+        segments, _info = stt_model.transcribe(
+            io.BytesIO(audio),
+            language="en",
+            beam_size=1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+        )
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+
+def synthesize(text: str, voice: str) -> bytes:
+    with tts_lock:
+        chunks = [np.asarray(result.audio, dtype=np.float32) for result in tts_pipeline(text, voice=voice, speed=SPEED) if result.audio is not None]
+    audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    buffer = io.BytesIO()
+    sf.write(buffer, audio, SAMPLE_RATE, format="WAV", subtype="PCM_16")
+    return buffer.getvalue()
+
+
+# Warm both models so the first call is as quick as the rest.
+started = time.time()
+transcribe(synthesize("Ready.", VOICE))
+log(f"ready on {HOST}:{PORT} (speech-to-text {STT_MODEL} on {stt_device}, voice {VOICE} on {tts_device}, warm-up {time.time() - started:.1f}s)")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "gsam-voice/1"
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def _json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorised(self) -> bool:
+        if not TOKEN:
+            return True
+        sent = self.headers.get("Authorization", "")
+        if hmac.compare_digest(sent.encode(), f"Bearer {TOKEN}".encode()):
+            return True
+        self._json(401, {"error": "unauthorised"})
+        return False
+
+    def _body(self) -> bytes | None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            self._json(400, {"error": "empty or too large"})
+            return None
+        return self.rfile.read(length)
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._authorised():
+            return
+        if self.path == "/health":
+            self._json(200, {"ok": True, "stt": STT_MODEL, "sttDevice": stt_device, "voice": VOICE, "ttsDevice": tts_device})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._authorised():
+            return
+        body = self._body()
+        if body is None:
+            return
+        try:
+            if self.path == "/stt":
+                started_at = time.time()
+                text = transcribe(body)
+                self._json(200, {"text": text, "ms": round((time.time() - started_at) * 1000)})
+            elif self.path == "/tts":
+                payload = json.loads(body)
+                text = str(payload.get("text", "")).strip()[:1000]
+                if not text:
+                    self._json(400, {"error": "text is required"})
+                    return
+                audio = synthesize(text, str(payload.get("voice") or VOICE))
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(audio)))
+                self.end_headers()
+                self.wfile.write(audio)
+            else:
+                self._json(404, {"error": "not found"})
+        except Exception as error:  # noqa: BLE001
+            log(f"{self.path} failed: {error}")
+            self._json(500, {"error": str(error)[:300]})
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

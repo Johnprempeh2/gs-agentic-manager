@@ -1600,6 +1600,7 @@ const PUBLIC_OPERATIONS = new Set([
   "POST /api/join-requests/{requestId}/claim-api-key",
   "GET /api/mcp/project-tools",
   "GET /api/mcp/memory-tools",
+  "GET /api/voice-calls/{callId}/mcp",
   "GET /mcp/gateways/{gatewayPublicId}",
   "POST /mcp/gateways/{gatewayPublicId}",
   // Memory sign-in for ChatGPT and Claude.ai: the OAuth handshake itself.
@@ -1636,6 +1637,10 @@ const AGENT_RUN_OPERATIONS = new Set([
 ]);
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  "POST /api/companies/{companyId}/voice-calls",
+  "POST /api/voice-calls/{callId}/turns",
+  "DELETE /api/voice-calls/{callId}",
+  "POST /api/voice-calls/{callId}/mcp",
   "GET /api/agents/{id}/project-access",
   "GET /api/agents/{id}/runtime-state",
   "POST /api/agents/{id}/runtime-state/reset-session",
@@ -1996,6 +2001,7 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
 ]);
 
 const CREATED_OPERATIONS = new Set([
+  "POST /api/companies/{companyId}/voice-calls",
   "POST /api/companies/{companyId}/studio-looks",
   "POST /api/fleet/instances",
   "POST /api/fleet/instances/{id}/registration-code",
@@ -16431,6 +16437,70 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Remove a person or agent from a group chat",
   responses: teamChatResponses,
+});
+
+// ─── Voice calls with agents ───────────────────────────────────────────────────
+// A signed-in member calls an agent by voice. Speech runs on the local voice
+// service or hosted speech (Settings, Voice calls); the brain runs on the
+// agent's own AI account. Each call has its own short-lived board key, which
+// is the only credential its MCP endpoint accepts.
+
+const voiceCallResponses = { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable };
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/voice-calls/status",
+  tags: ["voice-calls"],
+  summary: "Whether voice calls are available here, and if not, why",
+  responses: voiceCallResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/voice-calls",
+  tags: ["voice-calls"],
+  summary: "Start a voice call with an agent (board user)",
+  body: z.object({ agentId: z.string().uuid() }),
+  responses: { ...voiceCallResponses, 201: r.ok() },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/voice-calls/{callId}/turns",
+  tags: ["voice-calls"],
+  summary: "Send one spoken turn as audio (or ?greet=1 with no body); answers newline-delimited JSON events as the reply is spoken",
+  query: z.object({ greet: z.literal("1").optional() }),
+  responses: voiceCallResponses,
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/voice-calls/{callId}",
+  tags: ["voice-calls"],
+  summary: "Hang up: saves the transcript to the agent chat and revokes the call's key",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/voice-calls/{callId}/mcp",
+  tags: ["voice-calls"],
+  summary: "No SSE stream (405)",
+  responses: { 405: r.mcpNoSseStream },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/voice-calls/{callId}/mcp",
+  tags: ["voice-calls"],
+  summary: "The call's own MCP tools endpoint, used by its brain with the call's board key",
+  body: z.object({
+    jsonrpc: z.literal("2.0"),
+    id: z.union([z.string(), z.number()]).nullable().optional(),
+    method: z.string(),
+    params: z.record(z.string(), z.unknown()).optional(),
+  }),
+  responses: { 200: r.ok(), 202: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 // ─── Intelligence (Daily Pulse and AI Intelligence Hub) ───────────────────────

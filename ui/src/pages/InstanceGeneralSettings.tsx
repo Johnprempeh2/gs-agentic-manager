@@ -21,6 +21,7 @@ import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { cn } from "../lib/utils";
 import { useSignOut } from "@/hooks/useSignOut";
 import { ErrorState } from "@/components/ErrorState";
+import { VoiceCallSettingsSection } from "@/components/VoiceCallSettingsSection";
 
 const FEEDBACK_TERMS_URL = import.meta.env.VITE_FEEDBACK_TERMS_URL?.trim() || null;
 
@@ -33,6 +34,7 @@ export type InstanceGeneralSection =
   | "backupRetention"
   | "feedbackDataSharingPreference"
   | "aiAccessRoute"
+  | "voiceCalls"
   | "teamCatalogFilter"
   | "teamCatalogAddMode"
   | "strategyBoardEmail"
@@ -128,6 +130,7 @@ export function InstanceGeneralSettings({
   const showRunAdmission = shows("runAdmission");
   const showFeedbackDataSharing = shows("feedbackDataSharingPreference");
   const showAiAccessRoute = shows("aiAccessRoute");
+  const showVoiceCalls = shows("voiceCalls");
   const showTeamCatalogFilter = shows("teamCatalogFilter");
   const showTeamCatalogAddMode = shows("teamCatalogAddMode");
   const showStrategyBoardEmail = shows("strategyBoardEmail");
@@ -514,6 +517,14 @@ export function InstanceGeneralSettings({
           route={generalQuery.data?.aiAccessRoute}
           disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
           onChange={(aiAccessRoute) => updateGeneralMutation.mutate({ aiAccessRoute })}
+        />
+      )}
+
+      {showVoiceCalls && (
+        <VoiceCallSettingsSection
+          settings={generalQuery.data?.voiceCalls}
+          disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
+          onChange={(voiceCalls) => updateGeneralMutation.mutate({ voiceCalls })}
         />
       )}
 
