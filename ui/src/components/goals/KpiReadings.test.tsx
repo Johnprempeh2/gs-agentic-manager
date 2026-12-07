@@ -80,7 +80,17 @@ describe("KPI status text", () => {
     expect(
       kpiStatusSentence({ ...base, status: "green", reason: "plan_below_one", planBelowOneUntil: "2027-01-15" }, "enquiries"),
     ).toBe("On plan: the plan is under 1 until 15 Jan 2027.");
+    expect(
+      kpiStatusSentence({ ...base, status: "amber", reason: "no_current_reading", plannedValue: 1, latestValue: 0 }, null, "2026-12-07"),
+    ).toBe("No current reading: the latest is 0 on 1 Oct 2026, and the plan today is 1.");
     expect(kpiStatusSentence({ ...base, status: null, reason: "no_plan" }, null)).toMatch(/Set a target and a deadline/);
+  });
+
+  it("hides \"under 1 until\" once that day has passed (GRE-7711)", () => {
+    const belowOne: KpiStatus = { ...base, status: "green", reason: "plan_below_one", plannedValue: 0, latestValue: 0, planBelowOneUntil: "2026-11-21" };
+    expect(kpiStatusSentence(belowOne, null, "2026-11-20")).toBe("On plan: the plan is under 1 until 21 Nov 2026.");
+    expect(kpiStatusSentence(belowOne, null, "2026-11-21")).toBe("On plan: 0 against a plan of 0 on that date.");
+    expect(kpiStatusSentence(belowOne, null, "2026-12-07")).not.toMatch(/until/);
   });
 
   it("labels the pill in the board's words, not colour names", () => {

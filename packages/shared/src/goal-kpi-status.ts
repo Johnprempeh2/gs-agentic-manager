@@ -23,6 +23,9 @@ import {
  *   there is no path, so no status. No reading: no status.
  * - A draft KPI (pre-filled from a research pack, GRE-1161) is not live: no
  *   status, even with a target, until a person moves it out of draft.
+ * - A reading older than one period (31 days unless the plan says otherwise)
+ *   is not current: amber "no current reading", with the plan at today's
+ *   date, never green (GRE-7711). A missed deadline stays red.
  */
 
 export type KpiStatusReason =
@@ -33,6 +36,8 @@ export type KpiStatusReason =
   | "target_met"
   | "deadline_missed"
   | "no_reading"
+  /** The latest reading is older than one period: amber, plan at today (GRE-7711). */
+  | "no_current_reading"
   | "no_plan"
   | "draft";
 
@@ -40,14 +45,17 @@ export interface KpiStatus {
   /** null when there is nothing to judge (no reading or no plan). */
   status: KpiRagStatus | null;
   reason: KpiStatusReason;
-  /** Plan value at the latest reading's date. */
+  /** Plan value at the latest reading's date; at today with "no_current_reading". */
   plannedValue: number | null;
   /** Percent behind the plan (0 when on or ahead of plan), one decimal. */
   gapPercent: number | null;
   latestValue: number | null;
   /** "YYYY-MM-DD" */
   latestDate: string | null;
-  /** With "plan_below_one": "YYYY-MM-DD", the first day the straight-line plan is one whole thing from the baseline. */
+  /**
+   * With "plan_below_one": "YYYY-MM-DD", the first day the straight-line plan
+   * is one whole thing from the baseline. Left out once that day has passed.
+   */
   planBelowOneUntil?: string | null;
 }
 
@@ -67,7 +75,12 @@ export interface KpiPlan {
   status?: string | null;
   /** Free-text unit ("installs", "%", "hours"); used to tell counts from measures. */
   unit?: string | null;
+  /** Days a reading stays current; default KPI_READING_PERIOD_DAYS (monthly). */
+  readingPeriodDays?: number | null;
 }
+
+/** A monthly KPI's reading is current for 31 days (GRE-7711). */
+export const KPI_READING_PERIOD_DAYS = 31;
 
 export interface KpiReadingPoint {
   value: number;
@@ -139,6 +152,30 @@ export function computeKpiStatus(
 
   const met = meetsTarget(latest.value, target.value, direction);
   const pastDeadline = dayNumber(today) >= dayNumber(target.readingDate);
+  const isCount = isCountKpi(baseline.value, target.value, plan.unit);
+  const amber = plan.amberThresholdPct ?? DEFAULT_KPI_AMBER_THRESHOLD_PCT;
+  const red = Math.max(plan.redThresholdPct ?? DEFAULT_KPI_RED_THRESHOLD_PCT, amber);
+  const stale = dayNumber(today) - dayNumber(latest.readingDate) > (plan.readingPeriodDays ?? KPI_READING_PERIOD_DAYS);
+
+  // An old reading says nothing about today: judging it at its own date let a
+  // KPI stay green while its plan moved on (GRE-7711). Only a missed deadline
+  // is surer than "no current reading".
+  if (stale && !(pastDeadline && !met)) {
+    const planned = pastDeadline
+      ? target.value
+      : plan.kpiPath === "target_by_date"
+        ? baseline.value
+        : straightLinePlan(baseline, target, today, isCount, direction).planned;
+    return {
+      status: "amber",
+      reason: "no_current_reading",
+      plannedValue: planned,
+      gapPercent: gapPercent(latest.value, planned, baseline.value, target.value, direction),
+      latestValue: latest.value,
+      latestDate: latest.readingDate,
+    };
+  }
+
   if (met || pastDeadline) {
     return {
       status: met ? "green" : "red",
@@ -157,23 +194,17 @@ export function computeKpiStatus(
     };
   }
 
-  // A quarter of an install cannot happen: a count KPI's plan rounds to the
-  // whole number already due, toward the baseline (GRE-7632).
-  const linear = plannedKpiValue(baseline, target, latest.readingDate);
-  const isCount = isCountKpi(baseline.value, target.value, plan.unit);
-  const planned = isCount
-    ? (direction === "down" ? Math.ceil(linear - 1e-9) : Math.floor(linear + 1e-9))
-    : linear;
+  const { linear, planned } = straightLinePlan(baseline, target, latest.readingDate, isCount, direction);
   const gap = Math.max(
     gapPercent(latest.value, planned, baseline.value, target.value, direction),
     gapPercent(latest.value, planned, baseline.value, planned, direction, Math.abs(target.value - baseline.value) * 0.1),
   );
-  const amber = plan.amberThresholdPct ?? DEFAULT_KPI_AMBER_THRESHOLD_PCT;
-  const red = Math.max(plan.redThresholdPct ?? DEFAULT_KPI_RED_THRESHOLD_PCT, amber);
   const status: KpiRagStatus = gap >= red ? "red" : gap >= amber ? "amber" : "green";
   // Green at 0 can mean "nothing due yet", not "things are happening": say so,
-  // and say when the first whole thing falls due (GRE-7642).
+  // and say when the first whole thing falls due (GRE-7642). Once that day has
+  // passed, "under 1 until" is no longer true, so it is left out (GRE-7711).
   const belowOne = status === "green" && isCount && planned === baseline.value && Math.abs(linear - baseline.value) > 1e-9;
+  const until = belowOne ? firstWholeStepDate(baseline, target) : null;
   return {
     status,
     reason: status !== "green" ? "behind_plan" : belowOne ? "plan_below_one" : "on_track",
@@ -181,8 +212,27 @@ export function computeKpiStatus(
     gapPercent: gap,
     latestValue: latest.value,
     latestDate: latest.readingDate,
-    ...(belowOne ? { planBelowOneUntil: firstWholeStepDate(baseline, target) } : {}),
+    ...(until && dayNumber(until) > dayNumber(today) ? { planBelowOneUntil: until } : {}),
   };
+}
+
+/**
+ * Straight-line plan on `date`. A quarter of an install cannot happen: a count
+ * KPI's plan rounds to the whole number already due, toward the baseline
+ * (GRE-7632).
+ */
+function straightLinePlan(
+  baseline: KpiReadingPoint,
+  target: KpiReadingPoint,
+  date: string,
+  isCount: boolean,
+  direction: KpiDirection,
+): { linear: number; planned: number } {
+  const linear = plannedKpiValue(baseline, target, date);
+  const planned = isCount
+    ? (direction === "down" ? Math.ceil(linear - 1e-9) : Math.floor(linear + 1e-9))
+    : linear;
+  return { linear, planned };
 }
 
 /** First day the straight-line plan is one whole step from the baseline. */

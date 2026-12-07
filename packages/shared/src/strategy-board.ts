@@ -1,5 +1,5 @@
 import { GOAL_KIND_LABELS, KPI_READING_SOURCE_LABELS, type GoalKind, type KpiRagStatus, type KpiReadingSource } from "./constants.js";
-import type { GoalRagRollup, KpiStatus } from "./goal-kpi-status.js";
+import type { GoalRagRollup, KpiStatus, KpiStatusReason } from "./goal-kpi-status.js";
 import type {
   StrategyBoardAction,
   StrategyBoardArea,
@@ -376,9 +376,16 @@ export function countStrategyBoardKpis(kpis: readonly StrategyBoardKpi[]) {
  * Slippage alert rule: a KPI that is red with no open red spell opens one
  * (and alerts the chair once). A KPI that is no longer red closes its open
  * spell. Anything else does nothing, so the same red state never alerts twice.
+ * A KPI with no current reading has not recovered: it keeps its open spell
+ * (GRE-7711), as only a new reading can show it is back on course.
  */
-export function kpiAlertAction(status: KpiRagStatus | null, hasOpenAlert: boolean): "open" | "clear" | "none" {
+export function kpiAlertAction(
+  status: KpiRagStatus | null,
+  hasOpenAlert: boolean,
+  reason?: KpiStatusReason | null,
+): "open" | "clear" | "none" {
   if (status === "red") return hasOpenAlert ? "none" : "open";
+  if (reason === "no_current_reading") return "none";
   return hasOpenAlert ? "clear" : "none";
 }
 

@@ -109,8 +109,8 @@ export function KpiSparkline({
   );
 }
 
-/** One line that says why the KPI has its colour. */
-export function kpiStatusSentence(status: KpiStatus, unit: string | null): string {
+/** One line that says why the KPI has its colour. `today` is "YYYY-MM-DD", local. */
+export function kpiStatusSentence(status: KpiStatus, unit: string | null, today = localIsoDay(new Date())): string {
   const value = status.latestValue != null ? formatKpiValue(status.latestValue, unit) : null;
   const planned = status.plannedValue != null ? formatKpiValue(Math.round(status.plannedValue * 100) / 100, unit) : null;
   switch (status.reason) {
@@ -120,19 +120,27 @@ export function kpiStatusSentence(status: KpiStatus, unit: string | null): strin
       return "Set a target and a deadline to get a status.";
     case "no_reading":
       return "No reading yet.";
+    case "no_current_reading":
+      return `No current reading: the latest is ${value}${status.latestDate ? ` on ${formatDate(`${status.latestDate}T00:00:00`)}` : ""}, and the plan today is ${planned}.`;
     case "target_met":
       return `Target met: ${value}.`;
     case "deadline_missed":
       return `Deadline passed and the target is not met: ${value} against ${planned}.`;
+    case "plan_below_one":
+      // "Under 1 until" a day that has passed is no longer true (GRE-7711).
+      if (status.planBelowOneUntil && status.planBelowOneUntil > today) {
+        return `On plan: the plan is under 1 until ${formatDate(`${status.planBelowOneUntil}T00:00:00`)}.`;
+      }
+      return `On plan: ${value} against a plan of ${planned} on that date.`;
     case "on_track":
       return `On plan: ${value} against a plan of ${planned} on that date.`;
-    case "plan_below_one":
-      return status.planBelowOneUntil
-        ? `On plan: the plan is under 1 until ${formatDate(`${status.planBelowOneUntil}T00:00:00`)}.`
-        : "On plan: the plan is under 1 so far.";
     case "behind_plan":
       return `${status.gapPercent}% behind plan: ${value} against a plan of ${planned} on that date.`;
   }
+}
+
+function localIsoDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 const SOURCE_STYLE: Record<KpiReadingSource, { icon: LucideIcon; color: string }> = {
