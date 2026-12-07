@@ -160,6 +160,7 @@ export type {
   InstanceExperimentalSettingsWithManaged,
   InstanceGeneralSettings,
   VoiceCallSettings,
+  VoiceCallCorrection,
   VoiceCallSpeechProvider,
   InstanceSettings,
   InstanceSystemMemory,

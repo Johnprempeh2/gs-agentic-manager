@@ -3,6 +3,7 @@ import { brainArgs, brainEnv, parseBrainLine } from "./brain.js";
 import { resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
 import { SentenceChunker, createLocalSpeechClient, createOpenAiSpeechClient, speakable } from "./speech.js";
 import { runVoiceTool, type VoiceToolContext } from "./tools.js";
+import { applyCorrections, brainTurnText, composeVocabulary, sttPromptFor, vocabularyPrompt, withCorrection } from "./vocabulary.js";
 
 describe("voice call brain", () => {
   it("runs Claude Code persistently with only the call's tools", () => {
@@ -174,13 +175,14 @@ describe("speech providers", () => {
       voice: "bm_george",
       fetchImpl: async (input, init) => {
         seen.push(`${init?.method ?? "GET"} ${input} ${typeof init?.body === "string" ? init.body : ""}`);
-        if (String(input).endsWith("/stt")) return new Response(JSON.stringify({ text: " hello " }));
+        if (String(input).includes("/stt")) return new Response(JSON.stringify({ text: " hello ", unsure: ["hello"] }));
         if (String(input).endsWith("/tts")) return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/wav" } });
         return new Response("{}", { status: 200 });
       },
     });
     expect(await client.health()).toEqual({ ok: true });
-    expect(await client.transcribe(Buffer.from("x"), "audio/wav")).toBe("hello");
+    expect(await client.transcribe(Buffer.from("x"), "audio/wav", { prompt: "Strata Freight, Everest." })).toEqual({ text: "hello", unsure: ["hello"] });
+    expect(seen[1]).toContain("/stt?prompt=Strata+Freight%2C+Everest.");
     const spoken = await client.synthesize("Hi");
     expect([...spoken.audio]).toEqual([1, 2, 3]);
     expect(seen[2]).toContain('"voice":"bm_george"');
@@ -202,7 +204,7 @@ describe("speech providers", () => {
         return new Response(new Uint8Array([9]));
       },
     });
-    expect(await client.transcribe(Buffer.from("x"), "audio/wav")).toBe("Hi there");
+    expect(await client.transcribe(Buffer.from("x"), "audio/wav")).toEqual({ text: "Hi there", unsure: [] });
     expect((await client.synthesize("Hello")).contentType).toBe("audio/wav");
     expect(seen).toEqual(["https://api.openai.com/v1/audio/transcriptions", "https://api.openai.com/v1/audio/speech"]);
   });
@@ -228,5 +230,68 @@ describe("VoiceBrain process", () => {
     } finally {
       brain.stop();
     }
+  });
+});
+
+describe("voice call vocabulary", () => {
+  it("puts learned and custom terms first, then the company's own names, then CRM names", () => {
+    const vocabulary = composeVocabulary({
+      stored: { vocabulary: ["Dagon"], corrections: [{ heard: "strata freak", meant: "Strata Freight" }] },
+      companyName: "Acme",
+      agentNames: ["Everest", "Mica", "everest"],
+      projectNames: ["Website"],
+      crmNames: ["Northwind", "Acme"],
+    });
+    expect(vocabulary.glossary).toEqual(["Strata Freight", "Dagon", "Acme", "Everest", "Mica", "Website", "Northwind"]);
+    expect(vocabulary.sttPrompt).toBe("Strata Freight, Dagon, Acme, Everest, Mica, Website, Northwind.");
+  });
+
+  it("keeps the speech prompt inside the model's limit", () => {
+    const prompt = sttPromptFor(Array.from({ length: 200 }, (_, index) => `Client number ${index}`));
+    expect(prompt.length).toBeLessThanOrEqual(651);
+    expect(prompt.endsWith(".")).toBe(true);
+  });
+
+  it("swaps known mis-hearings for what was meant, whole words only, any case", () => {
+    const corrections = [{ heard: "strata freak", meant: "Strata Freight" }, { heard: "freak", meant: "Freq" }];
+    expect(applyCorrections("How is Strata  Freak doing? Freaky.", corrections)).toEqual({
+      text: "How is Strata Freight doing? Freaky.",
+      applied: [corrections[0]],
+    });
+  });
+
+  it("tells the brain which words were corrected or unsure", () => {
+    const text = brainTurnText("Call doggone", { applied: [], unsure: ["doggone"] });
+    expect(text).toContain("Call doggone");
+    expect(text).toContain('not sure it heard these words right: "doggone"');
+    expect(brainTurnText("Hi", { applied: [], unsure: [] })).toBe("Hi");
+  });
+
+  it("learns a correction once, newest first", () => {
+    const first = withCorrection([], { heard: "strata freak", meant: "Strata Freight" });
+    const again = withCorrection(first, { heard: "Strata Freak", meant: "StrataFreight" });
+    expect(again).toEqual([{ heard: "Strata Freak", meant: "StrataFreight" }]);
+    expect(withCorrection(first, { heard: "same", meant: "Same" })).toBe(first);
+  });
+
+  it("gives the brain the glossary and the rule to check unclear words", () => {
+    const prompt = voiceCallSystemPrompt(
+      { agentName: "Everest", agentTitle: null, companyName: "Acme", userName: "John" },
+      composeVocabulary({ stored: { corrections: [{ heard: "strata freak", meant: "Strata Freight" }] } }),
+    );
+    expect(prompt).toContain("remember_term");
+    expect(prompt).toContain('"strata freak" means "Strata Freight"');
+    expect(vocabularyPrompt(composeVocabulary({}))).not.toContain("Glossary");
+  });
+
+  it("remember_term saves through the call", async () => {
+    const saved: string[] = [];
+    const ctx: VoiceToolContext = {
+      baseUrl: "http://x", token: "t", companyId: "c", agentId: "a", agentName: "Everest",
+      onRememberTerm: async (heard, meant) => { saved.push(`${heard}=${meant}`); },
+    };
+    expect((await runVoiceTool("remember_term", { heard: "doggone", meant: "Dagon" }, ctx)).isError).toBe(false);
+    expect(saved).toEqual(["doggone=Dagon"]);
+    expect((await runVoiceTool("remember_term", { heard: "x" }, ctx)).isError).toBe(true);
   });
 });

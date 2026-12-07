@@ -18,6 +18,7 @@ import { instanceSettingsService } from "../services/instance-settings.js";
 import { SentenceChunker, speakable } from "../services/voice-calls/speech.js";
 import { VOICE_CALL_TOOLS, runVoiceTool } from "../services/voice-calls/tools.js";
 import { gsamRequest } from "../services/voice-calls/loopback.js";
+import { applyCorrections, brainTurnText, loadVoiceVocabulary, withCorrection } from "../services/voice-calls/vocabulary.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 import {
   acceptMcpMessage,
@@ -41,6 +42,7 @@ const TOOL_LABELS: Record<string, string> = {
   company_overview: "Checking the numbers",
   pending_approvals: "Checking approvals",
   hand_to_agent: "Handing it over",
+  remember_term: "Noting that word",
   end_call: "Ending the call",
 };
 
@@ -97,6 +99,24 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
   const instanceSettings = instanceSettingsService(db);
   const currentSettings = async () => resolveVoiceCallSettings(env, (await instanceSettings.getGeneral()).voiceCalls);
 
+  // Learned mis-hearings are kept in Settings (voiceCalls.corrections), so
+  // every later call, on any device, hears the word right.
+  const rememberTerm = async (call: { companyId: string; userId: string; agentId: string }, heard: string, meant: string) => {
+    const stored = (await instanceSettings.getGeneral()).voiceCalls ?? {};
+    await instanceSettings.updateGeneral({ voiceCalls: { ...stored, corrections: withCorrection(stored.corrections ?? [], { heard, meant }) } });
+    await logActivity(db, {
+      companyId: call.companyId,
+      actorType: "user",
+      actorId: call.userId,
+      agentId: call.agentId,
+      runId: null,
+      action: "voice_call.term_learned",
+      entityType: "agent",
+      entityId: call.agentId,
+      details: { heard, meant },
+    }).catch(() => undefined);
+  };
+
   const ownCall = (req: Request) => {
     const call = manager.get(req.params.callId as string);
     if (!call) throw notFound("This call has ended");
@@ -125,7 +145,8 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     assertCompanyAccess(req, companyId);
     const userId = req.actor.userId;
     if (!userId) throw forbidden("Board user context required");
-    const settings = await currentSettings();
+    const stored = (await instanceSettings.getGeneral()).voiceCalls;
+    const settings = resolveVoiceCallSettings(env, stored);
     const speech = speechClientFor(settings);
     const ready = await voiceCallReadiness(settings, speech);
     if (!ready.ok || !speech) throw forbidden(`Voice calls are not available: ${ready.detail ?? "the voice service is not running"}`);
@@ -164,6 +185,11 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       persona: { agentName: agent.name, agentTitle: agent.title, companyName: company?.name ?? "the company", userName: user?.name?.split(/\s+/)[0] ?? null },
       boardKey: { id: key.id, token: key.token },
       selfBaseUrl: selfBaseUrl(),
+      vocabulary: await loadVoiceVocabulary(db, companyId, stored).catch((error: unknown) => {
+        logger.warn({ err: error }, "Could not load the voice call vocabulary");
+        return undefined;
+      }),
+      onRememberTerm: (heard, meant) => rememberTerm({ companyId, userId, agentId: agent.id }, heard, meant),
     });
     await logActivity(db, {
       companyId,
@@ -221,14 +247,19 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
             write({ type: "done" });
             return res.end();
           }
-          const heard = await call.speech.transcribe(audio, req.header("content-type") ?? "audio/webm", abort.signal);
-          write({ type: "heard", text: heard });
+          const transcript = await call.speech.transcribe(audio, req.header("content-type") ?? "audio/webm", {
+            signal: abort.signal,
+            prompt: call.vocabulary.sttPrompt || undefined,
+          });
+          const corrected = applyCorrections(transcript.text, call.vocabulary.corrections);
+          const heard = corrected.text;
+          write({ type: "heard", text: heard, unsure: transcript.unsure });
           if (!heard || /^[\s.,!?]*$/.test(heard)) {
             write({ type: "done" });
             return res.end();
           }
           call.transcript.push({ who: "person", text: heard, at: new Date() });
-          prompt = heard;
+          prompt = brainTurnText(heard, { applied: corrected.applied, unsure: transcript.unsure });
         }
 
         // Speak sentences in order, but synthesise each as soon as it is written.

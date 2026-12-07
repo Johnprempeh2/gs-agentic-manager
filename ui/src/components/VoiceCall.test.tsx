@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VoiceCallBar } from "./VoiceCallBar";
-import { VoiceCallSettingsSection } from "./VoiceCallSettingsSection";
+import { VoiceCallSettingsSection, parseVocabulary } from "./VoiceCallSettingsSection";
 
 const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), end: vi.fn(), turn: vi.fn() }));
 const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
@@ -66,6 +66,21 @@ describe("voice calls UI", () => {
     const deeper = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Deeper answers"));
     await act(async () => deeper!.click());
     expect(onChange).toHaveBeenLastCalledWith({ brainModel: "sonnet" });
+  });
+
+  it("lists words learned on calls and forgets one", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    const onChange = vi.fn();
+    const settings = { corrections: [{ heard: "strata freak", meant: "Strata Freight" }, { heard: "doggone", meant: "Dagon" }] };
+    await render(<VoiceCallSettingsSection settings={settings} disabled={false} onChange={onChange} />);
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-corrections]")?.textContent).toContain("Strata Freight"));
+    const forget = container.querySelector("button[aria-label='Forget doggone']") as HTMLButtonElement;
+    await act(async () => forget.click());
+    expect(onChange).toHaveBeenLastCalledWith({ corrections: [{ heard: "strata freak", meant: "Strata Freight" }] });
+  });
+
+  it("reads the word list one per line or comma, without repeats", () => {
+    expect(parseVocabulary("Strata Freight\n dagon, Dagon ,\n\nGRE")).toEqual(["Strata Freight", "dagon", "GRE"]);
   });
 
   it("is only for instance admins", async () => {

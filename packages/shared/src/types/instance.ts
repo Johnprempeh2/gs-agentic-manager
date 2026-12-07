@@ -91,6 +91,15 @@ export interface VoiceCallSettings {
   brainModel?: string;
   voice?: string;
   maxMinutes?: number;
+  /** Names and terms speech-to-text should listen for. */
+  vocabulary?: string[];
+  /** Mis-hearings learned on calls, applied to every later call. */
+  corrections?: VoiceCallCorrection[];
+}
+
+export interface VoiceCallCorrection {
+  heard: string;
+  meant: string;
 }
 
 /** Board emails by kind (GRE-1187). Off = that kind stays in-app only. */

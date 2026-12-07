@@ -1,5 +1,8 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { VoiceCallSettings, VoiceCallSpeechProvider } from "@greatstone/shared";
+import { VOICE_CALL_TERM_MAX, VOICE_CALL_VOCABULARY_MAX, type VoiceCallSettings, type VoiceCallSpeechProvider } from "@greatstone/shared";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { accessApi } from "@/api/access";
 import { voiceCallsApi } from "@/api/voiceCalls";
 import { useOptionalCompany } from "@/context/CompanyContext";
@@ -41,6 +44,45 @@ const VOICES: Record<"local" | "openai", ReadonlyArray<{ value: string; label: s
 };
 
 const MINUTE_OPTIONS = [15, 30, 60] as const;
+
+/** One term per line (commas also split), cleaned, unique, within the limits. */
+export function parseVocabulary(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(/[\n,]/)) {
+    const term = raw.replace(/\s+/g, " ").trim().slice(0, VOICE_CALL_TERM_MAX);
+    if (!term || seen.has(term.toLowerCase())) continue;
+    seen.add(term.toLowerCase());
+    out.push(term);
+  }
+  return out.slice(0, VOICE_CALL_VOCABULARY_MAX);
+}
+
+function VocabularyEditor({ terms, disabled, onSave }: { terms: string[]; disabled: boolean; onSave: (terms: string[]) => void }) {
+  const saved = terms.join("\n");
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => setDraft(saved), [saved]);
+  const next = parseVocabulary(draft);
+  const changed = next.join("\n") !== saved;
+  return (
+    <div className="space-y-2">
+      <Textarea
+        aria-label="Words to listen for"
+        data-testid="voice-call-vocabulary"
+        rows={4}
+        disabled={disabled}
+        placeholder={"One per line, for example:\nStrata Freight\nDagon"}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      {changed ? (
+        <Button size="sm" disabled={disabled} onClick={() => onSave(next)}>
+          Save words
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 function Choice({ active, disabled, onClick, label, note }: { active: boolean; disabled: boolean; onClick: () => void; label: string; note?: string }) {
   return (
@@ -157,6 +199,35 @@ export function VoiceCallSettingsSection({
                   />
                 ))}
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Words to listen for</h3>
+              <p className="max-w-2xl text-xs text-muted-foreground">
+                Calls already know your agents, projects and CRM names. Add any other names, products or jargon it
+                should hear right. When you correct a mis-heard word on a call, the agent learns it and it shows below.
+              </p>
+              <VocabularyEditor terms={current.vocabulary ?? []} disabled={disabled} onSave={(vocabulary) => update({ vocabulary })} />
+              {(current.corrections ?? []).length > 0 ? (
+                <ul className="space-y-1" data-testid="voice-call-corrections" aria-label="Learned from calls">
+                  {(current.corrections ?? []).map((item) => (
+                    <li key={item.heard} className="flex items-center gap-2 text-sm">
+                      <span className="text-muted-foreground line-through">{item.heard}</span>
+                      <span className="text-muted-foreground">means</span>
+                      <span className="font-medium">{item.meant}</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled}
+                        aria-label={`Forget ${item.heard}`}
+                        onClick={() => update({ corrections: (current.corrections ?? []).filter((other) => other.heard !== item.heard) })}
+                      >
+                        Forget
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
