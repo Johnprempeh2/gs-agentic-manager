@@ -1,3 +1,4 @@
+import { boardAuthService } from "./services/board-auth.js";
 import { slackToolRoutes } from "./routes/slack-tools.js";
 import { agentAvatarRoutes } from "./routes/agent-avatars.js";
 import { aiConnectionRoutes } from "./routes/ai-connections.js";
@@ -700,6 +701,33 @@ export async function createApp(
     resolveNativeQuestion: (interaction) =>
       deliverNativeQuestionResponse(db, interaction),
     storage: opts.storageService,
+    // APPROVE/REJECT replies from a linked phone go through the approve and
+    // reject routes as that person, with a one-minute key revoked at once.
+    decideApprovalAsPerson: async ({ userId, approvalId, decision }) => {
+      const boardAuth = boardAuthService(db);
+      const key = await boardAuth.createNamedBoardApiKey({
+        userId,
+        name: "Approval reply from phone",
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      try {
+        const base = (process.env.GSAM_API_URL?.trim() || `http://127.0.0.1:${opts.serverPort}`).replace(/\/+$/, "");
+        const response = await fetch(`${base}/api/approvals/${encodeURIComponent(approvalId)}/${decision}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ decisionNote: "Decided by text reply from a linked phone." }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!response.ok) {
+          const text = await response.text();
+          let message = text.slice(0, 200);
+          try { message = (JSON.parse(text) as { error?: string }).error ?? message; } catch { /* keep raw */ }
+          throw new Error(message || `GSAM said ${response.status}`);
+        }
+      } finally {
+        await boardAuth.revokeBoardApiKey(key.id, { userId, revokedVia: "board_api_key_lifecycle" }).catch(() => undefined);
+      }
+    },
   });
   if (opts.connectivityWatch) {
     const webhookPublicBaseUrl = opts.chatWebhookPublicBaseUrl ?? null;

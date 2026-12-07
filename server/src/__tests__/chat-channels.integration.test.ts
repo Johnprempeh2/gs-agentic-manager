@@ -1,5 +1,6 @@
 import { createChatSdkRuntime } from "../services/chat-sdk-runtime.js";
 import { whatsappWebIssueBinding } from "../services/whatsapp-web-chat.js";
+import { approvalReplyCode } from "../services/chat-channels.js";
 import { toolActionRequests, toolInvocations } from "@greatstone/db";
 import { GitHubPublicationLeaseLost, withGitHubPublicationLease } from "../services/chat-github-publication-lease.js";
 import { githubChatManagementService } from "../services/chat-github-management.js";
@@ -49,6 +50,7 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   agents,
+  approvals,
   agentWakeupRequests,
   activityLog,
   assets,
@@ -1722,8 +1724,10 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     let sent = 0;
     const outbound = vi.fn<typeof fetch>(async () => Response.json({ messageId: `WA_OUT_${++sent}` }));
     const wakeup = vi.fn(async () => ({ accepted: true }));
+    const decideApprovalAsPerson = vi.fn(async () => undefined);
     const service = chatChannelService(db, {
       fetch: outbound, runtime: createChatSdkRuntime(), heartbeat: { wakeup: receiptBackedWakeup(wakeup) },
+      decideApprovalAsPerson,
     });
     fixtureServices.add(service);
     const issuesSvc = issueService(db);
@@ -1768,6 +1772,38 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       "Said before WhatsApp was linked", "Hello from WhatsApp", "Typed in the app",
       "Morning update from Everest", "Second from WhatsApp",
     ]);
+
+    // Approve by text: the request names what is approved and its code; only
+    // that exact reply from the linked person decides it, without agent work.
+    const [approval] = await db.insert(approvals).values({
+      companyId: fixture.companyId, type: "website_publish", payload: { title: "Publish the pricing page" },
+    }).returning();
+    const code = approvalReplyCode(approval!.id);
+    const ask = await issuesSvc.addComment(chat.id, "Can I publish the pricing page?", { agentId: fixture.assignedAgentId }, { authorType: "agent" });
+    await db.update(issueComments).set({
+      metadata: { version: 1, sections: [], outreach: { priority: "today", subjectKey: null, approvalId: approval!.id } } as never,
+    }).where(eq(issueComments.id, ask.id));
+    await service.processPendingPublications();
+    expect(JSON.parse(String(outbound.mock.calls.at(-1)?.[1]?.body)).text).toBe(
+      `Can I publish the pricing page?\n\nApproval needed: Publish the pricing page. Reply APPROVE ${code} to approve or REJECT ${code} to reject.`,
+    );
+    const wakesBefore = wakeup.mock.calls.length;
+    expect((await receive("WA_IN_3", "APPROVE ZZZZZZ")).status).toBe(204);
+    expect(decideApprovalAsPerson).not.toHaveBeenCalled();
+    expect((await receive("WA_IN_4", `approve ${code.toLowerCase()}`)).status).toBe(204);
+    expect(decideApprovalAsPerson).toHaveBeenCalledExactlyOnceWith({
+      userId: "owner-user", approvalId: approval!.id, decision: "approve",
+    });
+    expect(wakeup.mock.calls).toHaveLength(wakesBefore);
+    await service.processPendingPublications();
+    const replies = outbound.mock.calls.slice(-2).map(([, options]) => JSON.parse(String(options?.body)).text);
+    expect(replies).toEqual([
+      `No approval waiting here has the code ZZZZZZ. Open GSAM to see what is waiting.`,
+      "Approved: Publish the pricing page.",
+    ]);
+    const lastBodies = (await db.select({ body: issueComments.body }).from(issueComments)
+      .where(eq(issueComments.issueId, chat.id)).orderBy(asc(issueComments.createdAt))).map((row) => row.body);
+    expect(lastBodies.slice(-2)).toEqual(["APPROVE ZZZZZZ", `approve ${code.toLowerCase()}`]);
   });
 
   async function configuredSlackEndpoint(

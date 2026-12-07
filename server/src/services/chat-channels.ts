@@ -88,6 +88,7 @@ import {
 import {
   agentWakeupRequests,
   agents,
+  approvals,
   assets,
   authUsers,
   chatActions,
@@ -870,6 +871,27 @@ const PUBLICATION_ENDPOINT_CONCURRENCY = 4;
 const CREDENTIAL_MUTATION_LEASE_WAIT_MS = 10_000;
 const CREDENTIAL_MUTATION_LEASE_POLL_MS = 25;
 const DISCORD_GATEWAY_LEASE_KEY = "discord_gateway_runtime";
+/** Six characters that name one approval in a phone reply. */
+export function approvalReplyCode(approvalId: string): string {
+  return approvalId.replaceAll("-", "").slice(0, 6).toUpperCase();
+}
+
+/** A clear decision only: APPROVE or REJECT, then the code we sent. */
+export function parseApprovalReply(text: string): { decision: "approve" | "reject"; code: string } | null {
+  const match = /^\s*(approve|reject)\s+([a-z0-9]{6})\s*[.!]?\s*$/i.exec(text);
+  if (!match) return null;
+  return { decision: match[1]!.toLowerCase() as "approve" | "reject", code: match[2]!.toUpperCase() };
+}
+
+export function approvalTitle(approval: { type: string; payload: unknown }): string {
+  const payload = (approval.payload ?? {}) as Record<string, unknown>;
+  for (const key of ["title", "summary", "name"]) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 200);
+  }
+  return approval.type.replaceAll("_", " ");
+}
+
 /** Direct chats on these phone channels continue the person's Messages chat with the agent. */
 export function mirrorsMessagesChat(provider: string, isDirectMessage: boolean): boolean {
   return isDirectMessage && (provider === "imessage-photon" || provider === "whatsapp-web");
@@ -1447,6 +1469,17 @@ function providerEffectPayload(
 }
 
 export interface ChatChannelServiceOptions {
+  /**
+   * Decides an approval for a person who replied APPROVE or REJECT with its
+   * code from their linked phone (John, 7 Dec 2026). Runs as that person, so
+   * every check of the approve and reject routes applies. Without it, a reply
+   * is answered with "approve in GSAM".
+   */
+  decideApprovalAsPerson?: (input: {
+    userId: string;
+    approvalId: string;
+    decision: "approve" | "reject";
+  }) => Promise<void>;
   /**
    * Provider webhooks await only the durable ingress write, then finish task
    * processing outside the provider response budget. Tests may leave this off
@@ -14306,10 +14339,12 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     if (shuttingDown) return 0;
     const rows = await db.execute<{
       comment_id: string; company_id: string; issue_id: string; body: string;
-      author_type: string; approval_id: string | null;
+      author_type: string; approval_id: string | null; approval_title: string | null;
       endpoint_id: string; conversation_id: string; created_at: Date | string;
     }>(sql`
       select c.id as comment_id, c.company_id, c.issue_id, c.body, c.author_type, c.metadata->'outreach'->>'approvalId' as approval_id,
+        (select coalesce(nullif(a.payload->>'title', ''), nullif(a.payload->>'summary', ''), nullif(a.payload->>'name', ''), replace(a.type, '_', ' '))
+          from approvals a where a.id::text = c.metadata->'outreach'->>'approvalId' and a.company_id = c.company_id) as approval_title,
         conv.endpoint_id, conv.id as conversation_id, c.created_at
       from chat_conversations conv
       join chat_endpoints e on e.id = conv.endpoint_id and e.company_id = conv.company_id
@@ -14339,7 +14374,9 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       try {
         text = projectSafeChatPublicationText([
           fromApp ? `You, in GSAM: ${row.body}` : row.body,
-          ...(row.approval_id ? ["This needs your approval. Open the chat in GSAM to approve or reject it."] : []),
+          ...(row.approval_id
+            ? [`Approval needed: ${row.approval_title ?? "see GSAM"}. Reply APPROVE ${approvalReplyCode(row.approval_id)} to approve or REJECT ${approvalReplyCode(row.approval_id)} to reject.`]
+            : []),
         ].join("\n\n"));
       } catch {
         text = "New message in GSAM. Open the chat to read it.";
@@ -16437,6 +16474,99 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             : Promise.resolve(),
           addressed && !thread.isDM ? thread.subscribe() : Promise.resolve(),
         ]);
+        return;
+      }
+
+      const approvalReply =
+        mirrorsMessagesChat(endpoint.provider, thread.isDM) &&
+        principalResolution.userId !== null &&
+        existingConversation &&
+        existingIssue?.conversationUserId === principalResolution.userId &&
+        existingIssue.conversationAgentId === endpoint.assignedAgentId
+          ? parseApprovalReply(message.text)
+          : null;
+      if (approvalReply && existingConversation && existingIssue && principalResolution.userId) {
+        const userId = principalResolution.userId;
+        // Only an approval this chat asked the person about, still open.
+        const asked = await db
+          .select({ id: approvals.id, type: approvals.type, payload: approvals.payload })
+          .from(approvals)
+          .where(and(
+            eq(approvals.companyId, endpoint.companyId),
+            inArray(approvals.status, ["pending", "revision_requested"]),
+            sql`exists (select 1 from issue_comments asked
+              where asked.issue_id = ${existingIssue.id} and asked.company_id = ${endpoint.companyId}
+                and asked.deleted_at is null
+                and asked.metadata->'outreach'->>'approvalId' = ${approvals.id}::text)`,
+          ));
+        const matches = asked.filter((row) => approvalReplyCode(row.id) === approvalReply.code);
+        const target = matches.length === 1 ? matches[0]! : null;
+        let responseText: string;
+        if (!target) {
+          responseText = `No approval waiting here has the code ${approvalReply.code}. Open GSAM to see what is waiting.`;
+        } else if (!options.decideApprovalAsPerson) {
+          responseText = `Approving by text is not switched on here. Open GSAM to decide "${approvalTitle(target)}".`;
+        } else {
+          try {
+            await options.decideApprovalAsPerson({ userId, approvalId: target.id, decision: approvalReply.decision });
+            responseText = approvalReply.decision === "approve"
+              ? `Approved: ${approvalTitle(target)}.`
+              : `Rejected: ${approvalTitle(target)}.`;
+          } catch (err) {
+            logger.warn({ err, approvalId: target.id }, "approval reply from chat failed");
+            const reason = err instanceof Error ? err.message.slice(0, 200) : "it could not be decided";
+            responseText = `Could not ${approvalReply.decision} "${approvalTitle(target)}": ${reason}. Open GSAM to decide it.`;
+          }
+        }
+        await db.transaction(async (tx) => {
+          await tx
+            .update(chatDeliveries)
+            .set({ conversationId: existingConversation.id, state: "processed", processedAt: new Date(), updatedAt: new Date() })
+            .where(eq(chatDeliveries.id, activeDelivery.id));
+          // The reply shows in the Messages chat, without starting agent work.
+          const comment = await issuesSvc.addComment(
+            existingIssue.id,
+            message.text.trim(),
+            { userId },
+            {
+              authorType: "user",
+              metadata: {
+                version: 1,
+                ...(endpoint.provider === "imessage-photon" ? { sourceChannel: "imessage-photon" as const } : {}),
+                sections: [{
+                  title: `${PROVIDER_LABELS[endpoint.provider]} sender`,
+                  rows: [{ type: "key_value" as const, label: "Approval reply", value: responseText.slice(0, 200) }],
+                }],
+              },
+            },
+            tx,
+          );
+          await tx
+            .insert(chatMessageLinks)
+            .values({
+              companyId: endpoint.companyId,
+              endpointId: endpoint.id,
+              conversationId: existingConversation.id,
+              deliveryId: activeDelivery.id,
+              commentId: comment.id,
+              providerMessageId: message.id,
+              direction: "inbound",
+            })
+            .onConflictDoNothing();
+          await stageAuthorizedTaskControlPublication(tx, {
+            companyId: endpoint.companyId,
+            endpointId: endpoint.id,
+            conversationId: existingConversation.id,
+            issueId: existingIssue.id,
+            idempotencyKey: `control:approval:${activeDelivery.id}`,
+            payload: projectSafeChatPublication({
+              classification: "external",
+              source: "task_control",
+              text: responseText,
+            }),
+            principalId: principalResolution.principal.id,
+          });
+        });
         return;
       }
 
@@ -33740,7 +33870,9 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
               isNotNull(issueComments.createdByRunId),
             ),
         )) : [];
-      if (!reply) throw forbidden("WhatsApp Web only delivers the assigned agent's final response");
+      // A mirrored chat also gets GSAM's own short answers, such as an approval confirmation.
+      if (!reply && !(mirrored?.userId && !input.publication.commentId))
+        throw forbidden("WhatsApp Web only delivers the assigned agent's final response");
       return endpointRuntime.postWhatsAppWebPublication(
         input.conversation.externalThreadId, input.publication.id, renderPublicationTransportText(input.payload),
       );
