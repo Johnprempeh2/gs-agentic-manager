@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import type { Agent } from "@greatstone/shared";
 import { voiceCallsApi } from "@/api/voiceCalls";
-import { VoiceCallSession, type VoiceCallPhase } from "@/lib/voice-call-session";
+import { isVoiceCallLive, voiceCallSessionFor, type VoiceCallPhase } from "@/lib/voice-call-session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -24,6 +24,9 @@ const PHASE_LABEL: Record<VoiceCallPhase, string> = {
   error: "Call dropped",
 };
 
+/** Phones scroll the page, so pin the bar just under the sticky page header. */
+const stickyUnderHeader = "gs-under-page-bar z-raised bg-background/95 backdrop-blur";
+
 function useElapsed(startedAt: number | null, running: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -36,16 +39,14 @@ function useElapsed(startedAt: number | null, running: boolean) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function VoiceCallBar({ companyId, agent }: { companyId: string; agent: Pick<Agent, "id" | "name"> }) {
+function useVoiceCall(companyId: string, agentId: string) {
   const status = useQuery({
     queryKey: ["voice-calls", "status", companyId],
     queryFn: () => voiceCallsApi.status(companyId),
     staleTime: 60_000,
     retry: false,
   });
-  const sessionRef = useRef<VoiceCallSession | null>(null);
-  if (!sessionRef.current) sessionRef.current = new VoiceCallSession(companyId, agent.id);
-  const session = sessionRef.current;
+  const session = voiceCallSessionFor(companyId, agentId);
   const snapshot = useSyncExternalStore(
     (listener) => {
       const unsubscribe = session.subscribe(listener);
@@ -55,16 +56,57 @@ export function VoiceCallBar({ companyId, agent }: { companyId: string; agent: P
     },
     () => session.state,
   );
-  useEffect(() => () => session.dispose(), [session]);
+  return { status, session, snapshot, live: isVoiceCallLive(snapshot.phase) };
+}
 
-  const live = !["idle", "ended", "error"].includes(snapshot.phase);
+/**
+ * Phones: a call icon in the chat header, like a phone's messaging app. The
+ * thread scrolls the whole page on a phone, so a button above the thread
+ * would sit off screen at the top of a long chat.
+ */
+export function VoiceCallHeaderButton({ companyId, agent, isMobile }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile: boolean }) {
+  const { status, session, live } = useVoiceCall(companyId, agent.id);
+  if (!isMobile || (!status.data?.enabled && !live)) return null;
+  return live ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-11 shrink-0 text-destructive"
+      aria-label={`End call with ${agent.name}`}
+      onClick={() => void session.hangUp()}
+      data-testid="voice-call-header-end"
+    >
+      <PhoneOff className="size-5" aria-hidden />
+    </Button>
+  ) : (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-11 shrink-0"
+      aria-label={`Call ${agent.name}`}
+      onClick={() => void session.start()}
+      data-testid="voice-call-header-start"
+    >
+      <Phone className="size-5" aria-hidden />
+    </Button>
+  );
+}
+
+export function VoiceCallBar({ companyId, agent, isMobile = false }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile?: boolean }) {
+  const { status, session, snapshot, live } = useVoiceCall(companyId, agent.id);
+  useEffect(() => () => session.dispose(), [session]);
   const elapsed = useElapsed(snapshot.startedAt, live);
 
+  // Phones start calls from the header; the bar only shows a call in progress
+  // or how the last one ended, pinned under the header so it stays in view.
+  if (isMobile && snapshot.phase === "idle") return null;
   if (!status.data?.enabled && !live) return null;
 
   if (!live) {
     return (
-      <div className="flex items-center justify-end gap-2 border-b border-border px-4 py-1.5" data-testid="voice-call-bar">
+      <div className={cn("flex items-center justify-end gap-2 border-b border-border px-4 py-1.5", isMobile && stickyUnderHeader)} data-testid="voice-call-bar">
         {snapshot.phase === "error" && snapshot.error ? (
           <span className="mr-auto truncate text-xs text-destructive">{snapshot.error}</span>
         ) : snapshot.phase === "ended" ? (
@@ -80,7 +122,7 @@ export function VoiceCallBar({ companyId, agent }: { companyId: string; agent: P
 
   const label = snapshot.activity ?? PHASE_LABEL[snapshot.phase];
   return (
-    <div className="flex flex-col gap-2 border-b border-border bg-muted/40 px-4 py-3" data-testid="voice-call-live" aria-live="polite">
+    <div className={cn("flex flex-col gap-2 border-b border-border bg-muted/40 px-4 py-3", isMobile && stickyUnderHeader)} data-testid="voice-call-live" aria-live="polite">
       <div className="flex items-center gap-3">
         <span
           aria-hidden

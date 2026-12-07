@@ -487,6 +487,11 @@
   .gs-composer:focus-within {
     box-shadow: var(--glass-highlight), var(--glass-float-shadow), var(--gs-focus-glow);
   }
+  /* Phones: an opaque composer. Through the glass, messages scrolling behind
+     it read as text inside the box you are typing in. */
+  .gs-composer[data-composer-size="phone"] {
+    background: var(--popover);
+  }
 
   /* Human messages: the emerald stone. */
   .gs-human-bubble {
@@ -523,6 +528,13 @@
      so selection reads without the pointer. */
   .gs-row[data-selected="true"] {
     box-shadow: var(--glass-highlight), inset 0 0 0 1px var(--glass-card-border);
+  }
+
+  /* Phones: pins a bar (such as a voice call in progress) just under the
+     sticky page bar while the page scrolls. */
+  .gs-under-page-bar {
+    position: sticky;
+    top: calc(var(--sz-60px) + var(--sz-safe-top));
   }
 
   /* Page bar: the brand gradient hairline instead of a flat border, and a

@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VoiceCallBar } from "./VoiceCallBar";
+import { VoiceCallBar, VoiceCallHeaderButton } from "./VoiceCallBar";
 import { VoiceCallSettingsSection } from "./VoiceCallSettingsSection";
 
 const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), end: vi.fn(), turn: vi.fn() }));
@@ -47,6 +47,50 @@ describe("voice calls UI", () => {
     await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
     await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
     expect(container.querySelector("[data-testid=voice-call-start]")).toBeNull();
+  });
+
+  it("on a phone, puts Call in the header and keeps the bar out of the thread until a call starts", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    await render(
+      <>
+        <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
+        <VoiceCallBar companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
+      </>,
+    );
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")?.getAttribute("aria-label")).toBe("Call Everest"));
+    expect(container.querySelector("[data-testid=voice-call-bar]")).toBeNull();
+    expect(container.querySelector("[data-testid=voice-call-start]")).toBeNull();
+  });
+
+  it("on a phone, a tap in the header drives the same call as the bar and explains a missing microphone", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    try {
+      await render(
+        <>
+          <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
+          <VoiceCallBar companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
+        </>,
+      );
+      await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")).not.toBeNull());
+      await act(async () => (container.querySelector("[data-testid=voice-call-header-start]") as HTMLButtonElement).click());
+      await flush();
+      expect(container.querySelector("[data-testid=voice-call-bar]")?.textContent).toContain("cannot use the microphone");
+      expect(container.querySelector("[data-testid=voice-call-bar]")?.className).toContain("gs-under-page-bar");
+      expect(mockVoiceCallsApi.start).not.toHaveBeenCalled();
+    } finally {
+      if (mediaDevices) Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+      else delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+    }
+  });
+
+  it("hides the header call button on desktop, where the bar carries it", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} isMobile={false} />);
+    await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
+    await flush();
+    expect(container.querySelector("[data-testid=voice-call-header-start]")).toBeNull();
   });
 
   it("offers a call with the agent when available", async () => {

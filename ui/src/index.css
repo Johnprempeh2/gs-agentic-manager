@@ -2924,6 +2924,22 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
 .tc-composer-dock-bottom {
   bottom: max(var(--tc-composer-bottom), calc(var(--vv-bottom-inset) + 0.25rem));
 }
+/* Fill the strip between the docked composer and the screen's bottom edge (the
+   iPhone home-indicator inset, or the keyboard gap), so messages scrolling
+   behind the composer do not show through underneath it. Same height as the
+   dock's offset, which the page's bottom padding already reserves, so it never
+   makes the page taller. */
+.tc-composer-dock-bottom::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(100% - 2rem);
+  left: -1rem;
+  right: -1rem;
+  height: calc(2rem + max(var(--tc-composer-bottom), calc(var(--vv-bottom-inset) + 0.25rem)));
+  background: var(--background);
+  pointer-events: none;
+}
 
 /* GS Studio composer: the same dock, phones only. Wider screens keep the bar
    in the page flow, where an offset would nudge the relative glass card. */

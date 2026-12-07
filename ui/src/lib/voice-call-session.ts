@@ -73,6 +73,26 @@ function base64ToBytes(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+const sessions = new Map<string, VoiceCallSession>();
+
+/**
+ * One call session per agent chat, shared by the call bar and the phone
+ * header's call button so both show and control the same call.
+ */
+export function voiceCallSessionFor(companyId: string, agentId: string): VoiceCallSession {
+  const key = `${companyId}:${agentId}`;
+  let session = sessions.get(key);
+  if (!session) {
+    session = new VoiceCallSession(companyId, agentId);
+    sessions.set(key, session);
+  }
+  return session;
+}
+
+export function isVoiceCallLive(phase: VoiceCallPhase) {
+  return !["idle", "ended", "error"].includes(phase);
+}
+
 export class VoiceCallSession {
   private snapshot: VoiceCallSnapshot = { phase: "idle", activity: null, heard: "", reply: "", error: null, muted: false, startedAt: null };
   private listeners = new Set<(snapshot: VoiceCallSnapshot) => void>();
@@ -109,15 +129,30 @@ export class VoiceCallSession {
   async start() {
     if (this.snapshot.phase !== "idle" && this.snapshot.phase !== "ended" && this.snapshot.phase !== "error") return;
     this.set({ phase: "connecting", error: null, heard: "", reply: "", activity: null });
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      this.fail("This browser cannot use the microphone here. Open GSAM over its https address and try again.");
+      return;
+    }
     try {
+      // Phones (iOS Safari above all) only let audio play from a context made
+      // and resumed inside the tap itself, so do it before the first await.
+      const AudioContextClass = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextClass) throw new Error("This browser cannot play call audio.");
+      this.context = new AudioContextClass();
+      const resumed = this.context.resume().catch(() => undefined);
       // Ask for the microphone first, so a refusal does not leave a call open.
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
+      await resumed;
+      if (!this.context) return; // hung up while asking for the microphone
       const started = await voiceCallsApi.start(this.companyId, this.agentId);
+      if (!this.context) {
+        void voiceCallsApi.end(started.callId).catch(() => undefined);
+        return;
+      }
       this.callId = started.callId;
-      this.context = new AudioContext();
-      await this.context.resume();
+      if (this.context.state !== "running") await this.context.resume();
       this.source = this.context.createMediaStreamSource(this.stream);
       this.processor = this.context.createScriptProcessor(2048, 1, 1);
       this.processor.onaudioprocess = (event) => this.onAudio(event.inputBuffer.getChannelData(0));
@@ -127,7 +162,7 @@ export class VoiceCallSession {
       this.set({ startedAt: Date.now() });
       void this.runTurn(null);
     } catch (error) {
-      this.fail(error instanceof Error && error.name === "NotAllowedError" ? "Microphone access was refused." : error);
+      this.fail(error instanceof Error && error.name === "NotAllowedError" ? "Microphone access was refused. Allow the microphone for GSAM in your browser or phone settings, then try again." : error);
     }
   }
 

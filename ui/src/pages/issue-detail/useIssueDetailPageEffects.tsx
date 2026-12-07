@@ -39,6 +39,7 @@ import type { IssueExternalObjectsResult } from "@/hooks/useIssueExternalObjects
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { SidePanelContentMode } from "@/components/side-panel/types";
 import { openSafeUrl } from "@/lib/safe-url";
+import { VoiceCallHeaderButton } from "@/components/VoiceCallBar";
 
 export type UseIssueDetailPageEffectsInput = {
   conversation: { agent: Agent; issue: Issue | null; ensureIssue: () => Promise<Issue>; questionsOnly?: boolean } | undefined;
@@ -178,12 +179,12 @@ export function useIssueDetailPageEffects({
         { label: "Messages", href: "/messages" },
         {
           ...crumb,
-          trailing: <ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} />,
+          trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} /></>,
           trailingKey: `conversation:${conversationAgent.id}`,
         },
       ] : [{
         ...crumb,
-        trailing: <Button variant="ghost" size="icon-xs" asChild aria-label={`Configure ${conversationAgent.name}`}><Link to={agentDetailHref(conversationAgent.id, "runtime")}><ChatSettings /></Link></Button>,
+        trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><Button variant="ghost" size="icon-xs" asChild aria-label={`Configure ${conversationAgent.name}`}><Link to={agentDetailHref(conversationAgent.id, "runtime")}><ChatSettings /></Link></Button></>,
         trailingKey: `configure:${conversationAgent.id}`,
       }]);
       return;
@@ -202,6 +203,7 @@ export function useIssueDetailPageEffects({
   }, [
     conversationAgent,
     inMessages,
+    isMobile,
     breadcrumbTitle,
     breadcrumbIdentifier,
     hasLiveRuns,
