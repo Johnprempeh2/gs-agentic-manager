@@ -36,6 +36,8 @@ export interface ConnectionSearchResultItem {
     key: string;
     readEndpoint: string;
   };
+  /** A connected chat channel: replies go back on the channel; there are no agent tools. */
+  chatChannel?: true;
 }
 
 export interface ConnectionsSearchResult {

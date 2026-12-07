@@ -242,6 +242,73 @@ describeEmbeddedPostgres("board control panel (GRE-1135)", () => {
     expect(spells.every((row) => row.alertIssueId === tasks[0].id)).toBe(true);
   });
 
+  // ---- Per-KPI alert tasks from before GRE-3472 (GRE-7738) ----
+
+  /** A red KPI with an open spell on its own per-KPI task, owned by an agent. */
+  async function seedLegacyAlert(companyId: string, monitor: { at: Date; by: "assignee" | "board" } | null) {
+    const owner = await seedAgent(companyId, "Bedrock");
+    const kpi = await seedKpi(companyId, "Client installs live", { ownerAgentId: owner.id });
+    await storeReading(kpi, 100);
+    const [task] = await ctx.db
+      .insert(issues)
+      .values({
+        companyId,
+        title: "KPI is off course: Client installs live",
+        status: "in_progress",
+        priority: "high",
+        assigneeAgentId: owner.id,
+        originKind: "strategy_board_kpi_alert",
+        goalId: kpi.id,
+        monitorNextCheckAt: monitor?.at ?? null,
+        monitorScheduledBy: monitor?.by ?? null,
+      })
+      .returning();
+    await ctx.db.insert(goalKpiAlerts).values({ companyId, goalId: kpi.id, alertIssueId: task.id, gapPercent: 50, latestValue: 100 });
+    return { kpi, task };
+  }
+
+  async function taskState(issueId: string) {
+    const [task] = await ctx.db.select().from(issues).where(eq(issues.id, issueId));
+    const comments = await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, issueId));
+    const [spell] = await ctx.db.select().from(goalKpiAlerts).where(eq(goalKpiAlerts.alertIssueId, issueId));
+    return { task, comments, spell };
+  }
+
+  it("a recovered KPI's alert task with the owner's future check stays open with one comment naming the goal page status", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "OwnerCheck");
+    const check = new Date(Date.now() + 6 * 86_400_000);
+    const { kpi, task } = await seedLegacyAlert(companyId, { at: check, by: "assignee" });
+
+    // Amber (14% behind a plan of 150): no longer red, still not met.
+    await storeReading(kpi, 143);
+    expect(await strategyBoardService(ctx.db).evaluateAlerts(companyId, { goalIds: [kpi.id] })).toEqual({ opened: 0, cleared: 1 });
+
+    const day = check.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    const after = await taskState(task.id);
+    expect(after.task.status).toBe("in_progress");
+    expect(after.task.monitorNextCheckAt?.getTime()).toBe(check.getTime());
+    expect(after.spell.clearedAt).not.toBeNull();
+    expect(after.comments.map((c) => c.body)).toEqual([`The KPI is no longer red (now watch, 14% behind plan); your check on ${day} stays.`]);
+  });
+
+  it("a recovered KPI's alert task with no owner check (none, past, or set by the board) closes and names the status", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "NoOwnerCheck");
+    const cases = [
+      null,
+      { at: new Date(Date.now() - 86_400_000), by: "assignee" as const },
+      { at: new Date(Date.now() + 6 * 86_400_000), by: "board" as const },
+    ];
+    for (const monitor of cases) {
+      const { kpi, task } = await seedLegacyAlert(companyId, monitor);
+      await storeReading(kpi, 150);
+      await strategyBoardService(ctx.db).evaluateAlerts(companyId, { goalIds: [kpi.id] });
+      const after = await taskState(task.id);
+      expect(after.task.status).toBe("done");
+      expect(after.spell.clearedAt).not.toBeNull();
+      expect(after.comments.map((c) => c.body)).toEqual(["The KPI is no longer red (now on course, on plan)."]);
+    }
+  });
+
   // ---- One chair task per board period (GRE-3472) ----
 
   it("three red KPIs in one period make one chair task; a fourth updates it; when all recover it closes", async () => {

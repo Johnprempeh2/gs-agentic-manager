@@ -1,6 +1,7 @@
 import { createChatSdkRuntime } from "../services/chat-sdk-runtime.js";
 import { whatsappWebIssueBinding } from "../services/whatsapp-web-chat.js";
 import { approvalReplyCode } from "../services/chat-channels.js";
+import { phoneMirrorNoteFor } from "../services/heartbeat.js";
 import { toolActionRequests, toolInvocations } from "@greatstone/db";
 import { GitHubPublicationLeaseLost, withGitHubPublicationLease } from "../services/chat-github-publication-lease.js";
 import { githubChatManagementService } from "../services/chat-github-management.js";
@@ -1754,6 +1755,10 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const [bound] = await db.select({ locked: whatsappWebIssueBinding(fixture.companyId, chat.id) }).from(issues).where(eq(issues.id, chat.id));
     expect(bound?.locked).toBe(false);
     expect(wakeup.mock.calls).toHaveLength(1);
+    // The agent is told that this chat reaches the person's phone.
+    expect(await phoneMirrorNoteFor(db, fixture.companyId, chat.id)).toContain(
+      "This chat is also this person's WhatsApp chat with you.",
+    );
 
     await issuesSvc.addComment(chat.id, "Typed in the app", { userId: "owner-user" }, { authorType: "user" });
     await issuesSvc.addComment(chat.id, "Morning update from Everest", { agentId: fixture.assignedAgentId }, { authorType: "agent" });
@@ -1804,6 +1809,24 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const lastBodies = (await db.select({ body: issueComments.body }).from(issueComments)
       .where(eq(issueComments.issueId, chat.id)).orderBy(asc(issueComments.createdAt))).map((row) => row.body);
     expect(lastBodies.slice(-2)).toEqual(["APPROVE ZZZZZZ", `approve ${code.toLowerCase()}`]);
+
+    // A DM that began before mirroring stays on its own task; the next text
+    // moves it to the person's Messages chat.
+    const older = await issuesSvc.create(fixture.companyId, {
+      title: "Hello from before mirroring", status: "todo", assigneeAgentId: fixture.assignedAgentId,
+      createdByUserId: "owner-user",
+    } as never);
+    await db.update(chatConversations).set({ issueId: older.id }).where(eq(chatConversations.endpointId, endpoint.id));
+    expect((await receive("WA_IN_5", "Back on the main chat")).status).toBe(204);
+    const generations = await db.select().from(chatConversations)
+      .where(eq(chatConversations.endpointId, endpoint.id)).orderBy(asc(chatConversations.sessionGeneration));
+    expect(generations.map((row) => ({ issueId: row.issueId, state: row.state }))).toEqual([
+      { issueId: older.id, state: "completed" },
+      { issueId: chat.id, state: "active" },
+    ]);
+    const [latest] = await db.select({ body: issueComments.body }).from(issueComments)
+      .where(eq(issueComments.issueId, chat.id)).orderBy(desc(issueComments.createdAt)).limit(1);
+    expect(latest?.body).toBe("Back on the main chat");
   });
 
   async function configuredSlackEndpoint(
