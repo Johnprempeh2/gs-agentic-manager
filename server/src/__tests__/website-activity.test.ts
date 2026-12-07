@@ -10,6 +10,7 @@ import { websiteActivityService } from "../services/website/activity.js";
 import { websiteDataBridgeRoutes } from "../routes/website-data-bridge.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { setWebsiteViewSwitch } from "./helpers/website-view-switch.js";
 
 const embedded = await getEmbeddedPostgresTestSupport();
 const describeDb = embedded.supported ? describe.sequential : describe.skip;
@@ -146,8 +147,13 @@ describeDb("website activity pull", () => {
     const afterSecond = Buffer.from(JSON.stringify(["2", first.id])).toString("base64url");
     const paged = await request(app).get(path).query({ cursor: afterSecond }).expect(200);
     expect(paged.body.items.map((item: { sequence: string }) => item.sequence)).toEqual(["1"]);
-    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: false });
-    const disabled = await request(app).get(path).expect(403);
-    expect(disabled.body.details?.code ?? disabled.body.code).toBe("not_entitled");
+    // GRE-7702: a stored "off" is ignored; a client install without the signed key turns it off.
+    setWebsiteViewSwitch(false);
+    try {
+      const disabled = await request(app).get(path).expect(403);
+      expect(disabled.body.details?.code ?? disabled.body.code).toBe("not_entitled");
+    } finally {
+      setWebsiteViewSwitch(true);
+    }
   });
 });

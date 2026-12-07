@@ -174,12 +174,12 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableWebsiteView: {
-    title: "Website view",
+    title: "Website view (compatibility)",
     description:
-      "Read-only Website page built from Google Analytics 4 and Search Console: Google sign-in with read-only scopes, a daily pull stored in this instance, and the report API. Off answers every Website route with 403 not_entitled.",
+      "Deprecated compatibility key. The Website view is always on (GRE-7702); stored values are ignored. In a client install the Website screens still need the signed key (GRE-2346), and the entitlement document can still turn them off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableIntelligence: {
     title: "Intelligence",
@@ -484,6 +484,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableStreamlinedLeftNavigation", issue: "GRE-1440" },
   { key: "enableStreamlinedUi", issue: "GRE-1441" },
   { key: "enableSummaries", issue: "GRE-1622" },
+  { key: "enableWebsiteView", issue: "GRE-7702" },
   { key: "enableWorkspaceBranchReconcileForward", issue: "GRE-1438" },
   { key: "enableWorkspaceDirtyQuarantineRepair", issue: "GRE-1439" },
 ] as const satisfies readonly { key: InstanceFeatureKey; issue: string }[];

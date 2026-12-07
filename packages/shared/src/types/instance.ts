@@ -206,7 +206,12 @@ export interface InstanceExperimentalSettings {
    * make draft board packs; a board member accepts them. Null = none.
    */
   strategyBoardSecretaryAgentId: string | null;
-  /** Greatstone: the read-only Website view (GA4 and Search Console). Off = `403 not_entitled`. */
+  /**
+   * Greatstone (GRE-7702): compatibility key. The Website view graduated; a
+   * stored value is ignored. In a client install the Website screens still
+   * need the signed key (GRE-2346), and the entitlement document can still
+   * turn them off (`403 not_entitled`).
+   */
   enableWebsiteView: boolean;
   /** Greatstone: the Intelligence page (Daily Pulse and AI hub). Off = `403 not_entitled`. */
   enableIntelligence: boolean;

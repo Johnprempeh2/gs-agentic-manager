@@ -274,7 +274,6 @@ export function InstanceExperimentalSettings() {
   // Streamlined left navigation is now the standard sidebar (PAP-12472); the
   // experimental opt-out was retired, so it no longer surfaces a toggle here.
   const enableClassicTaskInterface = experimentalQuery.data?.enableClassicTaskInterface === true;
-  const enableWebsiteView = experimentalQuery.data?.enableWebsiteView === true;
   const enableIntelligence = experimentalQuery.data?.enableIntelligence === true;
   const enableGoalsSidebarLink = experimentalQuery.data?.enableGoalsSidebarLink === true;
   const enablePromptInjectionModelChecks = experimentalQuery.data?.enablePromptInjectionModelChecks === true;
@@ -441,18 +440,6 @@ export function InstanceExperimentalSettings() {
           settingKey="enableIsolatedWorkspacesByDefault"
           managed={managedKeys.enableIsolatedWorkspacesByDefault}
           ariaLabel="Toggle isolated workspaces by default experimental setting"
-        />
-
-        <ExperimentalToggleCard
-          title="Website view"
-          description="A read-only Website page built from Google Analytics 4 and Search Console, with a daily pull stored in this instance."
-          footnote="Turning this off hides the Website page and blocks the Website API; stored reports are kept."
-          checked={enableWebsiteView}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableWebsiteView: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableWebsiteView"
-          managed={managedKeys.enableWebsiteView}
-          ariaLabel="Toggle website view experimental setting"
         />
       </section>
 

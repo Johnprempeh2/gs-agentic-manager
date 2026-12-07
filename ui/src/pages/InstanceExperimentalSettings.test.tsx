@@ -610,6 +610,14 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     expect(container.textContent).not.toContain("Board control panel");
   });
 
+  it("no longer shows a Website view toggle (graduated, GRE-7702)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableWebsiteView: true };
+    await renderPage();
+
+    expect(container.querySelector('button[aria-label="Toggle website view experimental setting"]')).toBeNull();
+    expect(container.textContent).not.toContain("Website view");
+  });
+
   it("no longer shows Environments, File Viewer or Server Info toggles (graduated, GRE-1623)", async () => {
     setWorktreeRuntimeMeta(true);
     await renderPage();
@@ -870,16 +878,16 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
   }
 
   it("renders nothing for an operator-hidden toggle and keeps the rest", async () => {
-    await renderPage(["instance.experimental.enableWebsiteView"]);
+    await renderPage(["instance.experimental.enableIntelligence"]);
 
-    expect(container.textContent).not.toContain("Website view");
+    expect(container.textContent).not.toContain("Intelligence");
     expect(container.textContent).toContain("Team Chat");
     expect(container.textContent).not.toContain("Show the Apps navigation");
   });
 
   it("keeps only permitted controls in alphabetical order, including when hidden features are enabled", async () => {
     setWorktreeRuntimeMeta(true);
-    const visible = new Set(["enableTeamChat", "enableWebsiteView"]);
+    const visible = new Set(["enableIntelligence", "enableTeamChat"]);
     await renderPage(
       INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map((key) => `instance.experimental.${key}`),
       {
@@ -894,8 +902,8 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
     );
 
     expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).toEqual([
+      "Intelligence",
       "Team Chat",
-      "Website view",
     ]);
     expect([...container.querySelectorAll("section h2")].map((heading) => heading.textContent)).toEqual([
       "Experimental features",
@@ -916,7 +924,7 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
     await renderPage();
 
     expect(container.textContent).toContain("Team Chat");
-    expect(container.textContent).toContain("Website view");
+    expect(container.textContent).toContain("Intelligence");
   });
 });
 

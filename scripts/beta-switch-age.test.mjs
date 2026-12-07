@@ -273,6 +273,7 @@ test("graduated switches from the real catalog show graduated, whatever their st
     "enableStreamlinedLeftNavigation",
     "enableStreamlinedUi",
     "enableSummaries",
+    "enableWebsiteView",
     "enableWorkspaceBranchReconcileForward",
     "enableWorkspaceDirtyQuarantineRepair",
   ]);
@@ -304,6 +305,7 @@ test("graduated switches from the real catalog show graduated, whatever their st
     enableStrategyBoard: false,
     enableStreamlinedUi: true,
     enableSummaries: false,
+    enableWebsiteView: false,
     enableWorkspaceBranchReconcileForward: false,
     enableWorkspaceDirtyQuarantineRepair: false,
   };

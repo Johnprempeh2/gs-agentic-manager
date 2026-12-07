@@ -144,8 +144,10 @@ export const instanceExperimentalSettingsSchema = z.object({
   // Greatstone: the board secretary agent (GRE-1200). It may make draft board
   // packs that a board member accepts. One per instance; null = none.
   strategyBoardSecretaryAgentId: z.string().uuid().nullable().default(null),
-  // Greatstone: read-only Website view (GA4 and Search Console), GRE-1085.
-  enableWebsiteView: z.boolean().default(false),
+  // Greatstone (GRE-7702): compatibility only. The Website view (GRE-1085) is
+  // on by default; old stored values must still parse. A client install still
+  // needs the signed key (GRE-2346).
+  enableWebsiteView: z.boolean().default(true),
   // Greatstone: the Intelligence page (Daily Pulse and AI Intelligence Hub, written by an agent).
   enableIntelligence: z.boolean().default(false),
   // Greatstone (GRE-1621): compatibility only. Agent Chat is on by default; old

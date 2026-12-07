@@ -330,7 +330,10 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // while Strategy is off (applyFeatureDependencies).
       enableStrategyBoard: true,
       strategyBoardSecretaryAgentId: parsed.data.strategyBoardSecretaryAgentId ?? null,
-      enableWebsiteView: parsed.data.enableWebsiteView ?? false,
+      // Greatstone (GRE-7702): the Website view graduated; a stored off value
+      // is ignored. A client install still needs the signed key (GRE-2346),
+      // and the entitlement document can still turn it off.
+      enableWebsiteView: true,
       enableIntelligence: parsed.data.enableIntelligence ?? false,
       // Greatstone (GRE-1621): graduated; a stored off value is ignored. A
       // managed config or the entitlement document can still pin it off (GRE-1633).
@@ -402,7 +405,7 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableStrategy: true,
     enableStrategyBoard: true,
     strategyBoardSecretaryAgentId: null,
-    enableWebsiteView: false,
+    enableWebsiteView: true,
     enableIntelligence: false,
     enableAgentChat: true,
     enableTeamChat: false,
