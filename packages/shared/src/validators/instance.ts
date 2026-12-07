@@ -148,8 +148,10 @@ export const instanceExperimentalSettingsSchema = z.object({
   // on by default; old stored values must still parse. A client install still
   // needs the signed key (GRE-2346).
   enableWebsiteView: z.boolean().default(true),
-  // Greatstone: the Intelligence page (Daily Pulse and AI Intelligence Hub, written by an agent).
-  enableIntelligence: z.boolean().default(false),
+  // Greatstone (GRE-7703): compatibility only. The Intelligence page (Daily
+  // Pulse and AI Intelligence Hub) is on by default; old stored values must
+  // still parse. A client install still reads it off (Greatstone only).
+  enableIntelligence: z.boolean().default(true),
   // Greatstone (GRE-1621): compatibility only. Agent Chat is on by default; old
   // stored values must still parse. A managed value still applies (GRE-1633).
   enableAgentChat: z.boolean().default(true),

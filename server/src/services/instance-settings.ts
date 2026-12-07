@@ -334,7 +334,10 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // is ignored. A client install still needs the signed key (GRE-2346),
       // and the entitlement document can still turn it off.
       enableWebsiteView: true,
-      enableIntelligence: parsed.data.enableIntelligence ?? false,
+      // Greatstone (GRE-7703): Intelligence graduated; a stored off value is
+      // ignored. A client install still reads it off (Greatstone only), and the
+      // entitlement document can still turn it off.
+      enableIntelligence: true,
       // Greatstone (GRE-1621): graduated; a stored off value is ignored. A
       // managed config or the entitlement document can still pin it off (GRE-1633).
       enableAgentChat: true,
@@ -408,7 +411,7 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableStrategyBoard: true,
     strategyBoardSecretaryAgentId: null,
     enableWebsiteView: true,
-    enableIntelligence: false,
+    enableIntelligence: true,
     enableAgentChat: true,
     enableTeamChat: true,
     enableConferenceRoomChat: true,

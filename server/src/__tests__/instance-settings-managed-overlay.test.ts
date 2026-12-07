@@ -74,7 +74,7 @@ describe("applyManagedExperimentalOverlay", () => {
     // managed overlay > schema default
     expect(experimental.enablePipelines).toBe(true);
     // unmanaged keys keep their stored/default values
-    expect(experimental.enableIntelligence).toBe(false);
+    expect(experimental.enableFirstTaskPlanProposal).toBe(false);
     expect(managedKeys).toEqual({
       enablePipelines: { managed: true, managedBy: "paperclip-cloud" },
     });

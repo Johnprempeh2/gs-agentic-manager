@@ -42,6 +42,8 @@ export const MANAGED_FEATURES_OFF = [
   // editions keep the gate (same rule as GRE-1633), Managed plus can pass it on.
   "enableDeepDive",
   // Intelligence page (Daily Pulse and AI hub): Greatstone internal for now.
+  // GRE-7703 graduated it for Greatstone and self-hosted; client installs keep
+  // it off (GREATSTONE_ONLY_FEATURE_KEYS).
   "enableIntelligence",
   // GRE-1621 graduated these for Greatstone and self-hosted; client editions
   // keep the gate (Everest on GRE-1632). Packaging v2 (GRE-1086): "Needs

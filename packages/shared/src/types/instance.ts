@@ -213,7 +213,11 @@ export interface InstanceExperimentalSettings {
    * turn them off (`403 not_entitled`).
    */
   enableWebsiteView: boolean;
-  /** Greatstone: the Intelligence page (Daily Pulse and AI hub). Off = `403 not_entitled`. */
+  /**
+   * Greatstone (GRE-7703): compatibility key. The Intelligence page graduated;
+   * a stored value is ignored. A client install still reads it off (Greatstone
+   * only), and the entitlement document can still turn it off (`403 not_entitled`).
+   */
   enableIntelligence: boolean;
   /**
    * Compatibility key (GRE-1621): a stored value is ignored and reads as true.

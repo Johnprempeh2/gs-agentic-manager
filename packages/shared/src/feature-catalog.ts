@@ -182,12 +182,12 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableIntelligence: {
-    title: "Intelligence",
+    title: "Intelligence (compatibility)",
     description:
-      "The Intelligence page: the Daily Pulse brief, the AI leaderboards with movement, compare, radar and news, plus GSAM feature and skill recommendations. An agent writes it through the API. Off answers every Intelligence route with 403 not_entitled.",
+      "Deprecated compatibility key. The Intelligence page is always on (GRE-7703); stored values are ignored. A client install still reads it off (Greatstone only), and the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableAgentChat: {
     title: "Agent Chat (compatibility)",
@@ -471,6 +471,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableExperimentalFileViewer", issue: "GRE-1623" },
   { key: "enableExternalObjects", issue: "GRE-1622" },
   { key: "enableGoalsSidebarLink", issue: "GRE-191" },
+  { key: "enableIntelligence", issue: "GRE-7703" },
   { key: "enableIsolatedWorkspaces", issue: "GRE-1437" },
   { key: "enableIssuePlanDecompositions", issue: "GRE-1621" },
   { key: "enableMcpAggregators", issue: "upstream #12728" },

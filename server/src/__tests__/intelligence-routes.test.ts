@@ -58,6 +58,7 @@ describePostgres("intelligence routes", () => {
   });
 
   afterEach(async () => {
+    delete process.env.GSAM_MANAGED_CONFIG;
     await db.delete(intelligenceSettings);
     await db.delete(intelligenceRecommendations);
     await db.delete(intelligenceBoardSnapshots);
@@ -116,10 +117,26 @@ describePostgres("intelligence routes", () => {
 
   it("answers 403 not_entitled while the switch is off", async () => {
     const { company } = await seed();
-    await instanceSettingsService(db).updateExperimental({ enableIntelligence: false });
+    // GRE-7703: a stored "off" is ignored, so the switch goes off the way it
+    // still can: a client install (a managed config), where Intelligence is
+    // Greatstone only.
+    process.env.GSAM_MANAGED_CONFIG = JSON.stringify({
+      v: 1,
+      mode: "cloud",
+      catalogVersion: "test",
+      features: {},
+      plugins: { autoInstall: [] },
+    });
     const response = await request(app()).get(`/api/companies/${company.id}/intelligence/reports`);
     expect(response.status).toBe(403);
     expect(response.body.feature).toBe("enableIntelligence");
+  });
+
+  it("graduated (GRE-7703): an old stored off value does not close the Intelligence routes", async () => {
+    const { company } = await seed();
+    await instanceSettingsService(db).updateExperimental({ enableIntelligence: false });
+    expect(await instanceSettingsService(db).getExperimental()).toMatchObject({ enableIntelligence: true });
+    await request(app()).get(`/api/companies/${company.id}/intelligence/reports`).expect(200);
   });
 
   it("refuses an agent without intelligence:write and accepts one with it", async () => {

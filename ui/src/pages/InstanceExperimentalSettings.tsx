@@ -274,7 +274,6 @@ export function InstanceExperimentalSettings() {
   // Streamlined left navigation is now the standard sidebar (PAP-12472); the
   // experimental opt-out was retired, so it no longer surfaces a toggle here.
   const enableClassicTaskInterface = experimentalQuery.data?.enableClassicTaskInterface === true;
-  const enableIntelligence = experimentalQuery.data?.enableIntelligence === true;
   const enableGoalsSidebarLink = experimentalQuery.data?.enableGoalsSidebarLink === true;
   const enablePromptInjectionModelChecks = experimentalQuery.data?.enablePromptInjectionModelChecks === true;
   // GRE-7701: the Board control panel graduated, so it has no switch here. It
@@ -360,18 +359,6 @@ export function InstanceExperimentalSettings() {
           settingKey="enableFirstTaskPlanProposal"
           managed={managedKeys.enableFirstTaskPlanProposal}
           ariaLabel="Toggle first task plan proposal experimental setting"
-        />
-
-        <ExperimentalToggleCard
-          title="Intelligence"
-          description="The Intelligence page: the Daily Pulse, the AI leaderboards with movement, compare, radar and news, and GSAM feature and skill recommendations. An agent with the intelligence:write permission writes it every day."
-          footnote="Turning this off hides the Intelligence page and blocks its API; stored reports are kept."
-          checked={enableIntelligence}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableIntelligence: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableIntelligence"
-          managed={managedKeys.enableIntelligence}
-          ariaLabel="Toggle intelligence experimental setting"
         />
 
         <ExperimentalToggleCard
