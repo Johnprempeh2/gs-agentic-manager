@@ -22,6 +22,7 @@ import {
   buildStrategyBoardWhyDigest,
   countStrategyBoardKpis,
   kpiAlertAction,
+  KPI_STATUS_WORDS,
   rankStrategyBoardAttention,
   renderStrategyBoardPackMarkdown,
   STRATEGY_BOARD_TREND_POINTS,
@@ -87,6 +88,28 @@ type NoticeKind = "reading_due" | "chair_alert";
 
 function todayIso(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
+}
+
+/**
+ * The KPI's status as the goal page words it ("watch, 12% behind plan"), so a
+ * task comment matches what the owner sees when they open the KPI (GRE-7738).
+ */
+export function kpiStatusWords(s: KpiStatus | null | undefined): string {
+  if (!s?.status) return "without a status";
+  const word = KPI_STATUS_WORDS[s.status].toLowerCase();
+  const detail =
+    s.reason === "no_current_reading" ? "no current reading"
+    : s.reason === "behind_plan" ? `${s.gapPercent ?? "-"}% behind plan`
+    : s.reason === "target_met" ? "target met"
+    : s.reason === "deadline_missed" ? "deadline passed"
+    : s.reason === "on_track" || s.reason === "plan_below_one" ? "on plan"
+    : null;
+  return detail ? `${word}, ${detail}` : word;
+}
+
+/** "13 Dec 2026", UTC. */
+function checkDay(at: Date): string {
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 function toWhyRequest(row: WhyRequestRow): GoalWhyRequest {
@@ -615,9 +638,35 @@ export function strategyBoardService(db: Db) {
         await db.update(goalKpiAlerts).set({ clearedAt: new Date() }).where(eq(goalKpiAlerts.id, open.id));
         cleared += 1;
         if (open.alertIssueId) {
-          const task = await db.select({ originKind: issues.originKind }).from(issues).where(eq(issues.id, open.alertIssueId)).then((rows) => rows[0]);
+          const task = await db
+            .select({
+              originKind: issues.originKind,
+              status: issues.status,
+              assigneeAgentId: issues.assigneeAgentId,
+              assigneeUserId: issues.assigneeUserId,
+              monitorNextCheckAt: issues.monitorNextCheckAt,
+              monitorScheduledBy: issues.monitorScheduledBy,
+            })
+            .from(issues)
+            .where(eq(issues.id, open.alertIssueId))
+            .then((rows) => rows[0]);
           if (task?.originKind === KPI_ALERT_ORIGIN_KIND) {
-            await closeIssue(open.alertIssueId, `The KPI is no longer red (now ${status ?? "without a status"}).`);
+            const now = kpiStatusWords(kpi.kpiStatus);
+            // GRE-7738: a dated check the owner set stays; closing would drop it silently.
+            const ownerCheck =
+              task.monitorScheduledBy === "assignee" &&
+              (task.assigneeAgentId || task.assigneeUserId) &&
+              task.monitorNextCheckAt &&
+              task.monitorNextCheckAt.getTime() > Date.now()
+                ? task.monitorNextCheckAt
+                : null;
+            if (!ownerCheck) {
+              await closeIssue(open.alertIssueId, `The KPI is no longer red (now ${now}).`);
+            } else if (task.status !== "done" && task.status !== "cancelled") {
+              await issuesSvc
+                .addComment(open.alertIssueId, `The KPI is no longer red (now ${now}); your check on ${checkDay(ownerCheck)} stays.`, {})
+                .catch((err: unknown) => logger.warn({ err, issueId: open.alertIssueId }, "strategy board: could not comment on a KPI alert task"));
+            }
           }
         }
       }
