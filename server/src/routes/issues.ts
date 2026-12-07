@@ -307,6 +307,11 @@ import { createRequestPromiseMemo } from "../lib/request-promise-memo.js";
 import { createConcurrencyLimiter } from "../lib/concurrency-limiter.js";
 import { parseStatusFilter } from "../lib/status-filter.js";
 import {
+  extractDocumentSection,
+  grepDocumentLines,
+  listDocumentHeadings,
+} from "../lib/document-slice.js";
+import {
   assertBoard,
   assertCompanyAccess,
   getAccessibleResource,
@@ -11368,8 +11373,57 @@ export function issueRoutes(
         .json({ error: "Document not found: use the document key or id" });
       return;
     }
+    // Partial reads (GRE-7728): ?section=<heading> and/or ?grep=<words> so an
+    // agent can read one table of a long register instead of the whole body.
+    const sectionParam = req.query.section;
+    const grepParam = req.query.grep;
+    if (
+      (sectionParam !== undefined &&
+        (typeof sectionParam !== "string" || !sectionParam.trim())) ||
+      (grepParam !== undefined &&
+        (typeof grepParam !== "string" || !grepParam.trim()))
+    ) {
+      res.status(400).json({
+        error: "section and grep must each be one non-empty text value",
+      });
+      return;
+    }
+    let payload: Record<string, unknown> = doc;
+    if (sectionParam !== undefined || grepParam !== undefined) {
+      const fullBody = doc.body ?? "";
+      let range: { startLine: number; endLine: number } | undefined;
+      if (typeof sectionParam === "string") {
+        const section = extractDocumentSection(fullBody, sectionParam);
+        if (!section) {
+          res.status(404).json({
+            error: `Section not found: ${sectionParam.trim()}`,
+            headings: listDocumentHeadings(fullBody).map((h) => h.text),
+          });
+          return;
+        }
+        range = { startLine: section.startLine, endLine: section.endLine };
+        payload = {
+          ...payload,
+          body: section.body,
+          section: {
+            heading: section.heading.text,
+            level: section.heading.level,
+            ...range,
+          },
+        };
+      }
+      if (typeof grepParam === "string") {
+        const matches = grepDocumentLines(fullBody, grepParam, range);
+        payload = {
+          ...payload,
+          body: matches.map((m) => `${m.line}: ${m.text}`).join("\n"),
+          grep: { query: grepParam.trim(), matchCount: matches.length },
+          matches,
+        };
+      }
+    }
     if (!shouldIncludeDocumentAnnotations(req)) {
-      res.json(doc);
+      res.json(payload);
       return;
     }
     const annotations =
@@ -11381,7 +11435,7 @@ export function issueRoutes(
           includeComments: shouldIncludeDocumentAnnotationComments(req),
         },
       );
-    res.json({ ...doc, annotations });
+    res.json({ ...payload, annotations });
   });
 
   // Evidence trail (GRE-1146): source links and labels per document bullet,
