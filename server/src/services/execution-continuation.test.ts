@@ -366,11 +366,20 @@ const support = await getEmbeddedPostgresTestSupport();
     it.each(["done", "cancelled"])("rejects continuation after the task becomes %s", async (status) => {
       await db.update(issues).set({ status }).where(eq(issues.id, issueId));
       try {
+        // GRE-7721: same owner, closed task. The reason must not claim a handover.
         await expectStaleContinuation(
           () => buildExecutionContinuation({
             db, companyId, issueId, agentId,
-            context: { wakeReason: "issue_commented", commentId: gmailId },
+            context: { wakeReason: "issue_comment_mentioned", commentId: gmailId },
             summary: null, exposeLowTrustRaw: false,
+          }),
+          "continuation_task_closed",
+        );
+        // Another agent's wake on the closed task is still an ownership change.
+        await expectStaleContinuation(
+          () => buildExecutionContinuation({
+            db, companyId, issueId, agentId: randomUUID(),
+            context: {}, summary: null, exposeLowTrustRaw: false,
           }),
           "continuation_task_ownership_changed",
         );

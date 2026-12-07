@@ -191,9 +191,13 @@ Provider identity diagnostics remain in the local run log. They record the notif
 
 Recovery lifecycle events retain the original structured failure code, retry attempt, next retry time, and predecessor/successor identifiers. Durable status delivery uses an idempotency marker; delivery grants no provider authority. Failed publication is retried without repeating provider work. These records are not first-party Telemetry.
 
-If execution-continuation setup finds that a task no longer exists, is closed,
-or its owner changed, the existing cancellation settlement records
-`continuation_task_ownership_changed`. The run and wake request become cancelled
+If execution-continuation setup finds that a task no longer exists or its owner
+changed, the existing cancellation settlement records
+`continuation_task_ownership_changed`. If the owner is unchanged but the task is
+`done` or `cancelled`, it records `continuation_task_closed` instead; a mention
+of the assignee on a closed task ends this way, and the comment response carries
+a `notice` (also posted once as a system note) saying the assignee will not wake.
+Either way the run and wake request become cancelled
 before adapter dispatch, with the run-log message
 `stale execution continuation cancelled before dispatch`. Immediate recovery is
 suppressed. Missing source context, authorization failures, and other setup
