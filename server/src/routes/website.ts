@@ -25,7 +25,9 @@ import { assertBoard, assertCompanyAccess, assertCompanyOwnerOrAdmin, getActorIn
 
 // Website view routes (GRE-1087). The `enableWebsiteView` switch gates every
 // one of them through the shared entitlement gate (GRE-1077) before anything
-// else runs: off answers 403 `not_entitled` with `feature`.
+// else runs: off answers 403 `not_entitled` with `feature`. The switch
+// graduated (GRE-7702), so it reads off only in a client install without the
+// signed key (GRE-2346) or when the entitlement document turns it off.
 
 export function websiteRoutes(db: Db, opts: WebsiteServiceOptions = {}) {
   const router = Router();

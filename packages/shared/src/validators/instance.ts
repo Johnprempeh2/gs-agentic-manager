@@ -130,27 +130,34 @@ export const instanceExperimentalSettingsSchema = z.object({
   // Greatstone (GRE-1622): compatibility only. Cases are always on; old
   // stored and managed values must still parse.
   enableCases: z.boolean().default(true),
-  // Greatstone: Deep Dive record (Book V), stored as Cases.
-  enableDeepDive: z.boolean().default(false),
-  // Greatstone: Strategy module (GRE-1382): the KPI cascade and KPI readings.
-  // On for self-hosted so existing instances keep their plan; client editions
-  // and the signed entitlement document turn it off unless it is sold.
+  // Greatstone (GRE-7699): compatibility only. Deep Dive is on by default; old
+  // stored values must still parse. A managed value still applies.
+  enableDeepDive: z.boolean().default(true),
+  // Greatstone (GRE-7700): compatibility only. The Strategy module (GRE-1382)
+  // is always on; old stored values must still parse. Client editions and the
+  // signed entitlement document still turn it off unless it is sold.
   enableStrategy: z.boolean().default(true),
-  // Greatstone: board control panel (GRE-1135). Off by default; set per instance.
-  // Needs enableStrategy: with Strategy off it reads off and cannot be turned on.
-  enableStrategyBoard: z.boolean().default(false),
+  // Greatstone (GRE-7701): compatibility only. The board control panel
+  // (GRE-1135) is on by default; old stored values must still parse. A managed
+  // value still applies. Needs enableStrategy: with Strategy off it reads off.
+  enableStrategyBoard: z.boolean().default(true),
   // Greatstone: the board secretary agent (GRE-1200). It may make draft board
   // packs that a board member accepts. One per instance; null = none.
   strategyBoardSecretaryAgentId: z.string().uuid().nullable().default(null),
-  // Greatstone: read-only Website view (GA4 and Search Console), GRE-1085.
-  enableWebsiteView: z.boolean().default(false),
-  // Greatstone: the Intelligence page (Daily Pulse and AI Intelligence Hub, written by an agent).
-  enableIntelligence: z.boolean().default(false),
+  // Greatstone (GRE-7702): compatibility only. The Website view (GRE-1085) is
+  // on by default; old stored values must still parse. A client install still
+  // needs the signed key (GRE-2346).
+  enableWebsiteView: z.boolean().default(true),
+  // Greatstone (GRE-7703): compatibility only. The Intelligence page (Daily
+  // Pulse and AI Intelligence Hub) is on by default; old stored values must
+  // still parse. A client install still reads it off (Greatstone only).
+  enableIntelligence: z.boolean().default(true),
   // Greatstone (GRE-1621): compatibility only. Agent Chat is on by default; old
   // stored values must still parse. A managed value still applies (GRE-1633).
   enableAgentChat: z.boolean().default(true),
-  // Greatstone: direct messages and group chats of people and agents.
-  enableTeamChat: z.boolean().default(false),
+  // Greatstone (GRE-7704): compatibility only. Team Chat is on by default; old
+  // stored values must still parse. A managed value still applies (GRE-1633).
+  enableTeamChat: z.boolean().default(true),
   // Greatstone (GRE-1624): compatibility only. Conference Room Chat is always
   // on; old stored and managed values must still parse.
   enableConferenceRoomChat: z.boolean().default(true),

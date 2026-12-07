@@ -48,6 +48,8 @@ async function flushReact() {
 
 const TEAM_CHAT_TOGGLE_SELECTOR =
   'button[aria-label="Toggle team chat experimental setting"]';
+const PROMPT_INJECTION_TOGGLE_SELECTOR =
+  'button[aria-label="Toggle prompt injection model checks experimental setting"]';
 const TASK_WATCHDOGS_TOGGLE_SELECTOR =
   'button[aria-label="Toggle task watchdogs experimental setting"]';
 const CLASSIC_TASK_INTERFACE_TOGGLE_SELECTOR =
@@ -58,6 +60,8 @@ const DECISIONS_TOGGLE_SELECTOR =
   'button[aria-label="Toggle decisions experimental setting"]';
 const GSAM_DEVELOPER_MODE_TOGGLE_SELECTOR =
   'button[aria-label="Toggle GS Agentic Manager developer mode experimental setting"]';
+const FIRST_TASK_PLAN_TOGGLE_SELECTOR =
+  'button[aria-label="Toggle first task plan proposal experimental setting"]';
 const INTELLIGENCE_TOGGLE_SELECTOR =
   'button[aria-label="Toggle intelligence experimental setting"]';
 const DEEP_DIVE_TOGGLE_SELECTOR =
@@ -87,7 +91,7 @@ function defaultExperimentalSettings(): InstanceExperimentalSettingsPayload {
     enableStrategyBoard: false,
     strategyBoardSecretaryAgentId: null,
     enableWebsiteView: false,
-    enableIntelligence: false,
+    enableIntelligence: true,
     enableTeamChat: false,
     enableAgentChat: false,
     enableConferenceRoomChat: false,
@@ -226,8 +230,9 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
         graceEndsAt: "2026-11-15T00:00:00.000Z",
       },
       features: {
-        enableIntelligence: { entitled: false, effective: false, pendingRestart: false },
-        enableTeamChat: { entitled: true, effective: false, pendingRestart: true },
+        // Intelligence was the last plan-governed card here; it graduated
+        // (GRE-7703), so the plan locks it off without showing a card.
+        enableIntelligence: { entitled: false, effective: false, pendingRestart: true },
       },
       limits: {},
       ignoredFeatureKeys: [],
@@ -239,10 +244,8 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     await renderPage();
 
     expect(container.textContent).toContain("Plan v3 for acme");
-    expect(container.textContent).toContain("Not in your plan");
-    expect(container.textContent).toContain("Pending restart");
-    expect(container.querySelector<HTMLButtonElement>(INTELLIGENCE_TOGGLE_SELECTOR)?.disabled).toBe(true);
-    expect(container.querySelector<HTMLButtonElement>(TEAM_CHAT_TOGGLE_SELECTOR)?.disabled).toBe(false);
+    expect(container.querySelector(INTELLIGENCE_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>(PROMPT_INJECTION_TOGGLE_SELECTOR)?.disabled).toBe(false);
 
     const syncButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Sync now");
     await act(() => syncButton!.click());
@@ -588,57 +591,50 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     }
   });
 
-  it("turns Deep Dive on alone now that Cases are always on (GRE-1622)", async () => {
+  it("no longer shows a Deep Dive toggle (graduated, GRE-7699)", async () => {
     await renderPage();
 
-    const toggle = container.querySelector<HTMLButtonElement>(DEEP_DIVE_TOGGLE_SELECTOR);
-    expect(toggle?.getAttribute("aria-checked")).toBe("false");
-
-    await act(async () => {
-      toggle?.click();
-    });
-    await flushReact();
-
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableDeepDive: true });
-    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector(DEEP_DIVE_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Deep Dive");
   });
 
-  it("turns Deep Dive off alone", async () => {
-    currentExperimentalSettings = {
-      ...currentExperimentalSettings,
-      enableDeepDive: true,
-    };
+  it("no longer shows a Strategy toggle (graduated, GRE-7700)", async () => {
     await renderPage();
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(DEEP_DIVE_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableDeepDive: false });
+    expect(container.querySelector(STRATEGY_TOGGLE_SELECTOR)).toBeNull();
+    expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).not.toContain("Strategy");
   });
 
-  it("turns Strategy on with the Board, and the Board off with Strategy (GRE-1382)", async () => {
+  it("no longer shows a Board control panel toggle (graduated, GRE-7701)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableStrategy: true, enableStrategyBoard: true };
     await renderPage();
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(BOARD_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({
-      enableStrategy: true,
-      enableStrategyBoard: true,
-    });
-    expect(container.querySelector<HTMLButtonElement>(STRATEGY_TOGGLE_SELECTOR)?.getAttribute("aria-checked")).toBe("true");
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(STRATEGY_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableStrategy: false,
-      enableStrategyBoard: false,
-    });
-    expect(container.querySelector<HTMLButtonElement>(BOARD_TOGGLE_SELECTOR)?.getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector(BOARD_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Board control panel");
+  });
+
+  it("no longer shows a Team Chat toggle (graduated, GRE-7704)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableTeamChat: true };
+    await renderPage();
+
+    expect(container.querySelector(TEAM_CHAT_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Team Chat");
+  });
+
+  it("no longer shows an Intelligence toggle (graduated, GRE-7703)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableIntelligence: true };
+    await renderPage();
+
+    expect(container.querySelector(INTELLIGENCE_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Intelligence");
+  });
+
+  it("no longer shows a Website view toggle (graduated, GRE-7702)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableWebsiteView: true };
+    await renderPage();
+
+    expect(container.querySelector('button[aria-label="Toggle website view experimental setting"]')).toBeNull();
+    expect(container.textContent).not.toContain("Website view");
   });
 
   it("no longer shows Environments, File Viewer or Server Info toggles (graduated, GRE-1623)", async () => {
@@ -699,29 +695,29 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
   it("renders a managed key locked with the badge while unmanaged keys stay editable", async () => {
     await renderPage({
       ...defaultExperimentalSettings(),
-      enableIntelligence: true,
+      enableFirstTaskPlanProposal: true,
       managedKeys: {
-        enableIntelligence: { managed: true, managedBy: "paperclip-cloud" },
+        enableFirstTaskPlanProposal: { managed: true, managedBy: "paperclip-cloud" },
       },
     });
 
     expect(container.textContent).toContain(MANAGED_BADGE_TEXT);
 
-    const intelligenceToggle = container.querySelector<HTMLButtonElement>(INTELLIGENCE_TOGGLE_SELECTOR);
-    expect(intelligenceToggle?.getAttribute("aria-checked")).toBe("true");
-    expect(intelligenceToggle?.disabled).toBe(true);
+    const firstTaskToggle = container.querySelector<HTMLButtonElement>(FIRST_TASK_PLAN_TOGGLE_SELECTOR);
+    expect(firstTaskToggle?.getAttribute("aria-checked")).toBe("true");
+    expect(firstTaskToggle?.disabled).toBe(true);
 
-    await act(() => intelligenceToggle?.click());
+    await act(() => firstTaskToggle?.click());
     await flushReact();
     expect(mockInstanceSettingsApi.updateExperimental).not.toHaveBeenCalled();
 
-    const teamChatToggle = container.querySelector<HTMLButtonElement>(TEAM_CHAT_TOGGLE_SELECTOR);
-    expect(teamChatToggle?.disabled).toBe(false);
+    const isolatedByDefaultToggle = container.querySelector<HTMLButtonElement>(ISOLATED_WORKSPACES_BY_DEFAULT_TOGGLE_SELECTOR);
+    expect(isolatedByDefaultToggle?.disabled).toBe(false);
 
-    await act(() => teamChatToggle?.click());
+    await act(() => isolatedByDefaultToggle?.click());
     await flushReact();
     expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({
-      enableTeamChat: true,
+      enableIsolatedWorkspacesByDefault: true,
     });
   });
 
@@ -754,12 +750,12 @@ describe("InstanceExperimentalSettings — cloud-managed keys", () => {
 
     expect(container.textContent).not.toContain(MANAGED_BADGE_TEXT);
 
-    const intelligenceToggle = container.querySelector<HTMLButtonElement>(INTELLIGENCE_TOGGLE_SELECTOR);
-    expect(intelligenceToggle?.disabled).toBe(false);
+    const firstTaskToggle = container.querySelector<HTMLButtonElement>(FIRST_TASK_PLAN_TOGGLE_SELECTOR);
+    expect(firstTaskToggle?.disabled).toBe(false);
 
-    await act(() => intelligenceToggle?.click());
+    await act(() => firstTaskToggle?.click());
     await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableIntelligence: true });
+    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableFirstTaskPlanProposal: true });
   });
 });
 
@@ -845,8 +841,8 @@ describe("InstanceExperimentalSettings — card ordering and headings (PAP-393)"
     await renderPage(defaultExperimentalSettings());
 
     const cards = [...container.querySelectorAll('[data-slot="card"]')];
-    // Fewer cards since the GRE-193 graduations; the check is that none has a background.
-    expect(cards.length).toBeGreaterThan(5);
+    // Fewer cards since the GRE-193 and GRE-7696 graduations; the check is that none has a background.
+    expect(cards.length).toBeGreaterThan(3);
     expect(cards.every((card) => card.classList.contains("bg-transparent"))).toBe(true);
   });
 
@@ -901,16 +897,16 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
   }
 
   it("renders nothing for an operator-hidden toggle and keeps the rest", async () => {
-    await renderPage(["instance.experimental.enableWebsiteView"]);
+    await renderPage(["instance.experimental.enableFirstTaskPlanProposal"]);
 
-    expect(container.textContent).not.toContain("Website view");
-    expect(container.textContent).toContain("Team Chat");
+    expect(container.textContent).not.toContain("First task: propose with a plan document");
+    expect(container.textContent).toContain("Prompt injection model checks");
     expect(container.textContent).not.toContain("Show the Apps navigation");
   });
 
   it("keeps only permitted controls in alphabetical order, including when hidden features are enabled", async () => {
     setWorktreeRuntimeMeta(true);
-    const visible = new Set(["enableTeamChat", "enableWebsiteView"]);
+    const visible = new Set(["enableFirstTaskPlanProposal", "enablePromptInjectionModelChecks"]);
     await renderPage(
       INSTANCE_FEATURE_KEYS.filter((key) => !visible.has(key)).map((key) => `instance.experimental.${key}`),
       {
@@ -925,8 +921,8 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
     );
 
     expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).toEqual([
-      "Team Chat",
-      "Website view",
+      "First task: propose with a plan document",
+      "Prompt injection model checks",
     ]);
     expect([...container.querySelectorAll("section h2")].map((heading) => heading.textContent)).toEqual([
       "Experimental features",
@@ -946,8 +942,8 @@ describe("InstanceExperimentalSettings — operator-hidden cards", () => {
   it("shows every toggle when nothing is hidden", async () => {
     await renderPage();
 
-    expect(container.textContent).toContain("Team Chat");
-    expect(container.textContent).toContain("Website view");
+    expect(container.textContent).toContain("Prompt injection model checks");
+    expect(container.textContent).toContain("First task: propose with a plan document");
   });
 });
 

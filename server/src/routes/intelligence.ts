@@ -46,6 +46,8 @@ import { assertBoard, assertCompanyAccess, assertCompanyOwnerOrAdmin, getActorIn
 // the `intelligence:write` grant (a refusal names it, so the board gets a
 // Grant / Deny item). Accept, dismiss and create-task are board actions.
 // `enableIntelligence` gates every route first: off answers 403 not_entitled.
+// The switch graduated (GRE-7703), so it reads off only in a client install
+// (Greatstone only) or when the entitlement document turns it off.
 // What the page follows is per company (GRE-6095): the owner or an admin edits
 // the topics; leaderboards and Pulse topic tags must name one of them.
 

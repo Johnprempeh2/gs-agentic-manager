@@ -146,46 +146,48 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableDeepDive: {
-    title: "Deep Dive",
+    title: "Deep Dive (compatibility)",
     description:
-      "Record a client deep dive as Cases: the nine Investigation Streams by the five GIF questions, with depth, status and visibility per stream.",
+      "Deprecated compatibility key. Deep Dive is always on (GRE-7699); stored values are ignored. A managed config or the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableStrategy: {
-    title: "Strategy",
+    title: "Strategy (compatibility)",
     description:
-      "The strategy module: the one-page strategic plan (vision to KPI cascade), KPI readings with RAG status, and KPI drafts from a research pack. Plain goals stay on without it. Off answers the KPI routes with 403 not_entitled.",
+      "Deprecated compatibility key. Strategy graduated (GRE-7700): the strategic plan, KPI cascade, readings and KPI drafts are always on and stored values are ignored. A managed config or the entitlement document can still turn it off; then the KPI routes answer 403 not_entitled.",
     tier: "managed",
+    // Strategy is sold apart from basic goals (D2 rule 2 on GRE-1354): client
+    // editions pin it, and with no pin a Cloud install reads it off.
     cloudDefault: false,
-    // On for self-hosted so existing instances keep their plan; client
-    // editions pin it off and the signed entitlement document governs it.
     selfHostedDefault: true,
   },
   enableStrategyBoard: {
-    title: "Board control panel",
+    title: "Board control panel (compatibility)",
     description:
-      "Requires Strategy. The board's view of the strategy: status by area, biggest slippages first, changes since the last board pack, slippage alerts to the chair, \"Why?\" requests and the quarterly board pack.",
+      "Deprecated compatibility key. The board control panel graduated (GRE-7701) and is always on with Strategy; stored values are ignored. A managed config or the entitlement document can still turn it off, and it reads off while Strategy is off.",
     tier: "managed",
+    // The Board add-on is sold apart (billing `board` module): client editions
+    // pin it, and with no pin a Cloud install reads it off.
     cloudDefault: false,
-    selfHostedDefault: false,
+    selfHostedDefault: true,
   },
   enableWebsiteView: {
-    title: "Website view",
+    title: "Website view (compatibility)",
     description:
-      "Read-only Website page built from Google Analytics 4 and Search Console: Google sign-in with read-only scopes, a daily pull stored in this instance, and the report API. Off answers every Website route with 403 not_entitled.",
+      "Deprecated compatibility key. The Website view is always on (GRE-7702); stored values are ignored. In a client install the Website screens still need the signed key (GRE-2346), and the entitlement document can still turn them off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableIntelligence: {
-    title: "Intelligence",
+    title: "Intelligence (compatibility)",
     description:
-      "The Intelligence page: the Daily Pulse brief, the AI leaderboards with movement, compare, radar and news, plus GSAM feature and skill recommendations. An agent writes it through the API. Off answers every Intelligence route with 403 not_entitled.",
+      "Deprecated compatibility key. The Intelligence page is always on (GRE-7703); stored values are ignored. A client install still reads it off (Greatstone only), and the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableAgentChat: {
     title: "Agent Chat (compatibility)",
@@ -196,12 +198,12 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableTeamChat: {
-    title: "Team Chat",
+    title: "Team Chat (compatibility)",
     description:
-      "Direct messages between people and group chats of people and agents. Agents in a group reply only when @mentioned, and can turn an ask into a linked task.",
+      "Deprecated compatibility key. Team Chat is always on (GRE-7704); stored values are ignored. A managed config or the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableConferenceRoomChat: {
     title: "Conference Room Chat (compatibility)",
@@ -464,10 +466,12 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableChatConnectors", issue: "GRE-1620" },
   { key: "enableConferenceRoomChat", issue: "GRE-1624" },
   { key: "enableDecisions", issue: "GRE-66" },
+  { key: "enableDeepDive", issue: "GRE-7699" },
   { key: "enableEnvironments", issue: "GRE-1623" },
   { key: "enableExperimentalFileViewer", issue: "GRE-1623" },
   { key: "enableExternalObjects", issue: "GRE-1622" },
   { key: "enableGoalsSidebarLink", issue: "GRE-191" },
+  { key: "enableIntelligence", issue: "GRE-7703" },
   { key: "enableIsolatedWorkspaces", issue: "GRE-1437" },
   { key: "enableIssuePlanDecompositions", issue: "GRE-1621" },
   { key: "enableMcpAggregators", issue: "upstream #12728" },
@@ -476,9 +480,13 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableServerInfoDebugView", issue: "GRE-1623" },
   { key: "enableSimplifiedEnglishInteractions", issue: "GRE-1621" },
   { key: "enableStatusCards", issue: "GRE-1622" },
+  { key: "enableStrategy", issue: "GRE-7700" },
+  { key: "enableStrategyBoard", issue: "GRE-7701" },
   { key: "enableStreamlinedLeftNavigation", issue: "GRE-1440" },
   { key: "enableStreamlinedUi", issue: "GRE-1441" },
   { key: "enableSummaries", issue: "GRE-1622" },
+  { key: "enableTeamChat", issue: "GRE-7704" },
+  { key: "enableWebsiteView", issue: "GRE-7702" },
   { key: "enableWorkspaceBranchReconcileForward", issue: "GRE-1438" },
   { key: "enableWorkspaceDirtyQuarantineRepair", issue: "GRE-1439" },
 ] as const satisfies readonly { key: InstanceFeatureKey; issue: string }[];

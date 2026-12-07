@@ -38,8 +38,12 @@ export const MANAGED_FEATURES_OFF = [
   "enableManagedSandboxOnly",
   "enablePipelines",
   "enableCases",
+  // GRE-7699 graduated Deep Dive for Greatstone and self-hosted; client
+  // editions keep the gate (same rule as GRE-1633), Managed plus can pass it on.
   "enableDeepDive",
   // Intelligence page (Daily Pulse and AI hub): Greatstone internal for now.
+  // GRE-7703 graduated it for Greatstone and self-hosted; client installs keep
+  // it off (GREATSTONE_ONLY_FEATURE_KEYS).
   "enableIntelligence",
   // GRE-1621 graduated these for Greatstone and self-hosted; client editions
   // keep the gate (Everest on GRE-1632). Packaging v2 (GRE-1086): "Needs
@@ -50,6 +54,7 @@ export const MANAGED_FEATURES_OFF = [
   // GRE-1622 graduated these; same client rule (GRE-1633).
   "enableSummaries",
   "enableStatusCards",
+  // GRE-7704 graduated Team Chat; same client rule (GRE-1633).
   "enableTeamChat",
   "enableChatConnectors",
   "enableMemoryConnectors",
@@ -64,7 +69,8 @@ export const MANAGED_FEATURES_OFF = [
   "enableStrategy",
   // GRE-1135: board control panel. Off in Managed; the strategy edition passes
   // it on Managed plus (Harbor's edition doc on GRE-1136, section 5). Needs
-  // enableStrategy (D2 rule 1 on GRE-1354).
+  // enableStrategy (D2 rule 1 on GRE-1354). GRE-7701 graduated it for
+  // Greatstone and self-hosted; client editions keep the gate (GRE-1633).
   "enableStrategyBoard",
   // GRE-1743: paid model checks on tool results. Off in client installs until
   // Beacon's beta scorecard passes it; the operator owns the spend decision.

@@ -18,7 +18,7 @@ import {
   strategyBoardSettings,
 } from "@greatstone/db";
 import type { GoalWhyRequest, StrategyBoardMember, StrategyBoardPack, StrategyBoardSummary } from "@greatstone/shared";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { agentRoutes } from "../routes/agents.js";
 import { companyRoutes } from "../routes/companies.js";
@@ -29,6 +29,7 @@ import { instanceSettingsService } from "../services/instance-settings.js";
 import { goalService } from "../services/goals.js";
 import { runScheduledStrategyBoardAlerts, strategyBoardService } from "../services/strategy-board.js";
 import { calendarMonthPeriod, periodLabel } from "../services/strategy-board-period.js";
+import { setManagedBoardSwitch } from "./helpers/managed-board-switch.js";
 import {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -67,10 +68,13 @@ describeEmbeddedPostgres("board control panel (GRE-1135)", () => {
   // resetEach runs after each test; the switch must be on before each one.
   beforeEach(async () => {
     await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: true });
+    setManagedBoardSwitch(true);
   });
+  afterEach(() => setManagedBoardSwitch(true));
 
+  // GRE-7701: a stored "off" is ignored, so the switch goes off by a managed pin.
   async function setSwitch(on: boolean) {
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: on });
+    setManagedBoardSwitch(on);
   }
 
   async function addMember(companyId: string, role: "owner" | "admin" | "operator" | "viewer", name = role) {
@@ -867,5 +871,12 @@ describeEmbeddedPostgres("board control panel (GRE-1135)", () => {
     }
     // Goals themselves keep working.
     expect((await request(app(owner)).get(`/api/goals/${kpi.id}`)).status).toBe(200);
+  });
+
+  it("graduated (GRE-7701): an old stored off value does not close the board", async () => {
+    const { companyId, actor: owner } = await seedCompanyWithBoardAccess(ctx.db, "StoredOff");
+    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: false });
+    expect(await instanceSettingsService(ctx.db).getExperimental()).toMatchObject({ enableStrategyBoard: true });
+    expect((await request(app(owner)).get(`/api/companies/${companyId}/strategy-board`)).status).toBe(200);
   });
 });

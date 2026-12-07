@@ -74,7 +74,7 @@ describe("applyManagedExperimentalOverlay", () => {
     // managed overlay > schema default
     expect(experimental.enablePipelines).toBe(true);
     // unmanaged keys keep their stored/default values
-    expect(experimental.enableWebsiteView).toBe(false);
+    expect(experimental.enableFirstTaskPlanProposal).toBe(false);
     expect(managedKeys).toEqual({
       enablePipelines: { managed: true, managedBy: "paperclip-cloud" },
     });
@@ -248,6 +248,20 @@ describe("instanceSettingsService managed overlay", () => {
     });
   });
 
+  it("ignores a stored Deep Dive off, but keeps a managed off for client editions (GRE-7699)", async () => {
+    const off = { enableDeepDive: false };
+    const stored = instanceSettingsService(stubDb(settingsRow(off)).db, { runtimeEnv: {} });
+    expect(await stored.getExperimental()).toMatchObject({ enableDeepDive: true });
+
+    const managed = instanceSettingsService(stubDb(settingsRow({})).db, { runtimeEnv: managedEnv(JSON.stringify({
+      v: 1, mode: "cloud", catalogVersion: "graduated", features: off, plugins: { autoInstall: [] },
+    })) });
+    expect(await managed.getExperimental()).toMatchObject({
+      ...off,
+      managedKeys: { enableDeepDive: { managed: true, managedBy: "paperclip-cloud" } },
+    });
+  });
+
   it("fails closed at construction on a malformed managed config", () => {
     const { db } = stubDb(settingsRow({}));
     expect(() => instanceSettingsService(db, { runtimeEnv: managedEnv("{bad") })).toThrow(
@@ -267,7 +281,7 @@ describe("instanceSettingsService managed overlay", () => {
     });
   });
 
-  it("reads Board as off while Strategy is off, from a managed config or the stored row (GRE-1382)", async () => {
+  it("reads Board as off while a managed config holds Strategy off; a stored Strategy off is ignored (GRE-1382, GRE-7700)", async () => {
     const boardWithoutStrategy = JSON.stringify({
       v: 1,
       mode: "cloud",
@@ -282,7 +296,7 @@ describe("instanceSettingsService managed overlay", () => {
       stubDb(settingsRow({ enableStrategy: false, enableStrategyBoard: true })).db,
       { runtimeEnv: {} },
     );
-    expect(await stored.getExperimental()).toMatchObject({ enableStrategy: false, enableStrategyBoard: false });
+    expect(await stored.getExperimental()).toMatchObject({ enableStrategy: true, enableStrategyBoard: true });
 
     const bothOn = instanceSettingsService(stubDb(settingsRow({ enableStrategyBoard: true })).db, { runtimeEnv: {} });
     expect(await bothOn.getExperimental()).toMatchObject({ enableStrategy: true, enableStrategyBoard: true });

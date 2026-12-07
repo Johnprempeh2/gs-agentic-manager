@@ -274,16 +274,12 @@ export function InstanceExperimentalSettings() {
   // Streamlined left navigation is now the standard sidebar (PAP-12472); the
   // experimental opt-out was retired, so it no longer surfaces a toggle here.
   const enableClassicTaskInterface = experimentalQuery.data?.enableClassicTaskInterface === true;
-  const enableWebsiteView = experimentalQuery.data?.enableWebsiteView === true;
-  const enableIntelligence = experimentalQuery.data?.enableIntelligence === true;
   const enableGoalsSidebarLink = experimentalQuery.data?.enableGoalsSidebarLink === true;
   const enablePromptInjectionModelChecks = experimentalQuery.data?.enablePromptInjectionModelChecks === true;
-  const enableDeepDive = experimentalQuery.data?.enableDeepDive === true;
-  // GRE-1382: the Board add-on needs the Strategy module.
-  const enableStrategy = experimentalQuery.data?.enableStrategy === true;
+  // GRE-7701: the Board control panel graduated, so it has no switch here. It
+  // still reads off when a managed config, the entitlement document or
+  // Strategy holds it off; then the secretary setting hides too.
   const enableStrategyBoard = experimentalQuery.data?.enableStrategyBoard === true;
-  const boardBlockedByManagedStrategy = managedKeys.enableStrategy?.managed === true && !enableStrategy;
-  const strategyRequiredByManagedBoard = managedKeys.enableStrategyBoard?.managed === true && enableStrategyBoard;
   const enablePaperclipDeveloperMode =
     experimentalQuery.data?.enablePaperclipDeveloperMode === true;
   const enableFirstTaskPlanProposal =
@@ -344,22 +340,6 @@ export function InstanceExperimentalSettings() {
 
 
 
-        <ExperimentalToggleCard
-          title="Board control panel"
-          description="The board's view of the strategy: status by area, biggest slippages first, changes since the last board pack, slippage alerts to the chair, “Why?” requests and the quarterly board pack."
-          footnote="Turning it on also turns Strategy on. Turning it off hides the Board page, the alerts and the board packs; nothing is deleted."
-          checked={enableStrategyBoard}
-          onCheckedChange={(checked) =>
-            toggleMutation.mutate(
-              checked ? { enableStrategy: true, enableStrategyBoard: true } : { enableStrategyBoard: false },
-            )
-          }
-          disabled={toggleMutation.isPending || boardBlockedByManagedStrategy}
-          settingKey="enableStrategyBoard"
-          managed={managedKeys.enableStrategyBoard}
-          ariaLabel="Toggle board control panel experimental setting"
-        />
-
         {enableStrategyBoard ? (
           <BoardSecretarySetting
             value={experimentalQuery.data?.strategyBoardSecretaryAgentId ?? null}
@@ -367,20 +347,6 @@ export function InstanceExperimentalSettings() {
             disabled={toggleMutation.isPending}
           />
         ) : null}
-
-
-
-        <ExperimentalToggleCard
-          title="Deep Dive"
-          description="Record a client deep dive as Cases: the nine Investigation Streams by the five GIF questions, with status, depth and visibility for each stream. Adds the Deep Dive page."
-          footnote="Turning it off hides the page; the deep dive cases are kept."
-          checked={enableDeepDive}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableDeepDive: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableDeepDive"
-          managed={managedKeys.enableDeepDive}
-          ariaLabel="Toggle deep dive experimental setting"
-        />
 
         <ExperimentalToggleCard
           title="First task: propose with a plan document"
@@ -393,18 +359,6 @@ export function InstanceExperimentalSettings() {
           settingKey="enableFirstTaskPlanProposal"
           managed={managedKeys.enableFirstTaskPlanProposal}
           ariaLabel="Toggle first task plan proposal experimental setting"
-        />
-
-        <ExperimentalToggleCard
-          title="Intelligence"
-          description="The Intelligence page: the Daily Pulse, the AI leaderboards with movement, compare, radar and news, and GSAM feature and skill recommendations. An agent with the intelligence:write permission writes it every day."
-          footnote="Turning this off hides the Intelligence page and blocks its API; stored reports are kept."
-          checked={enableIntelligence}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableIntelligence: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableIntelligence"
-          managed={managedKeys.enableIntelligence}
-          ariaLabel="Toggle intelligence experimental setting"
         />
 
         <ExperimentalToggleCard
@@ -449,36 +403,6 @@ export function InstanceExperimentalSettings() {
 
 
 
-        <ExperimentalToggleCard
-          title="Strategy"
-          description="The one-page strategic plan (vision down to KPIs), KPI readings with on and off track status, and KPI drafts from a research pack. Plain goals work without it."
-          footnote="Turning it off hides the plan and the KPI parts of each goal; nothing is deleted. The Board control panel needs Strategy, so turning Strategy off also turns the Board off."
-          checked={enableStrategy}
-          onCheckedChange={(checked) =>
-            toggleMutation.mutate(
-              checked || !enableStrategyBoard
-                ? { enableStrategy: checked }
-                : { enableStrategy: false, enableStrategyBoard: false },
-            )
-          }
-          disabled={toggleMutation.isPending || strategyRequiredByManagedBoard}
-          settingKey="enableStrategy"
-          managed={managedKeys.enableStrategy}
-          ariaLabel="Toggle strategy setting"
-        />
-
-
-        <ExperimentalToggleCard
-          title="Team Chat"
-          description="Message colleagues directly, and start group chats with people and agents. Agents in a group reply only when you @mention them."
-          footnote="Turning this off hides Chats and blocks new team chat messages; existing chats are kept."
-          checked={experimentalQuery.data?.enableTeamChat ?? false}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableTeamChat: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableTeamChat"
-          managed={managedKeys.enableTeamChat}
-          ariaLabel="Toggle team chat experimental setting"
-        />
 
         <ExperimentalToggleCard
           title="Use Isolated Workspaces By Default"
@@ -491,18 +415,6 @@ export function InstanceExperimentalSettings() {
           settingKey="enableIsolatedWorkspacesByDefault"
           managed={managedKeys.enableIsolatedWorkspacesByDefault}
           ariaLabel="Toggle isolated workspaces by default experimental setting"
-        />
-
-        <ExperimentalToggleCard
-          title="Website view"
-          description="A read-only Website page built from Google Analytics 4 and Search Console, with a daily pull stored in this instance."
-          footnote="Turning this off hides the Website page and blocks the Website API; stored reports are kept."
-          checked={enableWebsiteView}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableWebsiteView: checked })}
-          disabled={toggleMutation.isPending}
-          settingKey="enableWebsiteView"
-          managed={managedKeys.enableWebsiteView}
-          ariaLabel="Toggle website view experimental setting"
         />
       </section>
 

@@ -1,6 +1,6 @@
 import request from "supertest";
 import { activityLog, goalKpiReadings, goalCheckIns, goals, instanceSettings, issues } from "@greatstone/db";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { goalRoutes } from "../routes/goals.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
@@ -13,6 +13,16 @@ import {
 
 // GRE-1382 (D2 rule 2 on GRE-1354): plain goals are Foundation and stay open;
 // the KPI cascade and KPI readings are the Strategy module (enableStrategy).
+// GRE-7700: Strategy graduated, so a stored off value is ignored; only a
+// managed config (client editions) or the entitlement document turns it off.
+
+const STRATEGY_OFF_MANAGED_CONFIG = JSON.stringify({
+  v: 1,
+  mode: "cloud",
+  catalogVersion: "test",
+  features: { enableStrategy: false },
+  plugins: { autoInstall: [] },
+});
 
 describeEmbeddedPostgres("goals API: Strategy entitlement (GRE-1382)", () => {
   const ctx = useEmbeddedPostgres("gsam-goals-strategy-", {
@@ -36,14 +46,30 @@ describeEmbeddedPostgres("goals API: Strategy entitlement (GRE-1382)", () => {
     return goal;
   }
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("is on by default on a self-hosted instance, so the plan keeps working", async () => {
     const { companyId, actor } = await seedCompanyWithBoardAccess(ctx.db, "Default");
     const res = await request(routeApp(ctx.db, actor, goalRoutes)).post(`/api/companies/${companyId}/goals/strategic-plan`);
     expect(res.status).toBe(201);
   });
 
-  it("with Strategy off, refuses KPI cascade and readings routes but keeps plain goals working", async () => {
+  it("ignores a stored Strategy off value: the KPI routes stay open (GRE-7700)", async () => {
     await instanceSettingsService(ctx.db).updateExperimental({ enableStrategy: false });
+    const { companyId, actor } = await seedCompanyWithBoardAccess(ctx.db, "Stored off");
+    const app = routeApp(ctx.db, actor, goalRoutes);
+    const csf = await seedGoal(companyId, { kind: "csf", title: "Grow revenue" });
+    const kpi = await seedGoal(companyId, { kind: "kpi", title: "Revenue", parentId: csf.id, targetValue: 200 });
+
+    expect((await request(app).get(`/api/goals/${kpi.id}/readings`)).status).toBe(200);
+    expect((await request(app).post(`/api/companies/${companyId}/goals/strategic-plan`)).status).toBe(201);
+    expect((await request(app).patch(`/api/goals/${kpi.id}`).send({ title: "Revenue (net)" })).status).toBe(200);
+  });
+
+  it("with Strategy off, refuses KPI cascade and readings routes but keeps plain goals working", async () => {
+    vi.stubEnv("GSAM_MANAGED_CONFIG", STRATEGY_OFF_MANAGED_CONFIG);
     const { companyId, actor } = await seedCompanyWithBoardAccess(ctx.db, "Foundation");
     const app = routeApp(ctx.db, actor, goalRoutes);
     const csf = await seedGoal(companyId, { kind: "csf", title: "Grow revenue" });

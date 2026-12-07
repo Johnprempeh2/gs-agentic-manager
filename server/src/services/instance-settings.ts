@@ -316,16 +316,34 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // Greatstone (GRE-1622): Cases graduated; a stored off value is ignored.
       // A managed config or the entitlement document can still pin it off.
       enableCases: true,
-      enableDeepDive: parsed.data.enableDeepDive ?? false,
-      enableStrategy: parsed.data.enableStrategy ?? true,
-      enableStrategyBoard: parsed.data.enableStrategyBoard ?? false,
+      // Greatstone (GRE-7699): Deep Dive graduated; a stored off value is
+      // ignored. A managed config or the entitlement document can still pin it
+      // off (client editions do).
+      enableDeepDive: true,
+      // Greatstone (GRE-7700): Strategy graduated; a stored off value is
+      // ignored. A managed config or the entitlement document can still pin
+      // it off (client editions do), and Cloud reads it off with no pin.
+      enableStrategy: true,
+      // Greatstone (GRE-7701): the board control panel graduated; a stored off
+      // value is ignored. A managed config or the entitlement document can
+      // still pin it off, Cloud reads it off with no pin, and it reads off
+      // while Strategy is off (applyFeatureDependencies).
+      enableStrategyBoard: true,
       strategyBoardSecretaryAgentId: parsed.data.strategyBoardSecretaryAgentId ?? null,
-      enableWebsiteView: parsed.data.enableWebsiteView ?? false,
-      enableIntelligence: parsed.data.enableIntelligence ?? false,
+      // Greatstone (GRE-7702): the Website view graduated; a stored off value
+      // is ignored. A client install still needs the signed key (GRE-2346),
+      // and the entitlement document can still turn it off.
+      enableWebsiteView: true,
+      // Greatstone (GRE-7703): Intelligence graduated; a stored off value is
+      // ignored. A client install still reads it off (Greatstone only), and the
+      // entitlement document can still turn it off.
+      enableIntelligence: true,
       // Greatstone (GRE-1621): graduated; a stored off value is ignored. A
       // managed config or the entitlement document can still pin it off (GRE-1633).
       enableAgentChat: true,
-      enableTeamChat: parsed.data.enableTeamChat ?? false,
+      // Greatstone (GRE-7704): graduated; a stored off value is ignored. A
+      // managed config or the entitlement document can still pin it off (GRE-1633).
+      enableTeamChat: true,
       // Greatstone (GRE-1624): graduated; a stored off value is ignored.
       enableConferenceRoomChat: true,
       enableClassicTaskInterface: parsed.data.enableClassicTaskInterface ?? false,
@@ -388,14 +406,14 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableMemoryConnectors: true,
     enablePipelines: false,
     enableCases: true,
-    enableDeepDive: false,
+    enableDeepDive: true,
     enableStrategy: true,
-    enableStrategyBoard: false,
+    enableStrategyBoard: true,
     strategyBoardSecretaryAgentId: null,
-    enableWebsiteView: false,
-    enableIntelligence: false,
+    enableWebsiteView: true,
+    enableIntelligence: true,
     enableAgentChat: true,
-    enableTeamChat: false,
+    enableTeamChat: true,
     enableConferenceRoomChat: true,
     enableClassicTaskInterface: false,
     enableIssuePlanDecompositions: true,
@@ -461,10 +479,10 @@ export function applyManagedExperimentalOverlay(
     if (key === "enableNativeRunner") continue;
     // Greatstone (GRE-1437): Isolated Workspaces is always on; a managed "off" is ignored.
     if (key === "enableIsolatedWorkspaces") continue;
-    // Greatstone (GRE-1622, GRE-1621): Cases, External Objects, Summaries,
-    // Status Cards, Agent Chat, Task Plan Decomposition and Built-in Agents
-    // graduated but keep the managed value: client editions pin them off
-    // (GRE-1633), so they fall through.
+    // Greatstone (GRE-1622, GRE-1621, GRE-7699): Cases, External Objects,
+    // Summaries, Status Cards, Agent Chat, Task Plan Decomposition, Built-in
+    // Agents and Deep Dive graduated but keep the managed value: client editions
+    // pin them off (GRE-1633), so they fall through.
     // Greatstone (GRE-1624): Conference Room Chat is always on; a managed "off" is ignored.
     if (key === "enableConferenceRoomChat") continue;
     // Greatstone (GRE-196): retired flags stay off even if a managed config sets them.
@@ -584,13 +602,15 @@ async function recordManagedOverlayChange(db: Db, entityId: string, change: Mana
 }
 
 /**
- * Preference keys whose stored value is ignored (GRE-1621) and that a managed
- * config cannot carry. In a client install the Cloud default (off) always
- * wins, so an old stored "on" cannot turn them on (GRE-1633).
+ * Graduated keys whose stored value is ignored (GRE-1621, GRE-7700, GRE-7701).
+ * In a client install the Cloud default (off) wins unless the managed config
+ * pins the key, so an old stored "on" cannot turn them on (GRE-1633).
  */
 const CLOUD_DEFAULT_PINNED_KEYS: ReadonlySet<string> = new Set<InstanceFeatureKey>([
   "enableBetaSkills",
   "enableSimplifiedEnglishInteractions",
+  "enableStrategy",
+  "enableStrategyBoard",
 ]);
 
 /**

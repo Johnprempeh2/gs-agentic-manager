@@ -182,27 +182,53 @@ export interface InstanceExperimentalSettings {
    * A managed config or the entitlement document can still turn Cases off.
    */
   enableCases: boolean;
-  /** Greatstone: the Deep Dive page (Book V streams and GIF), stored as Cases. */
+  /**
+   * Greatstone (GRE-7699): compatibility key. The Deep Dive page (Book V streams
+   * and GIF, stored as Cases) graduated; a stored value is ignored. A managed
+   * config or the entitlement document can still turn Deep Dive off.
+   */
   enableDeepDive: boolean;
-  /** Greatstone: the Strategy module, the KPI cascade and KPI readings (GRE-1382). */
+  /**
+   * Greatstone (GRE-7700): compatibility key. The Strategy module (the KPI
+   * cascade and KPI readings, GRE-1382) graduated; a stored value is ignored.
+   * A managed config or the entitlement document can still turn Strategy off.
+   */
   enableStrategy: boolean;
-  /** Greatstone: the board control panel, slippage alerts and board packs (GRE-1135). Requires `enableStrategy`. */
+  /**
+   * Greatstone (GRE-7701): compatibility key. The board control panel, slippage
+   * alerts and board packs (GRE-1135) graduated; a stored value is ignored. A
+   * managed config or the entitlement document can still turn it off. Requires
+   * `enableStrategy`.
+   */
   enableStrategyBoard: boolean;
   /**
    * Greatstone: the board secretary agent (GRE-1200), one per instance. It may
    * make draft board packs; a board member accepts them. Null = none.
    */
   strategyBoardSecretaryAgentId: string | null;
-  /** Greatstone: the read-only Website view (GA4 and Search Console). Off = `403 not_entitled`. */
+  /**
+   * Greatstone (GRE-7702): compatibility key. The Website view graduated; a
+   * stored value is ignored. In a client install the Website screens still
+   * need the signed key (GRE-2346), and the entitlement document can still
+   * turn them off (`403 not_entitled`).
+   */
   enableWebsiteView: boolean;
-  /** Greatstone: the Intelligence page (Daily Pulse and AI hub). Off = `403 not_entitled`. */
+  /**
+   * Greatstone (GRE-7703): compatibility key. The Intelligence page graduated;
+   * a stored value is ignored. A client install still reads it off (Greatstone
+   * only), and the entitlement document can still turn it off (`403 not_entitled`).
+   */
   enableIntelligence: boolean;
   /**
    * Compatibility key (GRE-1621): a stored value is ignored and reads as true.
    * A managed config or the entitlement document can still turn Agent Chat off (GRE-1633).
    */
   enableAgentChat: boolean;
-  /** Greatstone: direct messages and group chats of people and agents. Off = `403 not_entitled`. */
+  /**
+   * Compatibility key (GRE-7704): a stored value is ignored and reads as true.
+   * A managed config or the entitlement document can still turn Team Chat off
+   * (`403 not_entitled`).
+   */
   enableTeamChat: boolean;
   /** Compatibility key (GRE-1624): Conference Room Chat is always on; reads as true. */
   enableConferenceRoomChat: boolean;

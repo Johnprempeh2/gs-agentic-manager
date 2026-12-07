@@ -31,6 +31,7 @@ import {
   type WebsiteGoogleClient,
 } from "../services/website/google-client.js";
 import { resetWebsiteServiceStateForTests, websiteService } from "../services/website/index.js";
+import { setWebsiteViewSwitch } from "./helpers/website-view-switch.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -54,6 +55,7 @@ describeEmbeddedPostgres("website view routes", () => {
   });
 
   afterEach(async () => {
+    setWebsiteViewSwitch(true);
     resetWebsiteServiceStateForTests();
     await db.delete(websitePulls);
     await db.delete(websiteProperties);
@@ -136,6 +138,9 @@ describeEmbeddedPostgres("website view routes", () => {
 
   it("answers 403 not_entitled on every Website route while the switch is off", async () => {
     const company = await seedCompany();
+    // GRE-7702: a stored "off" is ignored, so the switch goes off by a client
+    // install without the signed key.
+    setWebsiteViewSwitch(false);
     const http = request(app());
     const propertyId = randomUUID();
     const calls = [
@@ -155,12 +160,19 @@ describeEmbeddedPostgres("website view routes", () => {
     }
     expect(await db.select().from(websiteProperties)).toEqual([]);
 
-    await enableWebsiteView();
+    setWebsiteViewSwitch(true);
     await http.get(`/api/companies/${company.id}/website`).expect(200);
-    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: false });
+    setWebsiteViewSwitch(false);
     const off = await http.get(`/api/companies/${company.id}/website`);
     expect(off.status).toBe(403);
     expect(off.body.code).toBe("not_entitled");
+  });
+
+  it("graduated (GRE-7702): an old stored off value does not close the Website routes", async () => {
+    const company = await seedCompany();
+    await instanceSettingsService(db).updateExperimental({ enableWebsiteView: false });
+    expect(await instanceSettingsService(db).getExperimental()).toMatchObject({ enableWebsiteView: true });
+    await request(app()).get(`/api/companies/${company.id}/website`).expect(200);
   });
 
   it("connects Google, pulls from fixtures and reads the stored report end to end", async () => {

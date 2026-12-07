@@ -419,10 +419,29 @@ describeEmbeddedPostgres("team chats", () => {
     ).rejects.toThrow();
   });
 
+  // GRE-7704: Team Chat graduated, so a stored off is ignored. A managed
+  // config pin (a client edition) is what still turns it off.
   it("answers 403 not_entitled with the switch off", async () => {
+    const { companyId, alice } = await seed();
+    process.env.GSAM_MANAGED_CONFIG = JSON.stringify({
+      v: 1,
+      mode: "cloud",
+      catalogVersion: "test",
+      features: { enableTeamChat: false },
+      plugins: { autoInstall: [] },
+    });
+    try {
+      const res = await request(app(alice.actor)).get(`/api/companies/${companyId}/team-chats`);
+      expect(res.status).toBe(403);
+    } finally {
+      delete process.env.GSAM_MANAGED_CONFIG;
+    }
+  });
+
+  it("stays open when an old stored value turned the switch off (GRE-7704)", async () => {
     const { companyId, alice } = await seed();
     await instanceSettingsService(ctx.db).updateExperimental({ enableTeamChat: false });
     const res = await request(app(alice.actor)).get(`/api/companies/${companyId}/team-chats`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 });
