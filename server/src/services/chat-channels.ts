@@ -16069,10 +16069,18 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       // A forum topic is a native provider thread and therefore stays bound to
       // one immutable GS Agentic Manager task, but the command must still be consumed
       // as control-plane input instead of becoming a task comment/wakeup.
-      const controlCommand =
+      const parsedControl =
         endpoint.provider !== "whatsapp-web" && (isLinear || endpoint.provider === "telegram")
           ? linearControlCommand(message.text)
           : null;
+      // A linked person's DM is their Messages chat: /new starts a fresh
+      // session there and /close is ordinary text, as in the app.
+      const controlCommand =
+        parsedControl !== "status" &&
+        mirrorsMessagesChat(endpoint.provider, thread.isDM) &&
+        principalResolution.userId !== null
+          ? null
+          : parsedControl;
       const guidanceCommand =
         endpoint.provider === "telegram"
           ? telegramGuidanceCommand(message.text)

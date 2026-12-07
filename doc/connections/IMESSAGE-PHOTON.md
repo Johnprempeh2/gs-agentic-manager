@@ -59,8 +59,10 @@ reaches the phone: the agent's replies whatever started the turn, its
 proactive messages and round-ups, and what the person typed in the app
 (prefixed "You, in GSAM:"). Messages from the phone appear in the app chat.
 Approval requests say to approve in GSAM. Only messages after the phone was
-linked are sent; history stays in the app. The WhatsApp Web pilot works the
-same way for its owner. Groups keep the task behaviour below.
+linked are sent; history stays in the app. In this chat `/new` starts a
+fresh session, as it does in the app, `/close` is ordinary text, and
+`/status` names the chat. The WhatsApp Web pilot works the same way for its
+owner. Groups and unlinked guests keep the task behaviour below.
 
 ## Conversation and access rules
 

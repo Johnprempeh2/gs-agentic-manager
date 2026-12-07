@@ -76,6 +76,14 @@ function idleStream<T>(): TypedEventStream<T> {
 describe.sequential("iMessage Photon channel control plane", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: ReturnType<typeof createDb>;
+  /** A DM continues the person's Messages chat; its turns carry that chat's session. */
+  async function sessionGeneration(issueId: string): Promise<number | undefined> {
+    const [row] = await db
+      .select({ generation: issues.conversationSessionGeneration, agentId: issues.conversationAgentId })
+      .from(issues)
+      .where(eq(issues.id, issueId));
+    return row?.agentId ? row.generation : undefined;
+  }
   let secrets: string;
   const oldKey = process.env.GSAM_SECRETS_MASTER_KEY_FILE;
   const services: ChatChannelService[] = [];
@@ -317,6 +325,8 @@ describe.sequential("iMessage Photon channel control plane", () => {
         status: "succeeded",
         contextSnapshot: {
           issueId: conversation.issueId,
+          // Heartbeat stamps every turn in a Messages chat with its session.
+          conversationSessionGeneration: await sessionGeneration(conversation.issueId),
           source: "chat:imessage-photon",
           wakeCommentId: source.commentId,
           wakeCommentIds: [source.commentId],
@@ -851,11 +861,12 @@ describe.sequential("iMessage Photon channel control plane", () => {
     ).toHaveLength(1);
   }, 30_000);
 
-  it.each([false, true])("keeps completed DM replies on one task through restart and publishes committed comments live (shared=%s)", async (shared) => {
+  it.each([false, true])("continues the person's Messages chat through restart and /new (shared=%s)", async (shared) => {
     const t = await setup(shared);
     const original = await t.start();
     await t.qualify();
-    await issueService(db).update(original.issueId, { status: "done", actorUserId: t.userId });
+    const [chat] = await db.select().from(issues).where(eq(issues.id, original.issueId));
+    expect(chat).toMatchObject({ conversationAgentId: t.agentId, conversationUserId: t.userId });
     // Recover rows that the previous implementation marked completed without
     // an explicit control. A restart must not require an SDK chat cache.
     await db.update(chatConversations).set({ state: "completed" }).where(eq(chatConversations.id, original.id));
@@ -873,7 +884,6 @@ describe.sequential("iMessage Photon channel control plane", () => {
       await t.deliver(followUp);
       await t.deliver(followUp);
       expect(await service.listConversations(t.endpoint.id)).toMatchObject([{ id: original.id, issueId: original.issueId, state: "active" }]);
-      expect((await db.select().from(issues).where(eq(issues.id, original.issueId)))[0].status).toBe("todo");
       expect(t.wakeup).toHaveBeenCalledTimes(2);
       expect(visibleComments).toHaveLength(1);
       expect(await visibleComments[0]).toMatchObject([{ issueId: original.issueId, body: "Continue our conversation", metadata: { sourceChannel: "imessage-photon" } }]);
@@ -881,19 +891,20 @@ describe.sequential("iMessage Photon channel control plane", () => {
     } finally {
       unsubscribe();
     }
-    await issueService(db).update(original.issueId, { status: "done", actorUserId: t.userId });
     await t.deliver(photonEvent(4, t.f.chat, "/status"));
     await service.processPendingPublications();
     expect(t.f.client.messages.sendText.mock.calls.some((call) => call[1].includes(original.issueIdentifier!))).toBe(true);
+    // /new resets the Messages chat session, as typed in the app; it is not a new task.
     await t.deliver(photonEvent(5, t.f.chat, "/new"));
-    await service.processPendingPublications();
-    await t.deliver(photonEvent(6, t.f.chat, "An explicitly new task"));
+    await t.deliver(photonEvent(6, t.f.chat, "After a fresh start"));
     const conversations = await service.listConversations(t.endpoint.id);
-    expect(conversations).toHaveLength(2);
-    expect(conversations.find((row) => row.id !== original.id)?.issueId).not.toBe(original.issueId);
+    expect(conversations).toMatchObject([{ id: original.id, issueId: original.issueId }]);
+    const bodies = (await db.select({ body: issueComments.body }).from(issueComments)
+      .where(eq(issueComments.issueId, original.issueId))).map((row) => row.body);
+    expect(bodies).toEqual(expect.arrayContaining(["/new", "After a fresh start"]));
   }, 30_000);
 
-  it("preserves reply context, rejects old quoted controls, and starts a new generation after close", async () => {
+  it("preserves reply context and keeps /close as text in the person's Messages chat", async () => {
     const t = await setup();
     const original = await t.start();
     await t.qualify();
@@ -920,26 +931,13 @@ describe.sequential("iMessage Photon channel control plane", () => {
     expect(JSON.stringify(comment.metadata)).toContain("message-2");
     await t.deliver(photonEvent(4, t.f.chat, "/close"));
     await t.service.processPendingPublications();
-    await t.deliver(photonEvent(5, t.f.chat, "Start the next task"));
-    const conversations = await t.service.listConversations(t.endpoint.id);
-    expect(conversations).toHaveLength(2);
-    const current = conversations.find((row) => row.id !== original.id)!;
-    const stale = photonEvent(6, t.f.chat, "/close");
-    Object.assign(stale.message, { replyTargetGuid: "message-2" });
-    await t.deliver(stale);
-    await t.service.processPendingPublications();
-    expect(
-      (await t.service.listConversations(t.endpoint.id)).find(
-        (row) => row.id === current.id,
-      )?.state,
-    ).toBe("active");
-    await t.deliver(photonEvent(7, t.f.chat, "/status"));
-    await t.service.processPendingPublications();
-    expect(
-      t.f.client.messages.sendText.mock.calls.some((call) =>
-        call[1].includes("Start the next task"),
-      ),
-    ).toBe(true);
+    await t.deliver(photonEvent(5, t.f.chat, "Still the same chat"));
+    expect(await t.service.listConversations(t.endpoint.id)).toMatchObject([
+      { id: original.id, issueId: original.issueId, state: "active" },
+    ]);
+    const bodies = (await db.select({ body: issueComments.body }).from(issueComments)
+      .where(eq(issueComments.issueId, original.issueId))).map((row) => row.body);
+    expect(bodies).toEqual(expect.arrayContaining(["/close", "Still the same chat"]));
   }, 30_000);
   it("retains accepted pending input through pause and blocks publication after group removal", async () => {
     const t = await setup();
@@ -1069,6 +1067,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
       contextSnapshot: {
         source: "chat:imessage-photon",
         issueId: conversation.issueId,
+        conversationSessionGeneration: await sessionGeneration(conversation.issueId),
         wakeCommentId: sourceCommentId,
         wakeCommentIds: [sourceCommentId],
         paperclipExternalChatExecutionBound: true,
@@ -1260,19 +1259,16 @@ describe.sequential("iMessage Photon channel control plane", () => {
       before.map((row) => row.value),
     );
   }, 30_000);
-  it("answers status without creating a task after a conversation closes", async () => {
+  it("answers status with the person's Messages chat without starting work", async () => {
     const t = await setup();
-    await t.start();
+    const original = await t.start();
     await t.qualify();
-    await t.deliver(photonEvent(3, t.f.chat, "/close"));
-    await t.service.processPendingPublications();
     const wakes = t.wakeup.mock.calls.length;
-    await t.deliver(photonEvent(4, t.f.chat, "/status"));
+    await t.deliver(photonEvent(3, t.f.chat, "/status"));
     await t.service.processPendingPublications();
     expect(t.wakeup).toHaveBeenCalledTimes(wakes);
     expect(await t.service.listConversations(t.endpoint.id)).toHaveLength(1);
-    expect(t.f.client.messages.sendText.mock.calls.at(-1)?.[1]).toContain(
-      "No task is active",
-    );
+    expect(t.f.client.messages.sendText.mock.calls.at(-1)?.[1]).toContain(original.issueIdentifier!);
   }, 30_000);
 });
+
