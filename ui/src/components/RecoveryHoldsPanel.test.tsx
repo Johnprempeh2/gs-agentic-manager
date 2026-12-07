@@ -140,7 +140,7 @@ describe("RecoveryHoldsPanel", () => {
     mockRecoveryHoldsApi.list.mockResolvedValue({
       holds: [
         hold({
-          issue: { id: "issue-3", identifier: "GRE-1673", title: "PR #853 ready check", status: "in_review" },
+          issue: { id: "issue-3", identifier: "GRE-1673", title: "PR 853 ready check", status: "in_review" },
           assigneeAgentId: "flint",
           heldAgentId: "keystone",
         }),
