@@ -487,6 +487,11 @@
   .gs-composer:focus-within {
     box-shadow: var(--glass-highlight), var(--glass-float-shadow), var(--gs-focus-glow);
   }
+  /* Phones: an opaque composer. Through the glass, messages scrolling behind
+     it read as text inside the box you are typing in. */
+  .gs-composer[data-composer-size="phone"] {
+    background: var(--popover);
+  }
 
   /* Human messages: the emerald stone. */
   .gs-human-bubble {
