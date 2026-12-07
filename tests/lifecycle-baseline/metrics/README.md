@@ -135,7 +135,11 @@ counts as recovered without a human when a later run on the same issue
 succeeds, or the issue reaches `done`, and no human acted on that issue in
 between. Reading, starring and trace inspection do not count as acting. The
 unattended share is auto-recovered failures divided by failures that have an
-issue. Failures with no issue are counted separately.
+issue. Failures with no issue are counted separately. When the window has
+fewer failures with an issue than the budget's `minSamples` (20), the share
+is taken over the last 28 days instead; `r2.recoveryWindowDays` and the
+report's R2 row name the window used, and `r2.recoveryInWindow` keeps the
+window's own figures (GRE-7658).
 
 The **platform failure rate** is the same rate with rejected logins (below)
 left out of both the failed count and the finished count. A refused login is

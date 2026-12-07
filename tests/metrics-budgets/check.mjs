@@ -1,5 +1,8 @@
 // Compares saved metric reports against budgets.json and exits nonzero when a
-// budget is broken, an input is missing, or a sample is too small to judge.
+// budget is broken or an input is missing. A sample too small to judge fails a
+// ci row; a weekly row is marked NOT ENOUGH DATA with its sample size and does
+// not fail the group (GRE-7658): quiet weeks are normal, and a FAIL every quiet
+// week would make a real breach look like the same noise.
 //
 //   node tests/metrics-budgets/check.mjs --group ci|weekly [--input id=path ...] [--budgets file]
 //
@@ -21,6 +24,7 @@ export const WATCH_MAX_RATIO = 2;
 export const WATCH_MIN_RATIO = 0.7;
 export const LOOSE_MAX_RATIO = 0.5;
 export const LOOSE_MIN_RATIO = 1.5;
+export const NOT_ENOUGH_DATA = "not_enough_data";
 const HOUR_MS = 3600_000;
 
 export function readPath(object, dotted) {
@@ -32,23 +36,31 @@ export function evaluateBudget(budget, report) {
   const samples = budget.samplesPath ? readPath(report, budget.samplesPath) : null;
   const baseline = typeof budget.baseline === "number" ? budget.baseline : null;
   const ratio = baseline && typeof value === "number" ? value / baseline : null;
-  const base = { id: budget.id, number: budget.number, value: value ?? null, samples, limit: budget.max ?? budget.min, baseline, ratio };
+  const windowDays = budget.windowPath ? readPath(report, budget.windowPath) : undefined;
+  const base = { id: budget.id, number: budget.number, value: value ?? null, samples, limit: budget.max ?? budget.min, baseline, ratio, ...(windowDays !== undefined && { windowDays }) };
   if (value === undefined) return { ...base, status: "fail", reason: `no value at ${budget.path}` };
   if (budget.minSamples && !(samples >= budget.minSamples)) {
-    return { ...base, status: "fail", reason: `sample size ${samples ?? "missing"} below ${budget.minSamples}` };
+    const reason = `sample size ${samples ?? "missing"} below ${budget.minSamples}${windowText(windowDays)}`;
+    // A missing sample count is a broken report, not a quiet week.
+    if (budget.group === "weekly" && typeof samples === "number") return { ...base, status: NOT_ENOUGH_DATA, reason };
+    return { ...base, status: "fail", reason };
   }
   if (value === null) {
     return budget.allowNull
       ? { ...base, status: "pass", reason: "no data in window (allowed)" }
       : { ...base, status: "fail", reason: "value is null" };
   }
-  if (budget.max !== undefined && value > budget.max) return { ...base, status: "fail", reason: `${value} > max ${budget.max}` };
-  if (budget.min !== undefined && value < budget.min) return { ...base, status: "fail", reason: `${value} < min ${budget.min}` };
+  if (budget.max !== undefined && value > budget.max) return { ...base, status: "fail", reason: `${value} > max ${budget.max}${windowText(windowDays)}` };
+  if (budget.min !== undefined && value < budget.min) return { ...base, status: "fail", reason: `${value} < min ${budget.min}${windowText(windowDays)}` };
   const drifted = ratio !== null && (budget.max !== undefined ? ratio >= WATCH_MAX_RATIO : ratio <= WATCH_MIN_RATIO);
-  if (drifted) return { ...base, status: "pass", watch: true, reason: `within budget, ${formatRatio(ratio)} baseline` };
+  if (drifted) return { ...base, status: "pass", watch: true, reason: `within budget, ${formatRatio(ratio)} baseline${windowText(windowDays)}` };
   const loose = ratio !== null && (budget.max !== undefined ? ratio < LOOSE_MAX_RATIO : ratio > LOOSE_MIN_RATIO);
-  if (loose) return { ...base, status: "pass", loose: true, reason: `within budget, ${formatRatio(ratio)} baseline; re-baseline to tighten` };
-  return { ...base, status: "pass", reason: "within budget" };
+  if (loose) return { ...base, status: "pass", loose: true, reason: `within budget, ${formatRatio(ratio)} baseline; re-baseline to tighten${windowText(windowDays)}` };
+  return { ...base, status: "pass", reason: `within budget${windowText(windowDays)}` };
+}
+
+function windowText(windowDays) {
+  return typeof windowDays === "number" ? ` (${windowDays}-day window)` : "";
 }
 
 export function formatRatio(ratio) {
@@ -91,7 +103,7 @@ export function formatMeasured(r) {
 }
 
 export function formatRow(r) {
-  const result = r.watch ? "PASS (watch)" : r.loose ? "PASS (LOOSE)" : r.status.toUpperCase();
+  const result = r.watch ? "PASS (watch)" : r.loose ? "PASS (LOOSE)" : r.status === NOT_ENOUGH_DATA ? "NOT ENOUGH DATA" : r.status.toUpperCase();
   return `| ${r.id} | ${r.number} | ${r.value ?? "n/a"} | ${r.baseline ?? "-"} | ${formatRatio(r.ratio)} | ${r.limit} | ${r.samples ?? "-"} | ${result}: ${r.reason} | ${formatMeasured(r)} |`;
 }
 
@@ -109,7 +121,7 @@ export function checkBudgets(config, { group, inputs = {}, root = process.cwd(),
       ? withAge(evaluateBudget(budget, report), measuredInfo(report.measuredAt, config.reportMaxAgeHours?.[budget.group], now))
       : { id: budget.id, number: budget.number, value: null, samples: null, limit: budget.max ?? budget.min, baseline: budget.baseline ?? null, ratio: null, status: "fail", reason: `missing input ${file}`, measuredAt: null, ageMs: null, stale: false });
   }
-  return { ok: results.length > 0 && results.every((result) => result.status === "pass"), results };
+  return { ok: results.length > 0 && results.every((result) => result.status === "pass" || result.status === NOT_ENOUGH_DATA), results };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -124,6 +136,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const r of results) console.log(formatRow(r));
   const loose = results.filter((r) => r.loose).map((r) => r.id);
   if (loose.length) console.log(`LOOSE: ${loose.join(", ")} measured well inside the baseline; re-baseline each row and tighten its limit (see README, Loose mark).`);
+  const thin = results.filter((r) => r.status === NOT_ENOUGH_DATA).map((r) => `${r.id} (sample ${r.samples})`);
+  if (thin.length) console.log(`NOT ENOUGH DATA: ${thin.join(", ")} not judged this run; the row does not fail the group (see README, Not enough data).`);
   if (results.some((r) => r.stale)) console.log("STALE: at least one report is too old or undated; collect it again, then rerun this check.");
   if (!ok) console.error(results.length ? "Metric budget check FAILED." : "No budgets selected.");
   process.exitCode = ok ? 0 : 1;

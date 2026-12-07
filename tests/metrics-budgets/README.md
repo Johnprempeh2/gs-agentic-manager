@@ -3,8 +3,9 @@
 `budgets.json` holds one budget per tracked number. Each budget records its
 baseline, the margin added to it and the limit that results. `check.mjs`
 compares saved reports against those limits. It exits nonzero when a value
-is over its limit, below its minimum sample size, or missing, or when its
-report is too old or undated (see Measured column).
+is over its limit or missing, when a ci row is below its minimum sample size,
+or when its report is too old or undated (see Measured column). A weekly row
+below its minimum sample size is not judged (see Not enough data).
 
 ```sh
 pnpm test:metrics                                  # checker and definition tests
@@ -17,6 +18,22 @@ pnpm metrics:collect && pnpm metrics:budgets --group weekly   # enforce R1/R2/S1
 Use `--input <name>=<path>` to point a budget input at another report, and
 `--budgets <file>` to use another budget file (for example, a CI-runner
 calibration).
+
+## Not enough data
+
+A weekly row whose sample is under `minSamples` prints `NOT ENOUGH DATA` with
+the sample size, is listed after the table, and does not fail the group
+(GRE-7658). Quiet weeks are normal on this instance, and a FAIL every quiet
+week made a real breach look like the same noise. A missing sample count, a
+stale report and every ci row still fail closed. Limits and `minSamples` are
+unchanged.
+
+The R2 unattended recovery share needs 20 failures with an issue, and a quiet
+week has 2 to 6. When the 7-day window is short of that, `metrics:collect`
+takes the share over the last 28 days, saves the window as
+`r2.recoveryWindowDays` (the 7-day figures stay in `r2.recoveryInWindow`), and
+the check prints the window on that row. The platform failure rate stays on 7
+days. A 28-day window still under 20 is NOT ENOUGH DATA.
 
 ## Watch mark
 

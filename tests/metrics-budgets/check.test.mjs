@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkBudgets, evaluateBudget, formatRow } from "./check.mjs";
+import { NOT_ENOUGH_DATA, checkBudgets, evaluateBudget, formatRow } from "./check.mjs";
 import { hostLines, summarize } from "./s2-check.mjs";
 
 const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8"));
@@ -91,11 +91,37 @@ test("the committed S1-work budgets fail on a regressed weekly report and pass a
   assert.deepEqual(failing(() => {}), []);
   assert.deepEqual(failing((report) => { report.s1.work.medianMs *= 2; }), ["s1-work-median"]);
   assert.deepEqual(failing((report) => { report.s1.work.p95Ms *= 2; }), ["s1-work-p95"]);
-  assert.deepEqual(failing((report) => { report.s1.work.sampleSize = 19; }), ["s1-work-median", "s1-work-p95"]);
+  assert.deepEqual(failing((report) => { report.s1.work.sampleSize = 19; }), [], "a thin week is not enough data, not a fail (GRE-7658)");
   // Each value passed the limits before the GRE-7661 re-baseline.
   assert.deepEqual(failing((report) => { report.s1.p95Ms = 200_000; }), ["s1-wake-to-action-p95"]);
   assert.deepEqual(failing((report) => { report.s1.work.medianMs = 100_000; }), ["s1-work-median"]);
   assert.deepEqual(failing((report) => { report.s1.work.p95Ms = 1_500_000; }), ["s1-work-p95"]);
+});
+
+test("a weekly row under minSamples is NOT ENOUGH DATA with its sample size and the group passes (GRE-7658)", () => {
+  // GRE-6031 (week to 23 Nov): 2 failures with an issue, share 0, which said FAIL with no breach.
+  const report = fixtureFor(config.inputs.lifecycle);
+  Object.assign(report.r2, { failuresWithIssue: 2, unattendedRecoveryShare: 0, recoveryWindowDays: 28 });
+  const { ok, results } = checkBudgets(config, { group: "weekly", readReport: () => report });
+  const row = results.find((entry) => entry.id === "r2-unattended-recovery-share");
+  assert.equal(row.status, NOT_ENOUGH_DATA);
+  assert.equal(ok, true, "a thin sample does not fail the weekly group");
+  assert.match(formatRow(row), /\| 2 \| NOT ENOUGH DATA: sample size 2 below 20 \(28-day window\) \|/);
+  const ci = { id: "b", number: "S2", group: "ci", path: "s2.p95Ms", samplesPath: "s2.n", minSamples: 20, max: 5 };
+  assert.equal(evaluateBudget(ci, { s2: { p95Ms: 1, n: 3 } }).status, "fail", "a thin CI sample still fails: the harness sets its own sample size");
+  assert.equal(evaluateBudget({ ...ci, group: "weekly" }, { s2: { p95Ms: 1 } }).status, "fail", "a missing sample count is a broken report");
+});
+
+test("a real R2 breach with enough samples still fails the weekly group (GRE-7658)", () => {
+  const report = fixtureFor(config.inputs.lifecycle);
+  Object.assign(report.r2, { failuresWithIssue: 24, unattendedRecoveryShare: 0.2, recoveryWindowDays: 7 });
+  const { ok, results } = checkBudgets(config, { group: "weekly", readReport: () => report });
+  const row = results.find((entry) => entry.id === "r2-unattended-recovery-share");
+  assert.equal(ok, false);
+  assert.equal(row.status, "fail");
+  assert.equal(row.reason, "0.2 < min 0.35 (7-day window)");
+  Object.assign(report.r2, { failuresWithIssue: 21, recoveryWindowDays: 28 });
+  assert.equal(checkBudgets(config, { group: "weekly", readReport: () => report }).ok, false, "a breach over the 28-day fallback fails too");
 });
 
 test("a passing max budget at 2x baseline or more is marked PASS (watch)", () => {

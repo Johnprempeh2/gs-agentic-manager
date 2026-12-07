@@ -646,6 +646,32 @@ export function computeRunFailures(snapshot, { now, windowDays = 7 } = {}) {
   };
 }
 
+const RECOVERY_FIELDS = ["recoveredWithoutHuman", "recoveredWithHuman", "unresolved", "failedWithoutIssue", "failuresWithIssue", "unattendedRecoveryShare"];
+export const RECOVERY_FALLBACK_DAYS = 28;
+
+/**
+ * R2 unattended recovery share, widened when the window is too thin to judge
+ * (GRE-7658). Quiet weeks have 2 to 6 failures with an issue, below the
+ * budget's minSamples, so the share is taken over the last
+ * `RECOVERY_FALLBACK_DAYS` days instead. `recoveryWindowDays` names the window
+ * used; `recoveryInWindow` keeps the thin window's own figures. The platform
+ * failure rate always stays on the report window.
+ */
+export function needsRecoveryFallback(r2, minSamples) {
+  return r2.failuresWithIssue < minSamples && r2.windowDays < RECOVERY_FALLBACK_DAYS;
+}
+
+export function withRecoveryWindow(r2, wide = null) {
+  if (!wide) return { ...r2, recoveryWindowDays: r2.windowDays };
+  const pick = (source) => Object.fromEntries(RECOVERY_FIELDS.map((field) => [field, source[field]]));
+  return { ...r2, ...pick(wide), recoveryWindowDays: wide.windowDays, recoveryInWindow: pick(r2) };
+}
+
+export function formatRecoveryWindow(r2, minSamples) {
+  if (!r2.recoveryInWindow) return `${r2.recoveryWindowDays ?? r2.windowDays} days`;
+  return `${r2.recoveryWindowDays} days (the ${r2.windowDays}-day window had ${r2.recoveryInWindow.failuresWithIssue} failures with an issue, under ${minSamples})`;
+}
+
 /**
  * S1 — wake to first useful agent action.
  *
