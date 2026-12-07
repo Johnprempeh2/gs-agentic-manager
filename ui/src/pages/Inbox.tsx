@@ -3424,7 +3424,7 @@ export function Inbox() {
                     to="/costs"
                     className="flex flex-1 cursor-pointer items-center gap-3 no-underline text-inherit"
                   >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-400" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-status-warning" />
                     <span className="text-sm">
                       <span className="font-medium">{dashboard!.costs.monthUtilizationPercent}%</span>{" "}
                       of this month's budget used

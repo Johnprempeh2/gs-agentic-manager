@@ -27,35 +27,28 @@
     "bg-blue-500/15": 1,
     "bg-green-50": 1,
     "bg-green-500/10": 1,
-    "bg-green-500/15": 1,
     "bg-red-50": 1,
     "bg-red-500/10": 1,
-    "bg-sky-500/15": 1,
     "border-amber-300": 2,
     "border-amber-500/25": 3,
     "border-amber-500/30": 1,
     "border-amber-500/40": 2,
     "border-blue-500/20": 1,
     "border-green-300": 1,
-    "border-green-500/20": 1,
     "border-green-500/40": 1,
     "border-red-300": 1,
     "border-red-500/40": 1,
-    "border-sky-500/20": 1,
     "text-amber-100": 1,
     "text-amber-200": 5,
     "text-amber-300": 1,
-    "text-amber-400": 1,
     "text-amber-700": 3,
     "text-amber-800": 3,
     "text-amber-900": 1,
     "text-blue-400": 1,
     "text-green-300": 1,
-    "text-green-400": 1,
     "text-green-700": 1,
     "text-red-300": 1,
-    "text-red-700": 1,
-    "text-sky-400": 1
+    "text-red-700": 1
   },
   "ui/src/components/AgentProperties.tsx": {
     "text-red-400": 2,
@@ -228,15 +221,11 @@
     "text-green-600": 1
   },
   "ui/src/components/CaseRevisionRail.tsx": {
-    "bg-green-500/10": 2,
-    "bg-red-500/10": 2,
-    "border-green-500/30": 1,
-    "border-red-500/30": 1,
+    "bg-green-500/10": 1,
+    "bg-red-500/10": 1,
     "text-green-100": 1,
-    "text-green-400": 1,
     "text-green-900": 1,
     "text-red-100": 1,
-    "text-red-400": 1,
     "text-red-900": 1
   },
   "ui/src/components/ChatComposer.tsx": {
@@ -368,15 +357,11 @@
     "text-amber-50": 2
   },
   "ui/src/components/DocumentDiffModal.tsx": {
-    "bg-green-500/10": 2,
-    "bg-red-500/10": 2,
-    "border-green-500/30": 1,
-    "border-red-500/30": 1,
+    "bg-green-500/10": 1,
+    "bg-red-500/10": 1,
     "text-green-100": 1,
-    "text-green-400": 1,
     "text-green-900": 1,
     "text-red-100": 1,
-    "text-red-400": 1,
     "text-red-900": 1
   },
   "ui/src/components/DocumentFrameHeader.tsx": {
@@ -1021,7 +1006,6 @@
     "text-amber-200": 5,
     "text-amber-800": 5,
     "text-emerald-300": 1,
-    "text-emerald-400": 1,
     "text-emerald-700": 1,
     "text-green-100": 1,
     "text-green-300": 1,
@@ -1759,15 +1743,13 @@
     "bg-amber-500/30": 1,
     "bg-blue-600": 2,
     "bg-cyan-500/10": 1,
-    "bg-green-500/10": 2,
-    "bg-red-500/10": 2,
+    "bg-green-500/10": 1,
+    "bg-red-500/10": 1,
     "bg-violet-500/10": 1,
     "bg-yellow-500/10": 1,
     "border-amber-500/30": 2,
     "border-amber-500/40": 4,
     "border-cyan-500/30": 1,
-    "border-green-500/30": 1,
-    "border-red-500/30": 1,
     "border-violet-500/40": 1,
     "border-yellow-500/40": 1,
     "text-amber-100": 1,
@@ -1780,14 +1762,11 @@
     "text-cyan-200": 1,
     "text-cyan-800": 1,
     "text-green-100": 1,
-    "text-green-400": 1,
     "text-green-900": 1,
     "text-red-100": 1,
-    "text-red-400": 1,
     "text-red-900": 1,
     "text-violet-200": 1,
     "text-yellow-200": 1,
-    "text-yellow-400": 1,
     "text-yellow-800": 1
   },
   "ui/src/pages/CrossIssueCollaborationUxLab.tsx": {
@@ -1853,8 +1832,7 @@
     "bg-blue-600": 3,
     "bg-red-500/20": 1,
     "text-red-400": 2,
-    "text-red-600": 2,
-    "text-yellow-400": 1
+    "text-red-600": 2
   },
   "ui/src/pages/InstanceAccess.tsx": {
     "text-emerald-600": 1
@@ -2065,9 +2043,6 @@
   "ui/src/pages/ResponsibleUserDenialUxLab.tsx": {
     "text-red-400": 3,
     "text-red-600": 3
-  },
-  "ui/src/pages/RoutineDetail.tsx": {
-    "text-emerald-400": 1
   },
   "ui/src/pages/RunTranscriptUxLab.tsx": {
     "bg-cyan-500": 6,
