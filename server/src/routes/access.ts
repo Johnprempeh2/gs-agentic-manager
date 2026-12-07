@@ -1,4 +1,5 @@
 import { agentQaLoginService } from "../services/agent-qa-logins.js";
+import { contentDispositionHeader } from "../attachment-types.js";
 import {
   generateKeyPairSync,
   randomBytes,
@@ -3530,6 +3531,7 @@ export function accessRoutes(
       logoHead.contentType ||
       object.contentType ||
       "application/octet-stream";
+    res.setHeader("Content-Disposition", contentDispositionHeader("inline", logoAsset.originalFilename ?? "company-logo"));
     res.setHeader("Content-Type", responseContentType);
     res.setHeader(
       "Content-Length",
@@ -3540,9 +3542,6 @@ export function accessRoutes(
     if (responseContentType === "image/svg+xml") {
       res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
     }
-    const filename = logoAsset.originalFilename ?? "company-logo";
-    res.setHeader("Content-Disposition", `inline; filename=\"${filename.replaceAll("\"", "")}\"`);
-
     object.stream.on("error", (err) => {
       next(err);
     });
