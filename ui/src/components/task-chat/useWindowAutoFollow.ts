@@ -14,10 +14,18 @@ function windowPinned(): boolean {
   return el.scrollHeight - window.scrollY - window.innerHeight <= PIN_THRESHOLD_PX;
 }
 
+/**
+ * Scroll to the real bottom, and only when not already there. Asking iOS
+ * Safari for a top past the end (scrollHeight), or re-asking for the spot it
+ * is already at, pans the visual viewport for a frame and snaps back: every
+ * live-run update then flickered the whole chat (John's recording, 7 Dec 2026).
+ */
 function scrollWindowToBottom(): void {
   const el = scrollingElement();
   if (!el) return;
-  window.scrollTo({ top: el.scrollHeight, left: 0, behavior: "auto" });
+  const target = Math.max(0, el.scrollHeight - window.innerHeight);
+  if (Math.abs(window.scrollY - target) < 1) return;
+  window.scrollTo({ top: target, left: 0, behavior: "auto" });
 }
 
 /**
