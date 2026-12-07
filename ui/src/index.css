@@ -595,6 +595,12 @@
   /* Phone page bottom padding: the bottom nav (--sz-calc-14) plus a full
      gutter, so the last item clears the bar with room to spare (GRE-1922). */
   --mobile-nav-content-inset: calc(var(--sz-calc-14) + var(--spacing) * 4);
+  /* Phone fixed footers (Profile wizard): sit flush on top of the bottom nav,
+     its h-16 plus the safe area, instead of underneath it (GRE-7727). */
+  --mobile-nav-bar-offset: calc(var(--spacing) * 16 + var(--sz-safe-bottom));
+  /* Profile wizard phone bottom padding: nav plus the lifted footer, with the
+     same pb-24 clearance the desktop footer gets, so the last field clears both. */
+  --profile-wizard-mobile-pb: calc(var(--mobile-nav-bar-offset) + var(--spacing) * 24);
 }
 
 .dark {

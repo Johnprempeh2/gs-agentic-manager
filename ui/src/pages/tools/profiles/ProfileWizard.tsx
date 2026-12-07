@@ -227,7 +227,7 @@ export function ProfileWizard({
   if (profileId && profiles.isLoading) return <LoadingState label="Loading draft…" />;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-24">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-24 max-md:pb-(--profile-wizard-mobile-pb)">
       <Stepper current={step} />
 
       <div className="min-h-(--sz-320px)">
@@ -281,8 +281,10 @@ export function ProfileWizard({
         ) : null}
       </div>
 
-      {/* Sticky footer: live count + navigation. */}
-      <div className="fixed inset-x-0 bottom-0 z-raised border-t border-border bg-background/95 backdrop-blur">
+      {/* Sticky footer: live count + navigation. On phones it sits on top of
+          the bottom nav (GRE-7727) so Next, Back and "Save & finish later"
+          are never hidden under the tabs. */}
+      <div className="fixed inset-x-0 bottom-0 z-raised border-t border-border bg-background/95 backdrop-blur max-md:bottom-(--mobile-nav-bar-offset)">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
             {step >= 2 ? (
