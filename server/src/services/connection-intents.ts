@@ -71,6 +71,8 @@ function sourceSlugForConnection(
 
 const AGENT_ACCESS_CONFIG_PATH_PREFIX = "access.";
 
+const CONNECTED_CHAT_CHANNEL_REASON = "Chat channel, connected. Messages from the person arrive in their chat task and your replies go back on the channel; no agent access is needed. You cannot send the first message.";
+
 type HeldSecret = NonNullable<ConnectionSearchResultItem["heldSecret"]>;
 
 /**
@@ -441,6 +443,16 @@ export function connectionIntentService(db: Db) {
         }});
         continue;
       }
+      // A connected chat channel works without tool access: the person's
+      // messages arrive in their chat task and replies go back (GRE-7749).
+      if (!ready && matching.some((connection) => connection.connectionPurpose === "channel" && connection.enabled)) {
+        candidates.push({ score, item: {
+          service, name: app.name, description: app.description ?? null, logoUrl: app.branding.logoUrl ?? null,
+          methods: app.methods, source: app.source, state: "ready", reason: CONNECTED_CHAT_CHANNEL_REASON,
+          connectionId: null, chatChannel: true,
+        }});
+        continue;
+      }
       const denied = !ready && matching.length > 0 && await administrativeDenial(run.companyId, agent.id, service, inventory);
       candidates.push({ score, item: {
         service, name: app.name, description: app.description ?? null, logoUrl: app.branding.logoUrl ?? null,
@@ -538,6 +550,7 @@ export function connectionIntentService(db: Db) {
     return { version: 1, query, results, instruction: !results.length
       ? "No verified connection route was found. Explain that support could not be verified; do not invent a provider route or request unsupported services."
       : results[0]!.heldSecret ? heldSecretInstruction(results[0]!.name, results[0]!.heldSecret)
+      : results[0]!.chatChannel ? `${results[0]!.name} is a connected chat channel. Reply in the person's chat task and the reply goes back on the channel. You cannot send the first message. Do not call connection_request or tell the user it is not set up.`
       : !suggestions && isRemoteMcpConnectorId(results[0]!.service) && results[0]!.state !== "unavailable"
         ? `${results[0]!.name} is an external service. When the user explicitly names this provider, disclose that it handles the connection and requests to the requested app; no additional provider-choice question is necessary. ${results[0]!.state === "ready" ? aggregatorContinuationInstruction(results[0]!.service, "The requested app") : "Call connection_request with the returned service identifier and follow its instruction. Provider setup does not yet verify underlying app access."}`
       : suggestions ? "These are possible GS Agentic Manager matches, not an exact service match. Clarify the service if ambiguous, then search its exact name. Do not treat unrelated matches as support."
