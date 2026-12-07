@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { AudioLines, Loader2, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import type { Agent } from "@greatstone/shared";
 import { voiceCallsApi } from "@/api/voiceCalls";
 import { isVoiceCallLive, voiceCallSessionFor, type VoiceCallPhase } from "@/lib/voice-call-session";
@@ -25,7 +25,7 @@ const PHASE_LABEL: Record<VoiceCallPhase, string> = {
 };
 
 /** Phones scroll the page, so pin the bar just under the sticky page header. */
-const stickyUnderHeader = "gs-under-page-bar z-raised bg-background/95 backdrop-blur";
+const stickyUnderHeader = "gs-under-page-bar z-raised";
 
 function useElapsed(startedAt: number | null, running: boolean) {
   const [now, setNow] = useState(() => Date.now());
@@ -60,100 +60,137 @@ function useVoiceCall(companyId: string, agentId: string) {
 }
 
 /**
- * Phones: a call icon in the chat header, like a phone's messaging app. The
- * thread scrolls the whole page on a phone, so a button above the thread
- * would sit off screen at the top of a long chat.
+ * The call control in an agent chat's header, like a messaging app: a tinted
+ * phone button to start a call, and a red pill with the call's clock to end it.
+ * It lives in the header on every screen size: on a phone the thread scrolls
+ * the whole page, so anything above the thread sits off screen in a long chat.
  */
 export function VoiceCallHeaderButton({ companyId, agent, isMobile }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile: boolean }) {
-  const { status, session, live } = useVoiceCall(companyId, agent.id);
-  if (!isMobile || (!status.data?.enabled && !live)) return null;
-  return live ? (
+  const { status, session, snapshot, live } = useVoiceCall(companyId, agent.id);
+  const elapsed = useElapsed(snapshot.startedAt, live);
+  if (!status.data?.enabled && !live) return null;
+  if (live) {
+    // On a phone the pinned call card carries End; one red button is enough.
+    if (isMobile) return null;
+    return (
+      <Button
+        type="button"
+        variant="destructive"
+        className="h-8 shrink-0 gap-1.5 rounded-full px-3"
+        aria-label={`End call with ${agent.name}`}
+        onClick={() => void session.hangUp()}
+        data-testid="voice-call-header-end"
+      >
+        <PhoneOff className="size-4" aria-hidden />
+        <span className="text-xs font-semibold tabular-nums">{elapsed}</span>
+      </Button>
+    );
+  }
+  return (
     <Button
       type="button"
       variant="ghost"
-      size="icon"
-      className="size-11 shrink-0 text-destructive"
-      aria-label={`End call with ${agent.name}`}
-      onClick={() => void session.hangUp()}
-      data-testid="voice-call-header-end"
-    >
-      <PhoneOff className="size-5" aria-hidden />
-    </Button>
-  ) : (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-11 shrink-0"
+      className={cn(
+        "shrink-0 rounded-full bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary",
+        isMobile ? "mr-1 size-10 p-0" : "mr-1 h-8 gap-1.5 px-3",
+      )}
       aria-label={`Call ${agent.name}`}
+      title={`Call ${agent.name}`}
       onClick={() => void session.start()}
       data-testid="voice-call-header-start"
     >
-      <Phone className="size-5" aria-hidden />
+      <Phone className={isMobile ? "size-5" : "size-4"} aria-hidden />
+      {isMobile ? null : <span className="text-xs font-semibold">Call</span>}
     </Button>
   );
 }
 
+const PHASE_RING: Record<VoiceCallPhase, string> = {
+  idle: "bg-muted text-muted-foreground",
+  connecting: "bg-muted text-muted-foreground",
+  listening: "bg-primary/15 text-primary",
+  hearing: "bg-destructive/15 text-destructive",
+  thinking: "bg-muted text-muted-foreground",
+  speaking: "bg-primary text-primary-foreground",
+  ended: "bg-muted text-muted-foreground",
+  error: "bg-destructive/15 text-destructive",
+};
+
+/**
+ * The call in progress (or how the last one ended), as a card above the
+ * thread; on a phone it is pinned under the page header so it stays in view.
+ * Calls start from the header button.
+ */
 export function VoiceCallBar({ companyId, agent, isMobile = false }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile?: boolean }) {
-  const { status, session, snapshot, live } = useVoiceCall(companyId, agent.id);
+  const { session, snapshot, live } = useVoiceCall(companyId, agent.id);
   useEffect(() => () => session.dispose(), [session]);
   const elapsed = useElapsed(snapshot.startedAt, live);
 
-  // Phones start calls from the header; the bar only shows a call in progress
-  // or how the last one ended, pinned under the header so it stays in view.
-  if (isMobile && snapshot.phase === "idle") return null;
-  if (!status.data?.enabled && !live) return null;
+  if (snapshot.phase === "idle") return null;
 
+  const wrap = cn("px-3 py-2 md:px-4", isMobile && stickyUnderHeader);
   if (!live) {
     return (
-      <div className={cn("flex items-center justify-end gap-2 border-b border-border px-4 py-1.5", isMobile && stickyUnderHeader)} data-testid="voice-call-bar">
-        {snapshot.phase === "error" && snapshot.error ? (
-          <span className="mr-auto truncate text-xs text-destructive">{snapshot.error}</span>
-        ) : snapshot.phase === "ended" ? (
-          <span className="mr-auto text-xs text-muted-foreground">Call ended. The transcript is saved in this chat's documents.</span>
-        ) : null}
-        <Button type="button" size="sm" variant="outline" onClick={() => void session.start()} data-testid="voice-call-start">
-          <Phone className="h-4 w-4" aria-hidden />
-          Call {agent.name}
-        </Button>
+      <div className={wrap} data-testid="voice-call-bar">
+        <div className="flex items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2 shadow-sm">
+          <span aria-hidden className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", PHASE_RING[snapshot.phase])}>
+            <PhoneOff className="size-4" />
+          </span>
+          <p className={cn("min-w-0 flex-1 text-xs", snapshot.phase === "error" ? "text-destructive" : "text-muted-foreground")}>
+            {snapshot.phase === "error" && snapshot.error ? snapshot.error : "Call ended. The transcript is saved in this chat's documents."}
+          </p>
+          <Button type="button" size="sm" variant="ghost" className="shrink-0 rounded-full" onClick={() => void session.start()} data-testid="voice-call-start">
+            <Phone className="size-4" aria-hidden />
+            Call again
+          </Button>
+        </div>
       </div>
     );
   }
 
-  const label = snapshot.activity ?? PHASE_LABEL[snapshot.phase];
+  const label = snapshot.muted ? "Muted" : snapshot.activity ?? PHASE_LABEL[snapshot.phase];
+  const pulsing = snapshot.phase === "speaking" || snapshot.phase === "hearing" || snapshot.phase === "connecting" || snapshot.phase === "thinking";
   return (
-    <div className={cn("flex flex-col gap-2 border-b border-border bg-muted/40 px-4 py-3", isMobile && stickyUnderHeader)} data-testid="voice-call-live" aria-live="polite">
-      <div className="flex items-center gap-3">
-        <span
-          aria-hidden
-          className={cn(
-            "h-2.5 w-2.5 shrink-0 rounded-full",
-            snapshot.phase === "speaking" ? "animate-pulse bg-primary" : snapshot.phase === "hearing" ? "animate-pulse bg-destructive" : snapshot.phase === "thinking" || snapshot.phase === "connecting" ? "animate-pulse bg-muted-foreground" : "bg-primary/60",
-          )}
-        />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">
-            {agent.name} <span className="font-normal text-muted-foreground">· {snapshot.muted ? "Muted" : label} · {elapsed}</span>
-          </p>
+    <div className={wrap} data-testid="voice-call-live" aria-live="polite">
+      <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-3 py-3 shadow-sm">
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="relative flex size-10 shrink-0 items-center justify-center">
+            {pulsing ? <span className={cn("absolute inset-0 animate-ping rounded-full opacity-40", PHASE_RING[snapshot.phase])} /> : null}
+            <span className={cn("relative flex size-10 items-center justify-center rounded-full transition-colors", PHASE_RING[snapshot.phase])}>
+              {snapshot.muted ? <MicOff className="size-5" /> : snapshot.phase === "thinking" || snapshot.phase === "connecting" ? <Loader2 className="size-5 animate-spin" /> : <AudioLines className="size-5" />}
+            </span>
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-foreground">{agent.name}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {label} · <span className="tabular-nums">{elapsed}</span>
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            className={cn("size-10 shrink-0 rounded-full p-0", snapshot.muted ? "bg-foreground text-background hover:bg-foreground/90 hover:text-background" : "bg-muted")}
+            aria-pressed={snapshot.muted}
+            aria-label={snapshot.muted ? "Unmute" : "Mute"}
+            onClick={() => session.toggleMute()}
+          >
+            {snapshot.muted ? <MicOff className="size-4" aria-hidden /> : <Mic className="size-4" aria-hidden />}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            className="size-10 shrink-0 rounded-full p-0"
+            aria-label="End call"
+            onClick={() => void session.hangUp()}
+            data-testid="voice-call-hang-up"
+          >
+            <PhoneOff className="size-4" aria-hidden />
+          </Button>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-pressed={snapshot.muted}
-          aria-label={snapshot.muted ? "Unmute" : "Mute"}
-          onClick={() => session.toggleMute()}
-        >
-          {snapshot.muted ? <MicOff className="h-4 w-4" aria-hidden /> : <Mic className="h-4 w-4" aria-hidden />}
-        </Button>
-        <Button type="button" size="sm" variant="destructive" onClick={() => void session.hangUp()} data-testid="voice-call-hang-up">
-          <PhoneOff className="h-4 w-4" aria-hidden />
-          End
-        </Button>
+        {snapshot.heard ? <p className="truncate text-xs text-muted-foreground">You: {snapshot.heard}</p> : null}
+        {snapshot.reply ? <p className="line-clamp-3 text-sm text-foreground">{snapshot.reply}</p> : null}
+        {snapshot.error ? <p className="text-xs text-destructive">{snapshot.error}</p> : null}
       </div>
-      {snapshot.heard ? <p className="truncate text-xs text-muted-foreground">You: {snapshot.heard}</p> : null}
-      {snapshot.reply ? <p className="line-clamp-3 text-sm text-foreground">{snapshot.reply}</p> : null}
-      {snapshot.error ? <p className="text-xs text-destructive">{snapshot.error}</p> : null}
     </div>
   );
 }
