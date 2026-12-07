@@ -52,6 +52,7 @@ export const MANAGED_FEATURES_OFF = [
   // GRE-1622 graduated these; same client rule (GRE-1633).
   "enableSummaries",
   "enableStatusCards",
+  // GRE-7704 graduated Team Chat; same client rule (GRE-1633).
   "enableTeamChat",
   "enableChatConnectors",
   "enableMemoryConnectors",

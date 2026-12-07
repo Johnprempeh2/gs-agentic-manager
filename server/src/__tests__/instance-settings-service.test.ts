@@ -69,7 +69,7 @@ describe("instance settings service", () => {
       strategyBoardSecretaryAgentId: null,
       enableWebsiteView: true,
       enableIntelligence: false,
-      enableTeamChat: false,
+      enableTeamChat: true,
       enableIssuePlanDecompositions: true,
       enableExperimentalFileViewer: true,
       enableBuiltInAgents: true,

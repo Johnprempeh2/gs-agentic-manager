@@ -153,8 +153,9 @@ export const instanceExperimentalSettingsSchema = z.object({
   // Greatstone (GRE-1621): compatibility only. Agent Chat is on by default; old
   // stored values must still parse. A managed value still applies (GRE-1633).
   enableAgentChat: z.boolean().default(true),
-  // Greatstone: direct messages and group chats of people and agents.
-  enableTeamChat: z.boolean().default(false),
+  // Greatstone (GRE-7704): compatibility only. Team Chat is on by default; old
+  // stored values must still parse. A managed value still applies (GRE-1633).
+  enableTeamChat: z.boolean().default(true),
   // Greatstone (GRE-1624): compatibility only. Conference Room Chat is always
   // on; old stored and managed values must still parse.
   enableConferenceRoomChat: z.boolean().default(true),

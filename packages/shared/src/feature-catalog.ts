@@ -198,12 +198,12 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableTeamChat: {
-    title: "Team Chat",
+    title: "Team Chat (compatibility)",
     description:
-      "Direct messages between people and group chats of people and agents. Agents in a group reply only when @mentioned, and can turn an ask into a linked task.",
+      "Deprecated compatibility key. Team Chat is always on (GRE-7704); stored values are ignored. A managed config or the entitlement document can still turn it off.",
     tier: "managed",
-    cloudDefault: false,
-    selfHostedDefault: false,
+    cloudDefault: true,
+    selfHostedDefault: true,
   },
   enableConferenceRoomChat: {
     title: "Conference Room Chat (compatibility)",
@@ -484,6 +484,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableStreamlinedLeftNavigation", issue: "GRE-1440" },
   { key: "enableStreamlinedUi", issue: "GRE-1441" },
   { key: "enableSummaries", issue: "GRE-1622" },
+  { key: "enableTeamChat", issue: "GRE-7704" },
   { key: "enableWebsiteView", issue: "GRE-7702" },
   { key: "enableWorkspaceBranchReconcileForward", issue: "GRE-1438" },
   { key: "enableWorkspaceDirtyQuarantineRepair", issue: "GRE-1439" },

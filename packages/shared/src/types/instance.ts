@@ -220,7 +220,11 @@ export interface InstanceExperimentalSettings {
    * A managed config or the entitlement document can still turn Agent Chat off (GRE-1633).
    */
   enableAgentChat: boolean;
-  /** Greatstone: direct messages and group chats of people and agents. Off = `403 not_entitled`. */
+  /**
+   * Compatibility key (GRE-7704): a stored value is ignored and reads as true.
+   * A managed config or the entitlement document can still turn Team Chat off
+   * (`403 not_entitled`).
+   */
   enableTeamChat: boolean;
   /** Compatibility key (GRE-1624): Conference Room Chat is always on; reads as true. */
   enableConferenceRoomChat: boolean;

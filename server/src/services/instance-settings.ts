@@ -338,7 +338,9 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // Greatstone (GRE-1621): graduated; a stored off value is ignored. A
       // managed config or the entitlement document can still pin it off (GRE-1633).
       enableAgentChat: true,
-      enableTeamChat: parsed.data.enableTeamChat ?? false,
+      // Greatstone (GRE-7704): graduated; a stored off value is ignored. A
+      // managed config or the entitlement document can still pin it off (GRE-1633).
+      enableTeamChat: true,
       // Greatstone (GRE-1624): graduated; a stored off value is ignored.
       enableConferenceRoomChat: true,
       enableClassicTaskInterface: parsed.data.enableClassicTaskInterface ?? false,
@@ -408,7 +410,7 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableWebsiteView: true,
     enableIntelligence: false,
     enableAgentChat: true,
-    enableTeamChat: false,
+    enableTeamChat: true,
     enableConferenceRoomChat: true,
     enableClassicTaskInterface: false,
     enableIssuePlanDecompositions: true,
