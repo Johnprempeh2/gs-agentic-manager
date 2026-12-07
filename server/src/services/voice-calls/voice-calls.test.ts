@@ -165,7 +165,7 @@ describe("call tools", () => {
     context.onShowInChat = async (message) => { shown.push(message); };
     const approvalId = "11111111-2222-3333-4444-555555555555";
     const result = await runVoiceTool("show_in_chat", {
-      message: "Here is the Stratafrique proposal.",
+      message: "Here is the Northwind proposal.",
       links: [
         { title: "Proposal", link: "/GRE/issues/GRE-12" },
         { title: "Site", link: "https://greatstoneint.com/x" },
@@ -175,7 +175,7 @@ describe("call tools", () => {
       approvalId,
     }, context);
     expect(result.isError).toBe(false);
-    expect(shown).toEqual([{ body: "Here is the Stratafrique proposal.\n\n- [Proposal](/GRE/issues/GRE-12)\n- [Site](https://greatstoneint.com/x)", approvalId }]);
+    expect(shown).toEqual([{ body: "Here is the Northwind proposal.\n\n- [Proposal](/GRE/issues/GRE-12)\n- [Site](https://greatstoneint.com/x)", approvalId }]);
     expect((await runVoiceTool("show_in_chat", { message: "x", approvalId: "nope" }, context)).isError).toBe(true);
   });
 
@@ -336,7 +336,7 @@ describe("after the call", () => {
     startedAt: new Date("2026-12-07T15:00:00Z"),
     handedOffIssueId: null as string | null,
     transcript: [
-      { who: "person" as const, text: "Chase Stratafrique for the signed proposal by Friday.", at: new Date() },
+      { who: "person" as const, text: "Chase Northwind for the signed proposal by Friday.", at: new Date() },
       { who: "agent" as const, text: "Will do.", at: new Date() },
     ],
   };
@@ -346,7 +346,7 @@ describe("after the call", () => {
     expect(message).toContain("Our voice call just ended");
     expect(message).toContain("What we agreed");
     expect(message).toContain("ask me first");
-    expect(message).toContain("Chase Stratafrique for the signed proposal by Friday.");
+    expect(message).toContain("Chase Northwind for the signed proposal by Friday.");
     expect(message).toContain("voice-call-20261207-1500");
     expect(message).not.toContain("already in this chat");
     expect(followUpMessage({ ...call, handedOffIssueId: "chat1" }, "k")).toContain("already in this chat");

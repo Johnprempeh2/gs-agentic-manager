@@ -250,7 +250,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        message: { type: "string", description: "A short written note to go with it, for example: Here is the Stratafrique proposal." },
+        message: { type: "string", description: "A short written note to go with it, for example: Here is the Northwind proposal." },
         links: {
           type: "array",
           description: "What to link: each with a title and a link (a GSAM path starting with / from search results, or an https web address).",
