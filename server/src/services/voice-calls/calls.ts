@@ -3,6 +3,7 @@ import { VoiceBrain } from "./brain.js";
 import type { VoiceCallSettings, VoiceCallSpeechProvider } from "@greatstone/shared";
 import { createLocalSpeechClient, createOpenAiSpeechClient, DEFAULT_VOICE_SPEECH_URL, type SpeechClient } from "./speech.js";
 import type { VoiceToolContext } from "./tools.js";
+import { vocabularyPrompt, type VoiceVocabulary } from "./vocabulary.js";
 
 /**
  * Live voice calls held in memory on this server. A call owns one Claude Code
@@ -76,7 +77,7 @@ export interface VoicePersona {
   now?: Date;
 }
 
-export function voiceCallSystemPrompt(persona: VoicePersona): string {
+export function voiceCallSystemPrompt(persona: VoicePersona, vocabulary?: VoiceVocabulary): string {
   const now = persona.now ?? new Date();
   const today = new Intl.DateTimeFormat("en-GB", {
     weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London",
@@ -93,6 +94,7 @@ export function voiceCallSystemPrompt(persona: VoicePersona): string {
     "Never approve, reject, delete or spend anything yourself.",
     "If the person interrupts you, drop what you were saying and answer the new point.",
     "When they say goodbye or that they are done, say a short goodbye and call end_call.",
+    ...(vocabulary ? [vocabularyPrompt(vocabulary)] : []),
   ].join("\n");
 }
 
@@ -112,6 +114,7 @@ export interface VoiceCall {
   tools: VoiceToolContext;
   brain: VoiceBrain;
   speech: SpeechClient;
+  vocabulary: VoiceVocabulary;
   /** Removes the call's private AI sign-in copy, when it used one. */
   cleanup: (() => Promise<void>) | null;
   startedAt: Date;
@@ -136,6 +139,9 @@ export interface StartVoiceCallInput {
   persona: VoicePersona;
   boardKey: { id: string; token: string };
   selfBaseUrl: string;
+  vocabulary?: VoiceVocabulary;
+  /** Saves a learned mis-hearing for later calls (remember_term). */
+  onRememberTerm?: (heard: string, meant: string) => Promise<void>;
 }
 
 export class VoiceCallManager {
@@ -146,6 +152,7 @@ export class VoiceCallManager {
   start(input: StartVoiceCallInput): VoiceCall {
     const id = randomUUID();
     const { settings } = input;
+    const vocabulary: VoiceVocabulary = input.vocabulary ?? { sttPrompt: "", glossary: [], corrections: [] };
     const call: VoiceCall = {
       id,
       companyId: input.companyId,
@@ -165,11 +172,18 @@ export class VoiceCallManager {
         onHandOff: (issueId) => {
           call.handedOffIssueId = issueId;
         },
+        onRememberTerm: async (heard, meant) => {
+          call.vocabulary = {
+            ...call.vocabulary,
+            corrections: [{ heard, meant }, ...call.vocabulary.corrections.filter((item) => item.heard.toLowerCase() !== heard.toLowerCase())],
+          };
+          await input.onRememberTerm?.(heard, meant);
+        },
       },
       brain: new VoiceBrain({
         command: settings.brainCommand,
         model: settings.brainModel,
-        systemPrompt: voiceCallSystemPrompt(input.persona),
+        systemPrompt: voiceCallSystemPrompt(input.persona, vocabulary),
         mcpUrl: `${input.selfBaseUrl}/api/voice-calls/${id}/mcp`,
         mcpToken: input.boardKey.token,
         // The agent's own AI account comes with its own key or sign-in; this
@@ -179,6 +193,7 @@ export class VoiceCallManager {
         allowApiKey: input.brainEnv ? true : settings.allowHostApiKey,
       }),
       speech: input.speech,
+      vocabulary,
       cleanup: input.cleanup,
       startedAt: new Date(),
       lastActiveAt: new Date(),

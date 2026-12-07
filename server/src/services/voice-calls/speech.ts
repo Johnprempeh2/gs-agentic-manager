@@ -8,10 +8,22 @@ export const DEFAULT_VOICE_SPEECH_URL = "http://127.0.0.1:8890";
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+export interface Transcript {
+  text: string;
+  /** Words the speech model was least sure it heard (local service only). */
+  unsure: string[];
+}
+
+export interface TranscribeOptions {
+  signal?: AbortSignal;
+  /** Names and terms to listen for, as a short comma-separated glossary. */
+  prompt?: string;
+}
+
 export interface SpeechClient {
   provider: "local" | "openai";
   health(): Promise<{ ok: boolean; detail?: string }>;
-  transcribe(audio: Buffer, contentType: string, signal?: AbortSignal): Promise<string>;
+  transcribe(audio: Buffer, contentType: string, opts?: TranscribeOptions): Promise<Transcript>;
   synthesize(text: string, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }>;
 }
 
@@ -36,16 +48,18 @@ export function createLocalSpeechClient(
         return { ok: false, detail: "The voice service is not running" };
       }
     },
-    async transcribe(audio, contentType, signal) {
-      const response = await fetchImpl(`${root}/stt`, {
+    async transcribe(audio, contentType, transcribeOpts = {}) {
+      const query = transcribeOpts.prompt ? `?${new URLSearchParams({ prompt: transcribeOpts.prompt })}` : "";
+      const response = await fetchImpl(`${root}/stt${query}`, {
         method: "POST",
         headers: { "Content-Type": contentType || "application/octet-stream" },
         body: new Uint8Array(audio),
-        signal,
+        signal: transcribeOpts.signal,
       });
       if (!response.ok) throw new Error(`Speech to text failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
-      const body = (await response.json()) as { text?: string };
-      return (body.text ?? "").trim();
+      const body = (await response.json()) as { text?: string; unsure?: unknown };
+      const unsure = Array.isArray(body.unsure) ? body.unsure.filter((word): word is string => typeof word === "string").slice(0, 20) : [];
+      return { text: (body.text ?? "").trim(), unsure };
     },
     async synthesize(text, signal) {
       const response = await fetchImpl(`${root}/tts`, {
@@ -86,16 +100,17 @@ export function createOpenAiSpeechClient(opts: {
     async health() {
       return { ok: true };
     },
-    async transcribe(audio, contentType, signal) {
+    async transcribe(audio, contentType, transcribeOpts = {}) {
       const form = new FormData();
       const extension = contentType.includes("wav") ? "wav" : contentType.includes("ogg") ? "ogg" : "webm";
       form.append("file", new Blob([new Uint8Array(audio)], { type: contentType || "audio/wav" }), `turn.${extension}`);
       form.append("model", opts.transcribeModel ?? DEFAULT_OPENAI_SPEECH.transcribeModel);
       form.append("language", "en");
-      const response = await fetchImpl(`${root}/audio/transcriptions`, { method: "POST", headers: auth, body: form, signal });
+      if (transcribeOpts.prompt) form.append("prompt", transcribeOpts.prompt);
+      const response = await fetchImpl(`${root}/audio/transcriptions`, { method: "POST", headers: auth, body: form, signal: transcribeOpts.signal });
       if (!response.ok) throw new Error(`Speech to text failed (${response.status})`);
       const body = (await response.json()) as { text?: string };
-      return (body.text ?? "").trim();
+      return { text: (body.text ?? "").trim(), unsure: [] };
     },
     async synthesize(text, signal) {
       const response = await fetchImpl(`${root}/audio/speech`, {

@@ -48,6 +48,10 @@ export const VOICE_CALL_SPEECH_PROVIDERS = ["local", "openai", "off"] as const;
  * Voice calls with agents. Absent => speak through the local voice service
  * when it is running, with the agent's own AI account as the brain.
  */
+export const VOICE_CALL_TERM_MAX = 80;
+export const VOICE_CALL_VOCABULARY_MAX = 500;
+export const VOICE_CALL_CORRECTIONS_MAX = 300;
+
 export const voiceCallSettingsSchema = z.object({
   // local: the voice service on this machine or next to it (GPU or CPU).
   // openai: hosted speech on GSAM_VOICE_OPENAI_API_KEY (metered). off: no calls.
@@ -57,6 +61,13 @@ export const voiceCallSettingsSchema = z.object({
   // Voice name for the chosen speech provider (local: bf_emma, bm_george...; openai: marin, cedar...).
   voice: z.string().trim().min(1).max(64).regex(/^[a-z0-9_\-]+$/i).optional(),
   maxMinutes: z.number().int().min(1).max(120).optional(),
+  // Names and terms speech-to-text should listen for (clients, products, jargon).
+  vocabulary: z.array(z.string().trim().min(1).max(VOICE_CALL_TERM_MAX)).max(VOICE_CALL_VOCABULARY_MAX).optional(),
+  // Mis-hearings learned on calls: "strata freak" was really "Strata Freight".
+  corrections: z.array(z.object({
+    heard: z.string().trim().min(1).max(VOICE_CALL_TERM_MAX),
+    meant: z.string().trim().min(1).max(VOICE_CALL_TERM_MAX),
+  }).strict()).max(VOICE_CALL_CORRECTIONS_MAX).optional(),
 }).strict();
 
 export const instanceGeneralSettingsSchema = z.object({

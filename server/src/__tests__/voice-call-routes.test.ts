@@ -32,9 +32,10 @@ function fakeCall(overrides: Partial<VoiceCall> = {}): VoiceCall {
     speech: {
       provider: "local",
       health: async () => ({ ok: true }),
-      transcribe: vi.fn(async () => "What's blocked"),
+      transcribe: vi.fn(async () => ({ text: "what's locked", unsure: [] })),
       synthesize: vi.fn(async (text: string) => ({ audio: Buffer.from(text), contentType: "audio/wav" })),
     },
+    vocabulary: { sttPrompt: "Everest.", glossary: ["Everest"], corrections: [{ heard: "what's locked", meant: "What's blocked" }] },
     cleanup: null,
     startedAt: new Date(),
     lastActiveAt: new Date(),
@@ -72,10 +73,12 @@ describe("voice call routes", () => {
     clearInterval(call.timer);
     expect(res.status).toBe(200);
     const events = res.text.trim().split("\n").map((line) => JSON.parse(line));
-    expect(events[0]).toEqual({ type: "heard", text: "What's blocked" });
+    expect(events[0]).toEqual({ type: "heard", text: "What's blocked", unsure: [] });
     expect(events).toContainEqual({ type: "status", text: "Checking tasks" });
     const said = events.filter((event) => event.type === "say");
-    expect(said.map((event) => event.text)).toEqual(["Sure, one moment.", "You asked: What's blocked."]);
+    // The fake brain echoes its prompt: the learned correction was applied and noted.
+    expect(said.map((event) => event.text).slice(0, 2)).toEqual(["Sure, one moment.", "You asked: What's blocked"]);
+    expect(said[2].text).toContain(`corrected known mis-hearings: "what's locked" to "What's blocked"`);
     expect(Buffer.from(said[0].audio, "base64").toString()).toBe("Sure, one moment.");
     expect(events.at(-1)).toEqual({ type: "done" });
     expect(call.transcript.map((line) => line.who)).toEqual(["person", "agent"]);

@@ -17,6 +17,8 @@ export interface VoiceToolContext {
   onEndCall?: () => void;
   /** Called when work is handed to the agent's written chat. */
   onHandOff?: (issueId: string) => void;
+  /** Called by remember_term, to save a learned mis-hearing. */
+  onRememberTerm?: (heard: string, meant: string) => Promise<void>;
 }
 
 export interface VoiceToolDefinition {
@@ -223,6 +225,28 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
       await gsam(ctx, `/issues/${chat.id}/comments`, { method: "POST", body: { body: `From our call:\n\n${brief}` } });
       ctx.onHandOff?.(chat.id);
       return { handedTo: ctx.agentName, where: "your written chat", ok: true };
+    },
+  },
+  {
+    name: "remember_term",
+    description:
+      "Save a word speech-to-text mis-heard and what the person really said, so every later call hears it right. Use when the person corrects a mis-heard name or term, or confirms an unclear word meant a known name.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        heard: { type: "string", description: "What speech-to-text wrote, e.g. strata freak." },
+        meant: { type: "string", description: "What the person said, spelt properly, e.g. Strata Freight." },
+      },
+      required: ["heard", "meant"],
+    },
+    async run(input, ctx) {
+      const heard = str(input.heard)?.slice(0, 80);
+      const meant = str(input.meant)?.slice(0, 80);
+      if (!heard || !meant) throw new Error("heard and meant are required");
+      if (heard.toLowerCase() === meant.toLowerCase()) return { ok: true, unchanged: true };
+      if (!ctx.onRememberTerm) throw new Error("Learning words is not available on this call");
+      await ctx.onRememberTerm(heard, meant);
+      return { ok: true, remembered: { heard, meant } };
     },
   },
   {
