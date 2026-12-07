@@ -11,7 +11,7 @@ const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), e
 const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
 vi.mock("@/api/voiceCalls", () => ({ voiceCallsApi: mockVoiceCallsApi }));
 vi.mock("@/api/access", () => ({ accessApi: mockAccessApi }));
-vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "c1" }) }));
+vi.mock("@/context/CompanyContext", () => ({ useOptionalCompany: () => ({ selectedCompanyId: "c1" }) }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { VoiceCallSettings, VoiceCallSpeechProvider } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { voiceCallsApi } from "@/api/voiceCalls";
-import { useCompany } from "@/context/CompanyContext";
+import { useOptionalCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 
@@ -77,7 +77,7 @@ export function VoiceCallSettingsSection({
   disabled: boolean;
   onChange: (next: VoiceCallSettings) => void;
 }) {
-  const { selectedCompanyId } = useCompany();
+  const selectedCompanyId = useOptionalCompany()?.selectedCompanyId ?? null;
   const boardAccess = useQuery({
     queryKey: queryKeys.access.currentBoardAccess,
     queryFn: () => accessApi.getCurrentBoardAccess(),
