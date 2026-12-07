@@ -179,6 +179,8 @@ the routine server-verified external-chat handoff described above. **Finding a d
 
 Before exiting, persist the appropriate waiting path: a saved pending interaction plus `in_review` for human input, or `blocked` with first-class blockers or an agent-permitted unblock descriptor for a real dependency. A comment naming someone does not create that path.
 
+**The handoff write is your last step.** Finish or drop background checks before you reassign the task or send it for review, and never promise more work after it: GS Agentic Manager stops your run 2 minutes after you hand your own task over, so a result you said you would "add later" never arrives.
+
 Before ending any heartbeat, apply this final-disposition checklist:
 
 - `done`: the requested work is complete, verification is recorded, and no follow-up remains on this issue.

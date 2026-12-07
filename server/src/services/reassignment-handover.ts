@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { and, desc, eq } from "drizzle-orm";
 import { executionWorkspaces, heartbeatRuns, issueComments, issues, type Db } from "@greatstone/db";
 import type { ExecutionContinuationEnvelope } from "@greatstone/shared";
+import { isRunSummaryNarration } from "./heartbeat-run-summary.js";
 
 /** A self-handoff may finish its current turn for at most this long. */
 export const SELF_HANDOFF_GRACE_MS = 2 * 60_000;
@@ -41,6 +42,26 @@ export function decideReassignmentRunStop(facts: {
   }
   if (!facts.processStartedAt) return { kind: "withdraw_before_start" };
   return { kind: "interrupt" };
+}
+
+// GRE-7614: a run stopped by the grace timer may have promised more work
+// ("I'll add the result when the check finishes"). Tell the new owner.
+const GRACE_STOP_SUMMARY_LIMIT = 500;
+
+export function buildSelfHandoffGraceStopNote(run: { id: string; resultJson?: Record<string, unknown> | null }): string {
+  const result = (run.resultJson ?? {}) as Record<string, unknown>;
+  const nativeResult = (result.nativeResult ?? {}) as Record<string, unknown>;
+  const raw = [nativeResult.summary, result.summary]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim();
+  // Raw adapter narration is never published verbatim (BRO-1507).
+  const summary = raw && !isRunSummaryNarration(raw)
+    ? raw.slice(0, GRACE_STOP_SUMMARY_LIMIT).replace(/\s*\n\s*/g, " ")
+    : null;
+  return [
+    `Run \`${run.id}\` was stopped ${SELF_HANDOFF_GRACE_MS / 60_000} minutes after it handed this task over.`,
+    "Anything it said it would add later was not done.",
+    `Its last summary: ${summary ? `"${summary}"` : "no summary"}.`,
+  ].join(" ");
 }
 
 export type ChangedFilesLister = (input: { cwd: string; baseRef: string | null }) => Promise<string[] | null>;

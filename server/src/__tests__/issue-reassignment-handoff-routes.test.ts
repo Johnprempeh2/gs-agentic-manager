@@ -245,6 +245,7 @@ describe("reassignment while a run is live (GRE-36)", () => {
   beforeEach(() => {
     mockIssueService.getById.mockReset();
     mockIssueService.update.mockReset();
+    mockIssueService.addComment.mockReset();
     mockHeartbeatService.wakeup.mockClear();
     mockHeartbeatService.cancelRun.mockReset();
     mockHeartbeatService.getRun.mockReset();
@@ -284,12 +285,39 @@ describe("reassignment while a run is live (GRE-36)", () => {
     expect(options.resultJson).not.toHaveProperty("issueMutationStopId");
   });
 
+  // GRE-7614: the new owner must see that the stopped run left work undone.
+  const graceNotes = () => mockIssueService.addComment.mock.calls.filter((call) =>
+    String((call as unknown[])[1]).includes("handed this task over"));
+
+  it("posts one system note naming the run and its last summary when the grace stop fires", async () => {
+    await reassign(agentActor(), runningRun({ resultJson: { summary: "PR open; walk output to follow." } }));
+    timers[0]!.callback();
+    await vi.waitFor(() => expect(graceNotes()).toHaveLength(1));
+    const [issueId, body, actor, options] = graceNotes()[0] as unknown as [string, string, unknown, unknown];
+    expect(issueId).toBe("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    expect(body).toContain(AGENT_RUN_ID);
+    expect(body).toContain("PR open; walk output to follow.");
+    expect(actor).toEqual({});
+    expect(options).toEqual({ authorType: "system" });
+  });
+
+  it("posts no note when the run ends on its own before the stop lands", async () => {
+    await reassign(agentActor(), runningRun());
+    // Run was still running at the check, but finished before cancelRun.
+    mockHeartbeatService.cancelRun.mockResolvedValue(runningRun({ status: "succeeded" }) as never);
+    timers[0]!.callback();
+    await vi.waitFor(() => expect(mockHeartbeatService.cancelRun).toHaveBeenCalled());
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+    expect(graceNotes()).toHaveLength(0);
+  });
+
   it("leaves a self-handoff run alone if it finished inside the grace period", async () => {
     await reassign(agentActor(), runningRun());
     mockHeartbeatService.getRun.mockResolvedValue(runningRun({ status: "succeeded" }) as never);
     timers[0]!.callback();
     await new Promise((resolve) => realSetTimeout(resolve, 20));
     expect(mockHeartbeatService.cancelRun).not.toHaveBeenCalled();
+    expect(graceNotes()).toHaveLength(0);
   });
 
   it("withdraws a run reassigned before its provider started, with nothing to hand over", async () => {

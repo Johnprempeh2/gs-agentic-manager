@@ -52,7 +52,7 @@ import {
   requireEntitlement,
   type EntitlementSettingsReader,
 } from "../services/entitlements.js";
-import { decideReassignmentRunStop } from "../services/reassignment-handover.js";
+import { buildSelfHandoffGraceStopNote, decideReassignmentRunStop } from "../services/reassignment-handover.js";
 import { blankScreenshotWarning } from "../services/screenshot-blank-check.js";
 import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
 } from "@greatstone/shared";
@@ -4233,12 +4233,15 @@ export function issueRoutes(
       void (async () => {
         const run = await heartbeat.getRun(runId);
         if (!run || run.status !== "running") return;
-        await heartbeat.cancelRun(runId, "Stopped after the self-handoff grace period ended", {
+        const stopped = await heartbeat.cancelRun(runId, "Stopped after the self-handoff grace period ended", {
           errorCode: "issue_reassigned",
           resultJson: { reassignmentStopConfirmed: true, handoffGraceExpired: true },
           eventMessage: "run stopped after self-handoff grace period",
           eventPayload: { issueId },
         });
+        // GRE-7614: only a run this timer actually stopped gets the note.
+        if (stopped?.status !== "cancelled") return;
+        await svc.addComment(issueId, buildSelfHandoffGraceStopNote(stopped), {}, { authorType: "system" });
       })().catch((err) => logger.warn({ err, runId, issueId }, "self-handoff grace stop failed"));
     }, graceMs);
     timer.unref?.();
