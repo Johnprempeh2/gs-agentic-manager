@@ -3418,7 +3418,7 @@ describe("TaskChatThread mobile composer dock (PAP-495)", () => {
     );
 
     const dock = container
-      .querySelector('[data-testid="mock-editor"]')
+      .querySelector('[data-testid="phone-composer-input"]')
       ?.closest("div.sticky") as HTMLElement | null;
 
     expect(dock).not.toBeNull();

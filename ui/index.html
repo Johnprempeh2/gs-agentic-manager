@@ -50,6 +50,14 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Shown while the app's code loads (a phone on a slow link can take a
+         few seconds), so the screen is not just blank. Removed by the startup
+         guard below as soon as the app mounts. -->
+    <div id="gsam-boot-splash" aria-hidden="true" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;pointer-events:none;font:500 14px/1.4 system-ui,-apple-system,sans-serif;color:#8a8f86">
+      <img src="/apple-touch-icon.png" alt="" width="56" height="56" style="border-radius:14px;animation:gsam-boot-pulse 1.4s ease-in-out infinite" />
+      <span>Opening GSAM</span>
+      <style>@keyframes gsam-boot-pulse{0%,100%{opacity:.55;transform:scale(.96)}50%{opacity:1;transform:scale(1)}}@media (prefers-reduced-motion:reduce){#gsam-boot-splash img{animation:none}}</style>
+    </div>
     <!-- Keep recovery outside #root so it cannot be mistaken for a mounted app.
          It must work even when the app's JavaScript or stylesheet cannot load. -->
     <section id="paperclip-startup" role="status" aria-live="polite" hidden>
@@ -85,12 +93,14 @@
           window.removeEventListener("unhandledrejection", onFailure);
           reload.removeEventListener("click", retry);
           notice.remove();
+          document.getElementById("gsam-boot-splash")?.remove();
         };
         const onFailure = () => {
           if (finished()) return cleanup();
           title.textContent = "GS Agentic Manager couldn’t start";
           message.textContent = "Part of the app failed to load. Check your connection and reload this page to try again.";
           notice.hidden = false;
+          document.getElementById("gsam-boot-splash")?.remove();
         };
         const onError = (event) => {
           // Ignore images and other incidental resources. Preserve the original

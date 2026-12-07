@@ -850,14 +850,35 @@ describe("TaskChatComposer", () => {
     );
   });
 
-  it("uses a compact mobile editor that can grow with the message", () => {
-    render(<TaskChatComposer onAdd={vi.fn()} workMode="standard" mobile />);
+  it("uses a compact native text box on phones that can grow with the message", () => {
+    const onAdd = vi.fn();
+    render(<TaskChatComposer onAdd={onAdd} workMode="standard" mobile />);
 
-    expect(editable().dataset.contentClassName).toContain("min-h-6");
-    expect(editable().dataset.contentClassName).toContain("max-h-(--sz-28dvh)");
+    const box = container.querySelector<HTMLTextAreaElement>('[data-testid="phone-composer-input"]');
+    expect(box).not.toBeNull();
+    expect(box!.tagName).toBe("TEXTAREA");
+    expect(box!.className).toContain("min-h-6");
+    expect(box!.className).toContain("max-h-(--sz-28dvh)");
+    // The rich editor is not used on phones.
+    expect(container.querySelector('[data-testid="mdx-editor"]')).toBeNull();
     expect(
       container.querySelector<HTMLElement>(".paperclip-task-chat-composer")?.dataset.composerSize,
     ).toBe("phone");
+  });
+
+  it("sends what is typed in the phone text box", async () => {
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    render(<TaskChatComposer onAdd={onAdd} workMode="standard" mobile />);
+    const box = container.querySelector<HTMLTextAreaElement>('[data-testid="phone-composer-input"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(box, "Hello Everest from my phone");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const send = container.querySelector<HTMLButtonElement>('[data-testid="task-chat-composer-send"]')!;
+    expect(send.disabled).toBe(false);
+    await act(async () => send.click());
+    expect(onAdd).toHaveBeenCalledWith("Hello Everest from my phone", undefined, undefined, undefined, expect.any(String));
   });
 
   it("puts labelled attach and dictate actions behind one + on phone", () => {

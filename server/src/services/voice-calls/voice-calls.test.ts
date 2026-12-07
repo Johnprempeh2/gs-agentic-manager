@@ -222,6 +222,19 @@ describe("speech providers", () => {
     expect(seen[2]).toContain('"voice":"bm_george"');
   });
 
+  it("local: falls back to plain /stt when an older voice service does not know the word list", async () => {
+    const seen: string[] = [];
+    const client = createLocalSpeechClient("http://voice:8890", {
+      fetchImpl: async (input) => {
+        seen.push(String(input));
+        if (String(input).endsWith("/stt")) return new Response(JSON.stringify({ text: "hello" }));
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      },
+    });
+    expect(await client.transcribe(Buffer.from("x"), "audio/wav", { prompt: "Acme" })).toEqual({ text: "hello", unsure: [] });
+    expect(seen).toEqual(["http://voice:8890/stt?prompt=Acme", "http://voice:8890/stt"]);
+  });
+
   it("local: reports a stopped service as not ready", async () => {
     const client = createLocalSpeechClient("http://voice:8890", { fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
     expect(await client.health()).toEqual({ ok: false, detail: "The voice service is not running" });
