@@ -76,6 +76,7 @@ import {
 } from "@/components/InlineEntitySelector";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import type { MentionOption } from "@/components/MarkdownEditor";
+import { PhoneComposerInput } from "./PhoneComposerInput";
 import type { IssueAttachment, IssueWorkMode } from "@greatstone/shared";
 import type { RunnerGoalCapability } from "@greatstone/shared";
 import type { ActionCommandOption } from "@/context/EditorAutocompleteContext";
@@ -1415,6 +1416,23 @@ export function TaskChatComposer({
             </div>
           ) : null}
           <div data-testid="task-chat-composer-input">
+            {mobile ? (
+            <PhoneComposerInput
+              ref={editorRef}
+              value={body}
+              onChange={changeBody}
+              placeholder={
+                disabled
+                  ? (disabledReason ?? "You cannot send messages here right now")
+                  : effectivePlaceholder
+              }
+              readOnly={disabled || !!uncertainSubmission}
+              className={cn(
+                "max-h-(--sz-28dvh) min-h-6 overflow-y-auto px-1 py-1 text-base scrollbar-auto-hide",
+                disabled && "opacity-60",
+              )}
+            />
+            ) : (
             <MarkdownEditor
               ref={editorRef}
               value={body}
@@ -1444,6 +1462,7 @@ export function TaskChatComposer({
                   : "max-h-(--sz-28dvh) min-h-(--sz-48px) overflow-y-auto px-1 py-1 text-sm scrollbar-auto-hide"
               }
             />
+            )}
             <DictationInterim
               dictation={dictation}
               className="px-1"

@@ -50,12 +50,18 @@ export function createLocalSpeechClient(
     },
     async transcribe(audio, contentType, transcribeOpts = {}) {
       const query = transcribeOpts.prompt ? `?${new URLSearchParams({ prompt: transcribeOpts.prompt })}` : "";
-      const response = await fetchImpl(`${root}/stt${query}`, {
-        method: "POST",
-        headers: { "Content-Type": contentType || "application/octet-stream" },
-        body: new Uint8Array(audio),
-        signal: transcribeOpts.signal,
-      });
+      const post = (path: string) =>
+        fetchImpl(`${root}${path}`, {
+          method: "POST",
+          headers: { "Content-Type": contentType || "application/octet-stream" },
+          body: new Uint8Array(audio),
+          signal: transcribeOpts.signal,
+        });
+      let response = await post(`/stt${query}`);
+      // A voice service started before word lists existed matches "/stt" only,
+      // so it answers 404 to "/stt?prompt=". Transcribe without the word list
+      // rather than drop the call; restarting the service brings it back.
+      if (response.status === 404 && query) response = await post("/stt");
       if (!response.ok) throw new Error(`Speech to text failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
       const body = (await response.json()) as { text?: string; unsure?: unknown };
       const unsure = Array.isArray(body.unsure) ? body.unsure.filter((word): word is string => typeof word === "string").slice(0, 20) : [];
