@@ -44,7 +44,10 @@
 # A pending commit listed there gets "adapt (since <date>) <task>", and the
 # header says "Carried adapt: N, oldest X days." so it cannot drop out of view.
 # --adapt-only prints only that header and the carried lines (no commit walk,
-# for the daily note). --today sets the day the age is counted to.
+# for the daily note). --today sets the day the age is counted to. It also
+# reads each carried row's task status from the GSAM API (GSAM_API_URL and
+# GSAM_API_KEY, read-only GET) and adds "orphan adapt: N rows on a closed task
+# (<task>, ...)" when a task is done or cancelled; nothing when all are open.
 # With --clash, a conflicting file that an older skipped commit (in
 # doc/upstream-skipped.txt) touched gets "(skipped <sha>, ...)": the skip may be
 # why the commit does not apply.
@@ -111,7 +114,7 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
-    -h|--help) sed -n '2,79p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,82p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -463,16 +466,49 @@ carried_line() {
   echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
 }
 
+# The status of task $1 (an identifier like GRE-5527) from the GSAM API
+# (read-only GET), or nothing when there is no API or the lookup fails.
+task_status() {
+  local base="${GSAM_API_URL%/}" json
+  base="${base%/api}"
+  json="$(curl -sf -H "Authorization: Bearer $GSAM_API_KEY" "$base/api/issues/$1")" || return 0
+  printf '%s' "$json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status??""))}catch{}})'
+}
+# "orphan adapt: N rows on a closed task (<task>, ...)" for the carried rows in
+# `tasks` whose task is done or cancelled: the Monday sync starts from open
+# "Upstream adapt" tasks, so those rows have no owner. Nothing when every task is
+# open. Needs GSAM_API_URL and GSAM_API_KEY; without them it warns on stderr.
+orphan_line() {
+  local t st n=0 closed=""
+  [ "${#tasks[@]}" -gt 0 ] || return 0
+  if [ -z "${GSAM_API_URL:-}" ] || [ -z "${GSAM_API_KEY:-}" ]; then
+    echo "warning: no GSAM_API_URL/GSAM_API_KEY, orphan adapt check skipped" >&2
+    return 0
+  fi
+  while read -r t; do
+    st="$(task_status "$t")"
+    case "$st" in
+      done|cancelled)
+        n=$((n + $(printf '%s\n' "${tasks[@]}" | grep -cxF -- "$t")))
+        closed="$closed${closed:+, }$t" ;;
+      '') echo "warning: orphan adapt check: no status for task $t" >&2 ;;
+    esac
+  done < <(printf '%s\n' "${tasks[@]}" | sort -u)
+  [ "$n" -eq 0 ] || echo "orphan adapt: $n rows on a closed task ($closed)"
+}
+
 # --adapt-only: the carried adapt commits not yet in main, taken or skipped.
 if [ "$ADAPT_ONLY" -eq 1 ]; then
-  lines=()
+  lines=() tasks=()
   while read -r full _; do
     [ -n "$full" ] || continue
     if has "$TAKEN" "$full" || has "$SKIPPED" "$full" || git merge-base --is-ancestor "$full" "$MAIN"; then continue; fi
     adapt_mark "$full"
     lines+=("$(git log -1 --format='%h %cs %s' "$full")$MARK")
+    tasks+=("${MARK##* }")
   done <<< "$ADAPT"
   carried_line
+  orphan_line
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
   exit 0
 fi

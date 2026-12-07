@@ -50,8 +50,11 @@ function fixture() {
   return { dir, base, up };
 }
 
+// No GSAM API by default: the agent runtime sets one, and the tests must not call it.
+const { GSAM_API_URL: _url, GSAM_API_KEY: _key, ...BASE_ENV } = process.env;
+
 function run(dir, ...args) {
-  return runEnv(dir, process.env, ...args);
+  return runEnv(dir, BASE_ENV, ...args);
 }
 
 function runEnv(dir, env, ...args) {
@@ -320,6 +323,59 @@ test("--advisories-only prints the report and named shas / PRs without the commi
     for (const line of out.split("\n").filter((l) => l && !l.startsWith("NAMES "))) {
       assert.ok(full.includes(`${line}\n`), `${line} missing from --advisories:\n${full}`);
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A fake `curl` on PATH that answers GET /api/issues/<task> with the given
+// statuses ({ "GRE-1": "done" }); an unknown task fails like a 404.
+function stubCurl(dir, statuses) {
+  const bin = join(dir, ".curl");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "statuses.json"), JSON.stringify(statuses));
+  writeFileSync(
+    join(bin, "curl"),
+    `#!/usr/bin/env bash\nurl="\${@: -1}"\necho "$url" >> "${bin}/urls.txt"\n` +
+      `node -e 'const s=require("${bin}/statuses.json")[process.argv[1]];if(!s)process.exit(22);console.log(JSON.stringify({status:s,assignee:{status:"active"}}))' "\${url##*/}"\n`,
+  );
+  chmodSync(join(bin, "curl"), 0o755);
+  const { BASH_ENV: _, ...env } = BASE_ENV;
+  return { ...env, PATH: `${bin}:${process.env.PATH}`, GSAM_API_URL: "http://gsam.test/api", GSAM_API_KEY: "k" };
+}
+
+test("--adapt-only reports rows whose task is done or cancelled, nothing when all are open", () => {
+  const { dir, base, up } = fixture();
+  try {
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      `${up.plain.slice(0, 9)} 2026-11-16 GRE-5527 a\n` +
+        `${up.security.slice(0, 9)} 2026-11-16 GRE-5527 b\n` +
+        `${up.partial.slice(0, 9)} 2026-11-20 GRE-6000 c\n` +
+        `${up.taken.slice(0, 9)} 2026-11-30 GRE-7000 d\n`,
+    );
+    const args = ["--base", base, "--main", "main", "--today", "2026-12-07", "--adapt-only"];
+    // up.taken is ported already: its task (GRE-7000) is not looked up.
+    const open = run(dir, ...args);
+    const env = stubCurl(dir, { "GRE-5527": "in_progress", "GRE-6000": "todo" });
+    assert.equal(runEnv(dir, env, ...args), open, "all open: nothing extra");
+    assert.equal(
+      execFileSync("sort", [join(dir, ".curl/urls.txt")], { encoding: "utf8" }),
+      "http://gsam.test/api/issues/GRE-5527\nhttp://gsam.test/api/issues/GRE-6000\n",
+      "one GET per task, /api not doubled",
+    );
+    writeFileSync(join(dir, ".curl/statuses.json"), JSON.stringify({ "GRE-5527": "done", "GRE-6000": "cancelled" }));
+    const closed = runEnv(dir, env, ...args).split("\n");
+    assert.equal(closed[0], "Carried adapt: 3, oldest 21 days.");
+    assert.equal(closed[1], "orphan adapt: 3 rows on a closed task (GRE-5527, GRE-6000)");
+    assert.deepEqual(closed.slice(2), open.split("\n").slice(1));
+    writeFileSync(join(dir, ".curl/statuses.json"), JSON.stringify({ "GRE-5527": "done", "GRE-6000": "blocked" }));
+    assert.match(runEnv(dir, env, ...args), /^orphan adapt: 2 rows on a closed task \(GRE-5527\)$/m);
+    // A failed lookup warns and does not count the rows.
+    writeFileSync(join(dir, ".curl/statuses.json"), JSON.stringify({ "GRE-6000": "done" }));
+    const r = spawnSync("bash", [SCRIPT, ...args], { cwd: dir, encoding: "utf8", env });
+    assert.match(r.stdout, /^orphan adapt: 1 rows on a closed task \(GRE-6000\)$/m);
+    assert.match(r.stderr, /no status for task GRE-5527/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

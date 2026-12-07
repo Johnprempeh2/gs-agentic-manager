@@ -150,7 +150,10 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
   The pending list marks them `adapt (since <date>)` and prints
   `Carried adapt: N, oldest X days.`; `--adapt-only` prints just that, for the
-  daily note. Each port commit carries the `Upstream-Commit: <sha> taken` line
+  daily note, and under it `orphan adapt: N rows on a closed task (<task>)`
+  when a row's task is done or cancelled (read from the GSAM API). The daily
+  note copies both lines; an orphan row gets an open "Upstream adapt" task the
+  same day. Each port commit carries the `Upstream-Commit: <sha> taken` line
   (`partial` for part of it); "upstream <sha>" in the subject does not count,
   and the script warns `ported but still listed: <sha>`.
   Remove the line when the port lands or the commit is skipped. An
