@@ -20,6 +20,13 @@
  */
 const DEFAULT_UPDATE_INTERVAL_MS = 60 * 60 * 1000;
 
+/**
+ * Fired on `window` when a new version has taken over while the page is on
+ * screen. The page keeps running the old bundle until it is hidden, which on
+ * a phone's Home Screen app can be a long time, so the app offers a reload.
+ */
+export const APP_UPDATE_READY_EVENT = "gsam:app-update-ready";
+
 export function startServiceWorkerUpdates(
   options: {
     container?: ServiceWorkerContainer;
@@ -63,6 +70,7 @@ export function startServiceWorkerUpdates(
       applyUpdate();
     } else {
       reloadPending = true;
+      documentRef.defaultView?.dispatchEvent(new Event(APP_UPDATE_READY_EVENT));
     }
   };
   container.addEventListener("controllerchange", onControllerChange);
