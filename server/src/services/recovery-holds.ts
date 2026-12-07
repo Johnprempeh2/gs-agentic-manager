@@ -51,6 +51,7 @@ export async function listRecoveryHolds(db: Db, companyId: string): Promise<Reco
         status: row.status as IssueStatus,
       },
       assigneeAgentId: row.assigneeAgentId,
+      heldAgentId: row.action.returnOwnerAgentId,
       recoveryActionId: row.action.id,
       runId: runId.success ? runId.data : null,
       cause: row.action.cause,

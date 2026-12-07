@@ -338,10 +338,20 @@ export type IssueWakeDiagnosticEvent =
   | IssueWakeDiagnosticWakeRequest
   | IssueWakeDiagnosticActivityRecord;
 
+/** GRE-7657: the recovery hold that parks every wake on the task. */
+export interface IssueWakeDiagnosticRecoveryHold {
+  /** Withheld, like other internal ids, from readers outside the company. */
+  recoveryActionId: string | null;
+  runId: string | null;
+  cause: string;
+  heldSince: string;
+}
+
 export interface IssueWakeDiagnosticsResponse {
   issue: IssueBlockerDiagnosticIssueSummary;
   diagnosis: string | null;
   likelyReason: string | null;
+  recoveryHold?: IssueWakeDiagnosticRecoveryHold | null;
   events: IssueWakeDiagnosticEvent[];
   wakeRequestCount: number;
   activityRecordCount: number;

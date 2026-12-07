@@ -60,6 +60,8 @@ export interface IssueLivenessExecutionPathInput {
   agentId?: string | null;
   status: string;
   createdAt?: Date | string | null;
+  /** A deferred wake parked behind this recovery hold (`payload.executionWait`). */
+  recoveryHoldActionId?: string | null;
 }
 
 export interface IssueLivenessWaitingPathInput {
@@ -159,6 +161,16 @@ function isInvokableAgent(
   return Boolean(agent && isAgentInvokable({ agent, agents: [...agentsById.values()] }));
 }
 
+/**
+ * GRE-7657 (register row 385): a wake parked behind a recovery hold does not
+ * run until someone clears the hold, so it is not activity on the task. On
+ * GRE-1673 a hold from Keystone's run parked four review wakes for Flint,
+ * which kept the review "covered" with no Flint run at all.
+ */
+export function isParkedBehindRecoveryHold(entry: IssueLivenessExecutionPathInput) {
+  return entry.status === "deferred_issue_execution" && Boolean(entry.recoveryHoldActionId);
+}
+
 function hasActiveExecutionPath(
   companyId: string,
   issueId: string,
@@ -166,7 +178,7 @@ function hasActiveExecutionPath(
   queuedWakeRequests: IssueLivenessExecutionPathInput[],
 ) {
   return [...activeRuns, ...queuedWakeRequests].some(
-    (entry) => entry.companyId === companyId && entry.issueId === issueId,
+    (entry) => entry.companyId === companyId && entry.issueId === issueId && !isParkedBehindRecoveryHold(entry),
   );
 }
 
@@ -247,7 +259,8 @@ function hasRecentReviewerActivity(
   const onIssue = (entry: IssueLivenessExecutionPathInput) =>
     entry.companyId === issue.companyId && entry.issueId === issue.id && entry.agentId === agentId;
   return (input.activeRuns ?? []).some(onIssue) ||
-    (input.queuedWakeRequests ?? []).some((entry) => onIssue(entry) && !isOutsideReviewPathWindow(entry, nowMs)) ||
+    (input.queuedWakeRequests ?? []).some((entry) =>
+      onIssue(entry) && !isOutsideReviewPathWindow(entry, nowMs) && !isParkedBehindRecoveryHold(entry)) ||
     (input.recentRuns ?? []).some((entry) => onIssue(entry) && !isOutsideReviewPathWindow(entry, nowMs));
 }
 
@@ -326,7 +339,7 @@ export function classifyIssueReviewPaths(
   ) => {
     for (const entry of entries) {
       if (entry.companyId !== issue.companyId || entry.issueId !== issue.id) continue;
-      if (kind === "queued_wake" && isOutsideReviewPathWindow(entry, nowMs)) continue;
+      if (kind === "queued_wake" && (isOutsideReviewPathWindow(entry, nowMs) || isParkedBehindRecoveryHold(entry))) continue;
       paths.push({
         kind,
         ref: entry.id ?? null,

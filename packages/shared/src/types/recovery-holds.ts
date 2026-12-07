@@ -12,6 +12,11 @@ export interface RecoveryHold {
     status: IssueStatus;
   };
   assigneeAgentId: string | null;
+  /**
+   * The agent the hold was recorded for. When the task has since been
+   * reassigned this differs from the assignee, and clearing wakes the assignee.
+   */
+  heldAgentId: string | null;
   recoveryActionId: string;
   /** The run whose outcome is unknown. Clearing the hold records what it did. */
   runId: string | null;

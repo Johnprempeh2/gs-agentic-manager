@@ -55,6 +55,11 @@ export function RecoveryHoldsPanel({ companyId, agentNameById }: RecoveryHoldsPa
 
   const agentName = (hold: RecoveryHold) =>
     (hold.assigneeAgentId ? agentNameById.get(hold.assigneeAgentId) : null) ?? "its agent";
+  // GRE-7657: the task moved to another agent after the run stopped.
+  const heldAgentName = (hold: RecoveryHold) =>
+    hold.heldAgentId && hold.heldAgentId !== hold.assigneeAgentId
+      ? (agentNameById.get(hold.heldAgentId) ?? "another agent")
+      : null;
 
   return (
     <Card data-testid="recovery-holds" className="mx-2 mb-4 gap-3 border-border/70 bg-card/60 p-4 sm:mx-0">
@@ -89,7 +94,8 @@ export function RecoveryHoldsPanel({ companyId, agentNameById }: RecoveryHoldsPa
                 {hold.issue.title}
               </Link>
               <p className="text-xs text-muted-foreground">
-                {agentName(hold)} · on hold since {relativeTime(hold.heldSince)}
+                {heldAgentName(hold) ? `${heldAgentName(hold)}'s run, now with ${agentName(hold)}` : agentName(hold)}
+                {" · "}on hold since {relativeTime(hold.heldSince)}
               </p>
             </div>
             {hold.runId ? (
@@ -106,6 +112,7 @@ export function RecoveryHoldsPanel({ companyId, agentNameById }: RecoveryHoldsPa
         <ClearHoldDialog
           hold={clearing}
           agentName={agentName(clearing)}
+          heldAgentName={heldAgentName(clearing)}
           companyId={companyId}
           onClose={() => setClearing(null)}
           onCleared={(message) => {
@@ -121,12 +128,15 @@ export function RecoveryHoldsPanel({ companyId, agentNameById }: RecoveryHoldsPa
 function ClearHoldDialog({
   hold,
   agentName,
+  heldAgentName,
   companyId,
   onClose,
   onCleared,
 }: {
   hold: RecoveryHold;
   agentName: string;
+  /** Set when the task has moved on from the agent whose run stopped. */
+  heldAgentName: string | null;
   companyId: string;
   onClose: () => void;
   onCleared: (message: string) => void;
@@ -165,7 +175,8 @@ function ClearHoldDialog({
         <DialogHeader>
           <DialogTitle>Clear the hold on {hold.issue.identifier ?? hold.issue.title}</DialogTitle>
           <DialogDescription>
-            {agentName}'s last run stopped part-way through. {hold.nextAction} What happened to that step?
+            {heldAgentName ?? agentName}'s last run stopped part-way through. {hold.nextAction} What happened to that step?
+            {heldAgentName ? ` The task is now with ${agentName}, so clearing the hold wakes ${agentName}.` : null}
           </DialogDescription>
         </DialogHeader>
         <RadioCardGroup

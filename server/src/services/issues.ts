@@ -3499,6 +3499,12 @@ async function watchdogMapForIssues(
 
 const ACTIVE_RUN_STATUSES = ["queued", "running"];
 const BLOCKER_ATTENTION_ACTIVE_RUN_STATUSES = ["queued", "running"];
+/**
+ * GRE-7657: the recovery hold a deferred wake is parked behind. Such a wake
+ * does not run until the hold is cleared, so it is not activity on the task.
+ */
+const WAKE_RECOVERY_HOLD_ACTION_ID = sql<string | null>`${agentWakeupRequests.payload} -> 'executionWait' ->> 'recoveryActionId'`;
+const WAKE_NOT_PARKED_BEHIND_RECOVERY_HOLD = sql`not (${agentWakeupRequests.status} = 'deferred_issue_execution' and ${WAKE_RECOVERY_HOLD_ACTION_ID} is not null)`;
 const BLOCKER_ATTENTION_ACTIVE_WAKE_STATUSES = [
   "queued",
   "deferred_issue_execution",
@@ -4155,6 +4161,7 @@ async function listIssueBlockerAttentionMap(
               BLOCKER_ATTENTION_ACTIVE_WAKE_STATUSES,
             ),
             sql`${agentWakeupRequests.runId} is null`,
+            WAKE_NOT_PARKED_BEHIND_RECOVERY_HOLD,
             inArray(
               sql<string>`${agentWakeupRequests.payload} ->> 'issueId'`,
               chunk,
@@ -4937,6 +4944,7 @@ async function listIssueReviewAttentionMap(
         status: agentWakeupRequests.status,
         reason: agentWakeupRequests.reason,
         createdAt: agentWakeupRequests.requestedAt,
+        recoveryHoldActionId: WAKE_RECOVERY_HOLD_ACTION_ID,
       })
       .from(agentWakeupRequests)
       .where(
@@ -6191,6 +6199,7 @@ async function listIssueBlockedInboxAttentionMap(
             )`,
             agentId: agentWakeupRequests.agentId,
             status: agentWakeupRequests.status,
+            recoveryHoldActionId: WAKE_RECOVERY_HOLD_ACTION_ID,
           })
           .from(agentWakeupRequests)
           .where(
@@ -6408,12 +6417,14 @@ async function listIssueBlockedInboxAttentionMap(
         issueId: string | null;
         agentId: string | null;
         status: string;
+        recoveryHoldActionId?: string | null;
       }>),
       ...(scheduledRetryRows as Array<{
         companyId: string;
         issueId: string | null;
         agentId: string | null;
         status: string;
+        recoveryHoldActionId?: string | null;
       }>),
     ].flatMap((row) =>
       row.issueId
@@ -6423,6 +6434,7 @@ async function listIssueBlockedInboxAttentionMap(
               issueId: row.issueId,
               agentId: row.agentId,
               status: row.status,
+              recoveryHoldActionId: row.recoveryHoldActionId ?? null,
             },
           ]
         : [],
