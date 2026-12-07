@@ -91,6 +91,8 @@ export interface VoiceCallSettings {
   brainModel?: string;
   voice?: string;
   maxMinutes?: number;
+  /** After a call the agent goes through it in its chat and acts on it (default on). */
+  followUp?: boolean;
   /** Names and terms speech-to-text should listen for. */
   vocabulary?: string[];
   /** Mis-hearings learned on calls, applied to every later call. */

@@ -124,6 +124,16 @@ describe("voice calls UI", () => {
     expect(onChange).toHaveBeenLastCalledWith({ corrections: [{ heard: "strata freak", meant: "Strata Freight" }] });
   });
 
+  it("lets an admin switch off the follow-up after a call", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    const onChange = vi.fn();
+    await render(<VoiceCallSettingsSection settings={undefined} disabled={false} onChange={onChange} />);
+    await vi.waitFor(() => expect(container.querySelector("[aria-label='After the call']")).not.toBeNull());
+    const off = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Just save the transcript"));
+    await act(async () => off!.click());
+    expect(onChange).toHaveBeenLastCalledWith({ followUp: false });
+  });
+
   it("reads the word list one per line or comma, without repeats", () => {
     expect(parseVocabulary("Strata Freight\n dagon, Dagon ,\n\nGRE")).toEqual(["Strata Freight", "dagon", "GRE"]);
   });

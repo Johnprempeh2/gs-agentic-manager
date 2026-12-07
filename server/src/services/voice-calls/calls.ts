@@ -21,6 +21,8 @@ export interface ResolvedVoiceCallSettings {
   brainModel: string;
   maxMinutes: number;
   idleMinutes: number;
+  /** After the call, the agent goes through it in its chat and acts on it. */
+  followUp: boolean;
   allowHostApiKey: boolean;
   /** Set by the operator (GSAM_VOICE_CALLS=off): no calls whatever Settings say. */
   operatorOff: boolean;
@@ -49,6 +51,7 @@ export function resolveVoiceCallSettings(env: NodeJS.ProcessEnv = process.env, s
     brainModel: stored?.brainModel ?? (env.GSAM_VOICE_BRAIN_MODEL?.trim() || "haiku"),
     maxMinutes: stored?.maxMinutes ?? int(env.GSAM_VOICE_MAX_MINUTES, 30, 120),
     idleMinutes: int(env.GSAM_VOICE_IDLE_MINUTES, 5, 60),
+    followUp: stored?.followUp ?? true,
     allowHostApiKey: env.GSAM_VOICE_BRAIN_ALLOW_API_KEY === "true",
     operatorOff: env.GSAM_VOICE_CALLS === "off",
   };
@@ -91,7 +94,9 @@ export function voiceCallSystemPrompt(persona: VoicePersona, vocabulary?: VoiceV
     "Your first words must come instantly: start every reply with a few natural words before anything else, for example 'Sure, let me look.' or 'Good question.', then use tools if you need them, then give the answer.",
     "Use your GSAM tools before answering anything about specific tasks, clients, people, agents, numbers or approvals. Never invent names, keys or figures. If nothing is found, say so.",
     "You cannot do long work on the call. When the person wants something done or changed, say back the brief in one sentence and ask if you should hand it over. Only after a clear yes, call hand_to_agent with a complete written brief, then say it is in the chat.",
-    "Never approve, reject, delete or spend anything yourself.",
+    "When the person asks you to pull up, send or show a document, task, file or link, find it with your tools and call show_in_chat so it appears in your written chat while you talk, then say it is there.",
+    "To get a decision on a pending approval, show it as a card with show_in_chat (approvalId) so they can tap Approve or Reject. If they want to decide by voice, read back exactly what it is and the decision, and only after a clear yes call decide_approval. Never decide on an unclear answer.",
+    "Never approve or reject anything without that clear yes, and never delete or spend anything yourself.",
     "If the person interrupts you, drop what you were saying and answer the new point.",
     "When they say goodbye or that they are done, say a short goodbye and call end_call.",
     ...(vocabulary ? [vocabularyPrompt(vocabulary)] : []),
@@ -122,6 +127,7 @@ export interface VoiceCall {
   transcript: TranscriptLine[];
   endRequested: boolean;
   handedOffIssueId: string | null;
+  followUp: boolean;
   maxMinutes: number;
   idleMinutes: number;
   timer: NodeJS.Timeout;
@@ -140,6 +146,8 @@ export interface StartVoiceCallInput {
   boardKey: { id: string; token: string };
   selfBaseUrl: string;
   vocabulary?: VoiceVocabulary;
+  /** Posts a message from the agent in its chat with the caller (show_in_chat). */
+  onShowInChat?: (message: { body: string; approvalId?: string }) => Promise<void>;
   /** Saves a learned mis-hearing for later calls (remember_term). */
   onRememberTerm?: (heard: string, meant: string) => Promise<void>;
 }
@@ -172,6 +180,7 @@ export class VoiceCallManager {
         onHandOff: (issueId) => {
           call.handedOffIssueId = issueId;
         },
+        onShowInChat: input.onShowInChat,
         onRememberTerm: async (heard, meant) => {
           call.vocabulary = {
             ...call.vocabulary,
@@ -200,6 +209,7 @@ export class VoiceCallManager {
       transcript: [],
       endRequested: false,
       handedOffIssueId: null,
+      followUp: settings.followUp,
       maxMinutes: settings.maxMinutes,
       idleMinutes: settings.idleMinutes,
       timer: setInterval(() => this.sweep(id), 15_000),
@@ -246,4 +256,32 @@ export function transcriptMarkdown(call: Pick<VoiceCall, "agentName" | "startedA
   const minutes = Math.max(1, Math.round((endedAt.getTime() - call.startedAt.getTime()) / 60_000));
   const lines = call.transcript.map((line) => `**${line.who === "person" ? "You" : call.agentName}:** ${line.text}`);
   return [`# Voice call with ${call.agentName}`, "", `${fmt.format(call.startedAt)}, about ${minutes} min.`, "", ...lines, ""].join("\n");
+}
+
+const FOLLOW_UP_TRANSCRIPT_CHARS = 12_000;
+
+/**
+ * The message left in the agent's chat when a call ends, so the agent goes
+ * through the call and gets on with what was agreed.
+ */
+export function followUpMessage(call: Pick<VoiceCall, "agentName" | "startedAt" | "transcript" | "handedOffIssueId">, documentKey: string): string {
+  const transcript = transcriptMarkdown(call).split("\n").slice(2).join("\n").trim();
+  const shown = transcript.length > FOLLOW_UP_TRANSCRIPT_CHARS
+    ? `${transcript.slice(0, FOLLOW_UP_TRANSCRIPT_CHARS)}\n\n(Cut here. The full transcript is in the ${documentKey} document on this chat.)`
+    : transcript;
+  return [
+    "Our voice call just ended. Please go through it now:",
+    "",
+    "1. A short summary of what we talked about.",
+    "2. What we agreed, and who does what by when.",
+    "3. Your next steps, then start on the ones that are yours. Anything that needs my approval, spending or a message to someone outside, ask me first.",
+    "4. Anything that sounded unclear or mis-heard, check it with me.",
+    ...(call.handedOffIssueId ? ["", "Briefs handed over during the call are already in this chat, so do not repeat them."] : []),
+    "",
+    `Transcript (also saved as the ${documentKey} document):`,
+    "",
+    shown,
+    "",
+    "_Sent automatically after the call._",
+  ].join("\n");
 }

@@ -4,6 +4,7 @@
  * what the person who started it could do in the app, nothing more.
  */
 
+import { randomUUID } from "node:crypto";
 import { gsamRequest as gsam, type FetchLike } from "./loopback.js";
 
 export interface VoiceToolContext {
@@ -17,6 +18,8 @@ export interface VoiceToolContext {
   onEndCall?: () => void;
   /** Called when work is handed to the agent's written chat. */
   onHandOff?: (issueId: string) => void;
+  /** Called by show_in_chat: posts a message from the agent in its chat with the caller. */
+  onShowInChat?: (message: { body: string; approvalId?: string }) => Promise<void>;
   /** Called by remember_term, to save a learned mis-hearing. */
   onRememberTerm?: (heard: string, meant: string) => Promise<void>;
 }
@@ -29,6 +32,17 @@ export interface VoiceToolDefinition {
 }
 
 const MAX_RESULT_CHARS = 6000;
+
+/** A GSAM path (not protocol-relative) or an https address, with nothing that breaks a markdown link. */
+export function isSafeLink(link: string): boolean {
+  if (/[\s()<>]/.test(link)) return false;
+  if (link.startsWith("/") && !link.startsWith("//")) return true;
+  try {
+    return new URL(link).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -87,6 +101,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
         key: result.issue?.identifier ?? undefined,
         status: result.issue?.status ?? undefined,
         detail: result.record?.subtitle ?? result.snippet ?? undefined,
+        link: typeof result.href === "string" ? result.href : undefined,
         updated: result.updatedAt ?? undefined,
       }));
     },
@@ -197,6 +212,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
       ]);
       const names = agentNameMap(agents);
       return approvals.slice(0, 12).map((approval) => ({
+        id: approval.id,
         type: approval.type,
         about: str(approval.payload?.title) ?? str(approval.payload?.summary) ?? str(approval.payload?.name) ?? undefined,
         requestedBy: approval.requestedByAgentId ? names.get(approval.requestedByAgentId) ?? "an agent" : "a person",
@@ -222,9 +238,72 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
       const brief = str(input.brief);
       if (!brief) throw new Error("brief is required");
       const chat = await gsam<{ id: string; identifier?: string }>(ctx, `/companies/${ctx.companyId}/chats/${encodeURIComponent(ctx.agentId)}`, { method: "POST", body: {} });
-      await gsam(ctx, `/issues/${chat.id}/comments`, { method: "POST", body: { body: `From our call:\n\n${brief}` } });
+      await gsam(ctx, `/issues/${chat.id}/comments`, { method: "POST", body: { body: `From our call:\n\n${brief}`, clientRequestId: randomUUID() } });
       ctx.onHandOff?.(chat.id);
       return { handedTo: ctx.agentName, where: "your written chat", ok: true };
+    },
+  },
+  {
+    name: "show_in_chat",
+    description:
+      "Put something in front of the person in your written chat with them while you talk: links to tasks, documents, files or web pages, a short written note, or an approval card they can tap to approve or reject. Use whenever they ask you to pull something up, send them a link or show them something. Get links from search_gsam (link) or list_tasks, and approval ids from pending_approvals.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "A short written note to go with it, for example: Here is the Northwind proposal." },
+        links: {
+          type: "array",
+          description: "What to link: each with a title and a link (a GSAM path starting with / from search results, or an https web address).",
+          items: {
+            type: "object",
+            properties: { title: { type: "string" }, link: { type: "string" } },
+            required: ["title", "link"],
+          },
+        },
+        approvalId: { type: "string", description: "A pending approval's id, to show it as a card with Approve and Reject." },
+      },
+      required: ["message"],
+    },
+    async run(input, ctx) {
+      const message = str(input.message);
+      if (!message) throw new Error("message is required");
+      const links = (Array.isArray(input.links) ? input.links : [])
+        .slice(0, 10)
+        .map((item) => ({ title: str((item as Record<string, unknown>)?.title), link: str((item as Record<string, unknown>)?.link) }))
+        .filter((item): item is { title: string; link: string } => !!item.title && !!item.link && isSafeLink(item.link));
+      const approvalId = str(input.approvalId);
+      if (approvalId && !/^[0-9a-f-]{36}$/i.test(approvalId)) throw new Error("approvalId must be an approval's id from pending_approvals");
+      if (!ctx.onShowInChat) throw new Error("Showing things in the chat is not available on this call");
+      const body = [message.slice(0, 2000), ...(links.length ? ["", ...links.map((item) => `- [${item.title.replace(/[[\]]/g, "")}](${item.link})`)] : [])].join("\n");
+      await ctx.onShowInChat({ body, ...(approvalId ? { approvalId } : {}) });
+      return { shown: true, links: links.length, approvalCard: !!approvalId };
+    },
+  },
+  {
+    name: "decide_approval",
+    description:
+      "Approve or reject a pending approval for the person, in their name. Only after you have read back exactly what it is and what you will do (\"Approve Mica's homepage publish, yes?\") and they have clearly said yes on this call. Never on an unclear or possibly mis-heard answer: then show it in the chat with show_in_chat so they can tap it instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        approvalId: { type: "string", description: "The approval's id from pending_approvals." },
+        decision: { type: "string", enum: ["approve", "reject"] },
+        confirmedByPerson: { type: "boolean", description: "True only if the person clearly said yes after you read the decision back." },
+        note: { type: "string", description: "Their reason, if they gave one." },
+      },
+      required: ["approvalId", "decision", "confirmedByPerson"],
+    },
+    async run(input, ctx) {
+      const approvalId = str(input.approvalId);
+      const decision = input.decision === "approve" || input.decision === "reject" ? input.decision : null;
+      if (!approvalId || !/^[0-9a-f-]{36}$/i.test(approvalId) || !decision) throw new Error("approvalId and decision (approve or reject) are required");
+      if (input.confirmedByPerson !== true) throw new Error("Read the decision back and get a clear yes first, or show it in the chat instead");
+      const note = str(input.note);
+      await gsam(ctx, `/approvals/${approvalId}/${decision}`, {
+        method: "POST",
+        body: { decisionNote: `${decision === "approve" ? "Approved" : "Rejected"} by voice on a call with ${ctx.agentName}.${note ? ` ${note.slice(0, 500)}` : ""}` },
+      });
+      return { ok: true, decision };
     },
   },
   {

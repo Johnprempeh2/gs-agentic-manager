@@ -61,6 +61,8 @@ export const voiceCallSettingsSchema = z.object({
   // Voice name for the chosen speech provider (local: bf_emma, bm_george...; openai: marin, cedar...).
   voice: z.string().trim().min(1).max(64).regex(/^[a-z0-9_\-]+$/i).optional(),
   maxMinutes: z.number().int().min(1).max(120).optional(),
+  // After a call the agent goes through it in its chat and acts on it. Absent => on.
+  followUp: z.boolean().optional(),
   // Names and terms speech-to-text should listen for (clients, products, jargon).
   vocabulary: z.array(z.string().trim().min(1).max(VOICE_CALL_TERM_MAX)).max(VOICE_CALL_VOCABULARY_MAX).optional(),
   // Mis-hearings learned on calls: "strata freak" was really "Strata Freight".

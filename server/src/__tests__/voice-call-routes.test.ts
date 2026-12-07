@@ -42,6 +42,7 @@ function fakeCall(overrides: Partial<VoiceCall> = {}): VoiceCall {
     transcript: [],
     endRequested: false,
     handedOffIssueId: null,
+    followUp: true,
     maxMinutes: 30,
     idleMinutes: 5,
     timer: setInterval(() => undefined, 60_000),
