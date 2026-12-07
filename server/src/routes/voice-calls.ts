@@ -4,6 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { agents, authUsers, companies, type Db } from "@greatstone/db";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { logActivity } from "../services/activity-log.js";
+import { agentMessageService } from "../services/agent-messages.js";
+import { issueService } from "../services/issues.js";
 import { boardAuthService } from "../services/board-auth.js";
 import { logger } from "../middleware/logger.js";
 import {
@@ -44,6 +46,8 @@ const TOOL_LABELS: Record<string, string> = {
   company_overview: "Checking the numbers",
   pending_approvals: "Checking approvals",
   hand_to_agent: "Handing it over",
+  show_in_chat: "Putting it in the chat",
+  decide_approval: "Recording your decision",
   remember_term: "Noting that word",
   end_call: "Ending the call",
 };
@@ -109,6 +113,23 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
   const manager = opts.manager ?? new VoiceCallManager(saveTranscript);
   const instanceSettings = instanceSettingsService(db);
   const currentSettings = async () => resolveVoiceCallSettings(env, (await instanceSettings.getGeneral()).voiceCalls);
+
+  // show_in_chat: the agent's own message in its chat with the caller, with
+  // an approval card when asked. Agents that may not message people first
+  // (below the executives) still post in the chat the caller is already in.
+  const showInChat = async (
+    call: { companyId: string; userId: string; agentId: string; tools: VoiceCall["tools"] },
+    message: { body: string; approvalId?: string },
+  ) => {
+    try {
+      await agentMessageService(db).send(call.companyId, call.agentId, { userId: call.userId, body: message.body, priority: "normal", ...(message.approvalId ? { approvalId: message.approvalId } : {}) });
+    } catch (error) {
+      if (message.approvalId) throw error;
+      logger.info({ err: error, agentId: call.agentId }, "Voice call: posting in the caller's chat instead of an agent message");
+      const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
+      await issueService(db).addComment(chat.id, message.body, { agentId: call.agentId });
+    }
+  };
 
   // Learned mis-hearings are kept in Settings (voiceCalls.corrections), so
   // every later call, on any device, hears the word right.
@@ -201,6 +222,8 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
         return undefined;
       }),
       onRememberTerm: (heard, meant) => rememberTerm({ companyId, userId, agentId: agent.id }, heard, meant),
+      // Runs only once the call exists (tools are called after start).
+      onShowInChat: (message) => showInChat(call, message),
     });
     await logActivity(db, {
       companyId,

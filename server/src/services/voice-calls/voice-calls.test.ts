@@ -159,6 +159,36 @@ describe("call tools", () => {
     expect(handed).toBe("chat1");
   });
 
+  it("shows links and approval cards in the chat while talking", async () => {
+    const shown: Array<{ body: string; approvalId?: string }> = [];
+    const context = ctx({});
+    context.onShowInChat = async (message) => { shown.push(message); };
+    const approvalId = "11111111-2222-3333-4444-555555555555";
+    const result = await runVoiceTool("show_in_chat", {
+      message: "Here is the Stratafrique proposal.",
+      links: [
+        { title: "Proposal", link: "/GRE/issues/GRE-12" },
+        { title: "Site", link: "https://greatstoneint.com/x" },
+        { title: "Bad", link: "javascript:alert(1)" },
+        { title: "Also bad", link: "//evil.example" },
+      ],
+      approvalId,
+    }, context);
+    expect(result.isError).toBe(false);
+    expect(shown).toEqual([{ body: "Here is the Stratafrique proposal.\n\n- [Proposal](/GRE/issues/GRE-12)\n- [Site](https://greatstoneint.com/x)", approvalId }]);
+    expect((await runVoiceTool("show_in_chat", { message: "x", approvalId: "nope" }, context)).isError).toBe(true);
+  });
+
+  it("decides an approval by voice only after a clear yes", async () => {
+    const calls: string[] = [];
+    const approvalId = "11111111-2222-3333-4444-555555555555";
+    const context = ctx({ [`/approvals/${approvalId}/approve`]: { ok: true } }, calls);
+    expect((await runVoiceTool("decide_approval", { approvalId, decision: "approve", confirmedByPerson: false }, context)).isError).toBe(true);
+    expect(calls).toEqual([]);
+    expect((await runVoiceTool("decide_approval", { approvalId, decision: "approve", confirmedByPerson: true }, context)).isError).toBe(false);
+    expect(calls).toEqual([`POST /approvals/${approvalId}/approve`]);
+  });
+
   it("reports errors to the model instead of throwing", async () => {
     const result = await runVoiceTool("get_task", { key: "GRE-1" }, ctx({}));
     expect(result.isError).toBe(true);
