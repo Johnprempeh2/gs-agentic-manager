@@ -44,9 +44,10 @@ describe("voice calls UI", () => {
 
   it("hides the Call button when voice calls are not available", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: false, detail: "The voice service is not running", speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
+    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "a1", name: "Everest" }} isMobile={false} />);
     await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
-    expect(container.querySelector("[data-testid=voice-call-start]")).toBeNull();
+    await flush();
+    expect(container.querySelector("[data-testid=voice-call-header-start]")).toBeNull();
   });
 
   it("on a phone, puts Call in the header and keeps the bar out of the thread until a call starts", async () => {
@@ -85,18 +86,18 @@ describe("voice calls UI", () => {
     }
   });
 
-  it("hides the header call button on desktop, where the bar carries it", async () => {
+  it("on desktop, offers a labelled Call button in the header and no bar until a call starts", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} isMobile={false} />);
-    await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
-    await flush();
-    expect(container.querySelector("[data-testid=voice-call-header-start]")).toBeNull();
-  });
-
-  it("offers a call with the agent when available", async () => {
-    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
-    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-start]")?.textContent).toContain("Call Everest"));
+    await render(
+      <>
+        <VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} isMobile={false} />
+        <VoiceCallBar companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} />
+      </>,
+    );
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")?.textContent).toContain("Call"));
+    expect(container.querySelector("[data-testid=voice-call-header-start]")?.getAttribute("aria-label")).toBe("Call Everest");
+    expect(container.querySelector("[data-testid=voice-call-bar]")).toBeNull();
+    expect(container.querySelector("[data-testid=voice-call-live]")).toBeNull();
   });
 
   it("shows why calls are unavailable in Settings and saves a speech choice", async () => {
