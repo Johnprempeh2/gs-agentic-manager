@@ -525,6 +525,13 @@
     box-shadow: var(--glass-highlight), inset 0 0 0 1px var(--glass-card-border);
   }
 
+  /* Phones: pins a bar (such as a voice call in progress) just under the
+     sticky page bar while the page scrolls. */
+  .gs-under-page-bar {
+    position: sticky;
+    top: calc(var(--sz-60px) + var(--sz-safe-top));
+  }
+
   /* Page bar: the brand gradient hairline instead of a flat border, and a
      gem marker leading the page title. */
   .gs-page-bar {
