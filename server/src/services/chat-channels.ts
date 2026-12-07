@@ -14362,7 +14362,40 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         })
         .onConflictDoNothing()
         .returning({ id: chatPublications.id });
-      if (publication) inserted += 1;
+      if (!publication) continue;
+      inserted += 1;
+      // Files on the comment follow it, one message each, as Slack mirroring does.
+      const files = await db
+        .select({ id: issueAttachments.id, name: assets.originalFilename })
+        .from(issueAttachments)
+        .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(
+          eq(issueAttachments.companyId, row.company_id),
+          eq(issueAttachments.issueId, row.issue_id),
+          eq(issueAttachments.issueCommentId, row.comment_id),
+        ))
+        .orderBy(asc(issueAttachments.createdAt), asc(issueAttachments.id));
+      for (const [index, file] of files.entries()) {
+        await db
+          .insert(chatPublications)
+          .values({
+            companyId: row.company_id,
+            endpointId: row.endpoint_id,
+            conversationId: row.conversation_id,
+            issueId: row.issue_id,
+            commentId: row.comment_id,
+            idempotencyKey: `messages-mirror:${row.comment_id}:${row.endpoint_id}:attachment:${file.id}`,
+            payload: projectSafeChatPublication({
+              classification: "external",
+              source: fromApp ? "explicit_board_send" : "agent_comment",
+              text: `Shared ${file.name ?? "a file"}.`,
+              attachmentIds: [file.id],
+            }),
+            state: "pending",
+            createdAt: new Date(Date.now() + index + 1),
+          })
+          .onConflictDoNothing();
+      }
     }
     return inserted;
   }
