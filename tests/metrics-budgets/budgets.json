@@ -186,6 +186,7 @@
       "input": "lifecycle",
       "path": "r2.unattendedRecoveryShare",
       "samplesPath": "r2.failuresWithIssue",
+      "windowPath": "r2.recoveryWindowDays",
       "minSamples": 20,
       "baseline": 0.494,
       "baselineSamples": 89,

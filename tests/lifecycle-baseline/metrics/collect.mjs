@@ -1,5 +1,7 @@
 // Reads a local GS Agentic Manager database in a read-only transaction and
-// saves R1, R2 and S1 under .lifecycle-baseline/metrics/<stamp>/.
+// saves R1, R2 and S1 under .lifecycle-baseline/metrics/<stamp>/. When the
+// window has too few failures to judge the R2 recovery share, that share is
+// read again over 28 days and the report names the window used (GRE-7658).
 //
 //   pnpm metrics:collect [--database-url URL] [--company ID] [--window-days 7] [--now ISO]
 //
@@ -10,7 +12,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { computeAll, computeParkedTreeWeek, formatParkedTrees, pickPriorReport } from "./compute.mjs";
+import { RECOVERY_FALLBACK_DAYS, computeAll, computeParkedTreeWeek, computeRunFailures, formatParkedTrees, formatRecoveryWindow, needsRecoveryFallback, pickPriorReport, withRecoveryWindow } from "./compute.mjs";
 import { defaultDatabaseUrl } from "./default-database-url.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -141,9 +143,30 @@ const snapshot = await sql.begin("read only", async (tx) => {
     where status = 'skipped' and reason = 'issue_rewake_throttled' and requested_at >= ${since} ${scope("company_id")}`;
   return { now, issues, backlogParkers, runs, priorRuns, activity, priorActivity, wakeRequests, retryExhaustions, interactions, approvals, recoveryActions, treeHolds, relations, agents, routines, repairEscalations, repairRuns, throttledWakes };
 });
-await sql.end();
 
 const metrics = computeAll(snapshot, { now, windowDays });
+// GRE-7658: a thin week takes the R2 recovery share over 28 days; the budget's minSamples sets "thin".
+const recoveryMinSamples = JSON.parse(readFileSync(join(root, "tests/metrics-budgets/budgets.json"), "utf8"))
+  .budgets.find((budget) => budget.id === "r2-unattended-recovery-share").minSamples;
+let wideRecovery = null;
+if (needsRecoveryFallback(metrics.r2, recoveryMinSamples)) {
+  const wideSince = new Date(now.getTime() - RECOVERY_FALLBACK_DAYS * 86_400_000);
+  wideRecovery = await sql.begin("read only", async (tx) => {
+    const runs = await tx`
+      select r.id, r.status, r.context_snapshot->>'issueId' as "issueId", r.error_code as "errorCode",
+        coalesce(r.error ilike '%terminal access failure%', false) as "errorMentionsAccessFailure",
+        case when r.status in ('failed', 'timed_out', 'interrupted') then left(r.error, 2000) end as "errorText",
+        r.finished_at as "finishedAt"
+      from heartbeat_runs r
+      where (r.finished_at is null or r.finished_at >= ${wideSince} or r.created_at >= ${wideSince}) ${scope("r.company_id")}`;
+    const activity = await tx`
+      select actor_type as "actorType", action, entity_type as "entityType", entity_id as "entityId", created_at as "createdAt"
+      from activity_log where created_at >= ${wideSince} and actor_type = 'user' and entity_type = 'issue' ${scope("company_id")}`;
+    return computeRunFailures({ now, issues: snapshot.issues, runs, activity }, { now, windowDays: RECOVERY_FALLBACK_DAYS });
+  });
+}
+await sql.end();
+metrics.r2 = withRecoveryWindow(metrics.r2, wideRecovery);
 // GRE-7351: compare parked trees with the saved report from a week ago.
 const metricsDir = join(root, ".lifecycle-baseline", "metrics");
 const savedReports = existsSync(metricsDir)
@@ -185,7 +208,7 @@ const markdown = [
   `| R2 | Platform failure rate | ${pct(metrics.r2.platformFailureRate)} | ${metrics.r2.platformFailed} failed / ${metrics.r2.platformFinished} finished, rejected logins and account refusals left out (all-in ${pct(metrics.r2.failureRate)}; ${metrics.r2.cancelled} cancelled, excluded) |`,
   `| R2 | Login refusals (count) | ${metrics.r2.loginRefusals} | ${metrics.auth.retriesAfterAuthFailure} retries after them; ${metrics.auth.retryExhaustionsFromAuthFailures} of ${metrics.auth.retryExhaustions} \`Bounded retry exhausted\` events follow one |`,
   `| R2 | Account and setup refusals (count) | ${metrics.r2.accountRefusals} | ${Object.entries(metrics.r2.accountRefusalsByReason).map(([reason, count]) => `${reason} ${count}`).join(", ")} |`,
-  `| R2 | Failures recovered without a human | ${pct(metrics.r2.unattendedRecoveryShare)} | ${metrics.r2.recoveredWithoutHuman} auto, ${metrics.r2.recoveredWithHuman} human, ${metrics.r2.unresolved} unresolved, ${metrics.r2.failedWithoutIssue} without issue |`,
+  `| R2 | Failures recovered without a human | ${pct(metrics.r2.unattendedRecoveryShare)} | ${metrics.r2.recoveredWithoutHuman} auto, ${metrics.r2.recoveredWithHuman} human, ${metrics.r2.unresolved} unresolved, ${metrics.r2.failedWithoutIssue} without issue; window ${formatRecoveryWindow(metrics.r2, recoveryMinSamples)} |`,
   `| S1 | Wake → first useful action, median | ${fmt(metrics.s1.medianMs, " ms")} | n=${metrics.s1.sampleSize} (${metrics.s1.runsWithoutUsefulAction} runs without a useful action) |`,
   `| S1 | Wake → first useful action, p95 | ${fmt(metrics.s1.p95Ms, " ms")} | n=${metrics.s1.sampleSize}; queue delay median ${fmt(metrics.s1.queueDelayMedianMs, " ms")} |`,
   `| S1-work | Wake → first useful non-comment action, median | ${fmt(metrics.s1.work.medianMs, " ms")} | n=${metrics.s1.work.sampleSize} (${metrics.s1.work.runsWithCommentsOnly} timed runs only commented) |`,

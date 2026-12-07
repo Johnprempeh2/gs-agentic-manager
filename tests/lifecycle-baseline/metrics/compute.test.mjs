@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedTreeWeek, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, datesInText, formatParkedTrees, percentile, pickPriorReport, weightedMedian } from "./compute.mjs";
+import { ACCOUNT_REFUSAL_REASONS, EXECUTION_HOLD_CAUSES, accountRefusalReason, computeAuthFailures, computeParkedTreeWeek, computeParkedWakes, computeRepairEscalations, computeRunFailures, computeStrandedTrees, computeThrottledRewakes, computeWakeLatency, datesInText, formatRecoveryWindow, needsRecoveryFallback, withRecoveryWindow, formatParkedTrees, percentile, pickPriorReport, weightedMedian } from "./compute.mjs";
 
 const now = "2026-09-27T12:00:00.000Z";
 const hoursAgo = (hours) => new Date(Date.parse(now) - hours * 3_600_000).toISOString();
@@ -345,6 +345,35 @@ test("R2: failure rate excludes cancellations; recovery is split by human interv
   assert.equal(r2.unresolved, 1);
   assert.equal(r2.failedWithoutIssue, 1);
   assert.equal(r2.unattendedRecoveryShare, 1 / 3);
+});
+
+test("R2: a thin week takes the recovery share over 28 days and names the window; the failure rate stays on 7 (GRE-7658)", () => {
+  // 3 failures in the last 7 days (as GRE-5501), 21 over 28 days; every 4th one needed a human.
+  const runs = [];
+  const activity = [];
+  for (let index = 0; index < 21; index += 1) {
+    const failedAt = index < 3 ? 24 * (index + 1) : 24 * (8 + index);
+    runs.push({ id: `f${index}`, issueId: `i${index}`, status: "failed", finishedAt: hoursAgo(failedAt) });
+    runs.push({ id: `ok${index}`, issueId: `i${index}`, status: "succeeded", finishedAt: hoursAgo(failedAt - 2) });
+    if (index % 4 === 0) activity.push({ actorType: "user", action: "issue.comment_added", entityType: "issue", entityId: `i${index}`, createdAt: hoursAgo(failedAt - 1) });
+  }
+  const week = computeRunFailures(base({ runs, activity }));
+  assert.equal(week.failuresWithIssue, 3);
+  assert.equal(needsRecoveryFallback(week, 20), true);
+  const wide = computeRunFailures(base({ runs, activity }), { windowDays: 28 });
+  const r2 = withRecoveryWindow(week, wide);
+  assert.equal(r2.recoveryWindowDays, 28);
+  assert.equal(r2.failuresWithIssue, 21);
+  assert.equal(r2.unattendedRecoveryShare, 15 / 21);
+  assert.deepEqual(r2.recoveryInWindow, { recoveredWithoutHuman: 2, recoveredWithHuman: 1, unresolved: 0, failedWithoutIssue: 0, failuresWithIssue: 3, unattendedRecoveryShare: 2 / 3 });
+  assert.equal(r2.platformFailureRate, week.platformFailureRate, "the failure rate stays on the 7-day window");
+  assert.equal(formatRecoveryWindow(r2, 20), "28 days (the 7-day window had 3 failures with an issue, under 20)");
+
+  const busy = withRecoveryWindow(wide);
+  assert.equal(needsRecoveryFallback({ ...week, failuresWithIssue: 20 }, 20), false, "20 is enough");
+  assert.equal(needsRecoveryFallback(wide, 20), false, "a 28-day window never widens again");
+  assert.equal(busy.recoveryWindowDays, 28);
+  assert.equal(formatRecoveryWindow(withRecoveryWindow({ ...week, failuresWithIssue: 24 }), 20), "7 days");
 });
 
 test("R2: platform failure rate leaves rejected logins out; they are counted on their own", () => {
