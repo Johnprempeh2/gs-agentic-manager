@@ -27,6 +27,7 @@ function hold(overrides: Partial<RecoveryHold> = {}): RecoveryHold {
   return {
     issue: { id: "issue-1", identifier: "GRE-1094", title: "Push the booking branch", status: "blocked" },
     assigneeAgentId: "ridge",
+    heldAgentId: "ridge",
     recoveryActionId: "action-1",
     runId: "11111111-1111-4111-8111-111111111111",
     cause: "uncertain_provider_action",
@@ -70,7 +71,10 @@ describe("RecoveryHoldsPanel", () => {
     flushSync(() => {
       root.render(
         <QueryClientProvider client={client}>
-          <RecoveryHoldsPanel companyId="company-1" agentNameById={new Map([["ridge", "Ridge"]])} />
+          <RecoveryHoldsPanel
+            companyId="company-1"
+            agentNameById={new Map([["ridge", "Ridge"], ["keystone", "Keystone"], ["flint", "Flint"]])}
+          />
         </QueryClientProvider>,
       );
     });
@@ -128,6 +132,36 @@ describe("RecoveryHoldsPanel", () => {
 
     expect(mockIssuesApi.resolveRecoveryAction).toHaveBeenCalledWith(
       "issue-2",
+      expect.objectContaining({ outcome: "restored", sourceIssueStatus: "in_review" }),
+    );
+  });
+
+  it("names both agents when the task moved on after the run stopped, and wakes the assignee (GRE-7657)", async () => {
+    mockRecoveryHoldsApi.list.mockResolvedValue({
+      holds: [
+        hold({
+          issue: { id: "issue-3", identifier: "GRE-1673", title: "PR #853 ready check", status: "in_review" },
+          assigneeAgentId: "flint",
+          heldAgentId: "keystone",
+        }),
+      ],
+    });
+    mockIssuesApi.resolveRecoveryAction.mockResolvedValue({});
+    render();
+    await flush();
+
+    const row = container.querySelector("[data-testid=recovery-hold-row]")!;
+    expect(row.textContent).toContain("Keystone's run, now with Flint · on hold since 6d ago");
+    flushSync(() => buttonWithText("Clear and wake")!.click());
+    await flush();
+    const dialog = document.querySelector("[data-testid=clear-hold-dialog]")!.textContent;
+    expect(dialog).toContain("Keystone's last run stopped part-way through.");
+    expect(dialog).toContain("The task is now with Flint, so clearing the hold wakes Flint.");
+    flushSync(() => buttonWithText("It finished the step")!.click());
+    flushSync(() => buttonWithText("Clear and wake Flint")!.click());
+    await flush();
+    expect(mockIssuesApi.resolveRecoveryAction).toHaveBeenCalledWith(
+      "issue-3",
       expect.objectContaining({ outcome: "restored", sourceIssueStatus: "in_review" }),
     );
   });

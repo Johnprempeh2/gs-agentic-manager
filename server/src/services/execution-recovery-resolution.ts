@@ -31,6 +31,12 @@ export async function validateExecutionReconciliation(input: {
   agentId: string | null;
   sourceRunId: unknown;
   decision: ExecutionReconciliation | undefined;
+  /**
+   * GRE-7657: the hold's own agent, when the task has since moved to `agentId`
+   * and the operator hands it to the new assignee. That agent's run is the
+   * recorded source, not a sign the source changed.
+   */
+  reassignedFromAgentId?: string | null;
 }) {
   const { db, companyId, issueId, agentId, decision } = input;
   if (!decision || decision.runId !== input.sourceRunId || !agentId) {
@@ -63,7 +69,8 @@ export async function validateExecutionReconciliation(input: {
     !run ||
     !task ||
     task.assigneeAgentId !== agentId ||
-    (run.agentId !== agentId && !isCurrentReviewer) ||
+    (run.agentId !== agentId && !isCurrentReviewer &&
+      !(input.reassignedFromAgentId && run.agentId === input.reassignedFromAgentId)) ||
     (run.nativeIssueId ?? run.contextSnapshot?.issueId) !== issueId ||
     !["failed", "interrupted", "timed_out", "cancelled"].includes(run.status)
   ) {

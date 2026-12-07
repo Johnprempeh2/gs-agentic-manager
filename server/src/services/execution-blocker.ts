@@ -66,3 +66,24 @@ export async function getExecutionBlocker(db: Db, companyId: string, issueId: st
     nextAction: action.nextAction,
   };
 }
+
+/**
+ * GRE-7657: the recovery hold a parked wake is waiting on, named for wake
+ * diagnostics. Conversation ownership is not a hold and is left out.
+ */
+export async function getRecoveryHoldSummary(db: Db, companyId: string, issueId: string) {
+  const blocker = await getExecutionBlocker(db, companyId, issueId, { recoveryHoldOnly: true });
+  if (!blocker?.recoveryActionId) return null;
+  const [action] = await db.select({ createdAt: issueRecoveryActions.createdAt })
+    .from(issueRecoveryActions).where(and(
+      eq(issueRecoveryActions.companyId, companyId),
+      eq(issueRecoveryActions.id, blocker.recoveryActionId),
+    )).limit(1);
+  if (!action) return null;
+  return {
+    recoveryActionId: blocker.recoveryActionId,
+    runId: blocker.runId,
+    cause: blocker.cause,
+    heldSince: action.createdAt.toISOString(),
+  };
+}

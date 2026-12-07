@@ -749,6 +749,7 @@ export type {
   IssueWakeDiagnosticEvent,
   IssueWakeDiagnosticWakeFailureClass,
   IssueWakeDiagnosticWakeRequest,
+  IssueWakeDiagnosticRecoveryHold,
   IssueWakeDiagnosticsResponse,
   IssueSubtreeDiagnosticNode,
   IssueSubtreeDiagnosticEdge,

@@ -45,7 +45,7 @@ import { deliverConversationComments, isConversation } from "../services/agent-c
 import { isBoardQuestionChat, strategyBoardChatService } from "../services/strategy-board-chat.js";
 import { chatStats, isTeamChat, teamChatService } from "../services/team-chats.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
-import { getExecutionBlocker } from "../services/execution-blocker.js";
+import { getExecutionBlocker, getRecoveryHoldSummary } from "../services/execution-blocker.js";
 import {
   assertEntitled,
   isEntitled,
@@ -187,6 +187,7 @@ import {
   type IssueWakeDiagnosticEvent,
   type IssueWakeDiagnosticWakeFailureClass,
   type IssueWakeDiagnosticWakeRequest,
+  type IssueWakeDiagnosticRecoveryHold,
   type IssueWakeDiagnosticsResponse,
   type IssueRelationIssueSummary,
   type IssueReviewPolicy,
@@ -1850,6 +1851,7 @@ function buildIssueWakeDiagnosis(input: {
   issue: IssueBlockerDiagnosticIssueSummary;
   events: IssueWakeDiagnosticEvent[];
   blockerDiagnostics: IssueBlockerDiagnosticsResponse;
+  recoveryHold: IssueWakeDiagnosticRecoveryHold | null;
   truncated: boolean;
   maxWakeRequests: number;
   maxActivityRecords: number;
@@ -1873,6 +1875,17 @@ function buildIssueWakeDiagnosis(input: {
     )} was deferred by an active issue-tree hold.`;
   }
   if (latest?.kind === "wake_request") {
+    if (latest.status === "deferred_issue_execution" && input.recoveryHold) {
+      // GRE-7657: name the hold, not the wake's own reason. Every wake on the
+      // task parks behind it, for any agent, until someone clears it.
+      const hold = input.recoveryHold;
+      const holdName = hold.recoveryActionId
+        ? `recovery hold ${hold.recoveryActionId}`
+        : "a recovery hold";
+      return `The most recent wake for ${blockerDiagnosticLabel(input.issue)} is parked behind ${holdName} on ${blockerDiagnosticLabel(
+        input.issue,
+      )}, held since ${hold.heldSince} after a run stopped (${hold.cause}). No wake on this task runs until the hold is cleared in Inbox > Recovery holds.`;
+    }
     if (latest.status === "deferred_issue_execution") {
       return `The most recent wake for ${blockerDiagnosticLabel(input.issue)} is deferred${wakeDiagnosticReasonPhrase(
         latest.reason,
@@ -1987,6 +2000,7 @@ function buildIssueWakeDiagnosticsResponse(input: {
     createdAt: Date | string;
   }>;
   blockerDiagnostics: IssueBlockerDiagnosticsResponse;
+  recoveryHold?: IssueWakeDiagnosticRecoveryHold | null;
   truncatedWakeRequests: boolean;
   truncatedActivityRecords: boolean;
   includeInternalIds: boolean;
@@ -2019,10 +2033,20 @@ function buildIssueWakeDiagnosticsResponse(input: {
     input.maxActivityRecords ?? ISSUE_WAKE_DIAGNOSTICS_MAX_ACTIVITY_RECORDS;
   const lookbackDays =
     input.lookbackDays ?? ISSUE_WAKE_DIAGNOSTICS_LOOKBACK_DAYS;
+  const recoveryHold = input.recoveryHold
+    ? {
+        ...input.recoveryHold,
+        recoveryActionId: input.includeInternalIds
+          ? input.recoveryHold.recoveryActionId
+          : null,
+        runId: input.includeInternalIds ? input.recoveryHold.runId : null,
+      }
+    : null;
   const diagnosis = buildIssueWakeDiagnosis({
     issue,
     events,
     blockerDiagnostics: input.blockerDiagnostics,
+    recoveryHold,
     truncated,
     maxWakeRequests,
     maxActivityRecords,
@@ -2033,6 +2057,7 @@ function buildIssueWakeDiagnosticsResponse(input: {
     issue,
     diagnosis,
     likelyReason: diagnosis,
+    recoveryHold,
     events,
     wakeRequestCount: input.wakeRequests.length,
     activityRecordCount: input.activityRecords.length,
@@ -7679,10 +7704,19 @@ export function issueRoutes(
     dbOrTx?: Db;
     /** The resolution keeps the task in review, so a pending review stage is expected. */
     keepsPendingReviewStage?: boolean;
+    /**
+     * GRE-7657: the task moved on since the hold was recorded. The board or the
+     * assignee's manager hands it to the current assignee instead.
+     */
+    handBackToAssignee?: boolean;
   }) {
     const dbOrTx = input.dbOrTx ?? db;
-    const returnOwnerAgentId = input.recoveryAction.returnOwnerAgentId;
+    const recordedOwnerAgentId = input.recoveryAction.returnOwnerAgentId;
+    const returnOwnerAgentId = input.handBackToAssignee
+      ? input.issue.assigneeAgentId
+      : recordedOwnerAgentId;
     if (
+      !recordedOwnerAgentId ||
       !returnOwnerAgentId ||
       input.issue.assigneeAgentId !== returnOwnerAgentId
     ) {
@@ -7692,7 +7726,7 @@ export function issueRoutes(
           code: "recovery_safe_hand_back_owner_mismatch",
           issueId: input.issue.id,
           assigneeAgentId: input.issue.assigneeAgentId,
-          returnOwnerAgentId,
+          returnOwnerAgentId: recordedOwnerAgentId,
         },
       );
     }
@@ -10097,11 +10131,12 @@ export function issueRoutes(
     if (!issue) return;
     if (!(await assertIssueReadAllowed(req, res, issue))) return;
 
-    const [wakeDiagnostic, blockerDiagnostic, includeInternalIds] =
+    const [wakeDiagnostic, blockerDiagnostic, includeInternalIds, recoveryHold] =
       await Promise.all([
         svc.getWakeDiagnostics(issue.id),
         svc.getBlockerDiagnostics(issue.id),
         actorCanReadCompanyScope(req, issue.companyId),
+        getRecoveryHoldSummary(db, issue.companyId, issue.id),
       ]);
     const visibleBlockers = await filterIssuesForActor(
       req,
@@ -10119,6 +10154,7 @@ export function issueRoutes(
       wakeRequests: wakeDiagnostic.wakeRequests,
       activityRecords: wakeDiagnostic.activityRecords,
       blockerDiagnostics: blockerResponse,
+      recoveryHold,
       truncatedWakeRequests: wakeDiagnostic.truncatedWakeRequests,
       truncatedActivityRecords: wakeDiagnostic.truncatedActivityRecords,
       includeInternalIds,
@@ -10678,6 +10714,27 @@ export function issueRoutes(
           }
         }
 
+        // GRE-7657: the task moved to another agent after the hold was
+        // recorded (GRE-1673: Keystone's run stopped, Flint now reviews).
+        // Only the board or the assignee's manager may clear it, and the
+        // hand-back goes to the current assignee, not the agent that left.
+        const reassignedFromAgentId =
+          outcome === "restored" &&
+          executionReconciliation &&
+          requiresExecutionReconciliation(activeRecoveryAction.cause) &&
+          activeRecoveryAction.returnOwnerAgentId &&
+          lockedIssue.assigneeAgentId &&
+          !lockedIssue.assigneeUserId &&
+          lockedIssue.assigneeAgentId !== activeRecoveryAction.returnOwnerAgentId
+            ? activeRecoveryAction.returnOwnerAgentId
+            : null;
+        if (reassignedFromAgentId) {
+          await assertBoardOrManagerOfAgentOnlyTask(
+            req,
+            lockedIssue,
+            tx as unknown as Db,
+          );
+        }
         const reconcilesInReview =
           keepsPendingReview(lockedIssue) &&
           requiresExecutionReconciliation(activeRecoveryAction.cause);
@@ -10690,6 +10747,7 @@ export function issueRoutes(
             recoveryAction: activeRecoveryAction,
             dbOrTx: tx as unknown as Db,
             keepsPendingReviewStage: true,
+            handBackToAssignee: Boolean(reassignedFromAgentId),
           });
         }
         if (
@@ -10710,6 +10768,7 @@ export function issueRoutes(
               activeRecoveryAction.evidence.runId ??
               activeRecoveryAction.evidence.sourceRunId,
             decision: executionReconciliation,
+            reassignedFromAgentId,
           });
         } else if (executionReconciliation) {
           throw conflict(
@@ -10775,6 +10834,40 @@ export function issueRoutes(
               : undefined,
           );
         }
+        let handBackNote: string | null = null;
+        if (reassignedFromAgentId && !chatRetry) {
+          // The new assignee does not retry the other agent's run. It gets a
+          // plain wake after commit, so no continuation is delivered here.
+          await tx
+            .update(issueRecoveryActions)
+            .set({
+              returnOwnerAgentId: lockedIssue.assigneeAgentId,
+              evidence: sql`${issueRecoveryActions.evidence} || ${JSON.stringify({
+                continuationDelivery: "reassigned",
+                reassignedHandBack: {
+                  fromAgentId: reassignedFromAgentId,
+                  toAgentId: lockedIssue.assigneeAgentId,
+                },
+              })}::jsonb`,
+            })
+            .where(eq(issueRecoveryActions.id, activeRecoveryAction.id));
+          const names = new Map(
+            (
+              await tx
+                .select({ id: agents.id, name: agents.name })
+                .from(agents)
+                .where(
+                  inArray(agents.id, [
+                    reassignedFromAgentId,
+                    lockedIssue.assigneeAgentId!,
+                  ]),
+                )
+            ).map((row) => [row.id, row.name]),
+          );
+          const from = names.get(reassignedFromAgentId) ?? "the previous agent";
+          const to = names.get(lockedIssue.assigneeAgentId!) ?? "the current assignee";
+          handBackNote = `The hold was recorded for ${from}, but the task is now assigned to ${to}, so it goes back to ${to}.`;
+        }
         let issue = lockedIssue;
         // A chat is never done or handed on. Restoring it as done or in review
         // puts it back to waiting for the next message, with the same agent,
@@ -10811,14 +10904,16 @@ export function issueRoutes(
             outcome === "restored" &&
             sourceIssueStatus === "todo" &&
             activeRecoveryAction.returnOwnerAgentId != null &&
-            lockedIssue.assigneeAgentId ===
-              activeRecoveryAction.returnOwnerAgentId;
+            (lockedIssue.assigneeAgentId ===
+              activeRecoveryAction.returnOwnerAgentId ||
+              reassignedFromAgentId != null);
           if (safeHandBack) {
             await assertSafeRecoveryHandBackGates({
               req,
               issue: lockedIssue,
               recoveryAction: activeRecoveryAction,
               dbOrTx: tx as unknown as Db,
+              handBackToAssignee: reassignedFromAgentId != null,
             });
           } else {
             await requireRecoverySourceMutationAuthority(
@@ -10954,7 +11049,8 @@ export function issueRoutes(
           outcome === "restored" &&
           issue.status === "todo" &&
           activeRecoveryAction.returnOwnerAgentId != null &&
-          issue.assigneeAgentId === activeRecoveryAction.returnOwnerAgentId
+          (issue.assigneeAgentId === activeRecoveryAction.returnOwnerAgentId ||
+            handBackNote != null)
             ? "handed_back"
             : outcome === "restored" && issue.status === "done"
               ? "owner_completed"
@@ -10967,13 +11063,19 @@ export function issueRoutes(
             actionId: activeRecoveryAction.id,
             status: actionStatus,
             outcome: recordedOutcome,
-            resolutionNote: resolutionNote ?? null,
+            resolutionNote:
+              [resolutionNote, handBackNote].filter(Boolean).join(" ") || null,
           },
           tx,
         );
         if (!recoveryAction) throw notFound("Active recovery action not found");
 
-        return { issue, recoveryAction, chatRetry };
+        return {
+          issue,
+          recoveryAction,
+          chatRetry,
+          wakeReassignedAssignee: handBackNote != null,
+        };
       });
       if (result.replayed) {
         res.json({
@@ -11045,11 +11147,12 @@ export function issueRoutes(
           );
         }
       } else if (
-        !executionReconciliation &&
-        sourceIssueStatus === "todo" &&
         result.issue.assigneeAgentId &&
-        (existing.status !== result.issue.status ||
-          existing.assigneeAgentId !== result.issue.assigneeAgentId)
+        (result.wakeReassignedAssignee ||
+          (!executionReconciliation &&
+            sourceIssueStatus === "todo" &&
+            (existing.status !== result.issue.status ||
+              existing.assigneeAgentId !== result.issue.assigneeAgentId)))
       ) {
         try {
           await enqueueRecoveryActionWakeup(result.issue.assigneeAgentId, {
