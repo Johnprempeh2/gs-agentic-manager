@@ -173,11 +173,11 @@
       "path": "r2.platformFailureRate",
       "samplesPath": "r2.platformFinished",
       "minSamples": 30,
-      "baseline": 0.0188,
-      "baselineSamples": 160,
-      "baselineWindow": "week to 2026-09-28, recollected 2026-10-04 (3 platform failures of 160 finished runs; 5 rejected logins left out; GRE-590)",
-      "margin": "Limit unchanged at 8%, the limit John accepted on GRE-69; GRE-590 only moved it from the all-in rate to the platform rate (rejected logins left out). Week to 2026-10-04 measured 4.9% (85/1736, 95% CI 4.0-6.0%), so a normal week sits under the limit.",
-      "max": 0.08
+      "baseline": 0.00295,
+      "baselineSamples": 6810,
+      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-09, 11-16, 11-23 (06-01-45 rerun), 11-30 and 12-07 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-07 after the 7 Dec weekly run marked the row LOOSE (GRE-7661, GRE-7652). Baseline is the median weekly rate.",
+      "margin": "Limit 8% -> 1.5% (about 5x baseline). Weekly rates: 1.02% (24/2358), 0.36% (4/1117), 0.30% (2/677), 0.10% (1/1025), 0.18% (3/1633); worst week 3.45x baseline, 0.68x the limit. The counts are small, so the margin is wide: at ~1 000 runs a week, 1.5% is 15 failures where the baseline expects 3 (Poisson 95% upper bound ~7). The October weeks (1.1-2.0%, before the fixes) would now breach. Previous limit 8% (GRE-69, GRE-590).",
+      "max": 0.015
     },
     {
       "id": "r2-unattended-recovery-share",
@@ -216,11 +216,11 @@
       "path": "s1.p95Ms",
       "samplesPath": "s1.sampleSize",
       "minSamples": 20,
-      "baseline": 498916,
-      "baselineSamples": 190,
-      "baselineWindow": "week to 2026-09-28 (GRE-69)",
-      "margin": "+50% (498 916 -> 750 000 ms), unchanged limit accepted by John on GRE-69. Now measured on n=190, so the p95 is a real tail rather than the single slowest run.",
-      "max": 750000
+      "baseline": 47425,
+      "baselineSamples": 6702,
+      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-09, 11-16, 11-23 (06-01-45 rerun), 11-30 and 12-07 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-07 after the 7 Dec weekly run marked the row LOOSE (GRE-7661, GRE-7652). Baseline is the median weekly p95.",
+      "margin": "Limit 750 000 -> 120 000 ms (+153%). Weekly p95s: 104 043, 42 989, 36 860, 65 646, 47 425 ms; worst week 2.19x baseline, 0.87x the limit. A p95 is the noisiest weekly number, so it keeps a wider margin than the median rows, like the S2 p95 rows. Previous limit 750 000 ms (GRE-69).",
+      "max": 120000
     },
     {
       "id": "s1-work-median",
@@ -230,11 +230,11 @@
       "path": "s1.work.medianMs",
       "samplesPath": "s1.work.sampleSize",
       "minSamples": 20,
-      "baseline": 128765,
-      "baselineSamples": 1541,
-      "baselineWindow": "week to 2026-10-05, first full week after the GRE-4 release (GRE-75). The GRE-74 week to 2026-09-28 was 48 373 ms on n=179 (50 360 ms on n=134 when recomputed now); this week is 2.7x that on 8.6x the runs, reported on GRE-75.",
-      "margin": "+55% (128 765 -> 200 000 ms). Only one post-release week exists: daily medians ranged 51-258 s and the overlapping week to 2026-10-01 was 112 694 ms (0.88x). The limit guards against a further slowdown from today's level; recheck it after a second week.",
-      "max": 200000
+      "baseline": 44495.5,
+      "baselineSamples": 6253,
+      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-09, 11-16, 11-23 (06-01-45 rerun), 11-30 and 12-07 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-07 after the 7 Dec weekly run marked the row LOOSE (GRE-7661, GRE-7652). Baseline is the median weekly median.",
+      "margin": "Limit 200 000 -> 67 000 ms (+51%). Weekly medians: 54 618, 50 867, 33 714, 39 624.5, 44 495.5 ms; worst week 1.23x baseline, 0.82x the limit. Previous limit 200 000 ms (GRE-75).",
+      "max": 67000
     },
     {
       "id": "s1-work-p95",
@@ -244,11 +244,11 @@
       "path": "s1.work.p95Ms",
       "samplesPath": "s1.work.sampleSize",
       "minSamples": 20,
-      "baseline": 1399105,
-      "baselineSamples": 1541,
-      "baselineWindow": "week to 2026-10-05, first full week after the GRE-4 release (GRE-75). The GRE-74 week to 2026-09-28 was 553 872 ms on n=179; this week is 2.5x that.",
-      "margin": "+50% (1 399 105 -> 2 100 000 ms). Daily p95s ranged 715-2 095 s, so no single day of the baseline week breaks the limit; the overlapping week to 2026-10-01 was 1 576 131 ms (1.13x).",
-      "max": 2100000
+      "baseline": 661496,
+      "baselineSamples": 6253,
+      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-09, 11-16, 11-23 (06-01-45 rerun), 11-30 and 12-07 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-07 after the 7 Dec weekly run marked the row LOOSE (GRE-7661, GRE-7652). Baseline is the median weekly p95.",
+      "margin": "Limit 2 100 000 -> 1 000 000 ms (+51%). Weekly p95s: 661 496, 671 027, 624 903, 715 770, 597 513 ms; worst week 1.08x baseline, 0.72x the limit. Previous limit 2 100 000 ms (GRE-75).",
+      "max": 1000000
     }
   ]
 }

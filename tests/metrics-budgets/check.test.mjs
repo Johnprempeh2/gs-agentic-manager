@@ -72,12 +72,12 @@ function fixtureFor(file) {
 test("the committed R2 budgets judge the platform rate, not login refusals, and floor the unattended share", () => {
   const r2 = config.budgets.filter((budget) => budget.number === "R2");
   assert.deepEqual(r2.map((budget) => budget.path).sort(), ["r2.platformFailureRate", "r2.unattendedRecoveryShare"]);
-  const report = (fields) => ({ measuredAt: new Date().toISOString(), r2: { platformFinished: 200, failuresWithIssue: 50, platformFailureRate: 0.03, unattendedRecoveryShare: 0.5, ...fields } });
+  const report = (fields) => ({ measuredAt: new Date().toISOString(), r2: { platformFinished: 200, failuresWithIssue: 50, platformFailureRate: 0.003, unattendedRecoveryShare: 0.5, ...fields } });
   const failing = (fields) => checkBudgets(config, { group: "weekly", readReport: () => report(fields) })
     .results.filter((entry) => entry.number === "R2" && entry.status === "fail").map((entry) => entry.id);
   assert.deepEqual(failing({}), []);
   assert.deepEqual(failing({ failureRate: 0.2, loginRefusals: 30 }), [], "a login outage alone does not break R2");
-  assert.deepEqual(failing({ platformFailureRate: 0.09 }), ["r2-platform-failure-rate"]);
+  assert.deepEqual(failing({ platformFailureRate: 0.02 }), ["r2-platform-failure-rate"], "a 2% week passed the old 8% limit and fails the 1.5% one (GRE-7661)");
   assert.deepEqual(failing({ unattendedRecoveryShare: 0.3 }), ["r2-unattended-recovery-share"]);
 });
 
@@ -92,6 +92,10 @@ test("the committed S1-work budgets fail on a regressed weekly report and pass a
   assert.deepEqual(failing((report) => { report.s1.work.medianMs *= 2; }), ["s1-work-median"]);
   assert.deepEqual(failing((report) => { report.s1.work.p95Ms *= 2; }), ["s1-work-p95"]);
   assert.deepEqual(failing((report) => { report.s1.work.sampleSize = 19; }), [], "a thin week is not enough data, not a fail (GRE-7658)");
+  // Each value passed the limits before the GRE-7661 re-baseline.
+  assert.deepEqual(failing((report) => { report.s1.p95Ms = 200_000; }), ["s1-wake-to-action-p95"]);
+  assert.deepEqual(failing((report) => { report.s1.work.medianMs = 100_000; }), ["s1-work-median"]);
+  assert.deepEqual(failing((report) => { report.s1.work.p95Ms = 1_500_000; }), ["s1-work-p95"]);
 });
 
 test("a weekly row under minSamples is NOT ENOUGH DATA with its sample size and the group passes (GRE-7658)", () => {
