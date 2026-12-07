@@ -101,6 +101,8 @@ export const lanes = {
       // GRE-7052: a review kept alive only by wakes queued over 24h ago shows as stalled, not covered.
       // GRE-7242: an agent reviewer with no run or wake on the task in 24h shows as stalled, not covered.
       `${server}issue-review-attention.test.ts`,
+      // GRE-7657: a hold from agent A's run is named in wake diagnostics, its parked wakes are not cover, and it clears to the new assignee.
+      `${server}recovery-hold-after-reassign.test.ts`,
     ],
   },
   grading: {
