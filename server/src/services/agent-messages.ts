@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   agents,
+  approvals,
   authUsers,
   companies,
   companyMemberships,
@@ -40,7 +41,16 @@ import { teamChatService } from "./team-chats.js";
 const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
 const HOUR_MS = 60 * 60_000;
 
-type OrgRow = { id: string; name: string; role: string; status: string; reportsTo: string | null; createdAt: Date };
+type OrgRow = { id: string; name: string; role: string; title?: string | null; status: string; reportsTo: string | null; createdAt: Date };
+
+const C_SUITE_ROLES = new Set(["ceo", "cto", "cmo", "cfo"]);
+/** "Chief Marketing Officer", "CMO", "COO, Operations" and the like. */
+const C_SUITE_TITLE = /\bchief\b/i;
+const C_SUITE_ACRONYM = /\bC[A-Z]{1,2}O\b/;
+
+export function isCSuite(row: Pick<OrgRow, "role" | "title">): boolean {
+  return C_SUITE_ROLES.has(row.role) || (row.title ? C_SUITE_TITLE.test(row.title) || C_SUITE_ACRONYM.test(row.title) : false);
+}
 
 /**
  * The lead and the executives under it. Mirrors the UI's resolveLeadAgent: a
@@ -56,10 +66,11 @@ export function resolveExecutives(rows: readonly OrgRow[]): { leadId: string | n
     .sort((a, b) => (reports.get(b.id) ?? 0) - (reports.get(a.id) ?? 0) || a.createdAt.getTime() - b.createdAt.getTime());
   const lead = active.find((row) => row.role === "ceo") ?? roots[0] ?? null;
   if (!lead) return { leadId: null, executiveIds: new Set() };
-  return {
-    leadId: lead.id,
-    executiveIds: new Set([lead.id, ...active.filter((row) => row.reportsTo === lead.id).map((row) => row.id)]),
-  };
+  // Who may message people (John, 7 Dec): the lead, the C-suite, and any agent that leads a team.
+  // Everyone else reports to their manager, so the lead shapes the chain of command through the org chart.
+  const executiveIds = new Set<string>([lead.id]);
+  for (const row of active) if (isCSuite(row) || (reports.get(row.id) ?? 0) > 0) executiveIds.add(row.id);
+  return { leadId: lead.id, executiveIds };
 }
 
 /** The executive an agent reports up to (walking the chart), for the refusal message. */
@@ -90,7 +101,7 @@ export function agentMessageService(
 
   async function orgChart(companyId: string): Promise<OrgRow[]> {
     return db
-      .select({ id: agents.id, name: agents.name, role: agents.role, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+      .select({ id: agents.id, name: agents.name, role: agents.role, title: agents.title, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
       .from(agents)
       .where(eq(agents.companyId, companyId));
   }
@@ -105,8 +116,8 @@ export function agentMessageService(
     const above = executiveAbove(rows, agentId, executiveIds);
     throw forbidden(
       above
-        ? `Only Everest and the executive agents message people directly. Report this to ${above.name} instead, who decides what reaches them.`
-        : "Only Everest and the executive agents message people directly. Report this to your manager instead.",
+        ? `Only Everest, the C-suite and team leads message people directly. Report this to ${above.name} instead, who decides what reaches them.`
+        : "Only Everest, the C-suite and team leads message people directly. Report this to your manager instead.",
     );
   }
 
@@ -211,6 +222,17 @@ export function agentMessageService(
       const self = await assertExecutive(companyId, agentId);
       await assertMayMessage(companyId, agentId, input.userId);
       const at = now();
+      if (input.approvalId) {
+        // An approval card in the chat (John, 7 Dec): only one of this company's open approvals.
+        const [approval] = await db
+          .select({ status: approvals.status })
+          .from(approvals)
+          .where(and(eq(approvals.id, input.approvalId), eq(approvals.companyId, companyId)));
+        if (!approval) throw unprocessable("No approval with that id in this company. List them with GET /api/companies/{companyId}/approvals?status=pending.");
+        if (approval.status !== "pending" && approval.status !== "revision_requested") {
+          throw unprocessable(`That approval is already ${approval.status}. Send the message without approvalId.`);
+        }
+      }
 
       // Pick the chat: a named group both are in, else the direct chat (opened on first use).
       let chat: { id: string; identifier: string | null; title: string; originKind: string | null; originId: string | null; kind: "direct" | "group" };
@@ -254,7 +276,11 @@ export function agentMessageService(
         throw tooManyRequests(`You have sent ${count} messages to this person in the last hour. Wait, or put the rest in one message.`);
       }
 
-      const outreach: NonNullable<IssueCommentMetadata["outreach"]> = { priority: input.priority, subjectKey: input.subjectKey ?? null };
+      const outreach: NonNullable<IssueCommentMetadata["outreach"]> = {
+        priority: input.priority,
+        subjectKey: input.subjectKey ?? null,
+        ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+      };
       // The comment service rebuilds an agent comment's metadata, so the
       // outreach marker is set on the saved row afterwards.
       const markOutreach = async (id: string, existing: IssueCommentMetadata | null) => {
@@ -296,7 +322,7 @@ export function agentMessageService(
       await logActivity(db, {
         companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
         action: "agent.message_sent", entityType: "issue", entityId: chat.id,
-        details: { toUserId: input.userId, commentId, chatKind: chat.kind, priority: input.priority, subjectKey: input.subjectKey ?? null, updated },
+        details: { toUserId: input.userId, commentId, chatKind: chat.kind, priority: input.priority, subjectKey: input.subjectKey ?? null, approvalId: input.approvalId ?? null, updated },
       });
 
       // Every message notifies; the person's own quiet hours and pause still apply.

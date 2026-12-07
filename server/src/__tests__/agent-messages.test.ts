@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import {
   activityLog,
   agents,
+  approvals,
   authUsers,
   companyMemberships,
   issueComments,
@@ -25,7 +26,7 @@ import {
   useEmbeddedPostgres,
 } from "./helpers/route-test-harness.js";
 
-const row = (id: string, extra: Partial<{ role: string; status: string; reportsTo: string | null; createdAt: Date }> = {}) => ({
+const row = (id: string, extra: Partial<{ role: string; title: string | null; status: string; reportsTo: string | null; createdAt: Date }> = {}) => ({
   id, name: id, role: "general", status: "idle", reportsTo: null, createdAt: new Date("2026-01-01"), ...extra,
 });
 
@@ -42,6 +43,20 @@ describe("resolveExecutives", () => {
     expect([...executiveIds].sort()).toEqual(["everest", "sales"]);
   });
 
+  it("lets the C-suite and team leads message people, but not other direct reports of the lead", () => {
+    const rows = [
+      row("everest", { role: "ceo" }),
+      row("mikey", { role: "general", title: "Chief Marketing Officer", reportsTo: "everest" }),
+      row("ops", { title: "COO", reportsTo: "everest" }),
+      row("finance", { role: "cfo", reportsTo: "everest" }),
+      row("mica", { role: "designer", reportsTo: "everest" }),
+      row("junior", { role: "designer", reportsTo: "mica" }),
+      row("helper", { reportsTo: "everest" }),
+      row("coach", { title: "Coach", reportsTo: "everest" }),
+    ];
+    expect([...resolveExecutives(rows).executiveIds].sort()).toEqual(["everest", "finance", "mica", "mikey", "ops"]);
+  });
+
   it("without a ceo, leads from the root with the most reports", () => {
     const rows = [row("lonely"), row("top"), row("a", { reportsTo: "top" }), row("b", { reportsTo: "top" })];
     expect(resolveExecutives(rows).leadId).toBe("top");
@@ -52,6 +67,7 @@ describeEmbeddedPostgres("agent messages", () => {
   const ctx = useEmbeddedPostgres("gsam-agent-messages-", {
     resetEach: async (db) => {
       await db.delete(activityLog);
+      await db.delete(approvals);
       await db.delete(issueReadStates);
       await db.delete(issueParticipants);
       await db.delete(issueComments);
@@ -137,6 +153,22 @@ describeEmbeddedPostgres("agent messages", () => {
     const second = await service().send(companyId, sales.id, { userId: john, body: "Two", priority: "normal" });
     expect(second.issueId).toBe(first.issueId);
     expect(second.updated).toBe(false);
+  });
+
+  it("puts a pending approval on the message as a card, and refuses a decided or unknown one", async () => {
+    const { companyId, john, everest } = await seed();
+    const [pending] = await ctx.db.insert(approvals).values({ companyId, type: "hire_agent", payload: { name: "Sales assistant" } }).returning();
+    const [done] = await ctx.db.insert(approvals).values({ companyId, type: "hire_agent", status: "approved", payload: {} }).returning();
+    const app = agentApp(companyId, everest.id);
+    const ok = await request(app).post("/api/agents/me/messages").send({ userId: john, body: "Hire a sales assistant?", approvalId: pending!.id });
+    expect(ok.status).toBe(201);
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, ok.body.commentId));
+    expect(comment!.metadata?.outreach).toEqual({ priority: "normal", subjectKey: null, approvalId: pending!.id });
+    const decided = await request(app).post("/api/agents/me/messages").send({ userId: john, body: "Again", approvalId: done!.id });
+    expect(decided.status).toBe(422);
+    expect(decided.body.error).toContain("already approved");
+    const unknown = await request(app).post("/api/agents/me/messages").send({ userId: john, body: "Again", approvalId: randomUUID() });
+    expect(unknown.status).toBe(422);
   });
 
   it("refuses agents below the executives and names who to report to", async () => {

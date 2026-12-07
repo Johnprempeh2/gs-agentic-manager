@@ -144,6 +144,7 @@ import { pushNotificationService } from "./services/push-notifications.js";
 import { morningSummaryService } from "./services/morning-summary.js";
 import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
+import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
 import { defaultConnectivityStateFile } from "./services/connectivity-watch.js";
 import { buildRuntimeApiCandidateUrls, choosePrimaryRuntimeApiUrl } from "./runtime-api.js";
 import { isLoopbackHost, rewriteLoopbackUrlPort } from "./url-utils.js";
@@ -2449,6 +2450,17 @@ async function startServerWithDatabaseTeardown(
     agentDailyDigestTimer.unref?.();
   };
   scheduleAgentDailyDigestRound(60_000);
+
+  // The lead agent's "Keep people posted" routine (John, 6 Dec 2026): made
+  // once per company, shortly after start. Archiving it turns it off for good.
+  const agentMessageRoutineTimer = setTimeout(() => {
+    void ensureAgentMessageRoutines(db as any)
+      .then((created) => {
+        if (created > 0) logger.info({ created }, "created Keep people posted routines");
+      })
+      .catch((err) => logger.warn({ err }, "could not create Keep people posted routines"));
+  }, 90_000);
+  agentMessageRoutineTimer.unref?.();
 
   if (config.databaseBackupEnabled) {
     const backupIntervalMs = config.databaseBackupIntervalMinutes * 60 * 1000;

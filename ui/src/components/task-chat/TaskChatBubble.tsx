@@ -35,6 +35,7 @@ import {
   type AttachmentRef,
 } from "./task-chat-attachments";
 import { TaskChatSystemNotice } from "./TaskChatSystemNotice";
+import { TaskChatApprovalCard } from "./TaskChatApprovalCard";
 import type { TaskChatMessageItem } from "./task-chat-model";
 import { attachmentThumbnailSrc } from "../../lib/issue-attachments";
 import { safeNavigableUrl } from "@/lib/safe-url";
@@ -392,6 +393,9 @@ function TaskChatBubbleContent({
             })}
           </AttachmentGroup>
         </div>
+      ) : null}
+      {item.author === "agent" && item.outreach?.approvalId ? (
+        <TaskChatApprovalCard approvalId={item.outreach.approvalId} />
       ) : null}
       {!isHuman && item.verificationCaveats?.length ? (
         <div
