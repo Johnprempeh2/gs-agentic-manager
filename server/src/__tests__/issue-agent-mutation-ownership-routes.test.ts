@@ -1595,6 +1595,17 @@ describe("agent issue mutation checkout ownership", () => {
     );
   });
 
+  it("rejects a two-assignee update before it stops the outgoing run", async () => {
+    mockIssueService.getById.mockResolvedValue(makeIssue({ executionRunId: ownerRunId }));
+    const app = await createApp(boardActor());
+
+    const res = await request(app).patch(`/api/issues/${issueId}`).send({ assigneeUserId: "board-user" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(mockHeartbeatService.cancelRun).not.toHaveBeenCalled();
+    expect(mockIssueService.update).not.toHaveBeenCalled();
+  });
+
   it("allows board-created issues to pass explicit responsibleUserId as trusted attribution", async () => {
     const app = await createApp(boardActor());
 

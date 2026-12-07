@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { contentDispositionHeader } from "../attachment-types.js";
 import { pipeline } from "node:stream/promises";
 import { Router, type Request, type Response } from "express";
 import { ZodError } from "zod";
@@ -902,7 +903,7 @@ export function fileResourceRoutes(db: Db, opts: {
         }
         res.setHeader("Cache-Control", "private, max-age=60");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Disposition", `attachment; filename="${safeAttachmentFilename(result.resource.title)}"`);
+        res.setHeader("Content-Disposition", contentDispositionHeader("attachment", safeAttachmentFilename(result.resource.title)));
         await pipeline(createReadStream(result.realPath), res);
         return;
       }
