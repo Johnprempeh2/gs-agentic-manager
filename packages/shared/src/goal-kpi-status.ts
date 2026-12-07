@@ -61,6 +61,8 @@ export interface KpiPlan {
   createdAt: Date | string;
   /** Goal status; a "draft" KPI has no status. */
   status?: string | null;
+  /** Free-text unit ("installs", "%", "hours"); used to tell counts from measures. */
+  unit?: string | null;
 }
 
 export interface KpiReadingPoint {
@@ -94,6 +96,19 @@ export function plannedKpiValue(
   if (end <= start) return target.value;
   const fraction = Math.min(1, Math.max(0, (dayNumber(date) - start) / (end - start)));
   return baseline.value + (target.value - baseline.value) * fraction;
+}
+
+/** Units that measure rather than count, even when baseline and target are whole. */
+const MEASURE_UNIT = /%|percent|\bper\b|\b(hours?|hrs?|minutes?|mins?|seconds?|secs?|ms|days?|weeks?|years?)\b|[£$€]|\b(gbp|usd|eur)\b/i;
+
+/**
+ * A KPI counts whole things (installs, clients, issues) when its baseline and
+ * target are whole numbers and its unit is not a measure such as % or hours.
+ * GRE-7632.
+ */
+export function isCountKpi(baseline: number, target: number, unit: string | null | undefined): boolean {
+  if (!Number.isInteger(baseline) || !Number.isInteger(target)) return false;
+  return !unit || !MEASURE_UNIT.test(unit);
 }
 
 /**
@@ -138,7 +153,12 @@ export function computeKpiStatus(
     };
   }
 
-  const planned = plannedKpiValue(baseline, target, latest.readingDate);
+  // A quarter of an install cannot happen: a count KPI's plan rounds to the
+  // whole number already due, toward the baseline (GRE-7632).
+  const linear = plannedKpiValue(baseline, target, latest.readingDate);
+  const planned = isCountKpi(baseline.value, target.value, plan.unit)
+    ? (direction === "down" ? Math.ceil(linear - 1e-9) : Math.floor(linear + 1e-9))
+    : linear;
   const gap = Math.max(
     gapPercent(latest.value, planned, baseline.value, target.value, direction),
     gapPercent(latest.value, planned, baseline.value, planned, direction, Math.abs(target.value - baseline.value) * 0.1),
