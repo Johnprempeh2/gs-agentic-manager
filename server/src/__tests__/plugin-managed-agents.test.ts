@@ -432,11 +432,11 @@ describeEmbeddedPostgres("plugin-managed agents", () => {
   });
 
   it("materializes declared instructions and creates the hire approval when board approval is required", async () => {
-    const previousHome = process.env.PAPERCLIP_HOME;
-    const previousInstance = process.env.PAPERCLIP_INSTANCE_ID;
+    const previousHome = process.env.GSAM_HOME;
+    const previousInstance = process.env.GSAM_INSTANCE_ID;
     const tempHome = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-managed-agent-home-")));
-    process.env.PAPERCLIP_HOME = tempHome;
-    process.env.PAPERCLIP_INSTANCE_ID = "test";
+    process.env.GSAM_HOME = tempHome;
+    process.env.GSAM_INSTANCE_ID = "test";
     try {
       const pluginManifest = manifest();
       pluginManifest.agents![0] = {
@@ -467,10 +467,10 @@ describeEmbeddedPostgres("plugin-managed agents", () => {
       expect(again.agentId).toBe(created.agentId);
       expect(await db.select().from(approvals)).toHaveLength(1);
     } finally {
-      if (previousHome === undefined) delete process.env.PAPERCLIP_HOME;
-      else process.env.PAPERCLIP_HOME = previousHome;
-      if (previousInstance === undefined) delete process.env.PAPERCLIP_INSTANCE_ID;
-      else process.env.PAPERCLIP_INSTANCE_ID = previousInstance;
+      if (previousHome === undefined) delete process.env.GSAM_HOME;
+      else process.env.GSAM_HOME = previousHome;
+      if (previousInstance === undefined) delete process.env.GSAM_INSTANCE_ID;
+      else process.env.GSAM_INSTANCE_ID = previousInstance;
       await fs.rm(tempHome, { recursive: true, force: true });
     }
   });

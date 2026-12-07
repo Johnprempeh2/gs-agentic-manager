@@ -398,7 +398,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      await onLog("stderr", `[paperclip] Pi cannot start: ${reason}\n`);
+      await onLog("stderr", `[gsam] Pi cannot start: ${reason}\n`);
       return {
         exitCode: 1,
         signal: null,

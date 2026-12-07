@@ -41,7 +41,7 @@ const ADAPTER_MANAGED_SESSION_POLICY: SessionCompactionPolicy = {
 // "Context compression made no progress for 300.0s (total wait 300.0s, ceiling
 // 600.0s); continuing without compression", and the session row records
 // compression_failure_error backoff:stall_interrupted. That burns half the run
-// budget and then still fails, so hermes sessions must be rotated by Paperclip
+// budget and then still fails, so hermes sessions must be rotated by GS Agentic Manager
 // rather than trusted to compress themselves.
 //
 // maxSessionRuns and maxSessionAgeHours complement each other across agent
