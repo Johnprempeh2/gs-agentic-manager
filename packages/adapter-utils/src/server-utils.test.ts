@@ -1626,6 +1626,9 @@ describe("renderPaperclipWakePrompt", () => {
       "instead of polling agents, sessions, or processes",
     );
     expect(DEFAULT_GSAM_AGENT_PROMPT_TEMPLATE).toContain(
+      "Your run ends when your turn ends. Background-task notifications and other runs will not wake you. Wait in the foreground (bounded), or set an issue monitor before you end.",
+    );
+    expect(DEFAULT_GSAM_AGENT_PROMPT_TEMPLATE).toContain(
       "Create child issues directly when you know what needs to be done",
     );
     expect(DEFAULT_GSAM_AGENT_PROMPT_TEMPLATE).toContain(
@@ -1731,6 +1734,9 @@ describe("renderPaperclipWakePrompt", () => {
       );
       expect(prompt).toContain(
         "evidence, not valid liveness paths by themselves",
+      );
+      expect(prompt).toContain(
+        "Your run ends when your turn ends. Background-task notifications and other runs will not wake you. Wait in the foreground (bounded), or set an issue monitor before you end.",
       );
       expect(prompt).toContain(
         "Use child issues for long or parallel delegated work instead of polling",
