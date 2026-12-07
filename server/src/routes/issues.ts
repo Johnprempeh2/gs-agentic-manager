@@ -44,6 +44,7 @@ import { queuedInteractionId, readQueuedInteractionResponse, hasQueuedInteractio
 import { deliverConversationComments, isConversation } from "../services/agent-conversations.js";
 import { isBoardQuestionChat, strategyBoardChatService } from "../services/strategy-board-chat.js";
 import { chatStats, isTeamChat, teamChatService } from "../services/team-chats.js";
+import { closedTaskAssigneeMentionNotice, postClosedTaskMentionNote } from "../services/closed-task-mention-notice.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { getExecutionBlocker, getRecoveryHoldSummary } from "../services/execution-blocker.js";
 import {
@@ -21469,8 +21470,38 @@ export function issueRoutes(
         }
       })();
 
+      // GRE-7721: the assignee's mention wake on a closed task is cancelled at
+      // dispatch (continuation_task_closed). Tell the commenter now.
+      let closedMentionNotice: string | null = null;
+      if (
+        ["done", "cancelled"].includes(currentIssue.status) &&
+        currentIssue.assigneeAgentId &&
+        !isTeamChat(currentIssue)
+      ) {
+        // Best effort: the comment is committed, so a failure here only drops the notice.
+        try {
+          closedMentionNotice = closedTaskAssigneeMentionNotice({
+            status: currentIssue.status,
+            assigneeAgentId: currentIssue.assigneeAgentId,
+            mentionedAgentIds: await svc.findMentionedAgents(currentIssue.companyId, req.body.body),
+            commentFromAssignee:
+              commentIsFromAssigneeRun ||
+              (actor.actorType === "agent" && actor.actorId === currentIssue.assigneeAgentId),
+          });
+          if (closedMentionNotice) {
+            await postClosedTaskMentionNote(db, {
+              issueId: currentIssue.id,
+              commentId: comment.id,
+              notice: closedMentionNotice,
+            });
+          }
+        } catch (err) {
+          logger.warn({ err, issueId: currentIssue.id }, "failed to post closed-task mention notice");
+        }
+      }
+
       await queueTaskWatchdogEvaluation(currentIssue, actor.runId);
-      res.status(201).json(comment);
+      res.status(201).json(closedMentionNotice ? { ...comment, notice: closedMentionNotice } : comment);
     },
   );
 
