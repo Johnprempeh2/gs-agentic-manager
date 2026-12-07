@@ -107,6 +107,8 @@ const ID_ROUTES_NOT_SWEPT: Record<string, string> = {
     + "the revoke handler only matches the caller's own sessions.",
   "/api/admin/users/:userId": "Instance-admin only; the id is a user, not a company record.",
   "/api/adapters/:type": "Adapter types are instance-wide code, not company records.",
+  "/api/voice-calls/:callId": "Voice calls live in memory only for the length of the call; turns and hang-up "
+    + "refuse anyone but the user who started it, and the call MCP refuses any key but that call's own board key.",
   "/api/skills/:skillName": "Bundled skill docs, the same for every company.",
   "/api/skills/catalog/:catalogId": "Instance-wide skill catalog, the same for every company.",
   "/api/teams/catalog/:catalogId": "Instance-wide team catalog, the same for every company.",
