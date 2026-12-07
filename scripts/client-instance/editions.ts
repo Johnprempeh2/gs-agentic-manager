@@ -66,7 +66,8 @@ export const MANAGED_FEATURES_OFF = [
   "enableStrategy",
   // GRE-1135: board control panel. Off in Managed; the strategy edition passes
   // it on Managed plus (Harbor's edition doc on GRE-1136, section 5). Needs
-  // enableStrategy (D2 rule 1 on GRE-1354).
+  // enableStrategy (D2 rule 1 on GRE-1354). GRE-7701 graduated it for
+  // Greatstone and self-hosted; client editions keep the gate (GRE-1633).
   "enableStrategyBoard",
   // GRE-1743: paid model checks on tool results. Off in client installs until
   // Beacon's beta scorecard passes it; the operator owns the spend decision.

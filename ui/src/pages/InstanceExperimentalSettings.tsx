@@ -278,11 +278,10 @@ export function InstanceExperimentalSettings() {
   const enableIntelligence = experimentalQuery.data?.enableIntelligence === true;
   const enableGoalsSidebarLink = experimentalQuery.data?.enableGoalsSidebarLink === true;
   const enablePromptInjectionModelChecks = experimentalQuery.data?.enablePromptInjectionModelChecks === true;
-  // GRE-1382: the Board add-on needs the Strategy module. Strategy graduated
-  // (GRE-7700), so only a managed config can hold it off.
-  const enableStrategy = experimentalQuery.data?.enableStrategy === true;
+  // GRE-7701: the Board control panel graduated, so it has no switch here. It
+  // still reads off when a managed config, the entitlement document or
+  // Strategy holds it off; then the secretary setting hides too.
   const enableStrategyBoard = experimentalQuery.data?.enableStrategyBoard === true;
-  const boardBlockedByManagedStrategy = managedKeys.enableStrategy?.managed === true && !enableStrategy;
   const enablePaperclipDeveloperMode =
     experimentalQuery.data?.enablePaperclipDeveloperMode === true;
   const enableFirstTaskPlanProposal =
@@ -342,18 +341,6 @@ export function InstanceExperimentalSettings() {
         </div>
 
 
-
-        <ExperimentalToggleCard
-          title="Board control panel"
-          description="The board's view of the strategy: status by area, biggest slippages first, changes since the last board pack, slippage alerts to the chair, “Why?” requests and the quarterly board pack."
-          footnote="Turning it off hides the Board page, the alerts and the board packs; nothing is deleted."
-          checked={enableStrategyBoard}
-          onCheckedChange={(checked) => toggleMutation.mutate({ enableStrategyBoard: checked })}
-          disabled={toggleMutation.isPending || boardBlockedByManagedStrategy}
-          settingKey="enableStrategyBoard"
-          managed={managedKeys.enableStrategyBoard}
-          ariaLabel="Toggle board control panel experimental setting"
-        />
 
         {enableStrategyBoard ? (
           <BoardSecretarySetting

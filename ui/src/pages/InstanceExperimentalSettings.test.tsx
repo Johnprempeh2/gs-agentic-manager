@@ -602,6 +602,14 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).not.toContain("Strategy");
   });
 
+  it("no longer shows a Board control panel toggle (graduated, GRE-7701)", async () => {
+    currentExperimentalSettings = { ...currentExperimentalSettings, enableStrategy: true, enableStrategyBoard: true };
+    await renderPage();
+
+    expect(container.querySelector(BOARD_TOGGLE_SELECTOR)).toBeNull();
+    expect(container.textContent).not.toContain("Board control panel");
+  });
+
   it("no longer shows Environments, File Viewer or Server Info toggles (graduated, GRE-1623)", async () => {
     setWorktreeRuntimeMeta(true);
     await renderPage();

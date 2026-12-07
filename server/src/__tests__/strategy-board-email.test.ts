@@ -26,7 +26,7 @@ import {
   toolConnections,
 } from "@greatstone/db";
 import type { EmailSendInput, StrategyBoardSettings } from "@greatstone/shared";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { goalRoutes } from "../routes/goals.js";
 import { strategyBoardRoutes } from "../routes/strategy-board.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
@@ -48,6 +48,7 @@ import {
   useEmbeddedPostgres,
   type BoardActor,
 } from "./helpers/route-test-harness.js";
+import { setManagedBoardSwitch } from "./helpers/managed-board-switch.js";
 
 function dayOffset(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -104,7 +105,10 @@ describeEmbeddedPostgres("board email (GRE-1187)", () => {
     const settings = instanceSettingsService(ctx.db);
     await settings.updateExperimental({ enableStrategyBoard: true, enableChatConnectors: true });
     await settings.updateGeneral({ strategyBoardEmail: { meetingReminders: true, slippageAlerts: true, whyRequests: true } });
+    setManagedBoardSwitch(true);
   });
+  // GRE-7701: a stored "off" is ignored, so the switch goes off by a managed pin.
+  afterEach(() => setManagedBoardSwitch(true));
 
   async function addPerson(companyId: string, role: "owner" | "admin" | "operator" | "viewer", name: string, email: string | null = `${name}@example.test`) {
     const userId = `user-${name}-${randomUUID().slice(0, 6)}`;
@@ -388,10 +392,10 @@ describeEmbeddedPostgres("board email (GRE-1187)", () => {
     await postReading(owner, kpi.id, 100);
     const sender = fakeSender();
 
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: false });
+    setManagedBoardSwitch(false);
     expect((await sweep(sender)).size).toBe(0);
     expect(sender.sent).toHaveLength(0);
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: true });
+    setManagedBoardSwitch(true);
 
     // Slippage alerts off: only the meeting reminder goes.
     await instanceSettingsService(ctx.db).updateGeneral({ strategyBoardEmail: { meetingReminders: true, slippageAlerts: false, whyRequests: true } });
@@ -486,7 +490,7 @@ describeEmbeddedPostgres("board email (GRE-1187)", () => {
     expect(withPeriod).toMatchObject({ nextMeetingDate: "2026-12-01", periodStart: "2026-11-01", periodEnd: "2026-11-30", periodMonths: 1 });
     expect(await configure(owner, companyId, { periodMonths: null })).toMatchObject({ periodEnd: "2026-11-30", periodMonths: null });
 
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: false });
+    setManagedBoardSwitch(false);
     expect((await request(app(owner)).get(`/api/companies/${companyId}/strategy-board/settings`)).status).toBe(403);
     const rows = await ctx.db.select().from(strategyBoardSettings).where(inArray(strategyBoardSettings.companyId, [companyId, other.companyId]));
     expect(rows).toHaveLength(1);
@@ -655,9 +659,9 @@ describeEmbeddedPostgres("board email (GRE-1187)", () => {
     expect((await reply(reminderThread, ama.email!, "Thanks, I will send the numbers on Friday.")).result).toEqual({ stored: "nothing", reason: "no_readings" });
     expect((await reply(reminderThread, ama.email!, "")).result).toEqual({ stored: "nothing", reason: "no_readings" });
     expect((await reply(alertThread, chair.email!, "K1: 999")).result).toEqual({ stored: "nothing", reason: "not_stored_kind" });
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: false });
+    setManagedBoardSwitch(false);
     expect((await reply(reminderThread, ama.email!, "K1: 120")).result).toEqual({ stored: "nothing", reason: "switch_off" });
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: true });
+    setManagedBoardSwitch(true);
 
     expect(await ctx.db.select().from(goalKpiReadings).where(eq(goalKpiReadings.goalId, kpi.id))).toHaveLength(before.length);
     // An email thread the board did not send is not touched.

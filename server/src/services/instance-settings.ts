@@ -324,7 +324,11 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // ignored. A managed config or the entitlement document can still pin
       // it off (client editions do), and Cloud reads it off with no pin.
       enableStrategy: true,
-      enableStrategyBoard: parsed.data.enableStrategyBoard ?? false,
+      // Greatstone (GRE-7701): the board control panel graduated; a stored off
+      // value is ignored. A managed config or the entitlement document can
+      // still pin it off, Cloud reads it off with no pin, and it reads off
+      // while Strategy is off (applyFeatureDependencies).
+      enableStrategyBoard: true,
       strategyBoardSecretaryAgentId: parsed.data.strategyBoardSecretaryAgentId ?? null,
       enableWebsiteView: parsed.data.enableWebsiteView ?? false,
       enableIntelligence: parsed.data.enableIntelligence ?? false,
@@ -396,7 +400,7 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
     enableCases: true,
     enableDeepDive: true,
     enableStrategy: true,
-    enableStrategyBoard: false,
+    enableStrategyBoard: true,
     strategyBoardSecretaryAgentId: null,
     enableWebsiteView: false,
     enableIntelligence: false,
@@ -590,9 +594,9 @@ async function recordManagedOverlayChange(db: Db, entityId: string, change: Mana
 }
 
 /**
- * Graduated keys whose stored value is ignored (GRE-1621, GRE-7700). In a
- * client install the Cloud default (off) wins unless the managed config pins
- * the key, so an old stored "on" cannot turn them on (GRE-1633).
+ * Graduated keys whose stored value is ignored (GRE-1621, GRE-7700, GRE-7701).
+ * In a client install the Cloud default (off) wins unless the managed config
+ * pins the key, so an old stored "on" cannot turn them on (GRE-1633).
  */
 const CLOUD_DEFAULT_PINNED_KEYS: ReadonlySet<string> = new Set<InstanceFeatureKey>([
   "enableBetaSkills",
@@ -601,6 +605,7 @@ const CLOUD_DEFAULT_PINNED_KEYS: ReadonlySet<string> = new Set<InstanceFeatureKe
 ]);
 
 /**
+  "enableStrategyBoard",
  * Keep self-hosted-only defaults out of Cloud.
  *
  * The experimental schema carries one default per flag, and the feature

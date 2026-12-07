@@ -194,7 +194,12 @@ export interface InstanceExperimentalSettings {
    * A managed config or the entitlement document can still turn Strategy off.
    */
   enableStrategy: boolean;
-  /** Greatstone: the board control panel, slippage alerts and board packs (GRE-1135). Requires `enableStrategy`. */
+  /**
+   * Greatstone (GRE-7701): compatibility key. The board control panel, slippage
+   * alerts and board packs (GRE-1135) graduated; a stored value is ignored. A
+   * managed config or the entitlement document can still turn it off. Requires
+   * `enableStrategy`.
+   */
   enableStrategyBoard: boolean;
   /**
    * Greatstone: the board secretary agent (GRE-1200), one per instance. It may

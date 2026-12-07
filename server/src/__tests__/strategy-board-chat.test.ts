@@ -43,6 +43,7 @@ import {
   type BoardActor,
 } from "./helpers/route-test-harness.js";
 import { drainHeartbeatRunsToQuiescence } from "./helpers/drain-heartbeat-runs.js";
+import { setManagedBoardSwitch } from "./helpers/managed-board-switch.js";
 
 function dayOffset(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -91,13 +92,16 @@ describeEmbeddedPostgres("board agent chat (GRE-1186)", () => {
 
   beforeEach(async () => {
     await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: true });
+    setManagedBoardSwitch(true);
   });
   afterEach(() => {
     delete process.env.GSAM_RESPONSIBLE_USER_AUTHZ_MODE;
+    setManagedBoardSwitch(true);
   });
 
+  // GRE-7701: a stored "off" is ignored, so the switch goes off by a managed pin.
   async function setSwitch(on: boolean) {
-    await instanceSettingsService(ctx.db).updateExperimental({ enableStrategyBoard: on });
+    setManagedBoardSwitch(on);
   }
 
   async function addMember(companyId: string, role: "owner" | "operator" | "viewer", name = role) {

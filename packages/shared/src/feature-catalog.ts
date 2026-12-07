@@ -164,12 +164,14 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: true,
   },
   enableStrategyBoard: {
-    title: "Board control panel",
+    title: "Board control panel (compatibility)",
     description:
-      "Requires Strategy. The board's view of the strategy: status by area, biggest slippages first, changes since the last board pack, slippage alerts to the chair, \"Why?\" requests and the quarterly board pack.",
+      "Deprecated compatibility key. The board control panel graduated (GRE-7701) and is always on with Strategy; stored values are ignored. A managed config or the entitlement document can still turn it off, and it reads off while Strategy is off.",
     tier: "managed",
+    // The Board add-on is sold apart (billing `board` module): client editions
+    // pin it, and with no pin a Cloud install reads it off.
     cloudDefault: false,
-    selfHostedDefault: false,
+    selfHostedDefault: true,
   },
   enableWebsiteView: {
     title: "Website view",
@@ -478,6 +480,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableSimplifiedEnglishInteractions", issue: "GRE-1621" },
   { key: "enableStatusCards", issue: "GRE-1622" },
   { key: "enableStrategy", issue: "GRE-7700" },
+  { key: "enableStrategyBoard", issue: "GRE-7701" },
   { key: "enableStreamlinedLeftNavigation", issue: "GRE-1440" },
   { key: "enableStreamlinedUi", issue: "GRE-1441" },
   { key: "enableSummaries", issue: "GRE-1622" },

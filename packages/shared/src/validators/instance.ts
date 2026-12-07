@@ -137,9 +137,10 @@ export const instanceExperimentalSettingsSchema = z.object({
   // is always on; old stored values must still parse. Client editions and the
   // signed entitlement document still turn it off unless it is sold.
   enableStrategy: z.boolean().default(true),
-  // Greatstone: board control panel (GRE-1135). Off by default; set per instance.
-  // Needs enableStrategy: with Strategy off it reads off and cannot be turned on.
-  enableStrategyBoard: z.boolean().default(false),
+  // Greatstone (GRE-7701): compatibility only. The board control panel
+  // (GRE-1135) is on by default; old stored values must still parse. A managed
+  // value still applies. Needs enableStrategy: with Strategy off it reads off.
+  enableStrategyBoard: z.boolean().default(true),
   // Greatstone: the board secretary agent (GRE-1200). It may make draft board
   // packs that a board member accepts. One per instance; null = none.
   strategyBoardSecretaryAgentId: z.string().uuid().nullable().default(null),
