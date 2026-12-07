@@ -34,6 +34,7 @@ import {
 } from "@/components/transcript/useLiveRunTranscripts";
 import { useNativeRunTranscripts } from "@/components/transcript/useNativeRunTranscripts";
 import { TaskChatLiveTail } from "@/components/task-chat/TaskChatLiveTail";
+import { TaskChatTypingTurn } from "@/components/task-chat/TaskChatTypingTurn";
 import { TaskChatRunnerTurn } from "@/components/task-chat/TaskChatRunnerTurn";
 import {
   TaskChatTurnStatusIsland,
@@ -3040,7 +3041,8 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         <>
                           {tailRunId || optimisticRunnerStartup ? (
                             <div data-testid="task-chat-live-transcript">
-                              {paperclipRunnerTail ||
+                              {(() => {
+                                const runView = (paperclipRunnerTail ||
                               optimisticRunnerStartup ? (
                                 <TaskChatRunnerTurn
                                   runId={tailRunId}
@@ -3062,7 +3064,8 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                                   finishedAtMs={tailFinishedAtMs}
                                   activityUnavailable={tailActivityUnavailable}
                                   suppressFinal={
-                                    suppressPaperclipRunnerTailFinal
+                                    suppressPaperclipRunnerTailFinal ||
+                                    Boolean(conversationMode)
                                   }
                                   continuedAfterSteering={
                                     paperclipRunnerTail &&
@@ -3115,7 +3118,19 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                                     }
                                   />
                                 </>
-                              )}
+                              ));
+                                // Messages (John, 7 Dec): the agent types; tap for details.
+                                // The reply itself lands once, as its own bubble.
+                                return conversationMode ? (
+                                  <TaskChatTypingTurn
+                                    agentName={visibleTailAgentName}
+                                    agent={tailAgent ?? (tailAgentId ? { id: tailAgentId } : undefined)}
+                                    items={tailItems}
+                                    forceOpen={Boolean(pendingRuntimeRequest)}
+                                    details={runView}
+                                  />
+                                ) : runView;
+                              })()}
                             </div>
                           ) : null}
                           {bottomBlockerLinks}
