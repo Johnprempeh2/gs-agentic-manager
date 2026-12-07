@@ -16135,6 +16135,23 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         existingConversation = null;
         existingIssue = null;
       }
+      // A linked person's DM that began before mirroring (its own task) moves
+      // to their Messages chat with the agent from the next message on.
+      if (
+        existingConversation &&
+        existingIssue &&
+        mirrorsMessagesChat(endpoint.provider, thread.isDM) &&
+        principalResolution.userId !== null &&
+        (existingIssue.conversationAgentId !== endpoint.assignedAgentId ||
+          existingIssue.conversationUserId !== principalResolution.userId)
+      ) {
+        await db
+          .update(chatConversations)
+          .set({ state: "completed", updatedAt: new Date() })
+          .where(eq(chatConversations.id, existingConversation.id));
+        existingConversation = null;
+        existingIssue = null;
+      }
       // Telegram exposes its small command vocabulary in forum topics too.
       // A forum topic is a native provider thread and therefore stays bound to
       // one immutable GS Agentic Manager task, but the command must still be consumed
