@@ -97,7 +97,7 @@ In the GS Agentic Manager UI or via API, create an agent with adapter type `herm
   "adapterConfig": {
     "model": "anthropic/claude-sonnet-4",
     "maxIterations": 50,
-    "timeoutSec": 300,
+    "timeoutSec": 1800,
     "persistSession": true,
     "enabledToolsets": ["terminal", "file", "web"]
   }
@@ -222,7 +222,7 @@ Create issues in GS Agentic Manager and assign them to your Hermes agent. On eac
 |-------|------|---------|-------------|
 | `model` | string | `anthropic/claude-sonnet-4` | Model in `provider/model` format |
 | `provider` | string | *(auto-detected)* | API provider: `auto`, `openrouter`, `nous`, `openai-codex`, `zai`, `kimi-coding`, `minimax`, `minimax-cn` |
-| `timeoutSec` | number | `300` | Execution timeout in seconds |
+| `timeoutSec` | number | `1800` | Execution timeout in seconds |
 | `graceSec` | number | `10` | Grace period before SIGKILL |
 
 ### Tools
