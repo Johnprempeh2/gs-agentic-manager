@@ -9,4 +9,3 @@
 # moves to doc/upstream-skipped.txt. An item older than 2 Monday syncs goes
 # back to Beacon once for a take-or-skip decision.
 # Format: <upstream sha> <YYYY-MM-DD decided> <our task> <note>
-7fd98682c 2026-11-16 GRE-7636 #19860 subtask execution workspace inheritance
