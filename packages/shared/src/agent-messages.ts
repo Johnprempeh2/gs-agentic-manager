@@ -29,6 +29,8 @@ export const sendAgentMessageSchema = z
     subjectKey: z.string().trim().min(1).max(200).optional(),
     /** A group chat to post in instead of the direct chat; both the agent and the person must be members. */
     chatId: z.string().uuid().optional(),
+    /** A pending approval to show as a card the person can approve or reject from the chat. */
+    approvalId: z.string().uuid().optional(),
   })
   .strict();
 

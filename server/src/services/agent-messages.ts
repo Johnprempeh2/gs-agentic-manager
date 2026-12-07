@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   agents,
+  approvals,
   authUsers,
   companies,
   companyMemberships,
@@ -221,6 +222,17 @@ export function agentMessageService(
       const self = await assertExecutive(companyId, agentId);
       await assertMayMessage(companyId, agentId, input.userId);
       const at = now();
+      if (input.approvalId) {
+        // An approval card in the chat (John, 7 Dec): only one of this company's open approvals.
+        const [approval] = await db
+          .select({ status: approvals.status })
+          .from(approvals)
+          .where(and(eq(approvals.id, input.approvalId), eq(approvals.companyId, companyId)));
+        if (!approval) throw unprocessable("No approval with that id in this company. List them with GET /api/companies/{companyId}/approvals?status=pending.");
+        if (approval.status !== "pending" && approval.status !== "revision_requested") {
+          throw unprocessable(`That approval is already ${approval.status}. Send the message without approvalId.`);
+        }
+      }
 
       // Pick the chat: a named group both are in, else the direct chat (opened on first use).
       let chat: { id: string; identifier: string | null; title: string; originKind: string | null; originId: string | null; kind: "direct" | "group" };
@@ -264,7 +276,11 @@ export function agentMessageService(
         throw tooManyRequests(`You have sent ${count} messages to this person in the last hour. Wait, or put the rest in one message.`);
       }
 
-      const outreach: NonNullable<IssueCommentMetadata["outreach"]> = { priority: input.priority, subjectKey: input.subjectKey ?? null };
+      const outreach: NonNullable<IssueCommentMetadata["outreach"]> = {
+        priority: input.priority,
+        subjectKey: input.subjectKey ?? null,
+        ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+      };
       // The comment service rebuilds an agent comment's metadata, so the
       // outreach marker is set on the saved row afterwards.
       const markOutreach = async (id: string, existing: IssueCommentMetadata | null) => {
@@ -306,7 +322,7 @@ export function agentMessageService(
       await logActivity(db, {
         companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
         action: "agent.message_sent", entityType: "issue", entityId: chat.id,
-        details: { toUserId: input.userId, commentId, chatKind: chat.kind, priority: input.priority, subjectKey: input.subjectKey ?? null, updated },
+        details: { toUserId: input.userId, commentId, chatKind: chat.kind, priority: input.priority, subjectKey: input.subjectKey ?? null, approvalId: input.approvalId ?? null, updated },
       });
 
       // Every message notifies; the person's own quiet hours and pause still apply.
