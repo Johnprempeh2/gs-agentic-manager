@@ -216,6 +216,24 @@ describe("buildStrategyBoardWhyDigest", () => {
   });
 });
 
+describe("kpiAlertAction: a KPI with no current reading has not recovered (GRE-7711)", () => {
+  it("keeps the open alert and opens none", () => {
+    expect(kpiAlertAction("amber", true, "no_current_reading")).toBe("none");
+    expect(kpiAlertAction("amber", false, "no_current_reading")).toBe("none");
+    expect(kpiAlertAction("amber", true, "behind_plan")).toBe("clear");
+    expect(kpiAlertAction("green", true, "on_track")).toBe("clear");
+  });
+
+  it("does not close the alert of goal 87737af4 on a stale 31 Oct reading", () => {
+    const enquiries = {
+      baselineValue: 0, baselineDate: "2026-10-11", targetValue: 2, targetDate: "2026-12-31", kpiDirection: "up" as const,
+      amberThresholdPct: null, redThresholdPct: null, createdAt: "2026-10-11T09:00:00.000Z", unit: "enquiries",
+    };
+    const status = computeKpiStatus(enquiries, { value: 0, readingDate: "2026-10-31" }, null, "2026-12-07");
+    expect(kpiAlertAction(status.status, true, status.reason)).toBe("none");
+  });
+});
+
 describe("kpiAlertAction: no repeat alert for the same red state", () => {
   it("opens one alert when a KPI turns red, then stays quiet while it stays red", () => {
     expect(kpiAlertAction("red", false)).toBe("open");
@@ -232,7 +250,7 @@ describe("kpiAlertAction: no repeat alert for the same red state", () => {
 
   it("agrees with the KPI maths: a reading far behind plan is red", () => {
     const plan = { baselineValue: 100, baselineDate: "2026-01-01", targetValue: 200, targetDate: "2026-12-31", kpiDirection: null, amberThresholdPct: null, redThresholdPct: null, createdAt: "2026-01-01" };
-    const red = computeKpiStatus(plan, { value: 110, readingDate: "2026-07-01" }, null, TODAY);
+    const red = computeKpiStatus(plan, { value: 110, readingDate: "2026-07-01" }, null, "2026-07-01");
     expect(kpiAlertAction(red.status, false)).toBe("open");
   });
 });

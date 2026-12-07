@@ -30,6 +30,7 @@ export {
 } from "./goal-cascade.js";
 export {
   computeKpiStatus,
+  KPI_READING_PERIOD_DAYS,
   plannedKpiValue,
   rollUpKpiStatus,
   type GoalRagRollup,

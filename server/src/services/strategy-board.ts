@@ -592,7 +592,7 @@ export function strategyBoardService(db: Db) {
     for (const kpi of kpis) {
       const open = openByGoal.get(kpi.id) ?? null;
       const status = kpi.kpiStatus?.status ?? null;
-      const action = kpiAlertAction(status, open != null);
+      const action = kpiAlertAction(status, open != null, kpi.kpiStatus?.reason);
       if (action === "open") {
         chair ??= { userId: await findChairUserId(companyId) };
         const [row] = await db

@@ -112,6 +112,67 @@ describe("computeKpiStatus", () => {
     expect(computeKpiStatus(noBaseline, reading(140), reading(140), MID_YEAR).status).toBe("green");
   });
 
+  describe("a reading older than one period (GRE-7711)", () => {
+    // Goal 87737af4: 0 → 2 qualified enquiries, 11 Oct to 31 Dec; latest reading 0 on 31 Oct.
+    const enquiries: KpiPlan = {
+      ...plan, unit: "enquiries", baselineValue: 0, baselineDate: "2026-10-11", targetValue: 2, targetDate: "2026-12-31",
+    };
+    const oct31 = reading(0, "2026-10-31");
+
+    it("is amber \"no current reading\" with the reading's date and the plan at today", () => {
+      // 7 Dec: the straight-line plan is 1.41, which a count KPI rounds to 1.
+      expect(computeKpiStatus(enquiries, oct31, null, "2026-12-07")).toEqual({
+        status: "amber", reason: "no_current_reading", plannedValue: 1, gapPercent: 50,
+        latestValue: 0, latestDate: "2026-10-31",
+      });
+      // A measure KPI keeps the unrounded plan at today.
+      expect(computeKpiStatus(plan, reading(150), null, "2026-09-01")).toMatchObject({
+        status: "amber", reason: "no_current_reading", latestDate: MID_YEAR, plannedValue: expect.closeTo(166.76, 2),
+      });
+    });
+
+    it("is never green, even when the old reading met the target", () => {
+      expect(computeKpiStatus(plan, reading(250), null, "2026-09-01")).toMatchObject({
+        status: "amber", reason: "no_current_reading",
+      });
+      const step = { ...plan, kpiPath: "target_by_date" as const };
+      expect(computeKpiStatus(step, reading(100, "2026-03-01"), null, "2026-09-01")).toMatchObject({
+        status: "amber", reason: "no_current_reading", plannedValue: 100,
+      });
+    });
+
+    it("stays red when the deadline has passed and the target is not met", () => {
+      expect(computeKpiStatus(plan, reading(160, "2026-09-01"), null, "2027-01-15")).toMatchObject({
+        status: "red", reason: "deadline_missed",
+      });
+    });
+
+    it("gives a fresh reading the same status as before", () => {
+      // 31 days old is still current; the plan is judged at the reading's date.
+      expect(computeKpiStatus(enquiries, oct31, null, "2026-12-01")).toMatchObject({
+        status: "green", reason: "plan_below_one", plannedValue: 0,
+      });
+      expect(computeKpiStatus(plan, reading(148), null, "2026-08-02")).toMatchObject({
+        status: "green", reason: "on_track", plannedValue: 150, gapPercent: 4,
+      });
+      expect(computeKpiStatus(plan, reading(140), null, "2026-08-02")).toMatchObject({ status: "red", reason: "behind_plan" });
+    });
+
+    it("uses the plan's own reading period", () => {
+      const weekly = { ...enquiries, readingPeriodDays: 7 };
+      expect(computeKpiStatus(weekly, oct31, null, "2026-11-08").reason).toBe("no_current_reading");
+      expect(computeKpiStatus(weekly, oct31, null, "2026-11-07").reason).toBe("plan_below_one");
+    });
+
+    it("leaves out \"under 1 until\" once that day has passed", () => {
+      // Plan under 1 at 31 Oct; the first enquiry falls due on 21 Nov.
+      expect(computeKpiStatus(enquiries, oct31, null, "2026-11-20").planBelowOneUntil).toBe("2026-11-21");
+      const after = computeKpiStatus(enquiries, oct31, null, "2026-11-21");
+      expect(after).toMatchObject({ status: "green", reason: "plan_below_one" });
+      expect(after.planBelowOneUntil).toBeUndefined();
+    });
+  });
+
   describe("count KPIs (GRE-7632)", () => {
     // 0 → 1 install over 4 days: one day in, the straight-line plan is 0.25.
     const installs: KpiPlan = {
