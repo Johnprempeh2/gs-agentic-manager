@@ -9,5 +9,11 @@ export LD_LIBRARY_PATH="$SITE/nvidia/cublas/lib:$SITE/nvidia/cudnn/lib:${LD_LIBR
 if curl -fsS "http://127.0.0.1:${GSAM_VOICE_PORT:-8890}/health" >/dev/null 2>&1; then
   echo "Voice service already running"; exit 0
 fi
+# Still loading its models after an earlier start: leave it alone, so this
+# script is safe to call from a watchdog every minute.
+if [ -f "$TARGET/voice-service.pid" ] && kill -0 "$(cat "$TARGET/voice-service.pid")" 2>/dev/null; then
+  echo "Voice service still starting"; exit 0
+fi
 nohup python server.py >>"$TARGET/voice-service.log" 2>&1 &
+echo $! >"$TARGET/voice-service.pid"
 echo "Voice service starting (log: $TARGET/voice-service.log)"

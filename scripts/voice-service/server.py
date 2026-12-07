@@ -102,7 +102,7 @@ def synthesize(text: str, voice: str) -> bytes:
 
 # Warm both models so the first call is as quick as the rest.
 started = time.time()
-synthesize("Ready.", VOICE)
+transcribe(synthesize("Ready.", VOICE))
 log(f"ready on {HOST}:{PORT} (speech-to-text {STT_MODEL} on {stt_device}, voice {VOICE} on {tts_device}, warm-up {time.time() - started:.1f}s)")
 
 

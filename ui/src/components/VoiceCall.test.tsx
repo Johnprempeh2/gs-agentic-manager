@@ -45,20 +45,21 @@ describe("voice calls UI", () => {
   it("hides the Call button when voice calls are not available", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: false, detail: "The voice service is not running", speech: "local", model: "haiku", maxMinutes: 30 });
     await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
+    await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
     expect(container.querySelector("[data-testid=voice-call-start]")).toBeNull();
   });
 
   it("offers a call with the agent when available", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
     await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
-    expect(container.querySelector("[data-testid=voice-call-start]")?.textContent).toContain("Call Everest");
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-start]")?.textContent).toContain("Call Everest"));
   });
 
   it("shows why calls are unavailable in Settings and saves a speech choice", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: false, detail: "The voice service is not running", speech: "local", model: "haiku", maxMinutes: 30 });
     const onChange = vi.fn();
     await render(<VoiceCallSettingsSection settings={undefined} disabled={false} onChange={onChange} />);
-    expect(container.querySelector("[data-testid=voice-call-settings-status]")?.textContent).toContain("The voice service is not running");
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-settings-status]")?.textContent).toContain("The voice service is not running"));
     const hosted = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Hosted speech"));
     await act(async () => hosted!.click());
     expect(onChange).toHaveBeenCalledWith({ speech: "openai", voice: undefined });
@@ -71,6 +72,7 @@ describe("voice calls UI", () => {
     mockAccessApi.getCurrentBoardAccess.mockResolvedValue({ isInstanceAdmin: false });
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
     await render(<VoiceCallSettingsSection settings={undefined} disabled={false} onChange={vi.fn()} />);
+    await vi.waitFor(() => expect(mockAccessApi.getCurrentBoardAccess).toHaveBeenCalled());
     expect(container.querySelector("[data-testid=voice-call-settings-section]")).toBeNull();
   });
 });
