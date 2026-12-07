@@ -602,10 +602,10 @@ const CLOUD_DEFAULT_PINNED_KEYS: ReadonlySet<string> = new Set<InstanceFeatureKe
   "enableBetaSkills",
   "enableSimplifiedEnglishInteractions",
   "enableStrategy",
+  "enableStrategyBoard",
 ]);
 
 /**
-  "enableStrategyBoard",
  * Keep self-hosted-only defaults out of Cloud.
  *
  * The experimental schema carries one default per flag, and the feature

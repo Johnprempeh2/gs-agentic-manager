@@ -70,6 +70,16 @@ describe("applyCloudCatalogDefaults", () => {
     expect(experimental.enableStrategy).toBe(false);
   });
 
+  it("ignores a stored Board value on Cloud: a paid add-on reads off without a managed pin (GRE-7701)", () => {
+    const raw = { enableStrategy: true, enableStrategyBoard: true };
+    const experimental = applyCloudCatalogDefaults(
+      normalizeExperimentalSettings(raw),
+      raw,
+      managedConfig(),
+    );
+    expect(experimental.enableStrategyBoard).toBe(false);
+  });
+
   it("lets a managed feature value win through the overlay", () => {
     const config = managedConfig({ enableStrategy: true });
     const { experimental } = applyManagedExperimentalOverlay(
