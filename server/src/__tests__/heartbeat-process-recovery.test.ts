@@ -1534,6 +1534,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
 
   it.each([
     "continuation_task_ownership_changed",
+    "continuation_task_closed",
   ] as const)("cancels obsolete continuation setup: %s", async (code) => {
     const { agentId, runId, wakeupRequestId } = await seedQueuedIssueRunFixture();
     const build = vi.spyOn(executionContinuation, "buildExecutionContinuation")

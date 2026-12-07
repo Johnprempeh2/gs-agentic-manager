@@ -1,6 +1,9 @@
 """GSAM local voice service: speech to text and text to speech on this machine.
 
-  POST /stt   body: recorded audio (webm/ogg/wav)   -> {"text": "..."}
+  POST /stt   body: recorded audio (webm/ogg/wav)   -> {"text": "...", "unsure": ["word", ...]}
+              ?prompt=...  optional glossary of names and terms to listen for
+              (the company's own words, so "Strata Freight" is not heard as "strata freak").
+              "unsure" lists the words the model was least sure it heard.
   POST /tts   body: {"text": "...", "voice"?: "..."} -> audio/wav
   GET  /health                                      -> {"ok": true, ...}
 
@@ -29,6 +32,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import soundfile as sf
@@ -42,6 +46,10 @@ SPEED = float(os.environ.get("GSAM_VOICE_TTS_SPEED", "1.08"))
 SAMPLE_RATE = 24000
 MAX_BODY = 8 * 1024 * 1024
 TOKEN = os.environ.get("GSAM_VOICE_SERVICE_TOKEN", "").strip()
+# Whisper reads at most about 220 tokens of prompt; keep well inside it.
+MAX_PROMPT_CHARS = 700
+# Words heard with less confidence than this are reported as unsure.
+UNSURE_BELOW = float(os.environ.get("GSAM_VOICE_UNSURE_BELOW", "0.5"))
 
 if HOST not in ("127.0.0.1", "localhost", "::1") and not TOKEN:
     sys.exit("[voice] refusing to listen beyond this machine without GSAM_VOICE_SERVICE_TOKEN")
@@ -79,7 +87,7 @@ stt_lock = threading.Lock()
 tts_lock = threading.Lock()
 
 
-def transcribe(audio: bytes) -> str:
+def transcribe(audio: bytes, prompt: str = "") -> tuple[str, list[str]]:
     with stt_lock:
         segments, _info = stt_model.transcribe(
             io.BytesIO(audio),
@@ -87,8 +95,18 @@ def transcribe(audio: bytes) -> str:
             beam_size=1,
             vad_filter=True,
             condition_on_previous_text=False,
+            initial_prompt=prompt[:MAX_PROMPT_CHARS] or None,
+            word_timestamps=True,
         )
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        texts: list[str] = []
+        unsure: list[str] = []
+        for segment in segments:
+            texts.append(segment.text.strip())
+            for word in segment.words or []:
+                clean = word.word.strip().strip(".,!?;:\"'()")
+                if len(clean) > 1 and word.probability < UNSURE_BELOW and clean not in unsure:
+                    unsure.append(clean)
+        return " ".join(texts).strip(), unsure
 
 
 def synthesize(text: str, voice: str) -> bytes:
@@ -151,11 +169,13 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         try:
-            if self.path == "/stt":
+            url = urlsplit(self.path)
+            if url.path == "/stt":
                 started_at = time.time()
-                text = transcribe(body)
-                self._json(200, {"text": text, "ms": round((time.time() - started_at) * 1000)})
-            elif self.path == "/tts":
+                prompt = (parse_qs(url.query).get("prompt") or [""])[0]
+                text, unsure = transcribe(body, prompt)
+                self._json(200, {"text": text, "unsure": unsure, "ms": round((time.time() - started_at) * 1000)})
+            elif url.path == "/tts":
                 payload = json.loads(body)
                 text = str(payload.get("text", "")).strip()[:1000]
                 if not text:

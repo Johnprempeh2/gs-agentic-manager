@@ -4,8 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VoiceCallBar } from "./VoiceCallBar";
-import { VoiceCallSettingsSection } from "./VoiceCallSettingsSection";
+import { VoiceCallBar, VoiceCallHeaderButton } from "./VoiceCallBar";
+import { VoiceCallSettingsSection, parseVocabulary } from "./VoiceCallSettingsSection";
 
 const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), end: vi.fn(), turn: vi.fn() }));
 const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
@@ -44,15 +44,60 @@ describe("voice calls UI", () => {
 
   it("hides the Call button when voice calls are not available", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: false, detail: "The voice service is not running", speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
+    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "a1", name: "Everest" }} isMobile={false} />);
     await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
+    await flush();
+    expect(container.querySelector("[data-testid=voice-call-header-start]")).toBeNull();
+  });
+
+  it("on a phone, puts Call in the header and keeps the bar out of the thread until a call starts", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    await render(
+      <>
+        <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
+        <VoiceCallBar companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
+      </>,
+    );
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")?.getAttribute("aria-label")).toBe("Call Everest"));
+    expect(container.querySelector("[data-testid=voice-call-bar]")).toBeNull();
     expect(container.querySelector("[data-testid=voice-call-start]")).toBeNull();
   });
 
-  it("offers a call with the agent when available", async () => {
+  it("on a phone, a tap in the header drives the same call as the bar and explains a missing microphone", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallBar companyId="c1" agent={{ id: "a1", name: "Everest" }} />);
-    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-start]")?.textContent).toContain("Call Everest"));
+    const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    try {
+      await render(
+        <>
+          <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
+          <VoiceCallBar companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
+        </>,
+      );
+      await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")).not.toBeNull());
+      await act(async () => (container.querySelector("[data-testid=voice-call-header-start]") as HTMLButtonElement).click());
+      await flush();
+      expect(container.querySelector("[data-testid=voice-call-bar]")?.textContent).toContain("cannot use the microphone");
+      expect(container.querySelector("[data-testid=voice-call-bar]")?.className).toContain("gs-under-page-bar");
+      expect(mockVoiceCallsApi.start).not.toHaveBeenCalled();
+    } finally {
+      if (mediaDevices) Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+      else delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+    }
+  });
+
+  it("on desktop, offers a labelled Call button in the header and no bar until a call starts", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    await render(
+      <>
+        <VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} isMobile={false} />
+        <VoiceCallBar companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} />
+      </>,
+    );
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")?.textContent).toContain("Call"));
+    expect(container.querySelector("[data-testid=voice-call-header-start]")?.getAttribute("aria-label")).toBe("Call Everest");
+    expect(container.querySelector("[data-testid=voice-call-bar]")).toBeNull();
+    expect(container.querySelector("[data-testid=voice-call-live]")).toBeNull();
   });
 
   it("shows why calls are unavailable in Settings and saves a speech choice", async () => {
@@ -66,6 +111,21 @@ describe("voice calls UI", () => {
     const deeper = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Deeper answers"));
     await act(async () => deeper!.click());
     expect(onChange).toHaveBeenLastCalledWith({ brainModel: "sonnet" });
+  });
+
+  it("lists words learned on calls and forgets one", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    const onChange = vi.fn();
+    const settings = { corrections: [{ heard: "strata freak", meant: "Strata Freight" }, { heard: "doggone", meant: "Dagon" }] };
+    await render(<VoiceCallSettingsSection settings={settings} disabled={false} onChange={onChange} />);
+    await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-corrections]")?.textContent).toContain("Strata Freight"));
+    const forget = container.querySelector("button[aria-label='Forget doggone']") as HTMLButtonElement;
+    await act(async () => forget.click());
+    expect(onChange).toHaveBeenLastCalledWith({ corrections: [{ heard: "strata freak", meant: "Strata Freight" }] });
+  });
+
+  it("reads the word list one per line or comma, without repeats", () => {
+    expect(parseVocabulary("Strata Freight\n dagon, Dagon ,\n\nGRE")).toEqual(["Strata Freight", "dagon", "GRE"]);
   });
 
   it("is only for instance admins", async () => {
