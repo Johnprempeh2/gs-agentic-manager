@@ -148,7 +148,7 @@ describe("call tools", () => {
     let handed: string | null = null;
     const context = ctx({ "/companies/c1/chats/a1": { id: "chat1" }, "/issues/chat1/comments": { id: "m1" } }, calls);
     context.onHandOff = (id) => (handed = id);
-    const result = await runVoiceTool("hand_to_agent", { brief: "Draft the Indago follow-up" }, context);
+    const result = await runVoiceTool("hand_to_agent", { brief: "Draft the Acme follow-up" }, context);
     expect(result.isError).toBe(false);
     expect(calls).toEqual(["POST /companies/c1/chats/a1", "POST /issues/chat1/comments"]);
     expect(handed).toBe("chat1");
