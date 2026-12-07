@@ -870,6 +870,11 @@ const PUBLICATION_ENDPOINT_CONCURRENCY = 4;
 const CREDENTIAL_MUTATION_LEASE_WAIT_MS = 10_000;
 const CREDENTIAL_MUTATION_LEASE_POLL_MS = 25;
 const DISCORD_GATEWAY_LEASE_KEY = "discord_gateway_runtime";
+/** Direct chats on these phone channels continue the person's Messages chat with the agent. */
+export function mirrorsMessagesChat(provider: string, isDirectMessage: boolean): boolean {
+  return isDirectMessage && (provider === "imessage-photon" || provider === "whatsapp-web");
+}
+
 function leasedChatProvider(provider: string): boolean { return provider === "discord" || provider === "imessage-photon"; }
 const DISCORD_GATEWAY_LEASE_TTL_MS = 15_000;
 const DISCORD_GATEWAY_LEASE_WAIT_MS = 20_000;
@@ -3060,6 +3065,33 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     { key: string; poller: TelegramLongPoller; reportedError: string | null }
   >();
   const issuesSvc = issueService(db);
+
+  /** The person's Messages chat with the agent, opened as Messages opens it when missing. */
+  async function directChatIssue(tx: DbOrTransaction, companyId: string, agentId: string, userId: string) {
+    const [existing] = await tx
+      .select()
+      .from(issues)
+      .where(and(
+        eq(issues.companyId, companyId),
+        eq(issues.conversationAgentId, agentId),
+        eq(issues.conversationUserId, userId),
+      ));
+    if (existing) {
+      if (existing.hiddenAt) await tx.update(issues).set({ hiddenAt: null, updatedAt: new Date() }).where(eq(issues.id, existing.id));
+      return existing;
+    }
+    const [agent] = await tx.select({ name: agents.name }).from(agents)
+      .where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+    return issuesSvc.create(companyId, {
+      title: `Chat with ${agent?.name ?? "agent"}`,
+      assigneeAgentId: agentId,
+      conversationAgentId: agentId,
+      conversationUserId: userId,
+      conversationState: "waiting",
+      status: "in_review",
+      createdByUserId: userId,
+    } as never, tx as never);
+  }
   const secrets = secretService(db);
   const questionResponses = questionResponseDeliveryService(db, {
     heartbeat:
@@ -14263,6 +14295,78 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     return Boolean(link);
   }
 
+  /**
+   * One conversation across Messages and the phone (John, 7 Dec 2026): every
+   * new comment in a mirrored direct chat that did not arrive from the phone,
+   * and that the chat-run path has not already published, goes out to it.
+   * Agent comments wait for their run to finish so the run's own selected
+   * reply is never sent twice.
+   */
+  async function enqueueMirroredChatComments(limit = 25): Promise<number> {
+    if (shuttingDown) return 0;
+    const rows = await db.execute<{
+      comment_id: string; company_id: string; issue_id: string; body: string;
+      author_type: string; approval_id: string | null;
+      endpoint_id: string; conversation_id: string; created_at: Date | string;
+    }>(sql`
+      select c.id as comment_id, c.company_id, c.issue_id, c.body, c.author_type, c.metadata->'outreach'->>'approvalId' as approval_id,
+        conv.endpoint_id, conv.id as conversation_id, c.created_at
+      from chat_conversations conv
+      join chat_endpoints e on e.id = conv.endpoint_id and e.company_id = conv.company_id
+        and e.status in ('active', 'verifying') and e.provider in ('imessage-photon', 'whatsapp-web')
+        and e.publication_mode = 'automatic'
+      join issues i on i.id = conv.issue_id and i.company_id = conv.company_id
+        and i.conversation_agent_id = e.assigned_agent_id and i.conversation_user_id is not null
+      join issue_comments c on c.issue_id = conv.issue_id and c.company_id = conv.company_id
+        and c.created_at > conv.created_at and c.deleted_at is null
+        and (c.author_type = 'agent' or (c.author_type = 'user' and c.author_user_id = i.conversation_user_id))
+      where conv.state in ('active', 'waiting')
+        and not exists (select 1 from chat_conversations newer
+          where newer.endpoint_id = conv.endpoint_id and newer.issue_id = conv.issue_id
+            and newer.created_at > conv.created_at)
+        and not exists (select 1 from chat_message_links inbound
+          where inbound.comment_id = c.id and inbound.direction = 'inbound')
+        and not exists (select 1 from chat_publications p where p.comment_id = c.id and p.endpoint_id = conv.endpoint_id)
+        and not exists (select 1 from heartbeat_runs r where r.id = c.created_by_run_id
+          and r.status in ('queued', 'running'))
+      order by c.created_at asc
+      limit ${limit}
+    `);
+    let inserted = 0;
+    for (const row of rows) {
+      const fromApp = row.author_type === "user";
+      let text: string;
+      try {
+        text = projectSafeChatPublicationText([
+          fromApp ? `You, in GSAM: ${row.body}` : row.body,
+          ...(row.approval_id ? ["This needs your approval. Open the chat in GSAM to approve or reject it."] : []),
+        ].join("\n\n"));
+      } catch {
+        text = "New message in GSAM. Open the chat to read it.";
+      }
+      const [publication] = await db
+        .insert(chatPublications)
+        .values({
+          companyId: row.company_id,
+          endpointId: row.endpoint_id,
+          conversationId: row.conversation_id,
+          issueId: row.issue_id,
+          commentId: row.comment_id,
+          idempotencyKey: `messages-mirror:${row.comment_id}:${row.endpoint_id}`,
+          payload: projectSafeChatPublication({
+            classification: "external",
+            source: fromApp ? "explicit_board_send" : "agent_comment",
+            text,
+          }),
+          state: "pending",
+        })
+        .onConflictDoNothing()
+        .returning({ id: chatPublications.id });
+      if (publication) inserted += 1;
+    }
+    return inserted;
+  }
+
   async function enqueueInboundWakeupPublications(limit = 50): Promise<number> {
     if (shuttingDown) return 0;
     const retryInserted = await enqueueFailedChatRetryPublications(limit);
@@ -16414,7 +16518,12 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           const sessionGeneration = isLinear
             ? (latestConversation?.sessionGeneration ?? 0) + 1
             : 1;
-          const issue = await issuesSvc.create(
+          // A direct chat from a linked person continues their Messages chat
+          // with the agent (John, 7 Dec 2026): one conversation, not a new task.
+          const mirroredChat = mirrorsMessagesChat(endpoint.provider, thread.isDM) && taskUserId
+            ? await directChatIssue(taskTx, endpoint.companyId, endpoint.assignedAgentId, taskUserId)
+            : null;
+          const issue = mirroredChat ?? await issuesSvc.create(
             endpoint.companyId,
             {
               title: safeTitle(
@@ -33567,13 +33676,28 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     const thread = endpointRuntime.thread(input.conversation.externalThreadId);
     if (input.endpoint.provider === "whatsapp-web") {
       whatsappBinding(input.endpoint);
+      // A mirrored Messages chat sends the whole conversation: the agent's
+      // messages and what its person typed in the app. A pilot task sends
+      // only the agent's run replies.
+      const [mirrored] = await db.select({ userId: issues.conversationUserId }).from(issues).where(and(
+        eq(issues.id, input.conversation.issueId),
+        eq(issues.companyId, input.endpoint.companyId),
+        eq(issues.conversationAgentId, input.endpoint.assignedAgentId),
+      ));
       const [reply] = input.publication.commentId ? await db.select({ id: issueComments.id })
         .from(issueComments).where(and(
           eq(issueComments.id, input.publication.commentId),
           eq(issueComments.issueId, input.conversation.issueId),
           eq(issueComments.companyId, input.endpoint.companyId),
-          eq(issueComments.authorAgentId, input.endpoint.assignedAgentId),
-          isNotNull(issueComments.createdByRunId),
+          mirrored?.userId
+            ? or(
+              eq(issueComments.authorAgentId, input.endpoint.assignedAgentId),
+              eq(issueComments.authorUserId, mirrored.userId),
+            )
+            : and(
+              eq(issueComments.authorAgentId, input.endpoint.assignedAgentId),
+              isNotNull(issueComments.createdByRunId),
+            ),
         )) : [];
       if (!reply) throw forbidden("WhatsApp Web only delivers the assigned agent's final response");
       return endpointRuntime.postWhatsAppWebPublication(
@@ -38248,6 +38372,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
   ) {
     if (shuttingDown) return 0;
     await enqueueInboundWakeupPublications();
+    await enqueueMirroredChatComments();
     await reconcileTerminalConfirmationActions(limit);
     const now = new Date();
     const staleBefore = new Date(now.getTime() - 60_000);

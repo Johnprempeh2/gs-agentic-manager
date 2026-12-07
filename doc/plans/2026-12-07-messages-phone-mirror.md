@@ -18,6 +18,8 @@ Requested by John, 7 Dec 2026: "the GSAM app messages should mirror what we have
 
 ## Build
 
+Status (7 Dec): steps 1 to 3 built (`mirrorsMessagesChat`, `directChatIssue`, `enqueueMirroredChatComments` in `chat-channels.ts`; binding exclusion in `whatsapp-web-chat.ts`). John chose Photon for iMessage first. Approvals by reply and per-member WhatsApp numbers are follow-ups.
+
 1. `chat_conversations` gains a mirror binding: for a direct-message thread whose principal resolves to a linked GSAM user, `persistTaskMutation` binds to `getConversation(company, assignedAgent, user)` (creating it as `agentMessageService.send` does) instead of creating a `chat_channel` issue. No `workMode: ask`.
 2. `whatsappWebIssueBinding` excludes conversation issues, so app turns in a mirrored chat keep full tools.
 3. `mirrorConversationComment` (generalising `mirrorSlackBoardComment`), called from `issuesSvc.addComment`: for a direct chat bound to an active mirrored conversation, enqueue a `chat_publications` row for user comments without an inbound `sourceChannel` and for agent comments not already published by the chat-run path (`isExplicitExternalAgentComment`). Outreach edits (same subject inside the hour) are not re-sent.
