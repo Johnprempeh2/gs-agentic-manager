@@ -179,12 +179,12 @@ export function useIssueDetailPageEffects({
         { label: "Messages", href: "/messages" },
         {
           ...crumb,
-          trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} /><ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} /></>,
+          trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} /></>,
           trailingKey: `conversation:${conversationAgent.id}`,
         },
       ] : [{
         ...crumb,
-        trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} /><Button variant="ghost" size="icon-xs" asChild aria-label={`Configure ${conversationAgent.name}`}><Link to={agentDetailHref(conversationAgent.id, "runtime")}><ChatSettings /></Link></Button></>,
+        trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><Button variant="ghost" size="icon-xs" asChild aria-label={`Configure ${conversationAgent.name}`}><Link to={agentDetailHref(conversationAgent.id, "runtime")}><ChatSettings /></Link></Button></>,
         trailingKey: `configure:${conversationAgent.id}`,
       }]);
       return;
@@ -203,6 +203,7 @@ export function useIssueDetailPageEffects({
   }, [
     conversationAgent,
     inMessages,
+    isMobile,
     breadcrumbTitle,
     breadcrumbIdentifier,
     hasLiveRuns,

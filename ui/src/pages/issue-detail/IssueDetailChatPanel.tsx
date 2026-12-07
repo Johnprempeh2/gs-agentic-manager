@@ -281,7 +281,7 @@ export function IssueDetailChatPanel({
       <ProjectAccessNotice companyId={issue.companyId} issueId={issue.id} projectId={issue.projectId} assigneeAgentId={issue.assigneeAgentId} onRetried={invalidateIssueDetail} />
       {/* Agent chats hide the task header, so its tabled banner too (GRE-1475). */}
       {issue.conversationAgentId ? <TabledBanner issue={issue} chat /> : null}
-      {issue.conversationAgentId && conversationAgent ? <VoiceCallBar key={conversationAgent.id} companyId={issue.companyId} agent={conversationAgent} /> : null}
+      {issue.conversationAgentId && conversationAgent ? <VoiceCallBar key={conversationAgent.id} companyId={issue.companyId} agent={conversationAgent} isMobile={isMobile} /> : null}
       {resolvedDetailTab === "chat" ? (
         <DispositionRecoveryProvider value={{
           issue,

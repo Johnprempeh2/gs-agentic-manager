@@ -11,8 +11,6 @@ const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), e
 const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
 vi.mock("@/api/voiceCalls", () => ({ voiceCallsApi: mockVoiceCallsApi }));
 vi.mock("@/api/access", () => ({ accessApi: mockAccessApi }));
-const mockSidebar = vi.hoisted(() => ({ isMobile: false }));
-vi.mock("@/context/SidebarContext", () => ({ useOptionalSidebar: () => mockSidebar }));
 vi.mock("@/context/CompanyContext", () => ({ useOptionalCompany: () => ({ selectedCompanyId: "c1" }) }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,7 +31,6 @@ describe("voice calls UI", () => {
     mockAccessApi.getCurrentBoardAccess.mockResolvedValue({ isInstanceAdmin: true });
   });
   afterEach(() => {
-    mockSidebar.isMobile = false;
     act(() => root.unmount());
     container.remove();
     vi.clearAllMocks();
@@ -53,12 +50,11 @@ describe("voice calls UI", () => {
   });
 
   it("on a phone, puts Call in the header and keeps the bar out of the thread until a call starts", async () => {
-    mockSidebar.isMobile = true;
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
     await render(
       <>
-        <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} />
-        <VoiceCallBar companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} />
+        <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
+        <VoiceCallBar companyId="c1" agent={{ id: "phone-a1", name: "Everest" }} isMobile />
       </>,
     );
     await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")?.getAttribute("aria-label")).toBe("Call Everest"));
@@ -67,15 +63,14 @@ describe("voice calls UI", () => {
   });
 
   it("on a phone, a tap in the header drives the same call as the bar and explains a missing microphone", async () => {
-    mockSidebar.isMobile = true;
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
     const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
     Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
     try {
       await render(
         <>
-          <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} />
-          <VoiceCallBar companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} />
+          <VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
+          <VoiceCallBar companyId="c1" agent={{ id: "phone-a2", name: "Everest" }} isMobile />
         </>,
       );
       await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")).not.toBeNull());
@@ -92,7 +87,7 @@ describe("voice calls UI", () => {
 
   it("hides the header call button on desktop, where the bar carries it", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
-    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} />);
+    await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "desk-a1", name: "Everest" }} isMobile={false} />);
     await vi.waitFor(() => expect(mockVoiceCallsApi.status).toHaveBeenCalled());
     await flush();
     expect(container.querySelector("[data-testid=voice-call-header-start]")).toBeNull();

@@ -4,7 +4,6 @@ import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import type { Agent } from "@greatstone/shared";
 import { voiceCallsApi } from "@/api/voiceCalls";
 import { isVoiceCallLive, voiceCallSessionFor, type VoiceCallPhase } from "@/lib/voice-call-session";
-import { useOptionalSidebar } from "@/context/SidebarContext";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -65,8 +64,7 @@ function useVoiceCall(companyId: string, agentId: string) {
  * thread scrolls the whole page on a phone, so a button above the thread
  * would sit off screen at the top of a long chat.
  */
-export function VoiceCallHeaderButton({ companyId, agent }: { companyId: string; agent: Pick<Agent, "id" | "name"> }) {
-  const isMobile = useOptionalSidebar()?.isMobile ?? false;
+export function VoiceCallHeaderButton({ companyId, agent, isMobile }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile: boolean }) {
   const { status, session, live } = useVoiceCall(companyId, agent.id);
   if (!isMobile || (!status.data?.enabled && !live)) return null;
   return live ? (
@@ -96,8 +94,7 @@ export function VoiceCallHeaderButton({ companyId, agent }: { companyId: string;
   );
 }
 
-export function VoiceCallBar({ companyId, agent }: { companyId: string; agent: Pick<Agent, "id" | "name"> }) {
-  const isMobile = useOptionalSidebar()?.isMobile ?? false;
+export function VoiceCallBar({ companyId, agent, isMobile = false }: { companyId: string; agent: Pick<Agent, "id" | "name">; isMobile?: boolean }) {
   const { status, session, snapshot, live } = useVoiceCall(companyId, agent.id);
   useEffect(() => () => session.dispose(), [session]);
   const elapsed = useElapsed(snapshot.startedAt, live);
