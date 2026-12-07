@@ -214,7 +214,7 @@ export function IssueChatUserMessage({
       ) : (
         <div
           className={cn(
-            "mt-1 flex items-center gap-1.5 px-1 opacity-0 transition-opacity group-hover:opacity-100",
+            "mt-1 flex items-center gap-1.5 px-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100",
             isCurrentUser ? "justify-end" : "justify-start",
           )}
         >
