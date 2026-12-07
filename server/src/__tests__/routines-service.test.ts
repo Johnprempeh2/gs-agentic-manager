@@ -554,14 +554,14 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
     });
     await db.insert(activityLog).values(reaperEntry(ownIssueId, 1_000));
 
-    await expect(svc.evaluateActivityGate(activityGateRow(routine), now)).resolves.toMatchObject({
+    await expect(svc.evaluateActivityGate(routine, now)).resolves.toMatchObject({
       fire: false,
       windowStart,
       matchedActivity: null,
     });
 
     const [otherEntry] = await db.insert(activityLog).values(reaperEntry(otherIssueId, 2_000)).returning();
-    await expect(svc.evaluateActivityGate(activityGateRow(routine), now)).resolves.toMatchObject({
+    await expect(svc.evaluateActivityGate(routine, now)).resolves.toMatchObject({
       fire: true,
       matchedActivity: { id: otherEntry!.id },
     });

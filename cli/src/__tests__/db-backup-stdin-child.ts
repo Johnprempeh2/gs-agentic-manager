@@ -15,6 +15,7 @@ const stub = `
     return { backupFile: "test.sql.gz", sizeBytes: 24, prunedCount: 0 };
   }
   export function formatDatabaseBackupResult(result) { return result.backupFile; }
+  export function resolveEmbeddedPostgresConnectionString() { return null; }
 `;
 registerHooks({
   resolve(specifier, context, nextResolve) {

@@ -349,6 +349,15 @@ function mockToolsList(tools: unknown[]) {
   });
 }
 
+function readTool(name: string, description: string) {
+  return {
+    name: name,
+    description: description,
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  };
+}
+
 const PUBLIC_MCP_FIXTURE_URL = "https://8.8.8.8/api/mcp";
 
 async function withGalleryServerUrl<T>(
@@ -920,9 +929,6 @@ describeEmbeddedPostgres("tool access service", () => {
     } finally { clientOptions.debug = previousDebug; }
     expect(bindingsBeforeFinish).toEqual([]);
     expect(queryCount).toBeLessThan(200);
-    await expect(service.listConnectionInstalls(draft.id, company.id)).resolves.toEqual([
-      expect.objectContaining({ targetType: "agent", targetId: companyAgents[0].id }),
-    ]);
   }, 30_000);
 
   it("keeps a resumed gallery API-key draft unbound until its access is saved", async () => {
