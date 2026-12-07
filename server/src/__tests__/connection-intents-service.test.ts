@@ -1197,4 +1197,46 @@ describeEmbeddedPostgres("connectionIntentService", () => {
       }
     });
   });
+
+  // GRE-7749: a connected Photon channel was reported "unavailable", so an
+  // agent told John iMessage was not set up.
+  it("reports a connected chat channel as connected without agent access, and nothing else changes", async () => {
+    const service = connectionIntentService(db);
+    const companyId = claims.company_id;
+    const agentId = randomUUID();
+    const issueId = randomUUID();
+    const runId = randomUUID();
+    await db.insert(agents).values({ id: agentId, companyId, name: `Texter ${agentId.slice(0, 8)}`, role: "general", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
+    await db.insert(issues).values({ id: issueId, companyId, title: "Text John", status: "in_progress", priority: "medium", assigneeAgentId: agentId });
+    await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, status: "running", responsibleUserId: "responsible-user", contextSnapshot: { issueId } });
+    const agentClaims: RuntimeToolsTokenClaims = { ...claims, sub: agentId, run_id: runId };
+    const photon = async (query: string) => {
+      const result = await service.search(agentClaims, query);
+      return { result, item: result.results.find(item => item.service === "imessage-photon") };
+    };
+    const before = await photon("imessage photon");
+    // With no channel connected the result is the existing one.
+    expect(before.item).toMatchObject({ state: "unavailable", reason: "Connect this service to continue", connectionId: null });
+    expect(before.item?.chatChannel).toBeUndefined();
+
+    const [application] = await db.insert(toolApplications).values({ companyId, applicationKey: `imessage-photon-${randomUUID()}`, name: "iMessage Photon", type: "mcp_http", status: "active", metadata: { sourceTemplateKey: "imessage-photon", purpose: "channel" } }).returning();
+    const [connection] = await db.insert(toolConnections).values({ companyId, applicationId: application!.id, name: "iMessage", uid: `chat-imessage-photon-${randomUUID()}`, connectionPurpose: "channel", transport: "chat_sdk", authKind: "api_key", status: "active", enabled: true }).returning();
+    for (const query of ["imessage", "photon", "imessage photon"]) {
+      const { result, item } = await photon(query);
+      expect(item).toMatchObject({ state: "ready", chatChannel: true, connectionId: null });
+      expect(item?.reason).toMatch(/^Chat channel, connected\./);
+      expect(item?.reason).toContain("no agent access is needed");
+      expect(item?.reason).toContain("You cannot send the first message");
+      expect(item?.reason).not.toContain("Review identity and access");
+      expect(result.instruction).toContain("connected chat channel");
+      expect(result.instruction).toContain("Do not call connection_request");
+    }
+    // Who may use the connection is unchanged: no grant was written.
+    expect(await db.select().from(connectionGrants).where(eq(connectionGrants.connectionId, connection!.id))).toEqual([]);
+
+    await db.update(toolConnections).set({ enabled: false }).where(eq(toolConnections.id, connection!.id));
+    const disabled = await photon("imessage photon");
+    expect(disabled.item?.state).not.toBe("ready");
+    expect(disabled.item?.chatChannel).toBeUndefined();
+  });
 });
