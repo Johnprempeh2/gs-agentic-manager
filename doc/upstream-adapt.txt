@@ -9,10 +9,4 @@
 # moves to doc/upstream-skipped.txt. An item older than 2 Monday syncs goes
 # back to Beacon once for a take-or-skip decision.
 # Format: <upstream sha> <YYYY-MM-DD decided> <our task> <note>
-7c673e695 2026-11-16 GRE-7636 #19635 chat names tasks by identifier
-1aa0c3639 2026-11-16 GRE-7636 #19698 execution after onboarding plan approval
-c650f3600 2026-11-16 GRE-7636 #19535 agent profile data fix
-25273aa69 2026-11-16 GRE-7636 #19886 onboarding starts the agent on the first answer
-5eac099fb 2026-11-16 GRE-7636 #19634 batched follow-up question cards
 7fd98682c 2026-11-16 GRE-7636 #19860 subtask execution workspace inheritance
-05db5fdd9 2026-11-16 GRE-7636 #19977 OpenCode key reference inheritance
