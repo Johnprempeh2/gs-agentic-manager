@@ -51,13 +51,23 @@ describe("applyCloudCatalogDefaults", () => {
   });
 
   it("keeps an explicit tenant value", () => {
+    const raw = { enableDecisions: true };
+    const experimental = applyCloudCatalogDefaults(
+      normalizeExperimentalSettings(raw),
+      raw,
+      managedConfig(),
+    );
+    expect(experimental.enableDecisions).toBe(true);
+  });
+
+  it("ignores a stored Strategy value on Cloud: graduated, so only a managed pin turns it on (GRE-7700)", () => {
     const raw = { enableStrategy: true };
     const experimental = applyCloudCatalogDefaults(
       normalizeExperimentalSettings(raw),
       raw,
       managedConfig(),
     );
-    expect(experimental.enableStrategy).toBe(true);
+    expect(experimental.enableStrategy).toBe(false);
   });
 
   it("lets a managed feature value win through the overlay", () => {
@@ -121,23 +131,23 @@ describe("stripCloudCatalogDefaultEchoes", () => {
 
   it("treats a full-GET echo of the Cloud default as no choice", () => {
     const config = managedConfig();
-    const stored = persisted({}, { enableStrategy: false, enablePipelines: true }, config);
-    expect("enableStrategy" in stored).toBe(false);
-    expect(readBack(stored, config).enableStrategy).toBe(false);
+    const stored = persisted({}, { enableDecisions: false, enablePipelines: true }, config);
+    expect("enableDecisions" in stored).toBe(false);
+    expect(readBack(stored, config).enableDecisions).toBe(false);
   });
 
   it("persists an explicit Cloud opt-in", () => {
     const config = managedConfig();
-    const stored = persisted({}, { enableStrategy: true }, config);
-    expect(stored.enableStrategy).toBe(true);
-    expect(readBack(stored, config).enableStrategy).toBe(true);
+    const stored = persisted({}, { enableDecisions: true }, config);
+    expect(stored.enableDecisions).toBe(true);
+    expect(readBack(stored, config).enableDecisions).toBe(true);
   });
 
   it("keeps a stored tenant value across unrelated writes", () => {
     const config = managedConfig();
-    const stored = persisted({ enableStrategy: true }, { enablePipelines: true }, config);
-    expect(stored.enableStrategy).toBe(true);
-    expect(readBack(stored, config).enableStrategy).toBe(true);
+    const stored = persisted({ enableDecisions: true }, { enablePipelines: true }, config);
+    expect(stored.enableDecisions).toBe(true);
+    expect(readBack(stored, config).enableDecisions).toBe(true);
   });
 
   it("leaves the whole normalized object in place for self-hosted rows", () => {

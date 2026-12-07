@@ -184,7 +184,11 @@ export interface InstanceExperimentalSettings {
   enableCases: boolean;
   /** Greatstone: the Deep Dive page (Book V streams and GIF), stored as Cases. */
   enableDeepDive: boolean;
-  /** Greatstone: the Strategy module, the KPI cascade and KPI readings (GRE-1382). */
+  /**
+   * Greatstone (GRE-7700): compatibility key. The Strategy module (the KPI
+   * cascade and KPI readings, GRE-1382) graduated; a stored value is ignored.
+   * A managed config or the entitlement document can still turn Strategy off.
+   */
   enableStrategy: boolean;
   /** Greatstone: the board control panel, slippage alerts and board packs (GRE-1135). Requires `enableStrategy`. */
   enableStrategyBoard: boolean;

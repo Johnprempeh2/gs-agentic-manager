@@ -267,7 +267,7 @@ describe("instanceSettingsService managed overlay", () => {
     });
   });
 
-  it("reads Board as off while Strategy is off, from a managed config or the stored row (GRE-1382)", async () => {
+  it("reads Board as off while a managed config holds Strategy off; a stored Strategy off is ignored (GRE-1382, GRE-7700)", async () => {
     const boardWithoutStrategy = JSON.stringify({
       v: 1,
       mode: "cloud",
@@ -282,7 +282,7 @@ describe("instanceSettingsService managed overlay", () => {
       stubDb(settingsRow({ enableStrategy: false, enableStrategyBoard: true })).db,
       { runtimeEnv: {} },
     );
-    expect(await stored.getExperimental()).toMatchObject({ enableStrategy: false, enableStrategyBoard: false });
+    expect(await stored.getExperimental()).toMatchObject({ enableStrategy: true, enableStrategyBoard: true });
 
     const bothOn = instanceSettingsService(stubDb(settingsRow({ enableStrategyBoard: true })).db, { runtimeEnv: {} });
     expect(await bothOn.getExperimental()).toMatchObject({ enableStrategy: true, enableStrategyBoard: true });

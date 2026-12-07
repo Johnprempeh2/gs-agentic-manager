@@ -132,9 +132,9 @@ export const instanceExperimentalSettingsSchema = z.object({
   enableCases: z.boolean().default(true),
   // Greatstone: Deep Dive record (Book V), stored as Cases.
   enableDeepDive: z.boolean().default(false),
-  // Greatstone: Strategy module (GRE-1382): the KPI cascade and KPI readings.
-  // On for self-hosted so existing instances keep their plan; client editions
-  // and the signed entitlement document turn it off unless it is sold.
+  // Greatstone (GRE-7700): compatibility only. The Strategy module (GRE-1382)
+  // is always on; old stored values must still parse. Client editions and the
+  // signed entitlement document still turn it off unless it is sold.
   enableStrategy: z.boolean().default(true),
   // Greatstone: board control panel (GRE-1135). Off by default; set per instance.
   // Needs enableStrategy: with Strategy off it reads off and cannot be turned on.

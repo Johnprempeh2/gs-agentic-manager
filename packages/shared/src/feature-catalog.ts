@@ -154,13 +154,13 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     selfHostedDefault: false,
   },
   enableStrategy: {
-    title: "Strategy",
+    title: "Strategy (compatibility)",
     description:
-      "The strategy module: the one-page strategic plan (vision to KPI cascade), KPI readings with RAG status, and KPI drafts from a research pack. Plain goals stay on without it. Off answers the KPI routes with 403 not_entitled.",
+      "Deprecated compatibility key. Strategy graduated (GRE-7700): the strategic plan, KPI cascade, readings and KPI drafts are always on and stored values are ignored. A managed config or the entitlement document can still turn it off; then the KPI routes answer 403 not_entitled.",
     tier: "managed",
+    // Strategy is sold apart from basic goals (D2 rule 2 on GRE-1354): client
+    // editions pin it, and with no pin a Cloud install reads it off.
     cloudDefault: false,
-    // On for self-hosted so existing instances keep their plan; client
-    // editions pin it off and the signed entitlement document governs it.
     selfHostedDefault: true,
   },
   enableStrategyBoard: {
@@ -476,6 +476,7 @@ export const GRADUATED_INSTANCE_FEATURE_KEYS = [
   { key: "enableServerInfoDebugView", issue: "GRE-1623" },
   { key: "enableSimplifiedEnglishInteractions", issue: "GRE-1621" },
   { key: "enableStatusCards", issue: "GRE-1622" },
+  { key: "enableStrategy", issue: "GRE-7700" },
   { key: "enableStreamlinedLeftNavigation", issue: "GRE-1440" },
   { key: "enableStreamlinedUi", issue: "GRE-1441" },
   { key: "enableSummaries", issue: "GRE-1622" },

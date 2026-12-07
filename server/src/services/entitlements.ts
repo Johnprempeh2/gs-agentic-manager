@@ -133,9 +133,11 @@ export const FEATURE_ENTITLEMENT_GATES: Record<InstanceFeatureKey, FeatureEntitl
   },
   enableStrategy: {
     kind: "api",
-    // Plain goals stay open (Foundation). Goal reads and deletes stay open too,
-    // so a client keeps its data; the KPI routes and every write that makes or
-    // edits a goal with a kind are refused (GRE-1382).
+    // Graduated (GRE-7700): a stored off value is ignored, so only a managed
+    // config or the entitlement document turns it off. Plain goals stay open
+    // (Foundation). Goal reads and deletes stay open too, so a client keeps its
+    // data; the KPI routes and every write that makes or edits a goal with a
+    // kind are refused (GRE-1382).
     probes: [
       { method: "get", path: `/goals/${ID}/readings` },
       { method: "post", path: `/goals/${ID}/readings` },

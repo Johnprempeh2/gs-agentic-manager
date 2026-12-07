@@ -618,27 +618,11 @@ describe("InstanceExperimentalSettings — Conference Room Chat card (PAP-11233)
     expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({ enableDeepDive: false });
   });
 
-  it("turns Strategy on with the Board, and the Board off with Strategy (GRE-1382)", async () => {
+  it("no longer shows a Strategy toggle (graduated, GRE-7700)", async () => {
     await renderPage();
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(BOARD_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenCalledWith({
-      enableStrategy: true,
-      enableStrategyBoard: true,
-    });
-    expect(container.querySelector<HTMLButtonElement>(STRATEGY_TOGGLE_SELECTOR)?.getAttribute("aria-checked")).toBe("true");
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(STRATEGY_TOGGLE_SELECTOR)?.click();
-    });
-    await flushReact();
-    expect(mockInstanceSettingsApi.updateExperimental).toHaveBeenLastCalledWith({
-      enableStrategy: false,
-      enableStrategyBoard: false,
-    });
-    expect(container.querySelector<HTMLButtonElement>(BOARD_TOGGLE_SELECTOR)?.getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector(STRATEGY_TOGGLE_SELECTOR)).toBeNull();
+    expect([...container.querySelectorAll("h3")].map((heading) => heading.textContent)).not.toContain("Strategy");
   });
 
   it("no longer shows Environments, File Viewer or Server Info toggles (graduated, GRE-1623)", async () => {

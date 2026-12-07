@@ -317,7 +317,10 @@ function normalizeStoredExperimentalSettings(raw: unknown): InstanceExperimental
       // A managed config or the entitlement document can still pin it off.
       enableCases: true,
       enableDeepDive: parsed.data.enableDeepDive ?? false,
-      enableStrategy: parsed.data.enableStrategy ?? true,
+      // Greatstone (GRE-7700): Strategy graduated; a stored off value is
+      // ignored. A managed config or the entitlement document can still pin
+      // it off (client editions do), and Cloud reads it off with no pin.
+      enableStrategy: true,
       enableStrategyBoard: parsed.data.enableStrategyBoard ?? false,
       strategyBoardSecretaryAgentId: parsed.data.strategyBoardSecretaryAgentId ?? null,
       enableWebsiteView: parsed.data.enableWebsiteView ?? false,
@@ -584,13 +587,14 @@ async function recordManagedOverlayChange(db: Db, entityId: string, change: Mana
 }
 
 /**
- * Preference keys whose stored value is ignored (GRE-1621) and that a managed
- * config cannot carry. In a client install the Cloud default (off) always
- * wins, so an old stored "on" cannot turn them on (GRE-1633).
+ * Graduated keys whose stored value is ignored (GRE-1621, GRE-7700). In a
+ * client install the Cloud default (off) wins unless the managed config pins
+ * the key, so an old stored "on" cannot turn them on (GRE-1633).
  */
 const CLOUD_DEFAULT_PINNED_KEYS: ReadonlySet<string> = new Set<InstanceFeatureKey>([
   "enableBetaSkills",
   "enableSimplifiedEnglishInteractions",
+  "enableStrategy",
 ]);
 
 /**
