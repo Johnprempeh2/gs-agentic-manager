@@ -1,4 +1,5 @@
 import express, { Router, type Request, type Response } from "express";
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { agents, authUsers, companies, type Db } from "@greatstone/db";
 import { badRequest, forbidden, notFound } from "../errors.js";
@@ -9,6 +10,7 @@ import {
   VoiceCallManager,
   resolveVoiceCallSettings,
   speechClientFor,
+  followUpMessage,
   transcriptMarkdown,
   voiceCallReadiness,
   type VoiceCall,
@@ -69,10 +71,19 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     try {
       if (call.transcript.length > 0) {
         const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
-        await gsamRequest(call.tools, `/issues/${chat.id}/documents/voice-call-${londonStamp(call.startedAt)}`, {
+        const documentKey = `voice-call-${londonStamp(call.startedAt)}`;
+        await gsamRequest(call.tools, `/issues/${chat.id}/documents/${documentKey}`, {
           method: "PUT",
           body: { title: `Voice call, ${call.startedAt.toISOString().slice(0, 10)}`, format: "markdown", body: transcriptMarkdown(call) },
         });
+        // The agent goes through the call in its chat and gets on with what
+        // was agreed. Only when the person actually spoke.
+        if (call.followUp && call.transcript.some((line) => line.who === "person")) {
+          await gsamRequest(call.tools, `/issues/${chat.id}/comments`, {
+            method: "POST",
+            body: { body: followUpMessage(call, documentKey), clientRequestId: randomUUID() },
+          });
+        }
       }
     } catch (error) {
       logger.warn({ err: error, callId: call.id }, "Could not save the voice call transcript");

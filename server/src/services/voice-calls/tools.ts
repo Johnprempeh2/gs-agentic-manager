@@ -4,6 +4,7 @@
  * what the person who started it could do in the app, nothing more.
  */
 
+import { randomUUID } from "node:crypto";
 import { gsamRequest as gsam, type FetchLike } from "./loopback.js";
 
 export interface VoiceToolContext {
@@ -222,7 +223,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
       const brief = str(input.brief);
       if (!brief) throw new Error("brief is required");
       const chat = await gsam<{ id: string; identifier?: string }>(ctx, `/companies/${ctx.companyId}/chats/${encodeURIComponent(ctx.agentId)}`, { method: "POST", body: {} });
-      await gsam(ctx, `/issues/${chat.id}/comments`, { method: "POST", body: { body: `From our call:\n\n${brief}` } });
+      await gsam(ctx, `/issues/${chat.id}/comments`, { method: "POST", body: { body: `From our call:\n\n${brief}`, clientRequestId: randomUUID() } });
       ctx.onHandOff?.(chat.id);
       return { handedTo: ctx.agentName, where: "your written chat", ok: true };
     },

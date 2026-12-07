@@ -202,6 +202,26 @@ export function VoiceCallSettingsSection({
             </div>
 
             <div className="space-y-1.5">
+              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">After the call</h3>
+              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="After the call">
+                <Choice
+                  active={current.followUp !== false}
+                  disabled={disabled}
+                  label="Write it up and act"
+                  note="The agent posts a summary, what was agreed and its next steps in its chat, then starts on its own steps."
+                  onClick={() => update({ followUp: undefined })}
+                />
+                <Choice
+                  active={current.followUp === false}
+                  disabled={disabled}
+                  label="Just save the transcript"
+                  note="The transcript is saved on the chat and nothing else happens."
+                  onClick={() => update({ followUp: false })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
               <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Words to listen for</h3>
               <p className="max-w-2xl text-xs text-muted-foreground">
                 Calls already know your agents, projects and CRM names. Add any other names, products or jargon it

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brainArgs, brainEnv, parseBrainLine } from "./brain.js";
-import { resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
+import { followUpMessage, resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
 import { SentenceChunker, createLocalSpeechClient, createOpenAiSpeechClient, speakable } from "./speech.js";
 import { runVoiceTool, type VoiceToolContext } from "./tools.js";
 import { applyCorrections, brainTurnText, composeVocabulary, sttPromptFor, vocabularyPrompt, withCorrection } from "./vocabulary.js";
@@ -107,6 +107,7 @@ describe("settings and prompt", () => {
 });
 
 describe("call tools", () => {
+  const bodies: Array<{ body: string; clientRequestId?: string }> = [];
   function ctx(routes: Record<string, unknown>, calls: string[] = []): VoiceToolContext {
     return {
       baseUrl: "http://gsam",
@@ -117,6 +118,7 @@ describe("call tools", () => {
       fetchImpl: async (input, init) => {
         const url = String(input).replace("http://gsam/api", "");
         calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/comments")) bodies.push(JSON.parse(String(init?.body)));
         expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer key");
         const key = Object.keys(routes).find((prefix) => url.startsWith(prefix));
         if (!key) return new Response(JSON.stringify({ error: "nope" }), { status: 404 });
@@ -152,6 +154,8 @@ describe("call tools", () => {
     const result = await runVoiceTool("hand_to_agent", { brief: "Draft the Acme follow-up" }, context);
     expect(result.isError).toBe(false);
     expect(calls).toEqual(["POST /companies/c1/chats/a1", "POST /issues/chat1/comments"]);
+    // Chat messages need a clientRequestId, or the chat refuses them.
+    expect(bodies.at(-1)?.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(handed).toBe("chat1");
   });
 
@@ -293,5 +297,40 @@ describe("voice call vocabulary", () => {
     expect((await runVoiceTool("remember_term", { heard: "doggone", meant: "Dagon" }, ctx)).isError).toBe(false);
     expect(saved).toEqual(["doggone=Dagon"]);
     expect((await runVoiceTool("remember_term", { heard: "x" }, ctx)).isError).toBe(true);
+  });
+});
+
+describe("after the call", () => {
+  const call = {
+    agentName: "Everest",
+    startedAt: new Date("2026-12-07T15:00:00Z"),
+    handedOffIssueId: null as string | null,
+    transcript: [
+      { who: "person" as const, text: "Chase Stratafrique for the signed proposal by Friday.", at: new Date() },
+      { who: "agent" as const, text: "Will do.", at: new Date() },
+    ],
+  };
+
+  it("asks the agent to summarise, list what was agreed and get on with its next steps", () => {
+    const message = followUpMessage(call, "voice-call-20261207-1500");
+    expect(message).toContain("Our voice call just ended");
+    expect(message).toContain("What we agreed");
+    expect(message).toContain("ask me first");
+    expect(message).toContain("Chase Stratafrique for the signed proposal by Friday.");
+    expect(message).toContain("voice-call-20261207-1500");
+    expect(message).not.toContain("already in this chat");
+    expect(followUpMessage({ ...call, handedOffIssueId: "chat1" }, "k")).toContain("already in this chat");
+  });
+
+  it("cuts a very long transcript and points at the saved document", () => {
+    const long = { ...call, transcript: Array.from({ length: 400 }, () => ({ who: "person" as const, text: "word ".repeat(20), at: new Date() })) };
+    const message = followUpMessage(long, "voice-call-x");
+    expect(message.length).toBeLessThan(14_000);
+    expect(message).toContain("full transcript is in the voice-call-x document");
+  });
+
+  it("is on unless switched off in Settings", () => {
+    expect(resolveVoiceCallSettings({}).followUp).toBe(true);
+    expect(resolveVoiceCallSettings({}, { followUp: false }).followUp).toBe(false);
   });
 });

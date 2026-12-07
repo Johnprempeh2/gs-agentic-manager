@@ -21,6 +21,8 @@ export interface ResolvedVoiceCallSettings {
   brainModel: string;
   maxMinutes: number;
   idleMinutes: number;
+  /** After the call, the agent goes through it in its chat and acts on it. */
+  followUp: boolean;
   allowHostApiKey: boolean;
   /** Set by the operator (GSAM_VOICE_CALLS=off): no calls whatever Settings say. */
   operatorOff: boolean;
@@ -49,6 +51,7 @@ export function resolveVoiceCallSettings(env: NodeJS.ProcessEnv = process.env, s
     brainModel: stored?.brainModel ?? (env.GSAM_VOICE_BRAIN_MODEL?.trim() || "haiku"),
     maxMinutes: stored?.maxMinutes ?? int(env.GSAM_VOICE_MAX_MINUTES, 30, 120),
     idleMinutes: int(env.GSAM_VOICE_IDLE_MINUTES, 5, 60),
+    followUp: stored?.followUp ?? true,
     allowHostApiKey: env.GSAM_VOICE_BRAIN_ALLOW_API_KEY === "true",
     operatorOff: env.GSAM_VOICE_CALLS === "off",
   };
@@ -122,6 +125,7 @@ export interface VoiceCall {
   transcript: TranscriptLine[];
   endRequested: boolean;
   handedOffIssueId: string | null;
+  followUp: boolean;
   maxMinutes: number;
   idleMinutes: number;
   timer: NodeJS.Timeout;
@@ -200,6 +204,7 @@ export class VoiceCallManager {
       transcript: [],
       endRequested: false,
       handedOffIssueId: null,
+      followUp: settings.followUp,
       maxMinutes: settings.maxMinutes,
       idleMinutes: settings.idleMinutes,
       timer: setInterval(() => this.sweep(id), 15_000),
@@ -246,4 +251,32 @@ export function transcriptMarkdown(call: Pick<VoiceCall, "agentName" | "startedA
   const minutes = Math.max(1, Math.round((endedAt.getTime() - call.startedAt.getTime()) / 60_000));
   const lines = call.transcript.map((line) => `**${line.who === "person" ? "You" : call.agentName}:** ${line.text}`);
   return [`# Voice call with ${call.agentName}`, "", `${fmt.format(call.startedAt)}, about ${minutes} min.`, "", ...lines, ""].join("\n");
+}
+
+const FOLLOW_UP_TRANSCRIPT_CHARS = 12_000;
+
+/**
+ * The message left in the agent's chat when a call ends, so the agent goes
+ * through the call and gets on with what was agreed.
+ */
+export function followUpMessage(call: Pick<VoiceCall, "agentName" | "startedAt" | "transcript" | "handedOffIssueId">, documentKey: string): string {
+  const transcript = transcriptMarkdown(call).split("\n").slice(2).join("\n").trim();
+  const shown = transcript.length > FOLLOW_UP_TRANSCRIPT_CHARS
+    ? `${transcript.slice(0, FOLLOW_UP_TRANSCRIPT_CHARS)}\n\n(Cut here. The full transcript is in the ${documentKey} document on this chat.)`
+    : transcript;
+  return [
+    "Our voice call just ended. Please go through it now:",
+    "",
+    "1. A short summary of what we talked about.",
+    "2. What we agreed, and who does what by when.",
+    "3. Your next steps, then start on the ones that are yours. Anything that needs my approval, spending or a message to someone outside, ask me first.",
+    "4. Anything that sounded unclear or mis-heard, check it with me.",
+    ...(call.handedOffIssueId ? ["", "Briefs handed over during the call are already in this chat, so do not repeat them."] : []),
+    "",
+    `Transcript (also saved as the ${documentKey} document):`,
+    "",
+    shown,
+    "",
+    "_Sent automatically after the call._",
+  ].join("\n");
 }
