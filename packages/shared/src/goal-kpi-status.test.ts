@@ -124,7 +124,43 @@ describe("computeKpiStatus", () => {
 
     it("is not red when a fractional plan rounds down to zero", () => {
       expect(computeKpiStatus(installs, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
-        status: "green", reason: "on_track", plannedValue: 0, gapPercent: 0,
+        status: "green", reason: "plan_below_one", plannedValue: 0, gapPercent: 0,
+      });
+    });
+
+    describe("says when it is green only because the plan is under 1 (GRE-7642)", () => {
+      it("gives the reason and the first day the plan reaches 1", () => {
+        // 0 → 1 install over 4 days: the plan is 0.25 on day 1 and reaches 1 on 5 Jan.
+        expect(computeKpiStatus(installs, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+          status: "green", reason: "plan_below_one", planBelowOneUntil: "2026-01-05",
+        });
+        // 0 → 4 clients over 10 days: the plan is 0.4 on day 1, 0.8 on day 2, 1.2 on 4 Jan.
+        expect(computeKpiStatus(clients, reading(0, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+          status: "green", reason: "plan_below_one", plannedValue: 0, planBelowOneUntil: "2026-01-04",
+        });
+      });
+
+      it("counts the step from the baseline, in either direction", () => {
+        // 4 → 0 open issues over 10 days: one day in the plan is 3.6, so 4 is on plan until the plan passes 3 on 4 Jan.
+        const issues = { ...clients, unit: "issues", baselineValue: 4, targetValue: 0, kpiDirection: "down" as const };
+        expect(computeKpiStatus(issues, reading(4, "2026-01-02"), null, "2026-01-02")).toMatchObject({
+          status: "green", reason: "plan_below_one", plannedValue: 4, planBelowOneUntil: "2026-01-04",
+        });
+      });
+
+      it("keeps on_track once a whole thing is due, and on the baseline day", () => {
+        // Plan 1.6 rounds to 1: one client delivered is plainly on plan.
+        const due = computeKpiStatus(clients, reading(1, "2026-01-05"), null, "2026-01-05");
+        expect(due).toMatchObject({ status: "green", reason: "on_track", plannedValue: 1 });
+        expect(due.planBelowOneUntil).toBeUndefined();
+        // Plan exactly at the baseline: nothing is due, nothing was rounded.
+        expect(computeKpiStatus(clients, reading(0, "2026-01-01"), null, "2026-01-01").reason).toBe("on_track");
+      });
+
+      it("leaves a % KPI on on_track", () => {
+        const percent = computeKpiStatus({ ...installs, unit: "%" }, reading(0.25, "2026-01-02"), null, "2026-01-02");
+        expect(percent).toMatchObject({ status: "green", reason: "on_track", plannedValue: 0.25 });
+        expect(percent.planBelowOneUntil).toBeUndefined();
       });
     });
 

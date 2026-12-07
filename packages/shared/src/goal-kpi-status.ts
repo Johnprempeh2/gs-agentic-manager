@@ -27,6 +27,8 @@ import {
 
 export type KpiStatusReason =
   | "on_track"
+  /** A count KPI on plan only because less than one whole thing is due yet (GRE-7642). */
+  | "plan_below_one"
   | "behind_plan"
   | "target_met"
   | "deadline_missed"
@@ -45,6 +47,8 @@ export interface KpiStatus {
   latestValue: number | null;
   /** "YYYY-MM-DD" */
   latestDate: string | null;
+  /** With "plan_below_one": "YYYY-MM-DD", the first day the straight-line plan is one whole thing from the baseline. */
+  planBelowOneUntil?: string | null;
 }
 
 export interface KpiPlan {
@@ -156,7 +160,8 @@ export function computeKpiStatus(
   // A quarter of an install cannot happen: a count KPI's plan rounds to the
   // whole number already due, toward the baseline (GRE-7632).
   const linear = plannedKpiValue(baseline, target, latest.readingDate);
-  const planned = isCountKpi(baseline.value, target.value, plan.unit)
+  const isCount = isCountKpi(baseline.value, target.value, plan.unit);
+  const planned = isCount
     ? (direction === "down" ? Math.ceil(linear - 1e-9) : Math.floor(linear + 1e-9))
     : linear;
   const gap = Math.max(
@@ -166,14 +171,26 @@ export function computeKpiStatus(
   const amber = plan.amberThresholdPct ?? DEFAULT_KPI_AMBER_THRESHOLD_PCT;
   const red = Math.max(plan.redThresholdPct ?? DEFAULT_KPI_RED_THRESHOLD_PCT, amber);
   const status: KpiRagStatus = gap >= red ? "red" : gap >= amber ? "amber" : "green";
+  // Green at 0 can mean "nothing due yet", not "things are happening": say so,
+  // and say when the first whole thing falls due (GRE-7642).
+  const belowOne = status === "green" && isCount && planned === baseline.value && Math.abs(linear - baseline.value) > 1e-9;
   return {
     status,
-    reason: status === "green" ? "on_track" : "behind_plan",
+    reason: status !== "green" ? "behind_plan" : belowOne ? "plan_below_one" : "on_track",
     plannedValue: planned,
     gapPercent: gap,
     latestValue: latest.value,
     latestDate: latest.readingDate,
+    ...(belowOne ? { planBelowOneUntil: firstWholeStepDate(baseline, target) } : {}),
   };
+}
+
+/** First day the straight-line plan is one whole step from the baseline. */
+function firstWholeStepDate(baseline: KpiReadingPoint, target: KpiReadingPoint): string {
+  const start = dayNumber(baseline.readingDate);
+  const end = dayNumber(target.readingDate);
+  const step = Math.min(end, start + Math.ceil((end - start) / Math.abs(target.value - baseline.value) - 1e-9));
+  return new Date(step * DAY_MS).toISOString().slice(0, 10);
 }
 
 function gapPercent(
