@@ -80,6 +80,16 @@ test("reads whole-folder vitest runs and their --exclude globs from workflow ste
   assert.deepEqual(projectFiles(project, tree), ["packages/widget/src/a.test.ts"]);
 });
 
+test("reads a package script's `vitest run --config <dir>/vitest.config.ts` as a whole-folder run", () => {
+  const workflow = "      - run: pnpm test:e2e:widget\n      - run: pnpm test:e2e:one\n      - run: npx vitest run\n";
+  const scripts = {
+    "test:e2e:widget": "vitest run --config packages/widget/vitest.config.ts --exclude src/flaky.test.ts",
+    "test:e2e:one": "vitest run --config packages/other/vitest.config.ts src/one.test.ts",
+  };
+  const commands = readRunCommands(workflow).map((command) => expandScripts(command, scripts));
+  assert.deepEqual(vitestRunsIn(commands), [{ dir: "packages/widget", exclude: ["src/flaky.test.ts"] }]);
+});
+
 test("the allow list only shrinks: reached, deleted and (with a base) new entries fail", () => {
   const { problems } = reach({
     projects: [widget],

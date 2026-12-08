@@ -16,6 +16,7 @@
 #              binary built with cargo
 #   runner     the runner's Rust tests (the rebrand edits Rust sources)
 #   runner-typescript  the runner's own vitest and node:test suites (GRE-7856)
+#              and the runner E2E harness unit tests (GRE-7874)
 #   server-security  the server's authz, cross-company and route contract
 #              tests (16 files, about 5 minutes), on every run
 #   journeys   the core journeys end to end in Chromium (tests/e2e/core-journeys, overnight-features and smoke-pages specs)
@@ -418,6 +419,12 @@ jobs:
 
       - name: Runner vitest suites
         run: pnpm --dir packages/paperclip-runner exec vitest run
+
+      # GRE-7874 (register row 433, slice 2): the runner E2E harness's own unit
+      # tests (tests/runner-e2e/vitest.config.ts, 44 files, about 10 seconds).
+      # They need no runner binary and no provider credentials.
+      - name: Runner E2E harness unit tests
+        run: pnpm test:e2e:runner:unit
 
   # The server's company boundary and route contract tests, by file name: every
   # authz, cross-company and cross-tenant suite, the upload type rules and the
