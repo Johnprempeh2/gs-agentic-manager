@@ -472,6 +472,40 @@ function publicationPrecedes(
   );
 }
 
+/**
+ * Whether an earlier publication holds a later one in its conversation FIFO.
+ * Open work always does. An unknown delivery is never resent automatically.
+ * A run lane row (no comment) still holds the chat, because later answers may
+ * edit its provider message. A comment's unknown delivery holds only the rest
+ * of that comment (same comment or transport batch): holding unrelated later
+ * replies behind it silenced a whole Messages chat until an operator acted
+ * (GRE-7898).
+ */
+function publicationHoldsLater(
+  earlier: PublicationOrderTable & {
+    state: AnyPgColumn;
+    commentId: AnyPgColumn;
+  },
+  later: {
+    commentId: AnyPgColumn | string | null;
+    transportBatchId: SQL | string | null;
+  },
+) {
+  const sameLane = [
+    isNull(earlier.commentId),
+    later.commentId === null
+      ? undefined
+      : eq(earlier.commentId, later.commentId),
+    later.transportBatchId === null
+      ? undefined
+      : sql`${earlier.payload}->'transportPart'->>'batchId' = ${later.transportBatchId}`,
+  ].filter((condition) => condition !== undefined);
+  return or(
+    inArray(earlier.state, ["pending", "retry", "streaming"]),
+    and(eq(earlier.state, "delivery_unknown"), or(...sameLane)),
+  );
+}
+
 function slackRequestSignatureIsValid(
   request: Request,
   body: string,
@@ -37901,12 +37935,10 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
               ),
             ),
           ),
-          inArray(chatPublications.state, [
-            "pending",
-            "retry",
-            "streaming",
-            "delivery_unknown",
-          ]),
+          publicationHoldsLater(chatPublications, {
+            commentId: publication.commentId,
+            transportBatchId: publication.payload.transportPart?.batchId ?? null,
+          }),
         ),
       )
       .limit(1)
@@ -38786,12 +38818,10 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
                         chatPublications.conversationId,
                       ),
                       publicationPrecedes(earlierPublication, chatPublications),
-                      inArray(earlierPublication.state, [
-                        "pending",
-                        "retry",
-                        "streaming",
-                        "delivery_unknown",
-                      ]),
+                      publicationHoldsLater(earlierPublication, {
+                        commentId: chatPublications.commentId,
+                        transportBatchId: sql`${chatPublications.payload}->'transportPart'->>'batchId'`,
+                      }),
                     ),
                   ),
               ),

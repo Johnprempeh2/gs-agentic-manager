@@ -46781,7 +46781,8 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     await service.shutdown();
   });
 
-  it("holds ambiguous provider sends for an audited duplicate-risk resolution without reordering", async () => {
+  // GRE-7898: a later, separate reply no longer waits behind the unknown one.
+  it("holds an ambiguous provider send for an audited duplicate-risk resolution without holding later replies", async () => {
     const fixture = await seedCompany();
     const { callbacks, endpoint, runtime, service } =
       await configuredSlackEndpoint(fixture);
@@ -46835,6 +46836,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       providerMessageId: null,
     });
 
+    providerRuntime.postError = null;
     await service.publishComment(
       endpoint.id,
       conversation.id,
@@ -46845,7 +46847,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       .from(chatPublications)
       .where(eq(chatPublications.commentId, secondComment.id))
       .then((rows) => rows[0]);
-    expect(secondPublication.state).toBe("pending");
+    expect(secondPublication.state).toBe("published");
     const activity = await service.listActivity(endpoint.id);
     expect(
       activity.find((item) => item.id === firstPublication.id),
@@ -46862,7 +46864,6 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       details: { code: "chat_publication_resolution_required" },
     });
 
-    providerRuntime.postError = null;
     await service.resolvePublication(
       endpoint.id,
       firstPublication.id,
@@ -46875,16 +46876,10 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       .from(chatPublications)
       .where(eq(chatPublications.id, firstPublication.id))
       .then((rows) => rows[0]);
-    const releasedSecond = await db
-      .select()
-      .from(chatPublications)
-      .where(eq(chatPublications.id, secondPublication.id))
-      .then((rows) => rows[0]);
     expect(replayed.state).toBe("published");
-    expect(releasedSecond.state).toBe("published");
     expect(providerRuntime.posts.map((post) => post.text)).toEqual([
-      "First safe response",
       "Second safe response",
+      "First safe response",
     ]);
     const [resolutionActivity] = await db
       .select()
