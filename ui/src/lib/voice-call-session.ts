@@ -138,6 +138,10 @@ export class VoiceCallSession {
       // and resumed inside the tap itself, so do it before the first await.
       const AudioContextClass = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioContextClass) throw new Error("This browser cannot play call audio.");
+      // iPhones treat plain web audio as background sound, which the silent
+      // switch mutes: the person heard nothing while the agent spoke. A call
+      // session plays through silent mode, as a phone call does.
+      setPhoneAudioSession("play-and-record");
       this.context = new AudioContextClass();
       const resumed = this.context.resume().catch(() => undefined);
       // Ask for the microphone first, so a refusal does not leave a call open.
@@ -200,6 +204,7 @@ export class VoiceCallSession {
     this.source?.disconnect();
     this.stream?.getTracks().forEach((track) => track.stop());
     void this.context?.close().catch(() => undefined);
+    setPhoneAudioSession("auto");
     this.processor = null;
     this.source = null;
     this.stream = null;
@@ -266,6 +271,9 @@ export class VoiceCallSession {
         return;
       }
       if (generation !== this.playGeneration || !this.context) return;
+      // iOS can suspend or interrupt the context mid-call (the microphone
+      // starting, a notification), and a stopped context plays nothing.
+      if (context.state !== "running") await context.resume().catch(() => undefined);
       this.set({ phase: "speaking", activity: null });
       await new Promise<void>((resolve) => {
         const node = context.createBufferSource();
@@ -326,5 +334,19 @@ export class VoiceCallSession {
       if (abort.signal.aborted) return;
       this.fail(error);
     }
+  }
+}
+
+type AudioSessionType = "auto" | "playback" | "transient" | "transient-solo" | "ambient" | "play-and-record";
+
+/** Sets Safari's audio session type (iOS 16.4 and later); other browsers have none. */
+function setPhoneAudioSession(type: AudioSessionType) {
+  if (typeof navigator === "undefined") return;
+  const session = (navigator as Navigator & { audioSession?: { type: AudioSessionType } }).audioSession;
+  if (!session) return;
+  try {
+    session.type = type;
+  } catch {
+    // An unsupported type is ignored; the call still works where sound is on.
   }
 }
