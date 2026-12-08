@@ -663,6 +663,46 @@ test("--sorted marks sorted commits, counts unsorted ones and warns on a malform
   }
 });
 
+test("--sorted counts commits at or before a sorted-through line as sorted; a verdict line wins", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const short = (sha) => git(dir, "rev-parse", "--short", sha);
+    const sortedRun = (text) => {
+      const file = join(dir, "sort.txt");
+      writeFileSync(file, text);
+      const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--sorted", file], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+      assert.equal(r.status, 0, r.stderr);
+      return r;
+    };
+    // Without the line, both pending commits are unsorted.
+    const without = sortedRun("# upstream-sort\n");
+    assert.match(without.stdout, /^Unsorted: 2\.$/m);
+    assert.ok(!without.stdout.includes("Sorted through") && !without.stdout.includes("[sorted:"), without.stdout);
+
+    // up.security is at the baseline; up.plain comes after it.
+    const through = `sorted-through ${up.security.slice(0, 9)} 2026-12-01 GRE-82 daily notes before this file\n`;
+    const withLine = sortedRun(`# upstream-sort\n${through}`);
+    assert.match(withLine.stdout, /^Unsorted: 1\.$/m);
+    assert.match(withLine.stdout, new RegExp(`^Sorted through: ${short(up.security)} \\(2026-12-01, GRE-82\\)\\.$`, "m"));
+    assert.match(withLine.stdout, new RegExp(`^${short(up.security)} .*\\(#6\\)  \\[sorted: through ${short(up.security)} 2026-12-01 GRE-82\\]$`, "m"));
+    assert.match(withLine.stdout, new RegExp(`^${short(up.plain)} .*\\(#7\\)$`, "m"), "a commit after the baseline stays unsorted");
+    assert.equal(withLine.stderr, "");
+
+    // A verdict line for a baseline commit wins over the baseline mark.
+    const both = sortedRun(`${through}${up.security.slice(0, 9)} 2026-12-08 take taken in sync PR #9\n`);
+    assert.match(both.stdout, /^Unsorted: 1\.$/m);
+    assert.match(both.stdout, new RegExp(`^${short(up.security)} .*\\(#6\\)  \\[sorted: take 2026-12-08 taken in sync PR #9\\]$`, "m"));
+
+    // A malformed baseline line warns and counts nothing.
+    const bad = sortedRun(`sorted-through ${up.security.slice(0, 9)} 1 Dec GRE-82\n`);
+    assert.match(bad.stderr, /sort\.txt:1 is not 'sorted-through <sha> <YYYY-MM-DD> <task> \[note\]'/);
+    assert.match(bad.stdout, /^Unsorted: 2\.$/m);
+    assert.ok(!bad.stdout.includes("Sorted through"), bad.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // The whole list at once, with every tag. GRE-7365 rewrote the commit walk as
 // one `git log` pass; this output is the one the script gave before it.
 test("full list and --count give the same output as before the one-pass walk", () => {
