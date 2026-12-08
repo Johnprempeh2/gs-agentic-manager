@@ -168,6 +168,10 @@ jobs:
       - name: Mac installer release tag
         run: node --test scripts/install-sh.test.mjs
 
+      # GRE-7851: the slowest-tests table the test jobs add to their summary.
+      - name: Slowest tests table script
+        run: node --test scripts/vitest-slowest.test.mjs
+
       # GRE-7523: the sandbox wait helper's ready, timeout and dead-start
       # exits, against a stub server (about 5 seconds).
       - name: Sandbox wait helper
@@ -373,7 +377,13 @@ jobs:
         run: |
           pnpm run preflight:workspace-links
           pnpm --filter @greatstone/plugin-sdk ensure-build-deps
-          cd server && npx vitest run authz cross-company cross-tenant attachment-types openapi-routes
+          cd server && npx vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-json/server-security.json" authz cross-company cross-tenant attachment-types openapi-routes
+
+      # GRE-7851: the 10 slowest test cases in the job summary (output only).
+      - name: Slowest tests
+        if: always()
+        continue-on-error: true
+        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (server security)" >> "$GITHUB_STEP_SUMMARY"
 
   # Dashboard, new task, Needs you, a client, Inbox and Blocked, and the theme
   # switch, through the built UI against a throwaway local_trusted instance.
@@ -470,6 +480,7 @@ jobs:
 
       - name: Run vitest (${{ matrix.label }})
         env:
+          GSAM_VITEST_JSON_DIR: ${{ runner.temp }}/vitest-json
           MODE: ${{ matrix.mode }}
           GROUP: ${{ matrix.group }}
           SHARD_INDEX: ${{ matrix.shard_index }}
@@ -479,6 +490,13 @@ jobs:
           if [ -n "$GROUP" ]; then args+=(--group "$GROUP"); fi
           if [ -n "$SHARD_COUNT" ]; then args+=(--shard-index "$SHARD_INDEX" --shard-count "$SHARD_COUNT"); fi
           pnpm "test:run:$MODE" -- "${args[@]}"
+
+      # GRE-7851: the 10 slowest test cases in the job summary, so a slow test
+      # is seen without reading the log. Output only: it never fails the job.
+      - name: Slowest tests
+        if: always()
+        continue-on-error: true
+        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (${{ matrix.label }})" >> "$GITHUB_STEP_SUMMARY"
 
   result:
     name: Fork CI
