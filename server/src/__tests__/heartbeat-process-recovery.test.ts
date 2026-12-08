@@ -1,6 +1,7 @@
 import * as executionContinuation from "../services/execution-continuation.js";
 import { legacyDispositionFingerprint, LEGACY_DISPOSITION_REPAIR_INSTRUCTION } from "../services/recovery/legacy-continuation.js";
 import * as controllerLeases from "../services/legacy-controller-lease.js";
+import * as lowTrustContainment from "../services/low-trust-runtime-containment.js";
 import { randomUUID } from "node:crypto";
 import { terminalizeLegacyExecution } from "../services/legacy-execution-recovery.js";
 import { issueService } from "../services/issues.js";
@@ -5867,6 +5868,158 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       );
     });
     expect(configurationComment).toBeTruthy();
+  });
+
+  // GRE-7845: an external chat message from an unlinked sender runs in the
+  // low-trust boundary. An agent with a bound secret failed setup with an
+  // opaque `setup_failed`, and recovery blocked the task with no one named.
+  it("blocks a low-trust external chat wake for an agent with a bound secret with a named unblock owner", async () => {
+    const { companyId, agentId, runId, issueId } =
+      await seedQueuedIssueRunFixture();
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: `agent-grant-${randomUUID()}`,
+      provider: "local_encrypted",
+      value: "must-stay-denied",
+    });
+    const agentEnv = {
+      NETLIFY_AUTH_TOKEN: { type: "secret_ref", secretId: secret.id, version: "latest" },
+    };
+    await db
+      .update(agents)
+      .set({ adapterConfig: { env: agentEnv } })
+      .where(eq(agents.id, agentId));
+    await svc.syncEnvBindingsForTarget(
+      companyId,
+      { targetType: "agent", targetId: agentId },
+      agentEnv,
+    );
+    // The boundary external chat stamps on a task from an unlinked sender
+    // (chat-channels persistTaskMutation): no secret binding is allowed.
+    const reviewPreset = {
+      id: "low_trust_review",
+      version: 1,
+      rawOutputDisposition: "quarantine",
+    } as const;
+    await db
+      .update(issues)
+      .set({
+        originKind: "chat_channel",
+        sourceTrust: {
+          preset: "low_trust_review",
+          disposition: "quarantined",
+          sourceIssueId: issueId,
+        },
+        executionPolicy: {
+          mode: "normal",
+          commentRequired: true,
+          stages: [],
+          reviewPreset,
+          authorizationPolicy: {
+            trustPreset: "low_trust_review",
+            reviewPreset,
+            trustBoundary: {
+              mode: "low_trust_review",
+              companyId,
+              rootIssueId: issueId,
+              issueIds: [issueId],
+              allowedAgentIds: [agentId],
+              allowedToolClasses: ["git.read", "github.pr.read", "tests.local"],
+            },
+          },
+        },
+      })
+      .where(eq(issues.id, issueId));
+    await db
+      .update(heartbeatRuns)
+      .set({
+        contextSnapshot: {
+          issueId,
+          taskId: issueId,
+          wakeReason: "External chat message received",
+          source: "chat:imessage-photon",
+        },
+      })
+      .where(eq(heartbeatRuns.id, runId));
+    // The fixture has no sandbox environment; live external chat runs do.
+    // Pass the workspace containment gate so setup reaches secret resolution.
+    const containment = vi
+      .spyOn(lowTrustContainment, "assertLowTrustWorkspaceIsolation")
+      .mockResolvedValue(undefined);
+    try {
+      const heartbeat = heartbeatService(db);
+      await heartbeat.resumeQueuedRuns();
+      await waitForRunToSettle(heartbeat, runId, 5_000);
+      await heartbeat.waitForRunExecutionDrain(runId);
+    } finally {
+      containment.mockRestore();
+    }
+
+    expect(mockAdapterExecute).not.toHaveBeenCalled();
+    const failedRun = await db
+      .select()
+      .from(heartbeatRuns)
+      .where(eq(heartbeatRuns.id, runId))
+      .then((rows) => rows[0] ?? null);
+    expect(failedRun).toMatchObject({
+      status: "failed",
+      errorCode: "configuration_incomplete",
+    });
+    expect(failedRun?.error).toContain("low-trust boundary");
+    expect(failedRun?.resultJson).toMatchObject({
+      configurationIncomplete: {
+        reason: "low_trust_secret_binding_denied",
+        agentId,
+        issueId,
+      },
+    });
+    // The boundary still holds: the secret value was never read.
+    const accessEvents = await svc.listAccessEvents(companyId, secret.id);
+    expect(accessEvents.every((event) => event.outcome !== "success")).toBe(true);
+
+    const issue = await waitForValue(async () =>
+      db
+        .select()
+        .from(issues)
+        .where(eq(issues.id, issueId))
+        .then((rows) => {
+          const row = rows[0] ?? null;
+          return row?.status === "blocked" ? row : null;
+        }),
+    );
+    expect(issue?.unblockDescriptor).toMatchObject({
+      owner: { userId: "responsible-user" },
+      action: expect.stringContaining("Link the sender"),
+    });
+
+    const recoveryAction = await db
+      .select()
+      .from(issueRecoveryActions)
+      .where(
+        and(
+          eq(issueRecoveryActions.companyId, companyId),
+          eq(issueRecoveryActions.sourceIssueId, issueId),
+        ),
+      )
+      .then((rows) => rows[0] ?? null);
+    expect(recoveryAction).toMatchObject({
+      kind: "configuration_validation",
+      cause: "configuration_incomplete",
+      status: "active",
+    });
+    expect(recoveryAction?.nextAction).toContain("Link the sender");
+
+    const notice = await waitForValue(async () => {
+      const rows = await db
+        .select()
+        .from(issueComments)
+        .where(eq(issueComments.issueId, issueId));
+      return (
+        rows.find((comment) => comment.body.includes("low-trust boundary")) ??
+        null
+      );
+    });
+    expect(notice).toBeTruthy();
   });
 
   it("queues one finish-handoff wake when a successful run leaves in-progress work without a next action", async () => {

@@ -19,6 +19,7 @@ import {
 } from "../services/heartbeat.ts";
 import type { AuthorizationActor, AuthorizationDecision } from "../services/authorization.ts";
 import { resolveManagedProjectWorkspaceDir } from "../home-paths.ts";
+import { HttpError } from "../errors.ts";
 
 describe("resolveExecutionRunAdapterConfig", () => {
   it("does not preflight or resolve legacy GitHub token bindings for managed executions", async () => {
@@ -471,6 +472,50 @@ describe("resolveExecutionRunAdapterConfig", () => {
     });
     expect(resolveAdapterConfigForRuntime).not.toHaveBeenCalled();
     expect(resolveEnvBindings).not.toHaveBeenCalled();
+  });
+
+  it("reports a low-trust secret denial as a configuration gap and keeps the secret denied (GRE-7845)", async () => {
+    const lowTrustInput = (resolveAdapterConfigForRuntime: unknown) => ({
+      companyId: "company-1",
+      agentId: "agent-1",
+      issueId: "issue-1",
+      responsibleUserId: "user-1",
+      executionRunConfig: { env: {} },
+      projectEnv: null,
+      trustPreset: {
+        kind: "low_trust_review" as const,
+        preset: LOW_TRUST_REVIEW_PRESET,
+        boundary: {
+          mode: LOW_TRUST_REVIEW_PRESET,
+          companyId: "company-1",
+          issueIds: ["issue-1"],
+        },
+        sourcePresets: {},
+      },
+      secretsSvc: { resolveAdapterConfigForRuntime, resolveEnvBindings: vi.fn() } as any,
+    });
+    const denied = new HttpError(422, "Secret binding is outside the active low-trust boundary", {
+      code: "binding_not_allowed",
+    });
+    await expect(
+      resolveExecutionRunAdapterConfig(lowTrustInput(vi.fn().mockRejectedValue(denied)) as any),
+    ).rejects.toMatchObject({
+      code: "configuration_incomplete",
+      resultJson: {
+        configurationIncomplete: {
+          reason: "low_trust_secret_binding_denied",
+          agentId: "agent-1",
+          issueId: "issue-1",
+          responsibleUserId: "user-1",
+        },
+      },
+    });
+
+    // Any other resolution error is not reworded.
+    const missing = new HttpError(422, "Secret is not bound", { code: "binding_missing" });
+    await expect(
+      resolveExecutionRunAdapterConfig(lowTrustInput(vi.fn().mockRejectedValue(missing)) as any),
+    ).rejects.toBe(missing);
   });
 
   it("rejects inline sensitive env values for low-trust runs", async () => {
