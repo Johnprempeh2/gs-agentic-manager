@@ -2480,6 +2480,127 @@ describe.sequential("agent permission routes", () => {
     expect(mockAccessService.setPrincipalPermission).not.toHaveBeenCalled();
   });
 
+  describe("an agent cannot change its own sandbox and permission settings (upstream paperclipai/paperclip#23161)", () => {
+    const peerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const revisionId = "33333333-3333-4333-8333-333333333333";
+    const selfActor = { type: "agent", agentId, companyId, source: "agent_key", runId: "run-1" };
+    const boardActor = { type: "board", userId: "board-user", source: "local_implicit", isInstanceAdmin: true, companyIds: [companyId] };
+
+    function useExisting(adapterConfig: Record<string, unknown>, adapterType = "process") {
+      mockAgentService.getById.mockImplementation(async (id: string) =>
+        id === agentId ? { ...baseAgent, adapterType, adapterConfig } : { ...baseAgent, id, role: "ceo" });
+    }
+
+    function patchAgent(actor: Record<string, unknown>, body: Record<string, unknown>) {
+      return requestApp(createApp(actor), (baseUrl) => request(baseUrl).patch(`/api/agents/${agentId}`).send(body));
+    }
+
+    it("blocks a CEO agent from changing its own permissions and still lets it change another agent's", async () => {
+      useExisting({});
+      mockAgentService.getById.mockImplementation(async (id: string) => ({ ...baseAgent, id, role: "ceo" }));
+      const app = createApp({ ...selfActor, agentId });
+
+      const own = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}/permissions`)
+        .send({ canCreateAgents: false, canCreateSkills: false, canAssignTasks: true }));
+      expect(own.status, JSON.stringify(own.body)).toBe(403);
+      expect(own.body.error).toContain("own permissions");
+      expect(mockAgentService.updatePermissions).not.toHaveBeenCalled();
+
+      const peer = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${peerId}/permissions`)
+        .send({ canCreateAgents: false, canCreateSkills: false, canAssignTasks: true }));
+      expect(peer.status, JSON.stringify(peer.body)).toBe(200);
+      expect(mockAgentService.updatePermissions).toHaveBeenCalledWith(peerId, expect.anything());
+    });
+
+    it.each([
+      ["networkScope", {}, { networkScope: "open" }],
+      ["filesystemScope", {}, { filesystemScope: "host" }],
+      ["filesystemExtraPaths", {}, { filesystemExtraPaths: ["/etc"] }],
+      ["dangerouslySkipPermissions", { dangerouslySkipPermissions: false }, { dangerouslySkipPermissions: true }],
+      ["permissionMode", { permissionMode: "default" }, { permissionMode: "bypassPermissions" }],
+      ["sandbox", { sandbox: { enabled: true } }, { sandbox: { enabled: false } }],
+    ])("blocks an agent from changing its own %s", async (key, existingConfig, patch) => {
+      useExisting(existingConfig);
+      const res = await patchAgent(selfActor, { adapterConfig: patch });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain(`sandbox and permission settings (${key})`);
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("blocks an agent from removing a sandbox key with replaceAdapterConfig", async () => {
+      useExisting({ model: "m1", sandbox: { enabled: true } });
+      const res = await patchAgent(selfActor, { adapterConfig: { model: "m1" }, replaceAdapterConfig: true });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("sandbox and permission settings (sandbox)");
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("lets an agent change only its model, resend an unchanged sandbox value, or null an unset key", async () => {
+      for (const [existingConfig, patch] of [
+        [{ model: "m1", sandbox: { enabled: true }, networkScope: "none" }, { model: "m2" }],
+        [{ model: "m1", sandbox: { enabled: true } }, { model: "m2", sandbox: { enabled: true } }],
+        [{ model: "m1" }, { networkScope: null }],
+      ] as const) {
+        mockAgentService.update.mockClear();
+        useExisting(existingConfig);
+        const res = await patchAgent(selfActor, { adapterConfig: patch });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(mockAgentService.update).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("blocks an agent from changing its own runner harness", async () => {
+      useExisting({ provider: "acpx", acpxAgent: "claude" }, "paperclip_runner");
+      const res = await patchAgent(selfActor, { adapterConfig: { acpxAgent: "codex" } });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("adapter or harness");
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("lets a board user change sandbox settings", async () => {
+      useExisting({ model: "m1" });
+      const res = await patchAgent(boardActor, { adapterConfig: { networkScope: "open", sandbox: { enabled: false } } });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockAgentService.update).toHaveBeenCalledOnce();
+    });
+
+    it("blocks an agent from rolling back its own config to a revision without the sandbox", async () => {
+      useExisting({ model: "m1", sandbox: { enabled: true } });
+      mockAgentService.getConfigRevision.mockResolvedValue({
+        id: revisionId,
+        afterConfig: { adapterType: "process", adapterConfig: { model: "m1" }, runtimeConfig: {} },
+      });
+      const res = await requestApp(createApp(selfActor), (baseUrl) => request(baseUrl)
+        .post(`/api/agents/${agentId}/config-revisions/${revisionId}/rollback`));
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("sandbox and permission settings (sandbox)");
+      expect(mockAgentService.rollbackConfigRevision).not.toHaveBeenCalled();
+    });
+
+    it("asks for the profile change grant when a role change is mixed with another field", async () => {
+      mockAccessService.decide.mockImplementation(async (input: { action?: string; scope?: { requiresChangeGrant?: boolean } }) => {
+        const allowed = !input.scope?.requiresChangeGrant;
+        return {
+          allowed,
+          action: input.action,
+          reason: allowed ? "allow_explicit_grant" : "deny_missing_grant",
+          explanation: allowed ? "Allowed by test grant" : "Accepted consent is required for this suggested change.",
+        };
+      });
+      const res = await patchAgent(selfActor, { role: "ceo", metadata: {} });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+  });
+
   it("exposes a dedicated agent route for the inbox mine view", async () => {
     mockIssueService.list.mockResolvedValue([
       {

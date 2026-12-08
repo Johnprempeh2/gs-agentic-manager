@@ -162,7 +162,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   in `doc/upstream-watch.txt`: `#<PR> <YYYY-MM-DD added> <reason>`. When one
   merges, the pending list puts its commit under "Security-looking" with
   `[watch: <reason>]`. The daily note lists the open ones with
-  `--watch` (read-only `gh pr view`). Remove the line when the commit is taken
+  `--watch` (read-only `gh pr view`), with each PR's opened date and age, and
+  copies its line `Watch over 7 days: N, oldest X days`. An open PR over 7 days
+  that touches code we have goes to Beacon once for port now (own security
+  sync PR), wait, or not ours; record it as
+  `decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task> [note]` in the same
+  file, and it is not sent again. Remove the lines when the commit is taken
   or skipped.
 
 `scripts/upstream-pending.sh` lists the upstream commits since the split
