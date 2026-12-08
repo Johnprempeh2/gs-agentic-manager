@@ -276,6 +276,12 @@ jobs:
       - name: Every mounted route is in the API document
         run: pnpm --filter @greatstone/server exec vitest run src/__tests__/openapi-routes.test.ts
 
+      # GRE-7790: the client-instance setup script unit tests (editions, ports,
+      # isolation, upgrade, backups, watch), about 15 seconds. The
+      # *.sandbox-test.sh files start Postgres and stay manual.
+      - name: Client instance setup script tests
+        run: node cli/node_modules/tsx/dist/cli.mjs --test scripts/client-instance/*.test.ts
+
   build:
     name: Build
     needs: dedupe
