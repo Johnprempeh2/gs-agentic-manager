@@ -272,6 +272,35 @@ async function getIssueWorkspaceRuntime(client: PaperclipApiClient, issueId: str
   };
 }
 
+type OpenApiOperation = { summary?: string; tags?: string[]; requestBody?: { content?: Record<string, { schema?: unknown }> } };
+type OpenApiSpec = { paths?: Record<string, Record<string, OpenApiOperation>> };
+const openApiCache = new WeakMap<PaperclipApiClient, Promise<OpenApiSpec>>();
+
+// ponytail: spec cached for the life of the MCP process; restart it after a GSAM release adds routes.
+async function searchApi(client: PaperclipApiClient, query: string, limit: number) {
+  let spec = openApiCache.get(client);
+  if (!spec) {
+    spec = client.requestJson<OpenApiSpec>("GET", "/openapi.json");
+    openApiCache.set(client, spec);
+    spec.catch(() => openApiCache.delete(client));
+  }
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = Object.entries((await spec).paths ?? {}).flatMap(([path, ops]) =>
+    Object.entries(ops).map(([method, op]) => ({
+      method: method.toUpperCase(),
+      path: path.replace(/^\/api(?=\/)/, ""),
+      summary: op.summary ?? "",
+      haystack: `${method} ${path} ${op.summary ?? ""} ${(op.tags ?? []).join(" ")}`.toLowerCase(),
+      body: op.requestBody?.content?.["application/json"]?.schema,
+    })),
+  ).filter((op) => words.every((word) => op.haystack.includes(word)));
+  const shown = matches.slice(0, limit);
+  return {
+    total: matches.length,
+    results: shown.map(({ haystack: _h, body, ...rest }) => (shown.length <= 5 && body ? { ...rest, body } : rest)),
+  };
+}
+
 export function createToolDefinitions(client: PaperclipApiClient): ToolDefinition[] {
   return [
     makeTool(
@@ -735,6 +764,13 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
           body: parseOptionalJson(jsonBody),
         });
       },
+    ),
+    makeTool(
+      "api_search",
+      "Find the GS Agentic Manager /api endpoint for any action, admin ones included (members, teams, AI keys, connectors, agents, routines, secrets, settings, website, memory review). Search by words; returns method, path (ready for paperclipApiRequest) and summary, plus the request body schema when five or fewer match.",
+      mcpToolHints("read"),
+      z.object({ query: z.string().min(1), limit: z.number().int().positive().max(50).optional() }),
+      async ({ query, limit }) => searchApi(client, query, limit ?? 20),
     ),
     makeTool(
       REQUEST_STEPS_TOOL_NAME,
