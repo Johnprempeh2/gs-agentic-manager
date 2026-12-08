@@ -410,10 +410,11 @@ jobs:
             packages/paperclip-runner/scripts/runner-protocol-eval-metrics.test.mjs \
             packages/paperclip-runner/scripts/validate-doc-links.test.mjs \
             packages/paperclip-runner/test/acpx-sidecar-contract.test.mjs \
+            packages/paperclip-runner/test/capability-contract.test.mjs \
             packages/paperclip-runner/test/protocol-contract.test.mjs
 
       - name: Runner vitest suites
-        run: pnpm --dir packages/paperclip-runner exec vitest run --exclude src/catalog/operation-groups-doc.test.ts --exclude src/catalog/reconciliation.test.ts --exclude src/catalog/semantic-action-catalog.test.ts --exclude src/eval/workflow-evals.test.ts --exclude src/drivers/acpx/installation-integrity.test.ts
+        run: pnpm --dir packages/paperclip-runner exec vitest run --exclude src/drivers/acpx/installation-integrity.test.ts
 
   # The server's company boundary and route contract tests, by file name: every
   # authz, cross-company and cross-tenant suite, the upload type rules and the
