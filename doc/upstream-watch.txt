@@ -7,7 +7,6 @@
 # Format: #<PR> <YYYY-MM-DD added> <reason>
 #23161 2026-11-29 agents change their own sandbox and permission settings
 #22508 2026-11-25 request actor leaks into skill source auto-sync
-#22580 2026-11-25 decodeDuplexLine does not enforce the frame size bound
 #23271 2026-12-01 new agents get unscoped tool-management grants
 #23284 2026-12-01 local agent processes inherit the full server env
 #23407 2026-12-02 Compose Postgres port published beyond loopback
