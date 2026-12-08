@@ -55,6 +55,21 @@ describe("TaskChatBubble attachment chips", () => {
     expect(container.textContent).not.toContain("Sent from iMessage");
   });
 
+  it("says when a reply did not reach the linked chat (GRE-7898)", () => {
+    const render = (item: TaskChatMessageItem) =>
+      flushSync(() => root!.render(<ThemeProvider><TaskChatBubble item={item} /></ThemeProvider>));
+    const notice = () => container.querySelector("[data-testid='task-chat-delivery-notice']");
+    render({ id: "d1", kind: "message", author: "agent", text: "A reply", chatDelivery: { provider: "imessage-photon", state: "delivery_unknown", error: "Photon delivery is unknown" } });
+    expect(notice()?.textContent).toBe("iMessage delivery not confirmed");
+    expect(notice()?.getAttribute("title")).toBe("Photon delivery is unknown");
+    render({ id: "d2", kind: "message", author: "agent", text: "A reply", chatDelivery: { provider: "telegram", state: "failed", error: null } });
+    expect(notice()?.textContent).toBe("Not delivered to Telegram");
+    for (const state of ["sent", "sending", "cancelled"] as const) {
+      render({ id: "d3", kind: "message", author: "agent", text: "A reply", chatDelivery: { provider: "imessage-photon", state, error: null } });
+      expect(notice()).toBeNull();
+    }
+  });
+
   it("marks an agent message sent first, with Urgent only when urgent", () => {
     const render = (item: TaskChatMessageItem) =>
       flushSync(() => root!.render(<ThemeProvider><TaskChatBubble item={item} /></ThemeProvider>));

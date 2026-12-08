@@ -14,6 +14,7 @@
  */
 import type {
   IssueAttachment,
+  IssueCommentChatDelivery,
   IssueCommentMetadata,
   IssueCommentPresentation,
   IssueDocument,
@@ -120,6 +121,8 @@ export interface TaskChatMessageItem {
   channel?: "progress" | "final" | "unknown";
   /** Transport attribution for an inbound human comment. */
   sourceChannel?: IssueCommentMetadata["sourceChannel"];
+  /** Delivery of a reply to the task's linked external chat (GRE-7898). */
+  chatDelivery?: Pick<IssueCommentChatDelivery, "provider" | "state" | "error">;
   /** Set when an executive agent messaged first (agent messages), with its priority. */
   outreach?: IssueCommentMetadata["outreach"];
   timestamp?: string;

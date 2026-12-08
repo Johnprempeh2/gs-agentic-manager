@@ -71,6 +71,28 @@ interface TaskChatBubbleProps {
   attachments?: IssueAttachment[];
 }
 
+const CHAT_DELIVERY_CHANNEL: Record<string, string> = {
+  "imessage-photon": "iMessage",
+  slack: "Slack",
+  telegram: "Telegram",
+  discord: "Discord",
+  "microsoft-teams": "Teams",
+  "whatsapp-web": "WhatsApp",
+  github: "GitHub",
+};
+
+// A reply that never reached the person's phone must say so (GRE-7898).
+function chatDeliveryNotice(
+  delivery: TaskChatMessageItem["chatDelivery"],
+): string | null {
+  if (!delivery) return null;
+  const channel = CHAT_DELIVERY_CHANNEL[delivery.provider] ?? "chat";
+  if (delivery.state === "failed") return `Not delivered to ${channel}`;
+  if (delivery.state === "delivery_unknown")
+    return `${channel} delivery not confirmed`;
+  return null;
+}
+
 function initialsForName(name: string) {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -181,6 +203,7 @@ function TaskChatBubbleContent({
   const isOtherHuman = isHuman && Boolean(item.fromOtherUser);
   const isOwnHuman = isHuman && !isOtherHuman;
   const sentFromIMessage = isHuman && item.sourceChannel === "imessage-photon";
+  const deliveryNotice = chatDeliveryNotice(item.chatDelivery);
   // Non-image file references ("[name](/api/attachments/…/content)") render as
   // attachment chips under the bubble; link-only lines leave the body text.
   const { refs: linkedRefs, text: bodyWithoutAttachmentLinks } =
@@ -465,6 +488,15 @@ function TaskChatBubbleContent({
           {sentFromIMessage ? "Sent from iMessage" : null}
           {sentFromIMessage && item.timestamp ? " · " : null}
           {item.timestamp}
+        </span>
+      ) : null}
+      {deliveryNotice ? (
+        <span
+          data-testid="task-chat-delivery-notice"
+          title={item.chatDelivery?.error ?? undefined}
+          className="px-1 text-(length:--text-micro) text-destructive"
+        >
+          {deliveryNotice}
         </span>
       ) : null}
       {lightboxSrc !== null && lightboxIndex >= 0 ? (
