@@ -342,6 +342,30 @@ describeEmbeddedPostgres("organization memory review workflow (GRE-886)", () => 
     ]);
   });
 
+  it("does not open a conflict on one shared topic alone, only with a value that differs (GRE-7824)", async () => {
+    const { board, asAgent, base, org, companyId } = await setup("OneTopic");
+    const mason = await seedAgent(companyId, "Mason");
+    await grant(companyId, mason.id, "memory:contribute");
+    const agent = asAgent(mason.id);
+    const approve = async (body: Record<string, unknown>) => {
+      const created = await contribute(agent, base, { scopeId: org.id, ...body });
+      expect((await request(board).post(`${base}/records/${created.record.id}/review`).send({ action: "approve", reason: "Known" })).status).toBe(200);
+      return created.record.id as string;
+    };
+    await approve({ content: "Harnesses run only against local or sandbox instances, never the live app.", topics: ["harness", "sandbox"] });
+    const handover = await approve({ content: "Sandbox handover takes 2 days.", topics: ["sandbox handover", "voice calls"] });
+
+    const plain = await contribute(agent, base, { scopeId: org.id, content: "Pass GSAM_SANDBOX_AGENT_ID so the sandbox signs in as that agent.", topics: ["sandbox", "agent runs"] });
+    expect(plain.possibleConflicts).toEqual([]);
+    const voice = await contribute(agent, base, { scopeId: org.id, content: "Restart the PC voice service after releases that change voice.", topics: ["voice calls"] });
+    expect(voice.possibleConflicts).toEqual([]);
+
+    const differs = await contribute(agent, base, { scopeId: org.id, content: "Voice call setup takes 5 days.", topics: ["voice calls"] });
+    expect(differs.possibleConflicts).toEqual([
+      expect.objectContaining({ otherRecordId: handover, sharedTerms: ["voice calls", "5 days vs 2 days"] }),
+    ]);
+  });
+
   it("shows a dispute on recall, ranked after approved knowledge", async () => {
     const { board, asAgent, base, org, companyId } = await setup("Dispute");
     const mason = await seedAgent(companyId, "Mason");

@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { agents, companies, companyMemberships, memoryConflicts, memoryRecords, memoryRelationships, memoryReviewEvents } from "@greatstone/db";
 import type { MemoryCallerApp, MemoryConflictLink, MemoryRecordStatus, MemoryReviewEventAction } from "@greatstone/shared";
-import { isCommonTerm, textConflictTerms } from "./text-conflict.js";
+import { differingValues, isCommonTerm, textConflictTerms } from "./text-conflict.js";
 
 // Review events and conflict detection (GRE-886, plan 8.5). Shared by the
 // contribute path and the review service so both write the same rows.
@@ -172,6 +172,27 @@ function intersect(a: Set<string>, b: Set<string>) {
   return [...a].filter((value) => b.has(value));
 }
 
+type TagRecord = Pick<RecordRow, "title" | "entities" | "topics">;
+
+/** Specific topics and entities two records share, and their title when it matches. */
+function sharedTags(candidate: TagRecord, approved: TagRecord, common: ReadonlySet<string>) {
+  const entitiesA = normalised(candidate.entities);
+  const entitiesB = normalised(approved.entities);
+  const topicsA = normalised(candidate.topics);
+  const topicsB = normalised(approved.topics);
+  const specific = (terms: string[]) => terms.filter((term) => !isCommonTerm(term, common));
+  const sharedEntities = specific(intersect(entitiesA, entitiesB));
+  const sharedTopics = specific(intersect(topicsA, topicsB));
+  const entitiesAgree = entitiesA.size === 0 || entitiesB.size === 0 || intersect(entitiesA, entitiesB).length > 0;
+  const titleA = candidate.title?.trim().toLowerCase();
+  return {
+    topics: sharedTopics.length > 0 && entitiesAgree ? sharedTopics : [],
+    entities:
+      (sharedTopics.length > 0 && entitiesAgree) || topicsA.size === 0 || topicsB.size === 0 ? sharedEntities : [],
+    title: titleA && titleA === approved.title?.trim().toLowerCase() ? titleA : null,
+  };
+}
+
 /**
  * Names and topics two records share, when that suggests they speak about the
  * same thing. A shared topic counts only if the records do not name different
@@ -180,29 +201,32 @@ function intersect(a: Set<string>, b: Set<string>) {
  * count on their own (GRE-7509).
  * This is a cheap, fallible lead for a reviewer, not proof of a contradiction.
  */
-export function possibleConflictTerms(
-  candidate: Pick<RecordRow, "title" | "entities" | "topics">,
-  approved: Pick<RecordRow, "title" | "entities" | "topics">,
-  common: ReadonlySet<string> = new Set(),
-): string[] {
-  const entitiesA = normalised(candidate.entities);
-  const entitiesB = normalised(approved.entities);
-  const topicsA = normalised(candidate.topics);
-  const topicsB = normalised(approved.topics);
-  const specific = (terms: string[]) => terms.filter((term) => !isCommonTerm(term, common));
-  const sharedEntities = specific(intersect(entitiesA, entitiesB));
-  const sharedTopics = specific(intersect(topicsA, topicsB));
-  const terms = new Set<string>();
-  const entitiesAgree = entitiesA.size === 0 || entitiesB.size === 0 || intersect(entitiesA, entitiesB).length > 0;
-  if (sharedTopics.length > 0 && entitiesAgree) {
-    sharedTopics.forEach((term) => terms.add(term));
-    sharedEntities.forEach((term) => terms.add(term));
-  } else if ((topicsA.size === 0 || topicsB.size === 0) && sharedEntities.length > 0) {
-    sharedEntities.forEach((term) => terms.add(term));
+export function possibleConflictTerms(candidate: TagRecord, approved: TagRecord, common: ReadonlySet<string> = new Set()): string[] {
+  const tags = sharedTags(candidate, approved, common);
+  return [...new Set([...tags.topics, ...tags.entities, ...(tags.title ? [tags.title] : [])])];
+}
+
+/**
+ * Terms the contribution check opens a conflict on, or empty: shared tags
+ * first, then the text check (GRE-934). One shared topic and nothing else is
+ * on too many records to mark a contradiction ("sandbox", "voice calls",
+ * "messaging"; GRE-7824), so it counts only when the texts also state a
+ * different value of the same kind. `byText` says the text supplied the lead.
+ */
+export function contributionConflictTerms(
+  candidate: TagRecord & Pick<RecordRow, "content">,
+  approved: TagRecord & Pick<RecordRow, "content">,
+  common: ReadonlySet<string>,
+): { terms: string[]; byText: boolean } {
+  const tags = sharedTags(candidate, approved, common);
+  if (tags.topics.length === 1 && tags.entities.length === 0 && !tags.title) {
+    const differences = differingValues(candidate, approved, common);
+    if (differences.length > 0) return { terms: [...tags.topics, ...differences], byText: true };
+  } else {
+    const terms = possibleConflictTerms(candidate, approved, common);
+    if (terms.length > 0) return { terms, byText: false };
   }
-  const titleA = candidate.title?.trim().toLowerCase();
-  if (titleA && titleA === approved.title?.trim().toLowerCase()) terms.add(titleA);
-  return [...terms];
+  return { terms: textConflictTerms(candidate, approved, common), byText: true };
 }
 
 /** Words of the company's name and its agents' names: they are on too many records to mark a subject. */
@@ -242,8 +266,7 @@ export async function flagPossibleConflicts(
   const links: MemoryConflictLink[] = [];
   const common = approved.length > 0 ? await companyCommonTerms(database, record.companyId) : new Set<string>();
   for (const other of approved) {
-    const tagTerms = possibleConflictTerms(record, other, common);
-    const sharedTerms = tagTerms.length > 0 ? tagTerms : textConflictTerms(record, other, common);
+    const { terms: sharedTerms, byText } = contributionConflictTerms(record, other, common);
     if (sharedTerms.length === 0) continue;
     const [conflict] = await database
       .insert(memoryConflicts)
@@ -261,10 +284,9 @@ export async function flagPossibleConflicts(
     if (!conflict) continue;
     await insertReviewEvent(database, actor, record, {
       action: "conflict_flagged",
-      reason:
-        tagTerms.length > 0
-          ? "Possible conflict found by the contribution check"
-          : "Possible conflict found by the contribution check: the text states a different value",
+      reason: byText
+        ? "Possible conflict found by the contribution check: the text states a different value"
+        : "Possible conflict found by the contribution check",
       relatedRecordId: other.id,
       now,
     });

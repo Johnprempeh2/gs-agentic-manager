@@ -3,7 +3,7 @@
  * on a new entry do not match an approved record, so a wrongly tagged or
  * untagged entry is still compared. Two records are a lead for a reviewer when
  * their text speaks about the same subject and states a different price,
- * amount, percentage, date, time or quantity of the same kind.
+ * amount, percentage, date, time, weekday or quantity of the same kind.
  *
  * Pattern-based and local: no engine model call and no outbound traffic. It
  * misses things and marks harmless pairs; callers get MEMORY_CONFLICT_NOTE.
@@ -11,6 +11,9 @@
  * GRE-7509: issue keys, platform words and the company's own names say
  * nothing about which subject a record is on, and a date or time counts only
  * when both texts put the same words just before it ("contract ends on").
+ *
+ * GRE-7824: the contribution check also asks `differingValues` when two
+ * records share one topic tag and nothing else, so a weekday is a value too.
  */
 
 export type TextConflictInput = {
@@ -182,6 +185,7 @@ function extractValues(text: string): { values: StatedValue[]; rest: string } {
     return value ? { key: "date", value } : null;
   });
   take(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (match) => ({ key: "time", value: `${match[1].padStart(2, "0")}:${match[2]}` }));
+  take(/\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b/gi, (match) => ({ key: "weekday", value: match[1].toLowerCase() }));
   take(/\b(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?([a-z]+)\b/gi, (match) => {
     const unit = QUANTITY_UNITS[match[2].toLowerCase()];
     return unit ? { key: `qty:${unit}`, value: String(Number(match[1].replace(/,/g, ""))) } : null;
@@ -237,28 +241,13 @@ function intersect<T>(a: Set<T>, b: Set<T>) {
   return [...a].filter((value) => b.has(value));
 }
 
-/**
- * Terms for a reviewer when the candidate's text states a different value of
- * the same kind as the approved record on the same subject; empty otherwise.
- */
-export function textConflictTerms(
-  candidate: TextConflictInput,
-  approved: TextConflictInput,
-  common: ReadonlySet<string> = new Set(),
-): string[] {
-  const a = subjectOf(candidate, common);
-  const b = subjectOf(approved, common);
-  if (a.values.length === 0 || b.values.length === 0) return [];
+type Subject = ReturnType<typeof subjectOf>;
 
+/** Each value in `a` that differs from one of the same kind in `b`, as "a vs b"; empty when the texts name different things. */
+function valueDifferences(a: Subject, b: Subject, common: ReadonlySet<string>) {
+  if (a.values.length === 0 || b.values.length === 0) return [];
   // Different names in both texts mean different subjects.
   if (a.strongNames.size > 0 && b.strongNames.size > 0 && intersect(a.strongNames, b.strongNames).length === 0) return [];
-  const shared = intersect(a.tokens, b.tokens);
-  const sharedNames = intersect(a.names, b.names);
-  const sameSubject =
-    sharedNames.length > 0
-      ? shared.length >= 2
-      : shared.length >= 3 && shared.length / Math.min(a.tokens.size, b.tokens.size) >= 0.5;
-  if (!sameSubject) return [];
 
   const differences: string[] = [];
   for (const key of new Set(a.values.map((value) => value.key))) {
@@ -274,7 +263,39 @@ export function textConflictTerms(
       differences.push(`${value.display} vs ${[...new Set(against.map((other) => other.display))].join(" / ")}`);
     }
   }
+  return differences;
+}
+
+/**
+ * Values the candidate's text states that differ from one of the same kind in
+ * the approved record's text, such as "£150/month vs £180/month". Does not
+ * check the texts are on the same subject: the caller already knows they share a tag.
+ */
+export function differingValues(candidate: TextConflictInput, approved: TextConflictInput, common: ReadonlySet<string> = new Set()) {
+  return valueDifferences(subjectOf(candidate, common), subjectOf(approved, common), common);
+}
+
+/**
+ * Terms for a reviewer when the candidate's text states a different value of
+ * the same kind as the approved record on the same subject; empty otherwise.
+ */
+export function textConflictTerms(
+  candidate: TextConflictInput,
+  approved: TextConflictInput,
+  common: ReadonlySet<string> = new Set(),
+): string[] {
+  const a = subjectOf(candidate, common);
+  const b = subjectOf(approved, common);
+  const differences = valueDifferences(a, b, common);
   if (differences.length === 0) return [];
+
+  const shared = intersect(a.tokens, b.tokens);
+  const sharedNames = intersect(a.names, b.names);
+  const sameSubject =
+    sharedNames.length > 0
+      ? shared.length >= 2
+      : shared.length >= 3 && shared.length / Math.min(a.tokens.size, b.tokens.size) >= 0.5;
+  if (!sameSubject) return [];
   const subject = [...sharedNames, ...shared.filter((word) => !sharedNames.includes(word))].slice(0, 4);
   return [...new Set([...subject, ...differences])];
 }
