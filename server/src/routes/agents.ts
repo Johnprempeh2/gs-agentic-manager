@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { resolveAgentAppearance, agentAvatarUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
 import { listOpenRouterModels } from "../services/openrouter-models.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth, stripAiAuthBindings } from "../services/ai-connection-runtime.js";
@@ -2953,6 +2954,70 @@ export function agentRoutes(
     );
   }
 
+  // Sandbox and permission settings an operator sets on an agent. The agent
+  // must not widen or remove them on its own record (upstream
+  // paperclipai/paperclip#23161, GRE-7786).
+  const AGENT_PROTECTED_SANDBOX_KEYS = [
+    "engine",
+    "networkScope",
+    "networkAllowlist",
+    "filesystemScope",
+    "filesystemExtraPaths",
+    "dangerouslySkipPermissions",
+    "dangerouslyBypassApprovalsAndSandbox",
+    "dangerouslyBypassSandbox",
+    "permissionMode",
+    "acpPermissionMode",
+    "acpxPermissionMode",
+    "codexPermissionMode",
+    "opencodePermissionMode",
+    "nonInteractivePermissions",
+    "acpNonInteractivePermissions",
+    "alwaysApprove",
+    "sandbox",
+  ] as const;
+
+  function isAgentSelfEdit(req: Request, targetAgentId: string) {
+    return req.actor.type === "agent" && req.actor.agentId === targetAgentId;
+  }
+
+  // Both sides get the same server defaults, so a stored config from before a
+  // default existed is not read as a change. null, "" and missing are the same.
+  function sandboxSettingValue(adapterType: string, config: Record<string, unknown>, key: string) {
+    const value = applyCreateDefaultsByAdapterType(adapterType, config)[key];
+    return value === null || value === "" ? undefined : value;
+  }
+
+  function agentHarness(adapterType: string, config: Record<string, unknown>) {
+    if (adapterType !== "paperclip_runner") return adapterType;
+    const runner = normalizePaperclipRunnerAdapterConfig(adapterType, config);
+    return runner.provider === "acpx" ? `acpx:${String(runner.acpxAgent)}` : String(runner.provider);
+  }
+
+  function assertNoAgentSelfSandboxChange(
+    req: Request,
+    existing: { id: string; adapterType: string; adapterConfig: unknown },
+    nextAdapterType: string,
+    nextConfig: Record<string, unknown>,
+  ) {
+    if (!isAgentSelfEdit(req, existing.id)) return;
+    const existingConfig = asRecord(existing.adapterConfig) ?? {};
+    if (
+      nextAdapterType !== existing.adapterType
+      || agentHarness(existing.adapterType, existingConfig) !== agentHarness(nextAdapterType, nextConfig)
+    ) {
+      throw forbidden("Only an operator can change the adapter or harness of this agent.");
+    }
+    const changedKeys = AGENT_PROTECTED_SANDBOX_KEYS.filter((key) =>
+      !isDeepStrictEqual(
+        sandboxSettingValue(existing.adapterType, existingConfig, key),
+        sandboxSettingValue(nextAdapterType, nextConfig, key),
+      ),
+    );
+    if (changedKeys.length === 0) return;
+    throw forbidden(`Only an operator can change sandbox and permission settings (${changedKeys.join(", ")}).`);
+  }
+
   function summarizeAgentUpdateDetails(patch: Record<string, unknown>) {
     const changedTopLevelKeys = Object.keys(patch).sort();
     const details: Record<string, unknown> = { changedTopLevelKeys };
@@ -4548,6 +4613,7 @@ export function agentRoutes(
       await assertSelectableAdapterType(rollbackAdapterType);
     }
     const rollbackAdapterConfig = asRecord(rollbackConfig.adapterConfig) ?? {};
+    assertNoAgentSelfSandboxChange(req, existing, rollbackAdapterType, rollbackAdapterConfig);
     assertExternalInstructionsAdmin(req, existing);
     assertExternalInstructionsAdmin(req, {
       ...existing,
@@ -5162,6 +5228,11 @@ export function agentRoutes(
         res.status(403).json({ error: "Only CEO can manage permissions" });
         return;
       }
+      // No agent sets its own permissions, the CEO included (upstream #23161, GRE-7786).
+      if (actorAgent.id === existing.id) {
+        res.status(403).json({ error: "Only an operator can change this agent's own permissions" });
+        return;
+      }
       // Hiring authority is granted only by an actor that holds it. A CEO the
       // board denied hiring must not restore it for itself or pass it to
       // another agent to hire through (upstream c0fc7608e).
@@ -5749,6 +5820,7 @@ export function agentRoutes(
       if (requestedAdapterType === "paperclip_runner") {
         rawEffectiveAdapterConfig = normalizePaperclipRunnerAdapterConfig(requestedAdapterType, rawEffectiveAdapterConfig);
       }
+      assertNoAgentSelfSandboxChange(req, existing, requestedAdapterType, rawEffectiveAdapterConfig);
       const existingRunnerProvider =
         existing.adapterType === "paperclip_runner"
           ? existingAdapterConfig.provider
@@ -5815,6 +5887,15 @@ export function agentRoutes(
       await assertCanApplyAgentProfileChange(req, existing);
     } else {
       await assertCanUpdateAgent(req, existing);
+      // Adding another field must not skip the profile change grant (upstream #23161).
+      if (
+        req.actor.type === "agent"
+        && AGENT_PROFILE_CHANGE_CONSENT_FIELDS.some((key) =>
+          hasOwn(patchData, key) && !isDeepStrictEqual(patchData[key], (existing as Record<string, unknown>)[key]),
+        )
+      ) {
+        await assertCanApplyAgentProfileChange(req, existing);
+      }
     }
 
     const actor = getActorInfo(req);
