@@ -9,6 +9,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useRef,
 } from "react";
 import { useLocation, useNavigationType } from "@/lib/router";
 import { useQueryClient, useQuery, useMutation, type InfiniteData } from "@tanstack/react-query";
@@ -455,12 +456,28 @@ export const IssueDetailChatTab = memo(function IssueDetailChatTab({
     queryKey: queryKeys.issues.runs(issueId),
     queryFn: () => activityApi.runsForIssue(issueId),
     enabled: !!issueId,
+    // The full run history: on a busy chat it is hundreds of runs (450 KB
+    // for Everest) and about a second of server work per request. Polling it
+    // every second while an agent worked kept a phone parsing and re-rendering
+    // it nonstop until Safari ran out of memory. The live-run queries above
+    // carry second-by-second progress; this follows every 5 s, plus at once
+    // whenever a run starts or finishes (below).
     refetchInterval: taskPollInterval(
       { issueStatus, live: hasLiveRuns, visible: pageVisible },
-      1000,
+      5000,
     ),
     placeholderData: keepPreviousDataForSameQueryTail<RunForIssue[]>(issueId),
   });
+  const liveRunIdsKey = [
+    resolvedActiveRun?.id ?? "",
+    ...resolvedLiveRuns.map((run) => `${run.id}:${run.status}`),
+  ].join(",");
+  const previousLiveRunIdsKey = useRef(liveRunIdsKey);
+  useEffect(() => {
+    if (previousLiveRunIdsKey.current === liveRunIdsKey) return;
+    previousLiveRunIdsKey.current = liveRunIdsKey;
+    void refetchLinkedRuns();
+  }, [liveRunIdsKey, refetchLinkedRuns]);
   const resolvedActivity = activity ?? [];
   const resolvedLinkedRuns = linkedRuns ?? [];
   const retryFailedRun = useMutation({

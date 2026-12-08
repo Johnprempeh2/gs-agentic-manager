@@ -1529,7 +1529,7 @@ describe("IssueDetail", () => {
       mockHeartbeatsApi.liveRunsForIssue.mockResolvedValue([liveRun]);
       await renderTask(createIssue({ status: "in_progress" }));
 
-      expect(scheduledPolls(queryKeys.issues.runs("issue-1"))).toEqual([1000]);
+      expect(scheduledPolls(queryKeys.issues.runs("issue-1"))).toEqual([5000]);
       expect(scheduledPolls(queryKeys.issues.liveRuns("issue-1"))).toEqual(
         expect.arrayContaining([1000]),
       );
