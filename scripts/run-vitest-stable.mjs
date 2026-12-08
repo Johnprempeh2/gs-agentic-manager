@@ -124,6 +124,15 @@ const sourceOnlyVitestArgs = ["--exclude", "**/dist/**"];
 // project. A test's own explicit timeout still applies, so a hang still fails.
 const gateTimeoutMs = Number(process.env.GSAM_VITEST_TIMEOUT_MS) || 0;
 const gateTimeoutArgs = gateTimeoutMs > 0 ? [`--testTimeout=${gateTimeoutMs}`, `--hookTimeout=${gateTimeoutMs}`] : [];
+// GRE-7851: with GSAM_VITEST_JSON_DIR set (Fork CI's test jobs), each vitest
+// invocation also writes a JSON report there, one file per invocation, for the
+// job summary's slowest-tests table (scripts/vitest-slowest.mjs).
+const jsonReportDir = process.env.GSAM_VITEST_JSON_DIR || "";
+function jsonReportArgs() {
+  if (!jsonReportDir) return [];
+  mkdirSync(jsonReportDir, { recursive: true });
+  return ["--reporter=default", "--reporter=json", `--outputFile.json=${path.join(jsonReportDir, `vitest-${invocationIndex}.json`)}`];
+}
 
 function walk(dir) {
   const entries = readdirSync(dir);
@@ -364,7 +373,7 @@ function runVitest(args, label, testShard = null) {
     console.log(`[test:run] chat shard ${testShard.index + 1}/${testShard.count}: ${selected.tests.length}/${collected.length} tests, ${selected.lines.length} source lines; exact filter coverage verified`);
     args.push("--allowOnly=false");
   }
-  const result = spawnSync("pnpm", ["exec", "vitest", "run", ...sourceOnlyVitestArgs, ...gateTimeoutArgs, ...args], {
+  const result = spawnSync("pnpm", ["exec", "vitest", "run", ...sourceOnlyVitestArgs, ...gateTimeoutArgs, ...jsonReportArgs(), ...args], {
     cwd: repoRoot,
     env,
     stdio: "inherit",
