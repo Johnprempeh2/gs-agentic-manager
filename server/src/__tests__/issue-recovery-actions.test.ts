@@ -1734,6 +1734,15 @@ describeEmbeddedPostgres("issue recovery actions", () => {
     await db.delete(issueRecoveryActions).where(eq(issueRecoveryActions.id, f.hold.id));
     await seedLiveOwnerRun(f);
     await request(f.agent).patch(`/api/issues/${f.sourceIssueId}`).send({ status: "todo" }).expect(200);
+    // GRE-7834: the update wakes the assignee fire-and-forget, and that wake
+    // writes its request row a few milliseconds after the reply. Wait for it and
+    // drain it, or afterEach can clear agent_wakeup_requests before the row lands
+    // and then fail to delete the agent it references.
+    await vi.waitFor(async () => {
+      expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, f.coderId)))
+        .toHaveLength(1);
+    });
+    await heartbeatService(db).drainActiveRunExecutions();
   });
 
   it("clears a replay-blocked hold on a task in review and keeps the review pending (GRE-1190)", async () => {
