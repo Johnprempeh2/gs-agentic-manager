@@ -26,9 +26,14 @@ const nonServerProjects = [
   "@greatstone/adapter-utils",
   "@greatstone/adapter-claude-local",
   "@greatstone/adapter-codex-local",
+  "@greatstone/adapter-cursor-cloud",
+  "@greatstone/adapter-cursor-local",
+  "@greatstone/adapter-gemini-local",
   "@greatstone/adapter-grok-local",
+  "@greatstone/adapter-kimi-local",
   "@greatstone/adapter-openclaw-gateway",
   "@greatstone/adapter-opencode-local",
+  "@greatstone/adapter-pi-local",
   "@greatstone/plugin-daytona",
   "@greatstone/plugin-sdk",
   "@greatstone/create-paperclip-plugin",
@@ -509,10 +514,15 @@ const routeTests = walk(serverTestsDir)
 // config pins maxWorkers to 1, so the only way to parallelize is across jobs.
 // Suites are partitioned by recorded duration (scripts/general-server-shard.mjs)
 // rather than round-robin, so one slow suite cluster can't stretch a single shard.
+// Leave out exactly the suites the serialized lane runs: it only walks
+// __tests__, so a route-named suite elsewhere (routes/setup-token-route.test.ts,
+// or services/openrouter-models.test.ts, where "openrouter" contains "route")
+// stays here instead of falling between the two lanes (GRE-7810).
+const serializedRepoPaths = new Set(routeTests.map((routeTest) => routeTest.repoPath));
 const generalServerTestFiles = walk(serverSrcDir)
   .map((file) => toRepoPath(file))
   .filter((repoPath) => repoPath.endsWith(".test.ts"))
-  .filter((repoPath) => !isRouteOrAuthzTest(repoPath))
+  .filter((repoPath) => !serializedRepoPaths.has(repoPath))
   .sort((a, b) => a.localeCompare(b));
 
 const options = parseCliOptions(process.argv.slice(2));

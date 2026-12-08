@@ -249,7 +249,7 @@ printf '%s\\n' '{"type":"result","subtype":"success","session_id":"cursor-sessio
       finalPreparedCommand = preferredCommandPath;
       const runtimeEnv = {
         ...input.env,
-        PATH: `${path.join(systemHomeDir, ".local", "bin")}${path.delimiter}${input.env.PATH}`,
+        PATH: `${path.join(systemHomeDir, ".local", "bin")}${path.delimiter}${input.env.PATH ?? process.env.PATH ?? ""}`,
       };
       await fs.mkdir(path.dirname(preferredCommandPath), { recursive: true });
       await fs.writeFile(preferredCommandPath, preferredAgentScript);
@@ -269,23 +269,27 @@ printf '%s\\n' '{"type":"result","subtype":"success","session_id":"cursor-sessio
       commands: [] as string[],
     };
     const runner = {
-      execute: async (input: { command: string; args?: string[]; env?: Record<string, string> }) => {
+      execute: async (input: { command: string; args?: string[]; env?: Record<string, string>; stdin?: string }) => {
         runnerState.commands.push(input.command);
-        if (input.command === "sh") {
+        // Run sandbox shell commands for real against remoteWorkspace: workspace
+        // restore reads the remote archive size with `wc -c`, so a stub that
+        // answers every `sh` call with empty stdout cannot restore. Only the
+        // network install (`curl ... | bash`) stays stubbed.
+        if (input.command === "sh" && /\bcurl\b/.test(input.args?.join(" ") ?? "")) {
           return {
             exitCode: 0,
-          signal: null,
-          timedOut: false,
-          stdout: "",
-          stderr: "",
-          pid: 555,
-          startedAt: new Date().toISOString(),
-        };
+            signal: null,
+            timedOut: false,
+            stdout: "",
+            stderr: "",
+            pid: 555,
+            startedAt: new Date().toISOString(),
+          };
         }
-
         return runChildProcess(`cursor-fresh-lease-${runnerState.commands.length}`, input.command, input.args ?? [], {
           cwd: remoteWorkspace,
-          env: input.env ?? {},
+          env: { PATH: process.env.PATH ?? "", ...input.env },
+          stdin: input.stdin,
           timeoutSec: 30,
           graceSec: 5,
           onLog: async () => {},
