@@ -535,6 +535,7 @@ import {
   buildExecutionReviewParticipantRecoveryNoticeSeed,
   buildImmediateExecutionPathRecoveryNoticeSeed,
   buildWorkspaceValidationRecoveryNoticeSeed,
+  LOW_TRUST_SECRET_BINDING_DENIED_REASON,
   SANDBOX_PROVIDER_PLUGIN_NOT_READY_REASON,
   type StrandedRecoveryNoticeSeed,
 } from "./recovery/stranded-notice.js";
@@ -1062,6 +1063,51 @@ export class ConfigurationIncompleteFailure extends Error {
     super(message);
     this.name = "ConfigurationIncompleteFailure";
     this.resultJson = resultJson;
+  }
+}
+
+// GRE-7845: a low-trust run (for example an external chat message from a
+// sender not linked to a user) may not read the agent's bound secrets. The
+// denial used to surface as an opaque `setup_failed`, and recovery blocked the
+// task with no one named to act. Report it as a configuration gap so recovery
+// names the owner and the fix. The secret stays denied: the boundary is
+// unchanged.
+async function withLowTrustSecretDenialAsConfigurationIncomplete<T>(
+  input: {
+    lowTrust: boolean;
+    companyId: string;
+    agentId?: string | null;
+    issueId?: string | null;
+    responsibleUserId?: string | null;
+  },
+  resolve: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await resolve();
+  } catch (error) {
+    if (
+      !input.lowTrust ||
+      !(error instanceof HttpError) ||
+      error.status !== 422 ||
+      parseObject(error.details).code !== "binding_not_allowed"
+    ) {
+      throw error;
+    }
+    throw new ConfigurationIncompleteFailure(
+      "configuration incomplete: this agent has secret bindings, and this task runs in the low-trust boundary, " +
+        "which does not allow them. Link the sender to a GS Agentic Manager user, or assign the task to an agent " +
+        "with no secret bindings, then continue the task.",
+      {
+        configurationIncomplete: {
+          reason: LOW_TRUST_SECRET_BINDING_DENIED_REASON,
+          companyId: input.companyId,
+          agentId: input.agentId ?? null,
+          issueId: input.issueId ?? null,
+          responsibleUserId: input.responsibleUserId ?? null,
+          fingerprint: `${LOW_TRUST_SECRET_BINDING_DENIED_REASON}:${input.agentId ?? "unknown"}`,
+        },
+      },
+    );
   }
 }
 
@@ -1754,6 +1800,17 @@ export async function resolveExecutionRunAdapterConfig(input: {
     input.trustPreset?.kind === "low_trust_review"
       ? (input.trustPreset.boundary.allowedSecretBindingIds ?? [])
       : undefined;
+  const resolveWithinTrust = <T,>(resolve: () => Promise<T>) =>
+    withLowTrustSecretDenialAsConfigurationIncomplete(
+      {
+        lowTrust: lowTrustAllowedBindingIds !== undefined,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        issueId: input.issueId,
+        responsibleUserId: input.responsibleUserId,
+      },
+      resolve,
+    );
   const allowTrustedEnvProjection =
     input.trustPreset?.kind !== "low_trust_review";
   if (input.trustPreset?.kind === "low_trust_review") {
@@ -1918,7 +1975,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
     }
   }
   const environmentEnvResolution = environmentEnv
-    ? await input.secretsSvc.resolveEnvBindings(
+    ? await resolveWithinTrust(() => input.secretsSvc.resolveEnvBindings(
         input.companyId,
         environmentEnv,
         input.environmentId
@@ -1935,13 +1992,13 @@ export async function resolveExecutionRunAdapterConfig(input: {
                 : {}),
             }
           : undefined,
-      )
+      ))
     : { env: {}, secretKeys: new Set<string>(), manifest: [] };
   const {
     config: resolvedConfig,
     secretKeys,
     manifest,
-  } = await input.secretsSvc.resolveAdapterConfigForRuntime(
+  } = await resolveWithinTrust(() => input.secretsSvc.resolveAdapterConfigForRuntime(
     input.companyId,
     executionRunConfig,
     input.agentId
@@ -1959,7 +2016,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
         }
       : undefined,
     { adapterType: input.adapterType ?? null },
-  );
+  ));
   if (Object.keys(environmentEnvResolution.env).length > 0) {
     resolvedConfig.env = {
       ...environmentEnvResolution.env,
@@ -1970,7 +2027,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
     }
   }
   const projectEnvResolution = projectEnv
-    ? await input.secretsSvc.resolveEnvBindings(
+    ? await resolveWithinTrust(() => input.secretsSvc.resolveEnvBindings(
         input.companyId,
         projectEnv,
         input.projectId
@@ -1987,7 +2044,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
                 : {}),
             }
           : undefined,
-      )
+      ))
     : { env: {}, secretKeys: new Set<string>(), manifest: [] };
   if (Object.keys(projectEnvResolution.env).length > 0) {
     resolvedConfig.env = {
@@ -1999,7 +2056,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
     }
   }
   const routineEnvResolution = routineEnv
-    ? await input.secretsSvc.resolveEnvBindings(
+    ? await resolveWithinTrust(() => input.secretsSvc.resolveEnvBindings(
         input.companyId,
         routineEnv,
         input.routineId
@@ -2016,7 +2073,7 @@ export async function resolveExecutionRunAdapterConfig(input: {
                 : {}),
             }
           : undefined,
-      )
+      ))
     : { env: {}, secretKeys: new Set<string>(), manifest: [] };
   if (Object.keys(routineEnvResolution.env).length > 0) {
     resolvedConfig.env = {

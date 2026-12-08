@@ -81,6 +81,9 @@ export function buildWorkspaceValidationRecoveryNoticeSeed(): StrandedRecoveryNo
 }
 
 export const SANDBOX_PROVIDER_PLUGIN_NOT_READY_REASON = "sandbox_provider_plugin_not_ready";
+export const LOW_TRUST_SECRET_BINDING_DENIED_REASON = "low_trust_secret_binding_denied";
+export const LOW_TRUST_SECRET_BINDING_DENIED_ACTION =
+  "Link the sender's chat identity to a GS Agentic Manager user, or assign the task to an agent with no secret bindings, then continue the task.";
 
 function readNonEmptyStringField(payload: Record<string, unknown> | null | undefined, key: string): string | null {
   const value = payload?.[key];
@@ -134,6 +137,17 @@ export function buildConfigurationIncompleteRecoveryNoticeSeed(
         (reasons.length > 0 ? `${reasons.join(" ")} ` : "") +
         "Moving it to `blocked` until the tool is available, then it can continue.",
       nextAction: "Ask whoever runs the machine to install or start the missing tool, then continue the task.",
+      tone: "danger",
+    };
+  }
+  if (readNonEmptyStringField(configurationIncomplete, "reason") === LOW_TRUST_SECRET_BINDING_DENIED_REASON) {
+    return {
+      title: "Agent cannot use its secrets on this task",
+      body:
+        "This task paused before the agent started. It runs in the low-trust boundary (for example a chat message " +
+        "from a sender who is not linked to a user), and that boundary does not let the agent read its secrets. " +
+        "Moving it to `blocked` so the person responsible can act.",
+      nextAction: LOW_TRUST_SECRET_BINDING_DENIED_ACTION,
       tone: "danger",
     };
   }
