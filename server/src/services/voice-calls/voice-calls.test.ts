@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brainArgs, brainEnv, parseBrainLine } from "./brain.js";
-import { followUpMessage, resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
+import { FOLLOW_UP_PROMPT, VoiceCallManager, followUpText, resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
 import { SentenceChunker, createLocalSpeechClient, createOpenAiSpeechClient, speakable } from "./speech.js";
 import { runVoiceTool, type VoiceToolContext } from "./tools.js";
 import { applyCorrections, brainTurnText, composeVocabulary, sttPromptFor, vocabularyPrompt, withCorrection } from "./vocabulary.js";
@@ -344,32 +344,32 @@ describe("voice call vocabulary", () => {
 });
 
 describe("after the call", () => {
-  const call = {
-    agentName: "Everest",
-    startedAt: new Date("2026-12-07T15:00:00Z"),
-    handedOffIssueId: null as string | null,
-    transcript: [
-      { who: "person" as const, text: "Chase Northwind for the signed proposal by Friday.", at: new Date() },
-      { who: "agent" as const, text: "Will do.", at: new Date() },
-    ],
-  };
-
-  it("asks the agent to summarise, list what was agreed and get on with its next steps", () => {
-    const message = followUpMessage(call, "voice-call-20261207-1500");
-    expect(message).toContain("Our voice call just ended");
-    expect(message).toContain("What we agreed");
-    expect(message).toContain("ask me first");
-    expect(message).toContain("Chase Northwind for the signed proposal by Friday.");
-    expect(message).toContain("voice-call-20261207-1500");
-    expect(message).not.toContain("already in this chat");
-    expect(followUpMessage({ ...call, handedOffIssueId: "chat1" }, "k")).toContain("already in this chat");
+  it("asks for a short follow-up, not a recap", () => {
+    expect(FOLLOW_UP_PROMPT).toContain("two to four sentences");
+    expect(FOLLOW_UP_PROMPT).toContain("Do not recap the call");
+    expect(FOLLOW_UP_PROMPT).toContain("NONE");
   });
 
-  it("cuts a very long transcript and points at the saved document", () => {
-    const long = { ...call, transcript: Array.from({ length: 400 }, () => ({ who: "person" as const, text: "word ".repeat(20), at: new Date() })) };
-    const message = followUpMessage(long, "voice-call-x");
-    expect(message.length).toBeLessThan(14_000);
-    expect(message).toContain("full transcript is in the voice-call-x document");
+  it("posts nothing when the agent has nothing to follow up", () => {
+    expect(followUpText(" NONE ")).toBeNull();
+    expect(followUpText("none.")).toBeNull();
+    expect(followUpText("")).toBeNull();
+    expect(followUpText(" I'll chase Northwind for the signed proposal today and let you know by Friday. ")).toBe(
+      "I'll chase Northwind for the signed proposal today and let you know by Friday.",
+    );
+  });
+
+  it("writes the follow-up while the brain is still up, then stops it", async () => {
+    const order: string[] = [];
+    const manager = new VoiceCallManager(
+      () => { order.push("saved"); },
+      () => { order.push("follow-up"); throw new Error("boom"); },
+    );
+    const call = { id: "c", timer: setInterval(() => undefined, 60_000), brain: { stop: () => order.push("stopped") }, cleanup: null };
+    manager.calls.set("c", call as never);
+    await manager.end("c", "hung_up");
+    expect(order).toEqual(["follow-up", "stopped", "saved"]);
+    expect(manager.get("c")).toBeUndefined();
   });
 
   it("is on unless switched off in Settings", () => {

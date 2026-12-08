@@ -207,15 +207,15 @@ export function VoiceCallSettingsSection({
                 <Choice
                   active={current.followUp !== false}
                   disabled={disabled}
-                  label="Write it up and act"
-                  note="The agent posts a summary, what was agreed and its next steps in its chat, then starts on its own steps."
+                  label="Send a follow-up"
+                  note="After you hang up, the agent sends a short message in its chat: what it is doing next and anything it needs from you."
                   onClick={() => update({ followUp: undefined })}
                 />
                 <Choice
                   active={current.followUp === false}
                   disabled={disabled}
                   label="Just save the transcript"
-                  note="The transcript is saved on the chat and nothing else happens."
+                  note="The transcript is saved in the chat's documents and nothing else is sent."
                   onClick={() => update({ followUp: false })}
                 />
               </div>

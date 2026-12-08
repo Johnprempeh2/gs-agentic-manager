@@ -155,7 +155,11 @@ export interface StartVoiceCallInput {
 export class VoiceCallManager {
   readonly calls = new Map<string, VoiceCall>();
 
-  constructor(private readonly onEnded: (call: VoiceCall, reason: string) => Promise<void> | void = () => {}) {}
+  constructor(
+    private readonly onEnded: (call: VoiceCall, reason: string) => Promise<void> | void = () => {},
+    /** Runs after the call is closed to the caller, while its brain is still up (the follow-up message). */
+    private readonly beforeStop: (call: VoiceCall, reason: string) => Promise<void> | void = () => {},
+  ) {}
 
   start(input: StartVoiceCallInput): VoiceCall {
     const id = randomUUID();
@@ -241,6 +245,11 @@ export class VoiceCallManager {
     if (!call) return;
     this.calls.delete(id);
     clearInterval(call.timer);
+    try {
+      await this.beforeStop(call, reason);
+    } catch {
+      // A follow-up that fails must never keep the call's process alive.
+    }
     call.brain.stop();
     await call.cleanup?.().catch(() => undefined);
     await this.onEnded(call, reason);
@@ -258,30 +267,21 @@ export function transcriptMarkdown(call: Pick<VoiceCall, "agentName" | "startedA
   return [`# Voice call with ${call.agentName}`, "", `${fmt.format(call.startedAt)}, about ${minutes} min.`, "", ...lines, ""].join("\n");
 }
 
-const FOLLOW_UP_TRANSCRIPT_CHARS = 12_000;
-
 /**
- * The message left in the agent's chat when a call ends, so the agent goes
- * through the call and gets on with what was agreed.
+ * Asked of the call's brain once the person hangs up: a short written
+ * follow-up from the agent, not a recap (the transcript is saved already).
  */
-export function followUpMessage(call: Pick<VoiceCall, "agentName" | "startedAt" | "transcript" | "handedOffIssueId">, documentKey: string): string {
-  const transcript = transcriptMarkdown(call).split("\n").slice(2).join("\n").trim();
-  const shown = transcript.length > FOLLOW_UP_TRANSCRIPT_CHARS
-    ? `${transcript.slice(0, FOLLOW_UP_TRANSCRIPT_CHARS)}\n\n(Cut here. The full transcript is in the ${documentKey} document on this chat.)`
-    : transcript;
-  return [
-    "Our voice call just ended. Please go through it now:",
-    "",
-    "1. A short summary of what we talked about.",
-    "2. What we agreed, and who does what by when.",
-    "3. Your next steps, then start on the ones that are yours. Anything that needs my approval, spending or a message to someone outside, ask me first.",
-    "4. Anything that sounded unclear or mis-heard, check it with me.",
-    ...(call.handedOffIssueId ? ["", "Briefs handed over during the call are already in this chat, so do not repeat them."] : []),
-    "",
-    `Transcript (also saved as the ${documentKey} document):`,
-    "",
-    shown,
-    "",
-    "_Sent automatically after the call._",
-  ].join("\n");
+export const FOLLOW_UP_PROMPT = [
+  "(The call has ended and the person has hung up. Nothing you write now is spoken.",
+  "Write the short follow-up message you would send them in your written chat now, as a sharp colleague would after a call: two to four sentences, natural and warm.",
+  "Say what you are doing next and anything you need from them. Do not recap the call or repeat what was said; the transcript is already saved as a document.",
+  "No headings, no lists, no sign-off. Do not use tools.",
+  "If the call had nothing worth following up, for example it was only a test or you could not hear each other, reply with exactly NONE.)",
+].join(" ");
+
+/** The follow-up text to post, or null when the agent had nothing to add. */
+export function followUpText(raw: string): string | null {
+  const text = raw.trim();
+  if (!text || /^none[.!]?$/i.test(text)) return null;
+  return text.slice(0, 2000);
 }
