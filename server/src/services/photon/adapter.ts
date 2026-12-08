@@ -29,7 +29,11 @@ import {
   downloadPhotonAttachment,
   type PhotonAttachmentLocator,
 } from "./attachments.js";
-import { MAX_ATTACHMENT_BYTES } from "../../attachment-types.js";
+import {
+  canonicalContentType,
+  MAX_ATTACHMENT_BYTES,
+  normalizeContentType,
+} from "../../attachment-types.js";
 import { markdownToPhoneText } from "./phone-text.js";
 
 export interface PhotonThread {
@@ -102,6 +106,14 @@ function textOf(
   if ("ast" in message) return phone(stringifyMarkdown(message.ast));
   if ("fallbackText" in message) return message.fallbackText ?? "";
   throw new Error("Photon requires a reviewed text or poll publication");
+}
+function isVoiceNote(file: FileUpload): boolean {
+  return (
+    (!!file.mimeType &&
+      canonicalContentType(normalizeContentType(file.mimeType)) ===
+        "audio/x-caf") ||
+    /\.caf$/iu.test(file.filename ?? "")
+  );
 }
 
 export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
@@ -460,6 +472,9 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
           filename: file.filename,
           sha256: createHash("sha256").update(bytes).digest("hex"),
           replyTo: options.replyTo,
+          // Messages records voice notes as CAF; only that format is sent as
+          // a native voice-note bubble. Other audio arrives as a playable file.
+          ...(isVoiceNote(file) ? { audioMessage: true } : {}),
         },
         { ...file, data: bytes },
         options,
@@ -480,6 +495,7 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
       sha256?: string;
       replyTo?: string;
       replaceMessageId?: string;
+      audioMessage?: true;
     },
     file: FileUpload | undefined,
     options: { retryUnknown?: boolean; assertCurrent(): Promise<void> },
@@ -556,7 +572,11 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
         ? await this.client.messages.sendAttachment(
             payload.chatGuid,
             record.attachmentGuid,
-            { clientMessageId, replyTo: payload.replyTo },
+            {
+              clientMessageId,
+              replyTo: payload.replyTo,
+              ...(payload.audioMessage ? { isAudioMessage: true } : {}),
+            },
           )
         : payload.replaceMessageId
           ? await this.client.messages.edit(

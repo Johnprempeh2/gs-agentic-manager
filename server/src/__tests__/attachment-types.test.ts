@@ -2,11 +2,13 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { describe, it, expect } from "vitest";
 import {
+  canonicalContentType,
   contentDispositionHeader,
   DEFAULT_ALLOWED_TYPES,
   formatAttachmentSize,
   INLINE_ATTACHMENT_TYPES,
   inferOfficeAttachmentContentTypeFromFilename,
+  isAllowedContentType,
   isInlineAttachmentContentType,
   matchesContentType,
   MAX_ATTACHMENT_BYTES,
@@ -125,11 +127,43 @@ describe("matchesContentType", () => {
       "audio/ogg",
       "audio/wav",
       "audio/webm",
+      "audio/aac",
+      "audio/x-caf",
     ]) {
       expect(matchesContentType(contentType, [...DEFAULT_ALLOWED_TYPES])).toBe(
         true,
       );
     }
+  });
+});
+
+describe("isAllowedContentType", () => {
+  // GRE-7842: macOS `file` stored an agent's voice note as audio/x-m4a, and
+  // the chat publication check refused it.
+  it("allows the non-standard names tools report for allowed audio", () => {
+    for (const contentType of [
+      "audio/x-m4a",
+      "audio/m4a",
+      "audio/x-wav",
+      "audio/wave",
+      "audio/mp3",
+      "audio/x-mpeg",
+      "audio/x-aac",
+      "Audio/X-M4A",
+    ]) {
+      expect(isAllowedContentType(contentType), contentType).toBe(true);
+    }
+  });
+
+  it("maps aliases to one standard name and leaves other types alone", () => {
+    expect(canonicalContentType("audio/x-m4a")).toBe("audio/mp4");
+    expect(canonicalContentType("audio/x-wav")).toBe("audio/wav");
+    expect(canonicalContentType("application/pdf")).toBe("application/pdf");
+  });
+
+  it("still refuses types that are not allowed", () => {
+    expect(isAllowedContentType("application/x-executable")).toBe(false);
+    expect(isAllowedContentType("audio/x-unknown")).toBe(false);
   });
 });
 

@@ -40,6 +40,13 @@ Examples:
   bash scripts/paperclip-upload-artifact.sh out/result.png \
     --title "Generated image" \
     --chat-comment "Here is the requested image."
+
+  bash scripts/paperclip-upload-artifact.sh out/voice-note.m4a \
+    --title "Voice note" \
+    --chat-comment "Here is a short voice note."
+
+Audio (.m4a, .mp3, .wav, .caf, .ogg) is sent to chat as a playable file.
+In iMessage, a .caf file is sent as a native voice-note bubble.
 EOF
 }
 
@@ -67,6 +74,15 @@ detect_content_type() {
     *.mp4|*.m4v) printf 'video/mp4' ;;
     *.webm) printf 'video/webm' ;;
     *.mov|*.qt) printf 'video/quicktime' ;;
+    # Standard audio names: `file` on macOS reports audio/x-m4a and
+    # audio/x-wav, which chat delivery does not expect.
+    *.m4a) printf 'audio/mp4' ;;
+    *.mp3) printf 'audio/mpeg' ;;
+    *.wav) printf 'audio/wav' ;;
+    *.aac) printf 'audio/aac' ;;
+    *.caf) printf 'audio/x-caf' ;;
+    *.ogg|*.oga|*.opus) printf 'audio/ogg' ;;
+    *.weba) printf 'audio/webm' ;;
     *.png) printf 'image/png' ;;
     *.jpg|*.jpeg) printf 'image/jpeg' ;;
     *.gif) printf 'image/gif' ;;

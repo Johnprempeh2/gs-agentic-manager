@@ -274,6 +274,35 @@ describe("Photon publication receipts", () => {
     });
     expect(f.client.attachments.upload).toHaveBeenCalledTimes(1);
   });
+  it("sends CAF audio as a native voice note and other audio as a file (GRE-7842)", async () => {
+    const f = photonFixture();
+    await f.adapter.publish(
+      f.threadId,
+      "voicepub",
+      {
+        markdown: "",
+        files: [
+          {
+            filename: "note.caf",
+            mimeType: "audio/x-caf",
+            data: Buffer.from("caf"),
+          },
+          {
+            filename: "note.m4a",
+            mimeType: "audio/x-m4a",
+            data: Buffer.from("m4a"),
+          },
+        ],
+      },
+      { assertCurrent: guard },
+    );
+    const sent = f.client.messages.sendAttachment.mock.calls.map(
+      (call) => call[2],
+    );
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({ isAudioMessage: true });
+    expect(sent[1]).not.toHaveProperty("isAudioMessage");
+  });
   it("retains unknown delivery when the shared gateway rejects a duplicate without a receipt", async () => {
     const f = photonFixture();
     f.client.messages.sendText.mockRejectedValueOnce(new Error("lost receipt"));

@@ -26,9 +26,11 @@ export const DEFAULT_ALLOWED_TYPES: readonly string[] = [
   "image/heif-sequence",
   "audio/mpeg",
   "audio/mp4",
+  "audio/aac",
   "audio/ogg",
   "audio/wav",
   "audio/webm",
+  "audio/x-caf",
   "application/pdf",
   "application/zip",
   "text/markdown",
@@ -98,6 +100,30 @@ export function matchesContentType(contentType: string, allowedPatterns: string[
   });
 }
 
+/**
+ * Non-standard names that tools report for allowed audio types. macOS
+ * `file --mime-type` says `audio/x-m4a` for .m4a and `audio/x-wav` for .wav,
+ * and issue uploads store whatever type the client sent. Without these, a
+ * voice note uploads fine but is refused when it is sent to a chat (GRE-7842).
+ */
+const CONTENT_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  "audio/x-m4a": "audio/mp4",
+  "audio/m4a": "audio/mp4",
+  "audio/x-wav": "audio/wav",
+  "audio/wave": "audio/wav",
+  "audio/vnd.wave": "audio/wav",
+  "audio/mp3": "audio/mpeg",
+  "audio/x-mp3": "audio/mpeg",
+  "audio/x-mpeg": "audio/mpeg",
+  "audio/x-aac": "audio/aac",
+  "audio/caf": "audio/x-caf",
+};
+
+export function canonicalContentType(contentType: string): string {
+  const ct = contentType.toLowerCase();
+  return CONTENT_TYPE_ALIASES[ct] ?? ct;
+}
+
 export function normalizeContentType(contentType: string | null | undefined): string {
   // Provider APIs commonly return a complete Content-Type header value (for
   // example Discord uses `text/plain; charset=utf-8`) while GS Agentic Manager's
@@ -151,9 +177,15 @@ const allowedPatterns: string[] = parseAllowedTypes(
   process.env.GSAM_ALLOWED_ATTACHMENT_TYPES,
 );
 
-/** Convenience wrapper using the process-level allowed list. */
+/**
+ * Convenience wrapper using the process-level allowed list. A known alias
+ * (`audio/x-m4a`) passes when either it or its standard name is allowed.
+ */
 export function isAllowedContentType(contentType: string): boolean {
-  return matchesContentType(contentType, allowedPatterns);
+  return (
+    matchesContentType(contentType, allowedPatterns) ||
+    matchesContentType(canonicalContentType(contentType), allowedPatterns)
+  );
 }
 
 /**

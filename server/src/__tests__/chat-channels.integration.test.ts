@@ -44815,6 +44815,90 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     }
   });
 
+  // GRE-7842: an agent's voice note uploaded with the helper on macOS was
+  // stored as audio/x-m4a, and the publication check refused it.
+  it("publishes an agent's audio/x-m4a voice note bound to its chat comment", async () => {
+    const fixture = await seedCompany();
+    const storage = createStorageService();
+    const { callbacks, endpoint, runtime, service } =
+      await configuredSlackEndpoint(fixture, { storage: storage.storage });
+    try {
+      const channel = makeThread({
+        channelId: "C-AGENT-VOICE-NOTE",
+        id: "slack:C-AGENT-VOICE-NOTE:4400.5",
+        name: "agent-voice-note",
+      });
+      await deliverMessage({
+        callbacks,
+        endpointId: endpoint.id,
+        thread: channel.thread,
+        message: makeMessage({
+          id: "4400.5",
+          text: "@maya send me a voice note",
+          mentioned: true,
+        }),
+        trigger: "mention",
+      });
+      await qualifySetupRoundTrip(service, endpoint.id);
+      await service.test(endpoint.id, "owner-user");
+      const [conversation] = await service.listConversations(endpoint.id);
+      if (!conversation) throw new Error("Expected voice note conversation");
+      const comment = await issueService(db).addComment(
+        conversation.issueId,
+        "Here is a short voice note.",
+        { agentId: fixture.assignedAgentId },
+        { authorType: "agent" },
+      );
+      const body = Buffer.from("m4a voice note bytes", "utf8");
+      const stored = await storage.storage.putFile({
+        companyId: fixture.companyId,
+        namespace: `issues/${conversation.issueId}`,
+        originalFilename: "everest-voice-note.m4a",
+        contentType: "audio/x-m4a",
+        body,
+      });
+      const attachment = await issueService(db).createAttachment({
+        issueId: conversation.issueId,
+        issueCommentId: comment.id,
+        provider: stored.provider,
+        objectKey: stored.objectKey,
+        contentType: stored.contentType,
+        byteSize: stored.byteSize,
+        sha256: stored.sha256,
+        originalFilename: stored.originalFilename,
+      });
+      const [publication] = await db
+        .insert(chatPublications)
+        .values({
+          companyId: fixture.companyId,
+          endpointId: endpoint.id,
+          conversationId: conversation.id,
+          issueId: conversation.issueId,
+          commentId: comment.id,
+          idempotencyKey: `agent-voice-note:${randomUUID()}`,
+          payload: { text: "", attachmentIds: [attachment.id] },
+          state: "pending",
+        })
+        .returning();
+      const providerRuntime = runtime.endpoints.get(endpoint.id);
+      if (!providerRuntime) throw new Error("Expected Slack provider runtime");
+      providerRuntime.posts.length = 0;
+
+      await service.processPendingPublications();
+
+      const [row] = await db
+        .select({
+          redactedError: chatPublications.redactedError,
+          state: chatPublications.state,
+        })
+        .from(chatPublications)
+        .where(eq(chatPublications.id, publication!.id));
+      expect(row).toEqual({ redactedError: null, state: "published" });
+    } finally {
+      await service.shutdown();
+    }
+  });
+
   it("scopes board-send idempotency to one external conversation", async () => {
     const fixture = await seedCompany();
     const { callbacks, endpoint, service } =
