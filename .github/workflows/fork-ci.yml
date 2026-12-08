@@ -251,7 +251,7 @@ jobs:
               echo
               echo "A \`check\` line needs Harbor: Harbor clears it with a note on the pull request."
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$status" -eq 3 ]; then
             echo "::error title=Licence check::A new or changed package has a licence to check. Harbor clears it with a note on the pull request."
           fi
@@ -383,7 +383,7 @@ jobs:
       - name: Slowest tests
         if: always()
         continue-on-error: true
-        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (server security)" >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (server security)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Dashboard, new task, Needs you, a client, Inbox and Blocked, and the theme
   # switch, through the built UI against a throwaway local_trusted instance.
@@ -492,11 +492,12 @@ jobs:
           pnpm "test:run:$MODE" -- "${args[@]}"
 
       # GRE-7851: the 10 slowest test cases in the job summary, so a slow test
-      # is seen without reading the log. Output only: it never fails the job.
+      # is seen without reading the log (tee: the log has it too, for agents
+      # that cannot open the summary). Output only: it never fails the job.
       - name: Slowest tests
         if: always()
         continue-on-error: true
-        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (${{ matrix.label }})" >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/vitest-slowest.mjs "$RUNNER_TEMP/vitest-json" --title "10 slowest tests (${{ matrix.label }})" | tee -a "$GITHUB_STEP_SUMMARY"
 
   result:
     name: Fork CI
