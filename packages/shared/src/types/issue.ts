@@ -2,6 +2,7 @@ import type { DraftDiffSegment } from "../draft-diff.js";
 import type { AskType } from "../ask-types.js";
 import type { RequestStepsRisk } from "../constants.js";
 import type { ExecutionProjection, ExecutionBlocker } from "./execution-projection.js";
+import type { ChatProvider } from "./chat-channels.js";
 import type {
   IssueCommentAuthorType,
   IssueCommentMetadataRowType,
@@ -1079,7 +1080,29 @@ export interface IssueComment {
   deletedByRunId?: string | null;
   sourceTrust?: SourceTrustMetadata | null;
   followUpRequested?: boolean;
+  /** Delivery of this comment to the task's linked external chat, if any. */
+  chatDelivery?: IssueCommentChatDelivery | null;
   createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * `sending` covers queued and in-flight work. `delivery_unknown` means the
+ * provider may or may not have shown it; it is never resent automatically.
+ */
+export type IssueCommentChatDeliveryState =
+  | "sending"
+  | "sent"
+  | "failed"
+  | "delivery_unknown"
+  | "cancelled";
+
+export interface IssueCommentChatDelivery {
+  provider: ChatProvider;
+  /** The least settled state across the comment's text and file parts. */
+  state: IssueCommentChatDeliveryState;
+  /** Safe provider error for a failed or unknown part. */
+  error: string | null;
   updatedAt: Date;
 }
 

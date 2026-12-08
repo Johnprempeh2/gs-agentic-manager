@@ -153,6 +153,7 @@ export function commentsToTaskChatItems(
       agent:effectiveAgentId(comment) ? ctx.agentMap?.get(effectiveAgentId(comment)!) ?? { id: effectiveAgentId(comment)! } : undefined,
       text: comment.body,
       sourceChannel: kind === "human" ? comment.metadata?.sourceChannel : undefined,
+      chatDelivery: comment.chatDelivery ?? undefined,
       outreach: kind === "agent" ? comment.metadata?.outreach ?? undefined : undefined,
       timestamp: formatTaskChatCommentTimestamp(comment, kind),
       optimistic,

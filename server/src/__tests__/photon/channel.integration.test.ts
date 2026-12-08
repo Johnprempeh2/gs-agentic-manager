@@ -304,6 +304,49 @@ describe.sequential("iMessage Photon channel control plane", () => {
       expect(conversation).toBeDefined();
       return conversation;
     };
+    /** Posts an agent reply to the latest inbound text, as a chat run presents it. */
+    const reply = async (body: string) => {
+      const [conversation] = await service.listConversations(endpoint.id);
+      const [source] = await db
+        .select()
+        .from(chatMessageLinks)
+        .where(
+          and(
+            eq(chatMessageLinks.endpointId, endpoint.id),
+            eq(chatMessageLinks.direction, "inbound"),
+          ),
+        )
+        .orderBy(sql`${chatMessageLinks.createdAt} desc`)
+        .limit(1);
+      const runId = randomUUID();
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId,
+        agentId,
+        status: "succeeded",
+        contextSnapshot: {
+          issueId: conversation.issueId,
+          conversationSessionGeneration: await sessionGeneration(conversation.issueId),
+          source: "chat:imessage-photon",
+          wakeCommentId: source.commentId,
+          wakeCommentIds: [source.commentId],
+        },
+      });
+      const authorizationReason =
+        await resolveChatRunPresentationAuthorizationReason(db, {
+          companyId,
+          issueId: conversation.issueId,
+          runId,
+        });
+      const comment = await issueService(db).addComment(
+        conversation.issueId,
+        body,
+        { agentId, runId },
+        { authorType: "agent", authorizationReason },
+      );
+      await service.processPendingPublications();
+      return comment;
+    };
     const qualify = async () => {
       const [conversation] = await service.listConversations(endpoint.id);
       const [source] = await db
@@ -360,6 +403,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
       deliver,
       link,
       start,
+      reply,
       qualify,
       chats,
       wakeup,
@@ -431,6 +475,58 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const secretSafe = JSON.stringify(await t.service.get(t.endpoint.id));
     expect(secretSafe).not.toContain("private-line-token");
     expect(secretSafe).not.toContain('"projectSecret"');
+  }, 30_000);
+  // GRE-7898: one reply with a lost receipt held every later reply in the
+  // person's Messages chat as a silent `pending` row.
+  it("sends a later reply after an earlier one's delivery became unknown, and records both outcomes on the comments", async () => {
+    const t = await setup();
+    const conversation = await t.start();
+    await t.qualify();
+    const send = t.f.client.messages.sendText;
+    const original = send.getMockImplementation()!;
+    send.mockImplementationOnce(async (...args) => {
+      await original(...args);
+      throw new Error("socket closed after send");
+    });
+    await t.deliver(photonEvent(3, undefined, "What's up"));
+    const lost = await t.reply("First reply, receipt lost");
+    await t.deliver(photonEvent(4, undefined, "Still there?"));
+    const next = await t.reply("Second reply");
+
+    const publicationFor = async (commentId: string) =>
+      db
+        .select({
+          state: chatPublications.state,
+          attempts: chatPublications.attempts,
+          redactedError: chatPublications.redactedError,
+        })
+        .from(chatPublications)
+        .where(eq(chatPublications.commentId, commentId));
+    expect(await publicationFor(lost.id)).toEqual([
+      expect.objectContaining({ state: "delivery_unknown", attempts: 1 }),
+    ]);
+    expect(await publicationFor(next.id)).toEqual([
+      expect.objectContaining({ state: "published", attempts: 1 }),
+    ]);
+    expect(
+      send.mock.calls.filter((call) => call[1].includes("Second reply")),
+    ).toHaveLength(1);
+
+    // The replying agent and the board read the outcome on the comment.
+    const comments = await issueService(db).listComments(conversation.issueId);
+    const byId = new Map(comments.map((comment) => [comment.id, comment]));
+    expect(byId.get(lost.id)?.chatDelivery).toMatchObject({
+      provider: "imessage-photon",
+      state: "delivery_unknown",
+      error: expect.stringContaining("Photon delivery is unknown"),
+    });
+    expect(byId.get(next.id)?.chatDelivery).toMatchObject({
+      provider: "imessage-photon",
+      state: "sent",
+      error: null,
+    });
+    const inbound = comments.find((comment) => comment.body === "Still there?");
+    expect(inbound?.chatDelivery ?? null).toBeNull();
   }, 30_000);
   it("preserves DM identity across restart, ignores echoes, and reserves a paused number", async () => {
     const t = await setup();

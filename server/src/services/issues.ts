@@ -1,5 +1,6 @@
 import { mirrorSlackBoardComment, slackBoardReplyBindings } from "./slack-board-messages.js";
 import { parkedIssueIdsSubquery } from "./issue-tabling.js";
+import { loadCommentChatDeliveries } from "./comment-chat-delivery.js";
 import { assertOnboardingFirstTaskCreationAllowed } from "./onboarding-first-task-admission.js";
 import { buildClosedCardAgentMessage, closedCardMakersToWake, closedCardQuestion, wakeMakersOfExpiredCards } from "./closed-card-wake.js";
 import type { IssueThreadInteraction } from "@greatstone/shared";
@@ -12797,8 +12798,16 @@ export function issueService(db: Db) {
       const projectedComments = await projectHistoricalRunComments(comments);
       const enrichedComments =
         await enrichCommentsWithDerivedAgentAttribution(projectedComments);
+      const chatDeliveries = await loadCommentChatDeliveries(
+        db,
+        comments[0]?.companyId ?? "",
+        comments.map((comment) => comment.id),
+      );
       return enrichedComments.map((comment) =>
-        redactIssueComment(comment, censorUsernameInLogs),
+        redactIssueComment(
+          { ...comment, chatDelivery: chatDeliveries.get(comment.id) ?? null },
+          censorUsernameInLogs,
+        ),
       );
     },
 
