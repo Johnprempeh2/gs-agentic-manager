@@ -50,6 +50,8 @@ describe("textConflictTerms (GRE-934)", () => {
     expect(textConflictTerms(entry("Kestrel contract ends 30/06/2027."), entry("Kestrel contract ends 2027-06-30."))).toEqual([]);
     expect(textConflictTerms(entry("Kestrel stand-up is at 10:00."), entry("Kestrel stand-up is at 09:30."))).toContain("10:00 vs 09:30");
     expect(textConflictTerms(entry("Kestrel invoices are due in 14 days."), entry("Kestrel invoices are due in 30 days."))).toContain("14 days vs 30 days");
+    expect(textConflictTerms(entry("Kestrel releases ship on Tuesdays."), entry("Kestrel releases ship on Fridays."))).toContain("Tuesdays vs Fridays");
+    expect(textConflictTerms(entry("Kestrel releases ship on Friday."), entry("Kestrel releases ship on Fridays."))).toEqual([]);
   });
 
   it("reads £1.5k as 1500", () => {
