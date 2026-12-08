@@ -13,6 +13,9 @@
 //   - or a `run:` command in .github/workflows/fork-ci.yml names it (path or
 //     glob from the repository root), directly or through a root package.json
 //     script that command runs (`npm run x`, `pnpm x`, `pnpm run x`).
+//   - or a `run:` command runs a whole folder's vitest config with
+//     `pnpm --dir <dir> exec vitest run [--exclude <glob>]...` (GRE-7856, the
+//     paperclip-runner job): that config's `include` picks it and no --exclude drops it.
 // Files that stay outside CI on purpose are listed in scripts/test-reach-allow.txt
 // with a one-line reason. The list can only shrink: an entry whose file is now
 // reached or gone fails, and with --base <ref> an entry the base did not have
@@ -154,6 +157,33 @@ export function testPatternsIn(commands) {
   return [...patterns];
 }
 
+// Whole-project vitest runs in workflow steps: `pnpm --dir <dir> exec vitest run`
+// runs that folder's vitest.config.ts, minus each `--exclude <glob>` (relative
+// to <dir>) on the same line. Other options take the --name=value form; a run
+// with a file filter (any other bare word) is not counted.
+export function vitestRunsIn(commands) {
+  const runs = [];
+  for (const command of commands) {
+    for (const line of command.split("\n")) {
+      const match = /\bpnpm\s+--dir\s+(\S+)\s+exec\s+vitest\s+run\b(.*)$/.exec(line);
+      if (!match) continue;
+      const words = match[2].trim().split(/\s+/).filter(Boolean);
+      const exclude = [];
+      let filtered = false;
+      for (let i = 0; i < words.length; i += 1) {
+        if (words[i] === "--exclude") {
+          exclude.push(words[i + 1]);
+          i += 1;
+        } else if (!words[i].startsWith("-")) {
+          filtered = true;
+        }
+      }
+      if (!filtered) runs.push({ dir: match[1].replace(/^\.\//, "").replace(/\/$/, ""), exclude });
+    }
+  }
+  return runs;
+}
+
 export function parseAllow(source) {
   const entries = new Map();
   const errors = [];
@@ -229,6 +259,25 @@ function runnerDryRun(repoRoot, args) {
   return json;
 }
 
+function readProjectConfig(repoRoot, dir) {
+  const configPath = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js"]
+    .map((file) => path.join(repoRoot, dir, file))
+    .find((file) => existsSync(file));
+  const source = configPath ? readFileSync(configPath, "utf8") : "";
+  return { dir, include: readConfigArray(source, "include"), exclude: readConfigArray(source, "exclude") };
+}
+
+// Files the workflow's whole-project vitest steps run (vitestRunsIn).
+export function collectWorkflowVitestReached(repoRoot, files, runs) {
+  const reached = new Set();
+  for (const run of runs) {
+    const project = readProjectConfig(repoRoot, run.dir);
+    project.exclude = [...(project.exclude ?? []), ...run.exclude];
+    for (const file of projectFiles(project, files)) reached.add(file);
+  }
+  return reached;
+}
+
 export function collectVitestReached(repoRoot, files) {
   const reached = new Set();
   const general = runnerDryRun(repoRoot, ["--mode", "general", "--group", "general-server", "--shard-index", "0", "--shard-count", "1"]);
@@ -244,12 +293,7 @@ export function collectVitestReached(repoRoot, files) {
     if (dir === "server") continue; // the runner names server suites file by file, above
     const name = JSON.parse(readFileSync(path.join(repoRoot, dir, "package.json"), "utf8")).name;
     if (!runProjects.has(name)) continue;
-    const configPath = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js"]
-      .map((file) => path.join(repoRoot, dir, file))
-      .find((file) => existsSync(file));
-    const source = configPath ? readFileSync(configPath, "utf8") : "";
-    const project = { dir, include: readConfigArray(source, "include"), exclude: readConfigArray(source, "exclude") };
-    for (const file of projectFiles(project, files)) reached.add(file);
+    for (const file of projectFiles(readProjectConfig(repoRoot, dir), files)) reached.add(file);
   }
   return reached;
 }
@@ -282,9 +326,11 @@ function main(argv) {
     }
   }
 
+  const vitestReached = collectVitestReached(repoRoot, files);
+  for (const file of collectWorkflowVitestReached(repoRoot, files, vitestRunsIn(commands))) vitestReached.add(file);
   const result = checkReach({
     files,
-    vitestReached: collectVitestReached(repoRoot, files),
+    vitestReached,
     workflowPatterns: testPatternsIn(commands),
     allow,
     baseAllow,

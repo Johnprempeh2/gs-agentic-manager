@@ -11,6 +11,7 @@ import {
   readConfigArray,
   readRunCommands,
   testPatternsIn,
+  vitestRunsIn,
 } from "./check-test-reach.mjs";
 
 const orphan = "scripts/new-tool/new-tool.test.ts";
@@ -63,6 +64,20 @@ test("passes when a workflow step runs it, directly or through a package script"
     reach({ projects: [widget], workflow: viaScript, scripts, allow: "packages/widget/dist/widget.test.ts  # x" }).problems,
     [],
   );
+});
+
+test("reads whole-folder vitest runs and their --exclude globs from workflow steps", () => {
+  const workflow =
+    "      - run: |\n          pnpm run build:rust\n" +
+    "          pnpm --dir packages/widget/ exec vitest run --shard=1/2 --exclude src/flaky.test.ts --exclude src/b.test.ts\n" +
+    "      - run: pnpm --dir packages/other exec vitest run src/one.test.ts\n";
+  assert.deepEqual(vitestRunsIn(readRunCommands(workflow)), [
+    { dir: "packages/widget", exclude: ["src/flaky.test.ts", "src/b.test.ts"] },
+  ]);
+
+  const project = { ...widget, exclude: ["src/flaky.test.ts"] };
+  const tree = ["packages/widget/src/a.test.ts", "packages/widget/src/flaky.test.ts"];
+  assert.deepEqual(projectFiles(project, tree), ["packages/widget/src/a.test.ts"]);
 });
 
 test("the allow list only shrinks: reached, deleted and (with a base) new entries fail", () => {
