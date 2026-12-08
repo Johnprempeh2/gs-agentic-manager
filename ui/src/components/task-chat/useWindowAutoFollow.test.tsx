@@ -71,8 +71,8 @@ describe("useWindowAutoFollow", () => {
     vi.stubGlobal("scrollTo", (options?: ScrollToOptions | number) => {
       const top = typeof options === "number" ? options : (options?.top ?? 0);
       scrollToCalls.push(top);
-      // Mirror the browser: a follow to the bottom leaves the window pinned.
-      setWindowScrollY(Math.max(0, top - window.innerHeight));
+      // Mirror the browser: the window lands where it was asked to.
+      setWindowScrollY(Math.max(0, top));
     });
   });
 
@@ -118,7 +118,9 @@ describe("useWindowAutoFollow", () => {
 
   it("scrolls the window to the bottom on mount", () => {
     render(0);
-    expect(scrollToCalls).toContain(2000);
+    // The real bottom (2000 - 800), never past it.
+    expect(scrollToCalls).toContain(1200);
+    expect(Math.max(...scrollToCalls)).toBe(1200);
   });
 
   it("follows content growth while pinned to the bottom", async () => {
@@ -127,7 +129,19 @@ describe("useWindowAutoFollow", () => {
     await scrollWindowTo(1200); // pinned: 2000 - 1200 - 800 = 0
     scrollToCalls = [];
     render(1);
-    expect(scrollToCalls).toContain(2000);
+    // Already at the bottom: no scroll call, so iOS has nothing to flicker.
+    expect(scrollToCalls).toHaveLength(0);
+  });
+
+  it("follows content growth to the new bottom while pinned", async () => {
+    const geometry = fakeWindowGeometry();
+    render(0);
+    await flushRaf();
+    await scrollWindowTo(1200);
+    scrollToCalls = [];
+    geometry.setScrollHeight(2100);
+    render(1);
+    expect(scrollToCalls).toEqual([1300]);
   });
 
   it("holds position when the user has scrolled up", async () => {
@@ -161,7 +175,7 @@ describe("useWindowAutoFollow", () => {
     geometry.setScrollHeight(2300);
     triggerResize();
 
-    expect(scrollToCalls).toContain(2300);
+    expect(scrollToCalls).toContain(1500);
   });
 
   it("holds document position through mobile composer growth when scrolled up", async () => {
