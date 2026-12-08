@@ -6,27 +6,6 @@
 .agents/skills/garden-inbox/scripts/garden-inbox.test.mjs  # agent skill helper script test, no Fork CI step
 .agents/skills/paperclip-page/scripts/publish.test.mjs  # agent skill helper script test, no Fork CI step
 .agents/skills/pr-gardening/scripts/pr-gardening.test.mjs  # agent skill helper script test, no Fork CI step
-.github/scripts/tests/check-pr-coauthors.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-dedup-search.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-dependencies.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-linked-issue.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-lockfile.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-migration-order.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-release-bootstrap.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-template.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/check-pr-test-coverage.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/cloud-readiness.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/docker-canary-promotion.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/fetch-pr-files.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/get-bot-token.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/lockfile-refresh-cache.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/lockfile-refresh-workflows.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/post-merge-runner-routing.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/pr-dependency-cache.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/pr-runner-rust-cache.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/release-runner-cache.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/run-quality-gates.test.mjs  # .github/scripts test, no Fork CI step
-.github/scripts/tests/typecheck-rust-cache.test.mjs  # .github/scripts test, no Fork CI step
 packages/adapters/hermes/src/gateway/server/execute.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/gateway/ui/parse-stdout.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/index.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only

@@ -9,7 +9,8 @@
 #
 #   guard      the rebrand is complete, no upstream workflow came back and the
 #              ui token gates pass, the metric tests (pnpm test:metrics), and
-#              every test file is run by CI or allowed (check-test-reach.mjs)
+#              every test file is run by CI or allowed (check-test-reach.mjs),
+#              and the .github/scripts helper tests (GRE-7892)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -178,6 +179,12 @@ jobs:
       # exits, against a stub server (about 5 seconds).
       - name: Sandbox wait helper
         run: node --test scripts/sandbox-wait.test.mjs
+
+      # GRE-7892 (register row 433, slice 3): the CI helper scripts' own tests
+      # (check-pr-*, fetch-pr-files, get-bot-token, run-quality-gates; 12 files,
+      # under a second). GitHub API calls are stubbed; no token or network.
+      - name: CI helper script tests
+        run: node --test .github/scripts/tests/*.test.mjs
 
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The
