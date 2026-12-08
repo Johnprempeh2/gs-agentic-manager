@@ -12,7 +12,8 @@ import {
   VoiceCallManager,
   resolveVoiceCallSettings,
   speechClientFor,
-  followUpMessage,
+  FOLLOW_UP_PROMPT,
+  followUpText,
   transcriptMarkdown,
   voiceCallReadiness,
   type VoiceCall,
@@ -75,19 +76,10 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     try {
       if (call.transcript.length > 0) {
         const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
-        const documentKey = `voice-call-${londonStamp(call.startedAt)}`;
-        await gsamRequest(call.tools, `/issues/${chat.id}/documents/${documentKey}`, {
+        await gsamRequest(call.tools, `/issues/${chat.id}/documents/voice-call-${londonStamp(call.startedAt)}`, {
           method: "PUT",
           body: { title: `Voice call, ${call.startedAt.toISOString().slice(0, 10)}`, format: "markdown", body: transcriptMarkdown(call) },
         });
-        // The agent goes through the call in its chat and gets on with what
-        // was agreed. Only when the person actually spoke.
-        if (call.followUp && call.transcript.some((line) => line.who === "person")) {
-          await gsamRequest(call.tools, `/issues/${chat.id}/comments`, {
-            method: "POST",
-            body: { body: followUpMessage(call, documentKey), clientRequestId: randomUUID() },
-          });
-        }
       }
     } catch (error) {
       logger.warn({ err: error, callId: call.id }, "Could not save the voice call transcript");
@@ -110,7 +102,7 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     }).catch(() => undefined);
   };
 
-  const manager = opts.manager ?? new VoiceCallManager(saveTranscript);
+  const manager = opts.manager ?? new VoiceCallManager(saveTranscript, (call, reason) => writeFollowUp(call, reason));
   const instanceSettings = instanceSettingsService(db);
   const currentSettings = async () => resolveVoiceCallSettings(env, (await instanceSettings.getGeneral()).voiceCalls);
 
@@ -129,6 +121,25 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
       await issueService(db).addComment(chat.id, message.body, { agentId: call.agentId });
     }
+  };
+
+  // After the person hangs up, the agent sends one short written follow-up in
+  // its chat (what it will do next, what it needs), written by the call's own
+  // brain while it still has the call in mind. Not a recap: the transcript is
+  // saved as a document. The agent can reply NONE when there is nothing to say.
+  const writeFollowUp = async (call: VoiceCall, reason: string) => {
+    if (!call.followUp || reason === "replaced" || reason === "server_stopping") return;
+    if (!call.transcript.some((line) => line.who === "person") || !call.brain.alive) return;
+    if (call.brain.answering) {
+      call.brain.interrupt();
+      await call.brain.settle(5_000);
+    }
+    let raw = "";
+    for await (const event of call.brain.ask(FOLLOW_UP_PROMPT, AbortSignal.timeout(30_000))) {
+      if (event.type === "text") raw += event.delta;
+    }
+    const text = followUpText(raw);
+    if (text) await showInChat(call, { body: text });
   };
 
   // Learned mis-hearings are kept in Settings (voiceCalls.corrections), so
@@ -351,7 +362,8 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
 
   router.delete("/voice-calls/:callId", async (req, res) => {
     const call = ownCall(req);
-    await manager.end(call.id, "hung_up");
+    // The follow-up is written after the call closes; the person does not wait for it.
+    void manager.end(call.id, "hung_up");
     res.status(204).end();
   });
 

@@ -67,6 +67,25 @@ Integrations) and choose Hosted speech. Roughly 1 to 3 pence a minute of
 talking. It is a separate key from any agent's OpenAI account, so voice spend
 is never mixed with agent spend.
 
+## Hearing names and jargon right
+
+Speech-to-text does not know a company's own words. Calls handle this in three ways.
+
+1. **The glossary.** Each call builds a glossary in this order: corrections learned on earlier calls, the owner's custom words, then the company, agent, project and recent CRM names. Speech-to-text gets the start of the glossary as its prompt. The local service uses Whisper's `initial_prompt`, about 650 characters. OpenAI uses the `prompt` field.
+2. **Doubtful words.** The local service reports the words it heard with less than 50% confidence (`GSAM_VOICE_UNSURE_BELOW`). The brain gets these words with the turn, together with the full glossary. When a word is likely a mis-hearing of a known name, the brain matches it to that name and says the name back. If the word matters and no name clearly matches, the brain asks before it acts.
+3. **Corrections.** When the person corrects a word, the brain calls `remember_term`. The correction goes in Settings (`voiceCalls.corrections`, 300 at most) and the activity log records `voice_call.term_learned`. Later calls apply the correction to what speech-to-text hears, before the brain sees it.
+
+Settings > Voice calls > Words to listen for holds the custom words and the learned corrections, with Forget.
+
+## Showing things and deciding approvals during a call
+
+- `show_in_chat`: posts a message from the agent in its chat with the caller, while the call goes on. The message has a note, links and, if needed, an approval card. A link is a GSAM path from search results or an `https` address. The tool drops any other link. An executive agent sends an agent message, with a push notification and an optional Approve or Reject card. Any other agent posts in the caller's chat, without a card.
+- `decide_approval`: approves or rejects in the caller's name, with all the usual approval checks. The agent first reads back the approval and the decision and gets a clear yes. The tool refuses unless `confirmedByPerson` is true. If the answer is unclear, the agent shows the card instead. The decision note records that the decision was made by voice.
+
+## After the call
+
+When a call ends, its transcript is saved as a document on the agent's chat. If the person spoke, the call's own brain writes one short follow-up message, which goes in the chat as the agent's message. The follow-up is two to four sentences: what the agent does next and anything it needs. It does not recap the call, because the transcript is already saved. After a test call, or when there is nothing to follow up, the brain replies NONE and nothing is posted. The person does not wait for the follow-up when they hang up. Work agreed on the call goes to the chat during the call, through `hand_to_agent`. To turn the follow-up off, go to Settings > Voice calls > After the call and choose "Just save the transcript".
+
 ## Security
 
 - Only signed-in members can start a call, and only with agents in their own
