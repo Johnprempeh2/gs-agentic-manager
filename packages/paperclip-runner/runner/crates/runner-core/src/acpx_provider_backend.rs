@@ -160,7 +160,7 @@ impl AcpxProviderDescriptor {
                 "1.6.2",
                 Some("@openai/codex"),
                 Some("0.156.0"),
-                "sha256:c4538599d1ab767db5dff50934f13bb5ba313a59d9c4a83e993fac4617ea63d3",
+                "sha256:a349aca5c2cb2b3d8fcb798dab13f21e44033aa2ef5a7e2f759766de829e3fe3",
             ),
             "pi" => return Err(DurableRunnerError::invalid(
                 "ACPX agent pi is not executable through the verified runnerd provider boundary",
@@ -1862,7 +1862,7 @@ mod tests {
                     "1.6.2",
                     json!("@openai/codex"),
                     json!("0.156.0"),
-                    "sha256:c4538599d1ab767db5dff50934f13bb5ba313a59d9c4a83e993fac4617ea63d3",
+                    "sha256:a349aca5c2cb2b3d8fcb798dab13f21e44033aa2ef5a7e2f759766de829e3fe3",
                 )
             };
         json!({

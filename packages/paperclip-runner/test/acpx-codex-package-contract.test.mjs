@@ -84,8 +84,12 @@ test("the patched Codex ACP executable digest stays aligned across launch bounda
   const packagePath = createRequire(import.meta.url).resolve("@agentclientprotocol/codex-acp/package.json");
   const installed = JSON.parse(await readFile(packagePath, "utf8"));
   const executable = await readFile(resolve(dirname(packagePath), installed.bin["codex-acp"]));
+  // Editing patches/@agentclientprotocol__codex-acp@1.6.2.patch changes these
+  // bytes. Move the pin with it: qualified-profiles.ts, acpx_provider_backend.rs
+  // (and its runner-core tests), build-provider-pack.mjs and
+  // native-session-executor.ts (and their tests) all carry the same digest.
   assert.equal(digest, `sha256:${createHash("sha256").update(executable).digest("hex")}`,
-    "the identity binds installed executable bytes, not the patch file");
+    "the identity binds installed executable bytes, not the patch file; a codex-acp patch edit must move every Codex ACPX digest pin");
 
   assert.match(runnerdAcpxBackend, new RegExp(`"codex"[\\s\\S]*?${digest}`));
   assert.match(
