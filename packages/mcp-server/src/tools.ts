@@ -767,7 +767,7 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "api_search",
-      "Find the GS Agentic Manager /api endpoint for any action, admin ones included (members, teams, AI keys, connectors, agents, routines, secrets, settings, website, memory review). Search by words; returns method, path (ready for paperclipApiRequest) and summary, plus the request body schema when five or fewer match.",
+      API_SEARCH_TOOL_DESCRIPTION,
       mcpToolHints("read"),
       z.object({ query: z.string().min(1), limit: z.number().int().positive().max(50).optional() }),
       async ({ query, limit }) => searchApi(client, query, limit ?? 20),
@@ -816,6 +816,11 @@ const createRequestDraftReviewToolSchema = z.object({
 // connection tools are, so the frozen legacy capability inventory is unchanged.
 const REQUEST_DRAFT_REVIEW_TOOL_DESCRIPTION =
   "Post an editable draft card (email, client message, post, document section) for a person to edit, approve or send back for a redraft. You wake with their final text and what they changed.";
+
+// Not a legacy paperclip* alias either: the constant keeps the frozen legacy
+// capability inventory unchanged.
+const API_SEARCH_TOOL_DESCRIPTION =
+  "Find the GS Agentic Manager /api endpoint for any action, admin ones included (members, teams, AI keys, connectors, agents, routines, secrets, settings, website, memory review). Search by words; returns method, path (ready for paperclipApiRequest) and summary, plus the request body schema when five or fewer match.";
 
 const createRequestStepsToolSchema = z.object({
   issueId: issueIdSchema,
