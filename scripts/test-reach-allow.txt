@@ -53,8 +53,6 @@ packages/paperclip-eval-kernel/test/kernel.test.mjs  # eval kernel: node --test 
 packages/paperclip-runner/scripts/check-forbidden-imports.test.mjs  # paperclip-runner: fails on main (standalone-boundary import checker flags the fork's workspace imports); out of the runner-typescript job until GRE-7860
 packages/paperclip-runner/scripts/check-tracked-imports.test.mjs  # paperclip-runner: fails on main (standalone-boundary import checker flags the fork's workspace imports); out of the runner-typescript job until GRE-7860
 packages/paperclip-runner/scripts/qualify-opencode-runtime.test.mjs  # paperclip-runner: qualifies a real OpenCode runtime; skips unless GSAM_OPENCODE_QUALIFY=1 (pnpm test:opencode:qualification), so CI would only report a skip
-packages/paperclip-runner/src/drivers/acpx/installation-integrity.test.ts  # paperclip-runner: fails on main (pinned Codex ACP executable digest is stale since the codex-acp patch changes); excluded from the runner-typescript job until GRE-7858
-packages/paperclip-runner/test/acpx-codex-package-contract.test.mjs  # paperclip-runner: fails on main (pinned Codex ACP executable digest is stale since the codex-acp patch changes); excluded from the runner-typescript job until GRE-7858
 packages/plugins/paperclip-plugin-fake-sandbox/src/plugin.test.ts  # plugin package that is not a vitest.config.ts project
 packages/plugins/sandbox-providers/cloudflare/bridge-template/src/auth.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
 packages/plugins/sandbox-providers/cloudflare/bridge-template/src/exec.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project

@@ -362,9 +362,9 @@ jobs:
   # directory). The vitest suites drive debug runner binaries (fake Codex app
   # server, runnerd), so the job builds them with cargo first; that debug build
   # has its own cache, written only from main pushes and the nightly run.
-  # Each --exclude is a suite that fails on main today; scripts/test-reach-allow.txt
-  # keeps it with the follow-up issue that owns the fix. Drop the --exclude
-  # with the fix. scripts/check-test-reach.mjs reads this command form.
+  # A suite that fails on main gets an --exclude here and a line in
+  # scripts/test-reach-allow.txt naming the follow-up issue that owns the fix.
+  # Drop both with the fix. scripts/check-test-reach.mjs reads this command form.
   runner-typescript:
     name: Tests (runner TypeScript)
     needs: dedupe
@@ -409,12 +409,13 @@ jobs:
             packages/paperclip-runner/scripts/runner-protocol-eval-campaign.test.mjs \
             packages/paperclip-runner/scripts/runner-protocol-eval-metrics.test.mjs \
             packages/paperclip-runner/scripts/validate-doc-links.test.mjs \
+            packages/paperclip-runner/test/acpx-codex-package-contract.test.mjs \
             packages/paperclip-runner/test/acpx-sidecar-contract.test.mjs \
             packages/paperclip-runner/test/capability-contract.test.mjs \
             packages/paperclip-runner/test/protocol-contract.test.mjs
 
       - name: Runner vitest suites
-        run: pnpm --dir packages/paperclip-runner exec vitest run --exclude src/drivers/acpx/installation-integrity.test.ts
+        run: pnpm --dir packages/paperclip-runner exec vitest run
 
   # The server's company boundary and route contract tests, by file name: every
   # authz, cross-company and cross-tenant suite, the upload type rules and the
