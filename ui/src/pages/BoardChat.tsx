@@ -854,7 +854,7 @@ export function BoardChat() {
                       <div
                         className={cn(
                           boardChatBubbleShell,
-                          "bg-blue-600 text-white [border-radius:14px_14px_4px_14px]",
+                          "gs-human-bubble rounded-2xl rounded-br-sm",
                         )}
                       >
                         {comment.body ?? ""}
@@ -909,7 +909,7 @@ export function BoardChat() {
                   <div
                     className={cn(
                       boardChatBubbleShell,
-                      "bg-blue-600 text-white [border-radius:14px_14px_4px_14px]",
+                      "gs-human-bubble rounded-2xl rounded-br-sm",
                     )}
                   >
                     {optimisticMessage}
