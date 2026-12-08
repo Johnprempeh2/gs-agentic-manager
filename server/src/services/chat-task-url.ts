@@ -20,14 +20,19 @@ export function safeChatTaskUrl(
 }
 
 /** Resolve at use time so a claimed Cloud instance never advertises its pool URL. */
-export function publicChatTaskUrl(issueId: string): string | null {
-  const configured =
+export function publicChatBaseUrl(): string | null {
+  return (
     runtimeCanonicalOrigin() ||
     process.env.GSAM_AUTH_PUBLIC_BASE_URL?.trim() ||
     process.env.BETTER_AUTH_URL?.trim() ||
     process.env.BETTER_AUTH_BASE_URL?.trim() ||
     process.env.GSAM_PUBLIC_URL?.trim() ||
     readConfigFile()?.auth?.publicBaseUrl?.trim() ||
-    process.env.GSAM_MANAGED_RUNTIME_PUBLIC_URL?.trim();
-  return safeChatTaskUrl(configured, issueId);
+    process.env.GSAM_MANAGED_RUNTIME_PUBLIC_URL?.trim() ||
+    null
+  );
+}
+
+export function publicChatTaskUrl(issueId: string): string | null {
+  return safeChatTaskUrl(publicChatBaseUrl(), issueId);
 }

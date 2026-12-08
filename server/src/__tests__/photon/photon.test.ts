@@ -203,6 +203,34 @@ describe("Photon publication receipts", () => {
       ),
     ).rejects.toThrow("payload changed");
   });
+  it("sends Markdown as phone text with absolute links and keeps the length limit", async () => {
+    const f = photonFixture();
+    const adapter = new PhotonChatAdapter(
+      "Agent",
+      f.authentication,
+      f.state,
+      f.adapter.client,
+      () => "https://app.example.com",
+    );
+    await adapter.publish(
+      f.threadId,
+      "md",
+      { markdown: "## Update\n- **Done:** [GRE-1](/GRE/issues/GRE-1)" },
+      { assertCurrent: guard },
+    );
+    const sent = f.client.messages.sendText.mock.calls[0][1] as string;
+    expect(sent).toBe(
+      "𝗨𝗽𝗱𝗮𝘁𝗲\n• 𝗗𝗼𝗻𝗲: GRE-1: https://app.example.com/GRE/issues/GRE-1",
+    );
+    expect(sent).not.toMatch(/\*\*|\]\(/);
+
+    const long = Array.from({ length: 300 }, (_, i) => `**Item ${i}** [link](/GRE/issues/GRE-${i})`).join("\n\n");
+    await adapter.publish(f.threadId, "md-long", { markdown: long }, { assertCurrent: guard });
+    const parts = f.client.messages.sendText.mock.calls.slice(1).map((call) => call[1] as string);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((part) => Array.from(part).length <= 4000)).toBe(true);
+    expect(parts.join("")).not.toMatch(/\*\*|\]\(/);
+  });
   it("holds an unknown send until explicit retry and reuses the same key", async () => {
     const f = photonFixture();
     const original = f.client.messages.sendText.getMockImplementation()!;

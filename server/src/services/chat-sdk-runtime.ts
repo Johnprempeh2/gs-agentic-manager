@@ -1,5 +1,6 @@
 import { WhatsAppWebChatAdapter, type WhatsAppWebConfig } from "./whatsapp-web-chat.js";
 import { PhotonChatAdapter, parsePhotonThreadId } from "./photon/adapter.js";
+import { publicChatBaseUrl } from "./chat-task-url.js";
 import { PhotonLineAuthentication } from "./photon/cloud.js";
 import { PhotonState } from "./photon/state.js";
 import { PhotonReceiver } from "./photon/receiver.js";
@@ -2120,7 +2121,9 @@ export class ChatSdkEndpointRuntime {
     this.adapter = options.providerConfig.provider === "imessage-photon"
       ? new PhotonChatAdapter(options.providerConfig.userName,
           new PhotonLineAuthentication(options.providerConfig.credentials, options.providerConfig.credentials.projectSecret),
-          new PhotonState({ companyId: options.companyId, endpointId: options.endpointId }, options.persistence))
+          new PhotonState({ companyId: options.companyId, endpointId: options.endpointId }, options.persistence),
+          undefined,
+          publicChatBaseUrl)
       : createProviderAdapter(
       options.providerConfig,
       options.logger,
