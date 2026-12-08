@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VoiceTurnEvent } from "@/api/voiceCalls";
 import { VoiceCallSession } from "./voice-call-session";
 
-const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), end: vi.fn(), turn: vi.fn() }));
+const mockVoiceCallsApi = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), end: vi.fn(), turn: vi.fn(), played: vi.fn() }));
 vi.mock("@/api/voiceCalls", () => ({ voiceCallsApi: mockVoiceCallsApi }));
 
 interface PendingTurn {
@@ -67,6 +67,7 @@ describe("voice call session", () => {
     });
     mockVoiceCallsApi.start.mockResolvedValue({ callId: "call-1", agentName: "Mikey", maxMinutes: 30 });
     mockVoiceCallsApi.end.mockResolvedValue(undefined);
+    mockVoiceCallsApi.played.mockResolvedValue(undefined);
     mockVoiceCallsApi.turn.mockImplementation(
       (_callId: string, audio: Blob | null, onEvent: (event: VoiceTurnEvent) => void, signal: AbortSignal) =>
         new Promise<void>((resolve) => turns.push({ audio, onEvent, signal, finish: resolve })),
@@ -138,5 +139,88 @@ describe("voice call session", () => {
     mic(0.5, 1000);
     expect(greeting.signal.aborted).toBe(true);
     await session.hangUp();
+  });
+
+  // GRE-7882: an answer the browser does not confirm as played is posted on
+  // the task when the call ends, so only answers heard to the end are confirmed.
+  describe("confirming answers that played", () => {
+    const say = (turn: PendingTurn, text: string, answerId: string | null, audio: string | null = btoa("RIFF")) =>
+      turn.onEvent({ type: "say", seq: 0, text, audio, contentType: "audio/wav", answerId });
+
+    const askOnce = async (session: VoiceCallSession) => {
+      await session.start();
+      await settle();
+      const greeting = turns[0]!;
+      say(greeting, "Hello John.", null);
+      greeting.finish();
+      await settle();
+      await settle();
+      mic(0.2, 1000);
+      mic(0, 800);
+      await settle();
+      return turns[1]!;
+    };
+
+    it("confirms an answer once every sentence has played to the end", async () => {
+      const session = new VoiceCallSession("c1", "confirm-1");
+      const answer = await askOnce(session);
+      say(answer, "Yes,", "answer-1");
+      say(answer, "loud and clear.", "answer-1");
+      answer.finish();
+      await settle();
+      await settle();
+      await settle();
+      expect(played).toBe(3);
+      expect(mockVoiceCallsApi.played).toHaveBeenCalledTimes(1);
+      expect(mockVoiceCallsApi.played).toHaveBeenCalledWith("call-1", "answer-1");
+      await session.hangUp();
+    });
+
+    it("does not confirm an answer cut off before it finished", async () => {
+      const session = new VoiceCallSession("c1", "confirm-2");
+      const answer = await askOnce(session);
+      voiceEnds = false;
+      say(answer, "Two tasks are blocked.", "answer-2");
+      answer.finish();
+      await settle();
+      expect(session.state.phase).toBe("speaking");
+      await session.hangUp();
+      await settle();
+      expect(mockVoiceCallsApi.played).not.toHaveBeenCalled();
+      expect(mockVoiceCallsApi.end).toHaveBeenCalledWith("call-1");
+    });
+
+    it("does not confirm an answer with a sentence that had no sound", async () => {
+      const session = new VoiceCallSession("c1", "confirm-3");
+      const answer = await askOnce(session);
+      say(answer, "Sure.", "answer-3");
+      say(answer, "Two tasks are blocked.", "answer-3", null);
+      answer.finish();
+      await settle();
+      await settle();
+      await settle();
+      expect(mockVoiceCallsApi.played).not.toHaveBeenCalled();
+      await session.hangUp();
+    });
+
+    it("sends the confirmation before it hangs up", async () => {
+      const session = new VoiceCallSession("c1", "confirm-4");
+      const order: string[] = [];
+      let confirm!: () => void;
+      mockVoiceCallsApi.played.mockImplementation(() => new Promise<void>((resolve) => (confirm = () => { order.push("played"); resolve(); })));
+      mockVoiceCallsApi.end.mockImplementation(async () => { order.push("end"); });
+      const answer = await askOnce(session);
+      say(answer, "Done.", "answer-4");
+      answer.finish();
+      await settle();
+      await settle();
+      await settle();
+      const hangingUp = session.hangUp();
+      await settle();
+      expect(order).toEqual([]);
+      confirm();
+      await hangingUp;
+      expect(order).toEqual(["played", "end"]);
+    });
   });
 });

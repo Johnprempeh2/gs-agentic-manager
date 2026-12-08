@@ -88,6 +88,8 @@ Settings > Voice calls > Words to listen for holds the custom words and the lear
 
 When a call ends, its transcript is saved as a document on the agent's chat. If the person spoke, the call's own brain writes one short follow-up message, which goes in the chat as the agent's message. The follow-up is two to four sentences: what the agent does next and anything it needs. It does not recap the call, because the transcript is already saved. After a test call, or when there is nothing to follow up, the brain replies NONE and nothing is posted. The person does not wait for the follow-up when they hang up. Work agreed on the call goes to the chat during the call, through `hand_to_agent`. To turn the follow-up off, go to Settings > Voice calls > After the call and choose "Just save the transcript".
 
+The browser tells the server each answer that played to the end (`POST /api/voice-calls/:callId/answers/:answerId/played`). When the call ends, any answer that did not play (the person talked over it, there was no sound, the line dropped, or the call ended first) is posted as one comment from the agent on its chat, under "From the voice call (did not play):", oldest first. When every answer played, nothing is posted. The greeting is not kept. When the agent ends the call, the server waits up to 20 seconds for the goodbye to finish playing.
+
 ## Security
 
 - Only signed-in members can start a call, and only with agents in their own

@@ -18,7 +18,7 @@ export interface VoiceCallStarted {
 export type VoiceTurnEvent =
   | { type: "heard"; text: string }
   | { type: "status"; text: string }
-  | { type: "say"; seq: number; text: string; audio: string | null; contentType: string | null }
+  | { type: "say"; seq: number; text: string; audio: string | null; contentType: string | null; answerId?: string | null }
   | { type: "error"; text: string }
   | { type: "end" }
   | { type: "done" };
@@ -28,6 +28,9 @@ export const voiceCallsApi = {
   start: (companyId: string, agentId: string) =>
     api.post<VoiceCallStarted>(`/companies/${companyId}/voice-calls`, { agentId }),
   end: (callId: string) => api.delete<void>(`/voice-calls/${callId}`),
+  /** Tells the server an answer played to the end; an answer never confirmed is posted on the task. */
+  played: (callId: string, answerId: string) =>
+    api.post<void>(`/voice-calls/${callId}/answers/${encodeURIComponent(answerId)}/played`, {}),
   /**
    * Sends one spoken turn (or, with no audio, asks the agent to open the call)
    * and calls onEvent for each line of the streamed answer.

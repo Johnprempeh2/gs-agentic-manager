@@ -12,6 +12,10 @@ import { DEFAULT_VOICE_ACTIVITY, createVoiceActivityDetector, rmsLevel } from ".
  * nothing: words said then are answered next, in order. Cancelling on any
  * sound threw away every answer before it played, so the person heard silence,
  * spoke again and cancelled the next one too (GRE-7828).
+ *
+ * The browser tells the server each answer that played to the end. Any answer
+ * it never confirms (cut off, no sound, a dropped line) is posted on the
+ * call's task when the call ends, so the person still gets it (GRE-7882).
  */
 
 export type VoiceCallPhase = "idle" | "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "ended" | "error";
@@ -116,6 +120,8 @@ export class VoiceCallSession {
   private playQueue: Promise<void> = Promise.resolve();
   private playGeneration = 0;
   private pendingAudio = 0;
+  /** "Played" confirmations still being sent; hanging up waits for them. */
+  private confirmations = new Set<Promise<void>>();
 
   constructor(private readonly companyId: string, private readonly agentId: string) {}
 
@@ -194,7 +200,10 @@ export class VoiceCallSession {
     const callId = this.callId;
     this.teardown();
     this.set({ phase: "ended", activity: null });
-    if (callId) await voiceCallsApi.end(callId).catch(() => undefined);
+    if (!callId) return;
+    // An answer that played just before the hang-up must not be posted as unplayed.
+    await Promise.all(this.confirmations);
+    await voiceCallsApi.end(callId).catch(() => undefined);
   }
 
   private fail(error: unknown) {
@@ -271,20 +280,21 @@ export class VoiceCallSession {
     this.playQueue = Promise.resolve();
   }
 
-  private enqueueAudio(base64: string) {
+  /** Queues one clip; resolves true only once it has played to the end. */
+  private enqueueAudio(base64: string): Promise<boolean> {
     const context = this.context;
-    if (!context) return;
+    if (!context) return Promise.resolve(false);
     const generation = this.playGeneration;
     this.pendingAudio += 1;
     const decoded = context.decodeAudioData(base64ToBytes(base64));
-    this.playQueue = this.playQueue.then(async () => {
+    const played = this.playQueue.then(async () => {
       let buffer: AudioBuffer;
       try {
         buffer = await decoded;
       } catch {
-        return;
+        return false;
       }
-      if (generation !== this.playGeneration || !this.context) return;
+      if (generation !== this.playGeneration || !this.context) return false;
       // iOS can suspend or interrupt the context mid-call (the microphone
       // starting, a notification), and a stopped context plays nothing.
       if (context.state !== "running") await context.resume().catch(() => undefined);
@@ -297,10 +307,24 @@ export class VoiceCallSession {
         this.playing = node;
         node.start();
       });
-    }).finally(() => {
+      // Stopped part way (barge-in, hang-up) is not played.
+      return generation === this.playGeneration;
+    });
+    this.playQueue = played.then(() => undefined).finally(() => {
       if (generation !== this.playGeneration) return;
       this.pendingAudio = Math.max(0, this.pendingAudio - 1);
       if (this.pendingAudio === 0 && this.snapshot.phase === "speaking") this.set({ phase: "listening" });
+    });
+    return played.catch(() => false);
+  }
+
+  /** Once every clip of an answer has played to the end, tells the server so it is not posted on the task. */
+  private confirmWhenPlayed(callId: string, answerId: string, clips: Promise<boolean>[]) {
+    void Promise.all(clips).then((done) => {
+      if (!done.every(Boolean)) return;
+      const sent = voiceCallsApi.played(callId, answerId).catch(() => undefined);
+      this.confirmations.add(sent);
+      void sent.finally(() => this.confirmations.delete(sent));
     });
   }
 
@@ -311,6 +335,8 @@ export class VoiceCallSession {
     this.turns.add(abort);
     this.set({ phase: "thinking", activity: audio ? null : "Connecting", reply: "" });
     let endAfter = false;
+    let answerId: string | null = null;
+    const clips: Promise<boolean>[] = [];
     try {
       await voiceCallsApi.turn(callId, audio, (event: VoiceTurnEvent) => {
         if (abort.signal.aborted) return;
@@ -323,7 +349,9 @@ export class VoiceCallSession {
             break;
           case "say":
             this.set({ reply: this.snapshot.reply ? `${this.snapshot.reply} ${event.text}` : event.text });
-            if (event.audio) this.enqueueAudio(event.audio);
+            if (event.answerId) answerId = event.answerId;
+            // A sentence with no audio can never be heard.
+            clips.push(event.audio ? this.enqueueAudio(event.audio) : Promise.resolve(false));
             break;
           case "error":
             this.set({ error: event.text });
@@ -337,6 +365,7 @@ export class VoiceCallSession {
       }, abort.signal);
       this.turns.delete(abort);
       if (abort.signal.aborted) return;
+      if (answerId) this.confirmWhenPlayed(callId, answerId, clips);
       if (endAfter) {
         await this.playQueue;
         this.teardown();
