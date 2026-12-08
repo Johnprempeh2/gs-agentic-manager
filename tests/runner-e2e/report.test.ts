@@ -9,6 +9,20 @@ import type { RunnerE2EResult } from "./types.js";
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const cleanupDirectories: string[] = [];
+// The report script reads campaign and source metadata from the environment.
+// Drop the runner's own values so a CI rerun (GITHUB_RUN_ATTEMPT=2) cannot
+// change the expected output; each test pins what it needs.
+function reportEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !key.startsWith("GITHUB_") &&
+        !key.startsWith("GSAM_RUNNER_E2E_") &&
+        key !== "GSAM_E2E_CAMPAIGN_ID",
+    ),
+  );
+  return { ...env, ...overrides };
+}
 afterEach(async () => {
   await Promise.all(
     cleanupDirectories
@@ -43,7 +57,7 @@ describe("runner E2E report aggregation", () => {
     const output = path.join(root, "merged");
     await execFileAsync(process.execPath, [path.join(repositoryRoot, "cli/node_modules/tsx/dist/cli.mjs"), path.join(repositoryRoot, "tests/runner-e2e/report.ts")], {
       cwd: repositoryRoot,
-      env: { ...process.env, GSAM_RUNNER_E2E_REPORT_ROOT: root, GSAM_RUNNER_E2E_REPORT_OUT: output, GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]) },
+      env: reportEnv({ GSAM_RUNNER_E2E_REPORT_ROOT: root, GSAM_RUNNER_E2E_REPORT_OUT: output, GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]) }),
     });
     const markdown = await readFile(path.join(output, "summary.md"), "utf8");
     expect(markdown.split("\n").find((line) => line.startsWith("Tokens: "))).toBe(`Tokens: ${tokens}`);
@@ -82,7 +96,7 @@ describe("runner E2E report aggregation", () => {
     }
     const output = path.join(root, "merged");
     await expect(execFileAsync(process.execPath, [path.join(repositoryRoot, "cli/node_modules/tsx/dist/cli.mjs"), path.join(repositoryRoot, "tests/runner-e2e/report.ts")], {
-      cwd: repositoryRoot, env: { ...process.env, GSAM_RUNNER_E2E_REPORT_ROOT: root, GSAM_RUNNER_E2E_REPORT_OUT: output, GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify(ids) },
+      cwd: repositoryRoot, env: reportEnv({ GSAM_RUNNER_E2E_REPORT_ROOT: root, GSAM_RUNNER_E2E_REPORT_OUT: output, GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify(ids) }),
     })).rejects.toBeDefined();
     const normalized = JSON.parse(await readFile(path.join(output, "normalized-results.json"), "utf8"));
     expect(normalized).toMatchObject({ passed: 0, failed: 1, incomplete: 1 });
@@ -211,8 +225,7 @@ describe("runner E2E report aggregation", () => {
       ],
       {
         cwd: repositoryRoot,
-        env: {
-          ...process.env,
+        env: reportEnv({
           GSAM_RUNNER_E2E_REPORT_ROOT: root,
           GSAM_RUNNER_E2E_REPORT_OUT: output,
           GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]),
@@ -225,10 +238,11 @@ describe("runner E2E report aggregation", () => {
           GITHUB_SERVER_URL: "https://github.com",
           GITHUB_REPOSITORY: "paperclipai/paperclip",
           GITHUB_RUN_ID: "123456",
+          GITHUB_RUN_ATTEMPT: "1",
           GSAM_RUNNER_E2E_HISTORY_PUBLIC_BASE_URL:
             "https://reports.example.test/",
           GSAM_RUNNER_E2E_HISTORY_PREFIX: "/runner-e2e/",
-        },
+        }),
       },
     );
     const normalized = JSON.parse(
@@ -427,12 +441,11 @@ describe("runner E2E report aggregation", () => {
       ],
       {
         cwd: repositoryRoot,
-        env: {
-          ...process.env,
+        env: reportEnv({
           GSAM_RUNNER_E2E_REPORT_ROOT: root,
           GSAM_RUNNER_E2E_REPORT_OUT: output,
           GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]),
-        },
+        }),
       },
     );
     const normalized = JSON.parse(
@@ -509,12 +522,11 @@ describe("runner E2E report aggregation", () => {
       ],
       {
         cwd: repositoryRoot,
-        env: {
-          ...process.env,
+        env: reportEnv({
           GSAM_RUNNER_E2E_REPORT_ROOT: root,
           GSAM_RUNNER_E2E_REPORT_OUT: output,
           GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]),
-        },
+        }),
       },
     );
     expect(
@@ -569,12 +581,11 @@ describe("runner E2E report aggregation", () => {
         ],
         {
           cwd: repositoryRoot,
-          env: {
-            ...process.env,
+          env: reportEnv({
             GSAM_RUNNER_E2E_REPORT_ROOT: root,
             GSAM_RUNNER_E2E_REPORT_OUT: output,
             GSAM_RUNNER_E2E_EXPECTED_IDS: JSON.stringify([executionId]),
-          },
+          }),
         },
       ),
     ).rejects.toBeDefined();
