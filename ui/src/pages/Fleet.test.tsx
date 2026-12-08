@@ -267,12 +267,16 @@ describe("Fleet page", () => {
     ]);
     mockFleetApi.listInstances.mockResolvedValue([{ ...MAC, billing: { stripeCustomerId: "cus_test1", stripeSubscriptionId: "sub_1", subscriptionStatus: "past_due", cancelAtPeriodEnd: false } }]);
     await render();
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="catalogue-table"]')).toBeTruthy());
-    const crm = container.querySelector('[data-testid="catalogue-row-m1"]')!.textContent!;
+    // The table shell renders while the catalogue is still loading, so wait for the rows themselves.
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="catalogue-row-m1"]')).toBeTruthy();
+      expect(container.querySelector('[data-testid="catalogue-row-d1"]')).toBeTruthy();
+    });
+    const crm = container.querySelector('[data-testid="catalogue-row-m1"]')?.textContent ?? "";
     expect(crm).toContain("GBP 49 a month");
     expect(crm).toContain("Not annual");
     expect(crm).toContain("In Stripe");
-    const deal = container.querySelector('[data-testid="catalogue-row-d1"]')!.textContent!;
+    const deal = container.querySelector('[data-testid="catalogue-row-d1"]')?.textContent ?? "";
     expect(deal).toContain("CRM");
     expect(deal).toContain("Only for cus_test1");
     expect(deal).toContain("Not in Stripe yet");
