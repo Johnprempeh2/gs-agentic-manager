@@ -1,0 +1,439 @@
+# GRE-7809 (register row 425): test files Fork CI does not run today.
+# scripts/check-test-reach.mjs fails on any other unreached test file, and on a
+# line here whose file CI now runs or that no longer exists. Only remove lines.
+# Format: <path>  # <reason>
+
+.agents/skills/garden-inbox/scripts/garden-inbox.test.mjs  # agent skill helper script test, no Fork CI step
+.agents/skills/paperclip-page/scripts/publish.test.mjs  # agent skill helper script test, no Fork CI step
+.agents/skills/pr-gardening/scripts/pr-gardening.test.mjs  # agent skill helper script test, no Fork CI step
+.github/scripts/tests/check-pr-coauthors.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-dedup-search.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-dependencies.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-linked-issue.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-lockfile.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-migration-order.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-release-bootstrap.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-template.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/check-pr-test-coverage.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/cloud-readiness.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/docker-canary-promotion.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/fetch-pr-files.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/get-bot-token.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/lockfile-refresh-cache.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/lockfile-refresh-workflows.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/post-merge-runner-routing.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/pr-dependency-cache.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/pr-runner-rust-cache.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/release-runner-cache.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/run-quality-gates.test.mjs  # .github/scripts test, no Fork CI step
+.github/scripts/tests/typecheck-rust-cache.test.mjs  # .github/scripts test, no Fork CI step
+packages/adapters/cursor-cloud/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-cloud/src/server/session.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-cloud/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-cloud/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-local/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-local/src/server/remote-command.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/cursor-local/src/server/test.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/server/acp.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/server/engine-availability.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/server/execute.acp-fallback.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/gemini-local/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/hermes/src/gateway/server/execute.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/gateway/ui/parse-stdout.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/index.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/command-resolution.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/detect-model.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/execute.onspawn.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/execute.response.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/paperclip-task-bridge.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/server/prompt-rendering.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/ui/parse-stdout.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/hermes/src/ui/ui-parser-cjs.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
+packages/adapters/kimi-local/src/server/acp.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/server/engine-availability.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/server/execute.acp-failure.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/server/test.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/kimi-local/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/pi-local/src/server/execute.bootstrap.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/pi-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/pi-local/src/server/models.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/pi-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/adapters/pi-local/src/server/runtime-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
+packages/db/scripts/clean-poisoned-claude-sessions.test.ts  # db package vitest include is src/**/*.test.ts only
+packages/google-sheets-mcp-server/src/config.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/google-sheets-mcp-server/src/google-client.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/google-sheets-mcp-server/src/http.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/google-sheets-mcp-server/src/server.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/google-sheets-mcp-server/src/tools.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/kv-demo-mcp-server/src/http.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/kv-demo-mcp-server/src/store.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/kv-demo-mcp-server/src/tools.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/mcp-server/src/tool-hints.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/mcp-server/src/tools.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/paperclip-eval-kernel/test/kernel.test.mjs  # eval kernel: node --test via check:eval-kernel, not in Fork CI
+packages/paperclip-runner/devtools/browser/src/live/transcript-model.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/devtools/browser/src/live/use-live-console.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/devtools/issue-thread/src/EvidencePanel.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/devtools/issue-thread/src/route.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/examples/scenario-explorer/src/chat.test.tsx  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/examples/scenario-explorer/src/explorer.test.tsx  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/examples/scenario-explorer/src/route.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/aws-agentcore-provisioning.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/build-verified-provider-entrypoints.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/check-capability-inventory.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/check-forbidden-imports.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/check-numbered-milestones.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/check-tracked-imports.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/live-console-browser-server.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/local-provider-smoke-environment.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/local-runner-browser-server.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/materialize-opencode-binary.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/public-eval-chat.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/publish-runner-protocol-eval-history.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/qualify-opencode-runtime.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/render-runner-workflow-evalbook.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/runner-protocol-eval-campaign.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/runner-protocol-eval-metrics.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/runner-protocol-eval-workflow-security.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/scripts/validate-doc-links.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/backends/harness-driver-backend.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/backends/native-backend-factory.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/backends/runtime-context.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/browser/client.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/browser/transcript-model.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/catalog/catalog-docs.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/catalog/operation-groups-doc.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/catalog/protocol-action-contracts.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/catalog/reconciliation.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/catalog/semantic-action-catalog.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/acpx-runtime-sidecar.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/acpx-sidecar-input.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/acpx-sidecar-locations.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/eval-provider-runtime.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/eval-session-contract.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-app-server-proxy.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-proxy-collaboration-mode.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-proxy-events.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-proxy-input.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-proxy-permission-mode.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/cli/opencode-proxy-usage.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/compatibility.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/capability-eval-suite.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/capability-semantic-conformance.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/control-plane-port.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/harness-driver.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/local-provider-fault-matrix.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/conformance/semantic-conformance.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/contracts/completion-result.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/contracts/native-execution.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/contracts/provider-trace-file-sink.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/contracts/question-adapter-conformance.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/contracts/question-set.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/control-plane/durable-prp-control-plane.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/devtools/index.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/acp-question-adapter.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/codex-acpx-driver.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/codex-credentials.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/codex-runtime-adapter.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/command-lease-owner.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/driver-profile.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/environment.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/generated-sidecar-contract.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/installation-integrity.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/model-verification.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/native-skill-prompt.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/permission-policy.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/private-snapshot.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/qualified-profiles.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/recovery-identity.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/runtime-host.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/runtime-sandbox.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/session-goals.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/sidecar-protocol.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/usage-accounting.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/acpx/verified-runtime-executable.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/app-server-transport.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.conformance.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.context-control.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.events.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.lifecycle.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.recovery.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.runtime-requests.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.semantic-results.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-app-server-driver.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-boundaries.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-history.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-notification-identity.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-protocol-cleanup.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-protocol-integrity.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-question-adapter.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-resume-usage.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-security-config.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-startup-trust.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-thread-normalization.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-turn-diff.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/codex/codex-usage-baseline.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/opencode/mcp-bridge.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/opencode/opencode-server-driver.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/runner-tool-bridge.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/drivers/runtime-context-materializer.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/eval-bundle.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/eval-execution.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/eval-scoring.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/eval-slice.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/live-workflow-executor.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/eval/workflow-evals.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/evals/attempt-journal.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/evals/compatibility.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/evals/model-pricing.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/evals/native-execution.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/evals/runnerd-artifact.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/issue-thread/issue-thread.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/issue-thread/public-view.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/clean-room-server.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/clean-room.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/live-session.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/local-integrity-boundary-golden.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runner-tool-capacity.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-acpx-questions.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-codex-transport-settlement.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-codex-transport.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-controller-outage.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-final-output-burst.benchmark.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-semantic-handler-readiness.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/runnerd-trace-frame-index.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/scenario-chat-demo-server.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/scenario-chat-proxy-config.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/tailnet-gateway.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/turn-stream.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/warm-attachment-readiness.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/workspace-diff.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/live/workspace-file-reference.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/capability-mock-control-plane-adapter.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/codex-runner.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/live-console-demo-server.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/live-console-scripted-driver.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/local-runner.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/mock-control-plane-adapter.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/task-creation-backlog.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/mock-core/task-reassignment.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/native-session-runtime.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol-actions/collaboration-contracts.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol-actions/core-contracts.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/conformance-fixture.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/provider-descriptor.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/prp-v1-expressiveness-crosswalk.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/replay-contract.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/result-normalization.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/semantic-tool-receipts.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/protocol/workspace-diff-events.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/provider-events.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/react/public-contract.test.tsx  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/reducer/session-reducer.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/scenarios/chat-session.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/scenarios/scenario-explorer.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/semantic-tools/paperclip-semantic-tools.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/semantic-tools/runner-authorized-tools.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/semantic-tools/semantic-tools.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/standalone/standalone-demo.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/tools/capability-semantic-tools.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/tracer/conformance-runner.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/src/tracer/replay.test.ts  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/test/acpx-codex-package-contract.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/test/acpx-sidecar-contract.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/test/capability-contract.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/paperclip-runner/test/protocol-contract.test.mjs  # paperclip-runner: not a vitest.config.ts project; its own test:typescript/test:scenarios scripts, not in Fork CI
+packages/plugins/paperclip-plugin-fake-sandbox/src/plugin.test.ts  # plugin package that is not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/bridge-template/src/auth.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/bridge-template/src/exec.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/bridge-template/src/routes.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/bridge-template/src/sandboxes.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/src/bridge-client.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/cloudflare/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/createos/src/file-sync.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/createos/src/plugin.live.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/createos/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/createos/src/request-pacer.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/e2b/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/exe-dev/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/integration/end-to-end-run.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/adapter-defaults.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/cilium-network-policy.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/file-sync.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/image-allowlist.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/job-orchestrator.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/kube-client.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/lease-lifecycle.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/network-policy.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/plugin-lease-lifecycle.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/pod-exec.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/pod-spec-builder.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/sandbox-cr-builder.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/sandbox-cr-orchestrator.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/scoped-network-egress.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/secret-manager.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/tenant-orchestrator.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/types.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/utils.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/kubernetes/test/unit/wrap-command-with-env.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/modal/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/plugins/sandbox-providers/novita/src/plugin.test.ts  # sandbox provider plugin other than daytona: not a vitest.config.ts project
+packages/tailscale-https-broker/src/argv.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/authorization.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/broker-core.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/integers.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/peercred.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/proc-listener.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/protected-ports.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/protocol.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/serve-config.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/socket-server.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/strict-json.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/tailscale-https-broker/src/tailscale-cli.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/teams-catalog/src/catalog-builder.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/teams-catalog/src/shipped-catalog.test.ts  # package with its own vitest config, not a vitest.config.ts project
+scripts/__tests__/build-standalone-concurrency.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/e2e-shard.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/e2e-update-migrations.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/ensure-plugin-build-deps.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/git-hooks-pre-commit.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/provision-worktree-self-heal.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/release-dry-run-notes.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/release-verify-workflow.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/run-typecheck-build-gaps.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/run-vitest-stable-shard.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/serve-storybook-static.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/storybook-deploy.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/storybook-viewport-config.test.mjs  # repository script test with no Fork CI step
+scripts/__tests__/storybook-visual-baseline.test.mjs  # repository script test with no Fork CI step
+scripts/acpx-patch-packaging.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/app-brand-validation.test.mjs  # repository script test with no Fork CI step
+scripts/beta-switch-age.test.mjs  # repository script test with no Fork CI step
+scripts/blocking-cycles-lib.test.mjs  # repository script test with no Fork CI step
+scripts/bootstrap-npm-package.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/chat-adapter-patch-packaging.test.mjs  # repository script test with no Fork CI step
+scripts/check-clickable-divs.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
+scripts/check-locale-format.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
+scripts/check-module-boundaries.test.mjs  # repository script test with no Fork CI step
+scripts/check-named-colors.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
+scripts/check-no-git-push.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/check-release-package-bootstrap.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/chromium-libs.test.mjs  # repository script test with no Fork CI step
+scripts/cloud-migrator-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/cloud-source-verification.test.mjs  # repository script test with no Fork CI step
+scripts/codex-acp-network-policy.test.mjs  # repository script test with no Fork CI step
+scripts/docker-onboard-smoke.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/draft-stable-notes.test.mjs  # repository script test with no Fork CI step
+scripts/extract-proposed-events.test.mjs  # repository script test with no Fork CI step
+scripts/fetch-runner-binary.test.mjs  # repository script test with no Fork CI step
+scripts/greatstone-branches.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-candidate.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-changes.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-github-gate.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-live-release.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-local-ci.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-preview.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-release-audit.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-release-note.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-release-queue.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-stable-image.test.mjs  # release gate script test, no Fork CI step
+scripts/greatstone-test-gate.test.mjs  # release gate script test, no Fork CI step
+scripts/import-animation-lab.test.mjs  # repository script test with no Fork CI step
+scripts/import-leaderboard-history.test.mjs  # repository script test with no Fork CI step
+scripts/prepare-npm-readme.test.mjs  # repository script test with no Fork CI step
+scripts/preview-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/preview-browser-fix.test.mjs  # repository script test with no Fork CI step
+scripts/release-lib.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/release-package-map.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/release-registry-versions.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/sandbox-screenshots-lib.test.mjs  # repository script test with no Fork CI step
+scripts/service-onboard-smoke.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/shared-memory/shared-memory.test.mjs  # repository script test with no Fork CI step
+scripts/smoke/chat-webhook-ingress.test.mjs  # smoke harness test, no Fork CI step
+scripts/smoke/hermes-gateway-smoke.test.mjs  # smoke harness test, no Fork CI step
+scripts/smoke/notion-generic-live.test.mjs  # smoke harness test, no Fork CI step
+scripts/smoke/posthog-live.test.mjs  # smoke harness test, no Fork CI step
+scripts/standard-image-contract.test.mjs  # repository script test with no Fork CI step
+scripts/tests/chat-webhook-proxy-diagnostics.test.mjs  # repository script test with no Fork CI step
+scripts/upstream-pending.test.mjs  # repository script test with no Fork CI step
+scripts/verify-release-registry-state.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
+scripts/whatsapp-web-relay.test.mjs  # repository script test with no Fork CI step
+server/scripts/memory-egress-check.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
+server/scripts/verify-runner-vendor-dependencies.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
+server/src/routes/setup-token-route.test.ts  # name matches run-vitest-stable.mjs routeTestPattern but sits outside __tests__, so neither server lane runs it (follow-up GRE-7809)
+server/src/services/openrouter-models.test.ts  # "openrouter" matches run-vitest-stable.mjs routeTestPattern but sits outside __tests__, so neither server lane runs it (follow-up GRE-7809)
+server/test-baselines/lifecycle-heartbeat.test.ts  # outside the server vitest include (src, scripts), no Fork CI step
+tests/fixtures/sandbox-env.test.mjs  # pnpm test:sandbox-env, not in Fork CI
+tests/lifecycle-baseline/accounting.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/acknowledgement-reply.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/attachment-readback.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/authority.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/github-setup-guidance.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/monitor-reschedule-after-max-attempts.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/preview-run-redaction.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/preview-status-count.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/preview-update-git-token.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/process-cleanup-race.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/project-git-consent.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/report.test.mjs  # pnpm test:lifecycle-baseline:support, not in Fork CI
+tests/lifecycle-baseline/review-decision-wake.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/review-handoff-owner-stage.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/lifecycle-baseline/runner.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
+tests/memory-acceptance/runner.test.mjs  # pnpm test:memory-acceptance:self, not in Fork CI
+tests/release-switch-tests/run.test.mjs  # release switch-test runner self test, not in Fork CI
+tests/runner-acceptance/catalog.test.ts  # runner acceptance: pnpm test:runner-acceptance, not in Fork CI
+tests/runner-acceptance/report.test.ts  # runner acceptance: pnpm test:runner-acceptance, not in Fork CI
+tests/runner-acceptance/support.test.ts  # runner acceptance: pnpm test:runner-acceptance, not in Fork CI
+tests/runner-e2e/accounting.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/billing.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/catalog.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/chat-flow.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/chat-hardening.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/chat-qualification.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/chat-stories.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/codex-ci-sandbox.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/connection-auth.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/connection-routing-evidence.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/continuation-fixtures.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/continuation-readiness.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/continuation.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/daytona-image.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/everyday-decisions.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/everyday-delivery.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/everyday-evidence.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/everyday.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/first-task-report.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/first-task.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/history.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/interaction-report.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/interaction-response-gate.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/legacy-claude-cli.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/lifecycle-baseline.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/lifecycle-live.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/live-fixtures.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/native-event-envelope.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/non-execution-wake.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/process-tree.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/question-documentation.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/report-catalog.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/report.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/result-exit-guard.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/run-count.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/runtime-question-readiness.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/select-rerun-artifacts.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/server-config.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/source.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/summary-links.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/support.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/web-server-shutdown.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/workflow-security.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
+tests/runner-e2e/workflow-timeout.test.ts  # runner e2e unit tests: pnpm test:e2e:runner:unit, not in Fork CI
