@@ -20,6 +20,7 @@ import {
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
 import { heartbeatService } from "../services/heartbeat.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // GRE-1896 (register rows 147 + 139): when the last blocker of a blocked agent
 // task closed, the platform woke the agent but left the task `blocked`, and the
@@ -89,7 +90,7 @@ describeEmbeddedPostgres("GRE-1896: a task goes back to todo when its last block
 
   async function seedFixture() {
     const nonce = randomUUID().slice(0, 8);
-    const prefix = `BD${nonce.slice(0, 4).toUpperCase()}`;
+    const prefix = uniqueIssuePrefix("BD");
     const [company] = await db.insert(companies).values({
       name: `Blocker done ${nonce}`,
       issuePrefix: prefix,

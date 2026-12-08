@@ -15,6 +15,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // GRE-6360: Flint set GRE-6132 to `blocked` with an unblock descriptor that
 // named Flint itself, while the action said it waited on Keystone and John.
@@ -76,7 +77,7 @@ describeEmbeddedPostgres("GRE-6360: a self-owned block needs a wake path", () =>
 
   async function seedFixture() {
     const nonce = randomUUID().slice(0, 8);
-    const prefix = `SO${nonce.slice(0, 4).toUpperCase()}`;
+    const prefix = uniqueIssuePrefix("SO");
     const [company] = await db.insert(companies).values({
       name: `Self-owned blocks ${nonce}`,
       issuePrefix: prefix,

@@ -16,6 +16,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // GRE-2329: POST /issues with status "blocked" and a misspelt `blockedByIds`
 // saved a blocked task with no blocker, and agents worked on it anyway. A
@@ -72,7 +73,7 @@ describeEmbeddedPostgres("GRE-2329: the issues API refuses mystery blocks", () =
 
   async function seedFixture() {
     const nonce = randomUUID().slice(0, 8);
-    const prefix = `MB${nonce.slice(0, 4).toUpperCase()}`;
+    const prefix = uniqueIssuePrefix("MB");
     const [company] = await db.insert(companies).values({
       name: `Mystery blocks ${nonce}`,
       issuePrefix: prefix,

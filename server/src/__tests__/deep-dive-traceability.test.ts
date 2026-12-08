@@ -41,6 +41,7 @@ import { deepDiveTraceabilityRoutes } from "../routes/deep-dive-traceability.js"
 import { companyService } from "../services/companies.js";
 import { deepDiveFindingsService } from "../services/deep-dive-findings.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -130,7 +131,7 @@ describeEmbeddedPostgres("Deep Dive traceability (GRE-2371)", () => {
     await instanceSettingsService(db).updateExperimental({ enableDeepDive: true });
     const [company] = await db.insert(companies).values({
       name: `${prefix} Co`,
-      issuePrefix: `${prefix}${randomUUID().replace(/-/g, "").slice(0, 4)}`,
+      issuePrefix: uniqueIssuePrefix(prefix),
     }).returning();
     await seedDeepDiveRecord(db, company!.id);
     return company!;

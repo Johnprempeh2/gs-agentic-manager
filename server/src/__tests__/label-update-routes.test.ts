@@ -10,6 +10,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -47,7 +48,7 @@ describeEmbeddedPostgres("label update (routes + postgres)", () => {
     await db.insert(companies).values({
       id: companyId,
       name: "Label Co",
-      issuePrefix: `L${randomUUID().slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("L"),
       requireBoardApprovalForNewAgents: false,
     });
     await db.insert(companyMemberships).values({

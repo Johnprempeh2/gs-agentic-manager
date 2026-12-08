@@ -19,6 +19,7 @@ import {
   interviewWithdrawalPromptService,
 } from "../services/deep-dive-interview-withdrawal-prompts.js";
 import { createFakeInterviewBridge, type FakeInterviewBridge, type InterviewBridge } from "../services/website/interview-bridge.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -57,7 +58,7 @@ describeEmbeddedPostgres("participant_withdrawn prompts the round owner (GRE-430
   async function seedRound(input: { createdByUserId?: string | null; createdByAgent?: boolean; member?: boolean } = {}) {
     const [company] = await db.insert(companies).values({
       name: "Northwind",
-      issuePrefix: `WD${randomUUID().replace(/-/g, "").slice(0, 4)}`,
+      issuePrefix: uniqueIssuePrefix("WD"),
     }).returning();
     const createdByUserId = input.createdByUserId === undefined ? OWNER : input.createdByUserId;
     if (createdByUserId && input.member !== false) {

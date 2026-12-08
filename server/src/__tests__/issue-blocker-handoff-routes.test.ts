@@ -18,6 +18,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // Closing a blocker as a duplicate (or cancelling it) must not leave the tasks
 // it blocks waiting for ever. A cancelled blocker never counts as resolved.
@@ -85,7 +86,7 @@ describeEmbeddedPostgres("closing a blocker hands off its open dependents", () =
 
   async function seedFixture() {
     const nonce = randomUUID().slice(0, 8);
-    const prefix = `HO${nonce.slice(0, 4).toUpperCase()}`;
+    const prefix = uniqueIssuePrefix("HO");
     const [company] = await db.insert(companies).values({
       name: `Handoff ${nonce}`,
       issuePrefix: prefix,

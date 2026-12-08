@@ -30,6 +30,7 @@ import { deepDiveSessionsRoutes } from "../routes/deep-dive-sessions.js";
 import { companyService } from "../services/companies.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import type { StorageService } from "../storage/types.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -101,7 +102,7 @@ describeEmbeddedPostgres("Deep Dive sessions (GRE-2368)", () => {
     await instanceSettingsService(db).updateExperimental({ enableDeepDive: true });
     const [company] = await db.insert(companies).values({
       name: `${prefix} Co`,
-      issuePrefix: `${prefix}${randomUUID().replace(/-/g, "").slice(0, 4)}`,
+      issuePrefix: uniqueIssuePrefix(prefix),
     }).returning();
     await seedDeepDiveRecord(db, company!.id);
     return company!;

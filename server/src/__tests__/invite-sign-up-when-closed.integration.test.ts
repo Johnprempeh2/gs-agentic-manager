@@ -38,6 +38,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import type { Config } from "../config.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 vi.hoisted(() => {
   process.env.GSAM_HOME = "/tmp/paperclip-test-home";
@@ -204,7 +205,7 @@ describeEmbeddedPostgres("invite-backed sign-up while public sign-up is closed",
     await db.insert(instanceUserRoles).values({ userId: ownerId, role: "instance_admin" });
     const company = await db
       .insert(companies)
-      .values({ name: "Invite Co", issuePrefix: `IV${randomUUID().slice(0, 4).toUpperCase()}` })
+      .values({ name: "Invite Co", issuePrefix: uniqueIssuePrefix("IV") })
       .returning()
       .then((rows) => rows[0]!);
     companyId = company.id;

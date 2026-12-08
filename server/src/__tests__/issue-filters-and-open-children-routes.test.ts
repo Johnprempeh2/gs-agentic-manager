@@ -10,6 +10,7 @@ import {
 import { errorHandler } from "../middleware/index.js";
 import { __clearIssueListResponseCacheForTests, issueRoutes } from "../routes/issues.js";
 import { ensureHumanRoleDefaultGrants } from "../services/principal-access-compatibility.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -71,7 +72,7 @@ describeEmbeddedPostgres("issue deadline, priority and creator filters, and open
     await db.insert(companies).values({
       id: companyId,
       name: "Deadlines",
-      issuePrefix: `D${randomUUID().replace(/-/g, "").slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("D"),
       requireBoardApprovalForNewAgents: false,
     });
     await db.insert(companyMemberships).values({
