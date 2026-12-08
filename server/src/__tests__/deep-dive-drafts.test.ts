@@ -23,6 +23,7 @@ import { errorHandler } from "../middleware/error-handler.js";
 import { deepDiveBoardsRoutes } from "../routes/deep-dive-boards.js";
 import { deepDiveDraftsRoutes } from "../routes/deep-dive-drafts.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // GRE-4430: one Deep Dive per client engagement, and the agent draft tool.
 // Access: no company access is refused; agents never approve, publish or
@@ -114,7 +115,7 @@ describeEmbeddedPostgres("Deep Dive per client and agent drafts (GRE-4430)", () 
 
   async function seedCompany(prefix: string) {
     await instanceSettingsService(db).updateExperimental({ enableDeepDive: true });
-    const [company] = await db.insert(companies).values({ name: `${prefix} Co`, issuePrefix: `${prefix}${randomUUID().replace(/-/g, "").slice(0, 4)}` }).returning();
+    const [company] = await db.insert(companies).values({ name: `${prefix} Co`, issuePrefix: uniqueIssuePrefix(prefix) }).returning();
     return company!;
   }
 

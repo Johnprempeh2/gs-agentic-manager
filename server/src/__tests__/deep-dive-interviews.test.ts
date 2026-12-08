@@ -27,6 +27,7 @@ import { recordOf, rq, seedDeepDiveRecord } from "./helpers/deep-dive-record.js"
 import { errorHandler } from "../middleware/error-handler.js";
 import { deepDiveInterviewsRoutes } from "../routes/deep-dive-interviews.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe.sequential : describe.skip;
@@ -97,7 +98,7 @@ describeEmbeddedPostgres("Parallel Interview rounds (GRE-2611)", () => {
     await instanceSettingsService(db).updateExperimental({ enableDeepDive: true });
     const [company] = await db.insert(companies).values({
       name: `${prefix} Co`,
-      issuePrefix: `${prefix}${randomUUID().replace(/-/g, "").slice(0, 4)}`,
+      issuePrefix: uniqueIssuePrefix(prefix),
     }).returning();
     await seedDeepDiveRecord(db, company!.id);
     return company!;

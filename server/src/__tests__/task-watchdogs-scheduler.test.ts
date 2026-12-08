@@ -23,6 +23,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { taskWatchdogService } from "../services/task-watchdogs.ts";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -68,7 +69,7 @@ describeEmbeddedPostgres("task watchdog scheduler", () => {
     await db.insert(companies).values({
       id: companyId,
       name: "Watchdog Co",
-      issuePrefix: `WD${randomUUID().replace(/-/g, "").slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("WD"),
       issueCounter: 0,
       requireBoardApprovalForNewAgents: false,
     });

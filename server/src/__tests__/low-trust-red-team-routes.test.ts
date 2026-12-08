@@ -52,6 +52,7 @@ import { issueRoutes } from "../routes/issues.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { LOW_TRUST_QUARANTINED_BODY } from "../services/source-trust.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported
@@ -429,7 +430,7 @@ async function seedLowTrustFixture(db: Db) {
     .insert(companies)
     .values({
       name: `Low trust ${nonce}`,
-      issuePrefix: `LT${nonce.slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("LT"),
       defaultResponsibleUserId: "board-user",
     })
     .returning();
@@ -2076,7 +2077,7 @@ describeEmbeddedPostgres(
         .insert(companies)
         .values({
           name: "Foreign low-trust source",
-          issuePrefix: `FGN${randomUUID().slice(0, 4).toUpperCase()}`,
+          issuePrefix: uniqueIssuePrefix("FGN"),
           defaultResponsibleUserId: "board-user",
         })
         .returning();

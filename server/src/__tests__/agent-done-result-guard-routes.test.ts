@@ -28,6 +28,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -77,7 +78,7 @@ describeEmbeddedPostgres("agent done needs a result in the run (GRE-573)", () =>
     await db.insert(companies).values({
       id: companyId,
       name: "Done Guard",
-      issuePrefix: `DG${companyId.slice(0, 4).toUpperCase()}`,
+      issuePrefix: uniqueIssuePrefix("DG"),
       requireBoardApprovalForNewAgents: false,
     });
     await db.insert(agents).values(

@@ -26,6 +26,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -173,7 +174,7 @@ describeEmbeddedPostgres("environmentCustomImageService", () => {
     const companyId = randomUUID();
     const environmentId = randomUUID();
     await db.insert(companies).values(
-      { id: companyId, name: "Acme", issuePrefix: `A${companyId.slice(0, 4)}` },
+      { id: companyId, name: "Acme", issuePrefix: uniqueIssuePrefix("A") },
     );
     await db.insert(environments).values({
       id: environmentId,
@@ -832,7 +833,7 @@ describeEmbeddedPostgres("environmentCustomImageService reconciliation", () => {
     const companyId = randomUUID();
     const environmentId = randomUUID();
     await db.insert(companies).values(
-      { id: companyId, name: "Acme", issuePrefix: `A${companyId.slice(0, 4)}` },
+      { id: companyId, name: "Acme", issuePrefix: uniqueIssuePrefix("A") },
     );
     await db.insert(environments).values({
       id: environmentId,
@@ -1145,7 +1146,7 @@ describeEmbeddedPostgres("environmentCustomImageService relink", () => {
     const companyId = randomUUID();
     const environmentId = randomUUID();
     await db.insert(companies).values(
-      { id: companyId, name: "Acme", issuePrefix: `A${companyId.slice(0, 4)}` },
+      { id: companyId, name: "Acme", issuePrefix: uniqueIssuePrefix("A") },
     );
     await db.insert(environments).values({
       id: environmentId,

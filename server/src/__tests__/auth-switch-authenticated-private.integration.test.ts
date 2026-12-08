@@ -44,6 +44,7 @@ import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { assertAuthenticated, assertBoard, assertCompanyAccess, assertInstanceAdmin } from "../routes/authz.js";
 import type { Config } from "../config.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 const ORIGIN = "http://127.0.0.1:41998";
 const OWNER_EMAIL = "owner@example.com";
@@ -146,7 +147,7 @@ describeEmbeddedPostgres("switching a local_trusted install to authenticated + p
     await db.insert(instanceUserRoles).values({ userId: "local-board", role: "instance_admin" });
     const company = await db
       .insert(companies)
-      .values({ name: "Switch Co", issuePrefix: `SW${randomUUID().slice(0, 4).toUpperCase()}` })
+      .values({ name: "Switch Co", issuePrefix: uniqueIssuePrefix("SW") })
       .returning()
       .then((rows) => rows[0]!);
     companyId = company.id;

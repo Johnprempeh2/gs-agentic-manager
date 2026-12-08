@@ -20,6 +20,7 @@ import {
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
 import { heartbeatService } from "../services/heartbeat.js";
+import { uniqueIssuePrefix } from "./helpers/issue-prefix.js";
 
 // GRE-7401 (register row 217, found on GRE-7093): an agent that set its task
 // `blocked` on a blocker that was already done got a fresh wake on every
@@ -55,7 +56,7 @@ describeEmbeddedPostgres("GRE-7401: a self-blocked task is woken once per done b
 
   async function seedFixture() {
     const nonce = randomUUID().slice(0, 8);
-    const prefix = `SB${nonce.slice(0, 4).toUpperCase()}`;
+    const prefix = uniqueIssuePrefix("SB");
     const [company] = await db.insert(companies).values({
       name: `Self blocked ${nonce}`,
       issuePrefix: prefix,
