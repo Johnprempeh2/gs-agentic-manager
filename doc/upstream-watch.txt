@@ -38,3 +38,8 @@
 #23722 2026-12-05 local_trusted board access: refuse when netstat fails (agent-run boundary)
 #23727 2026-12-05 dependency CVE floors: cross-spawn, ws, tar, react-router
 #23931 2026-12-06 credential submission failure logs
+decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler not in our tree
+decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
+decided #23161 2026-12-08 port GRE-7784 no general self-edit guard on PATCH /agents/:id/permissions
+decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
+decided #23284 2026-12-08 wait GRE-7784 wide env refactor; take it when it merges
