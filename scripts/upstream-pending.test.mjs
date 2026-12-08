@@ -493,9 +493,9 @@ test("--watch lists watched PRs not merged yet and changes nothing", () => {
     git(dir, "commit", "--quiet", "-m", "docs: watch list");
     const bin = join(dir, ".bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "pr-23161.txt"), "OPEN fix(agents): keep agents from changing their own settings\n");
-    writeFileSync(join(bin, "pr-23169.txt"), "OPEN fix(tool-gateway): reject mismatched projectId\n");
-    writeFileSync(join(bin, "pr-5.txt"), "MERGED fix: plain cherry-pick\n");
+    writeFileSync(join(bin, "pr-23161.txt"), "OPEN 2026-11-28T14:27:57Z fix(agents): keep agents from changing their own settings\n");
+    writeFileSync(join(bin, "pr-23169.txt"), "OPEN 2026-11-30T09:00:00Z fix(tool-gateway): reject mismatched projectId\n");
+    writeFileSync(join(bin, "pr-5.txt"), "MERGED 2026-10-01T00:00:00Z fix: plain cherry-pick\n");
     // `gh pr view <N> ...`: print the state and title for PR N.
     writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\necho "$*" >> "${bin}/args.txt"\ncat "${bin}/pr-$3.txt"\n`);
     chmodSync(join(bin, "gh"), 0o755);
@@ -503,20 +503,80 @@ test("--watch lists watched PRs not merged yet and changes nothing", () => {
     const before = git(dir, "status", "--porcelain");
     const refsBefore = git(dir, "show-ref");
     // No upstream ref needed.
-    const out = runEnv(dir, { ...env, PATH: `${bin}:${process.env.PATH}` }, "--upstream", "refs/upstream/nope", "--watch");
+    const out = runEnv(dir, { ...env, PATH: `${bin}:${process.env.PATH}` }, "--upstream", "refs/upstream/nope", "--watch", "--today", "2026-12-07");
     assert.equal(
       out,
       [
         "## Watch (2 not merged)",
-        "#23161 OPEN 2026-11-29 own sandbox settings -- fix(agents): keep agents from changing their own settings",
-        "#23169 OPEN 2026-11-30 mismatched projectId -- fix(tool-gateway): reject mismatched projectId",
+        "#23161 OPEN opened 2026-11-28 9d 2026-11-29 own sandbox settings -- fix(agents): keep agents from changing their own settings  [to Beacon]",
+        "#23169 OPEN opened 2026-11-30 7d 2026-11-30 mismatched projectId -- fix(tool-gateway): reject mismatched projectId",
         "MERGED #5 2026-11-01 merged one -- in the pending list; remove the line when taken or skipped",
+        "Watch over 7 days: 1, oldest 9 days",
+        "To Beacon (no decision yet): #23161",
         "",
       ].join("\n"),
     );
     assert.ok(readArgs(dir).split("\n").some((l) => l.startsWith("pr view 23161 --repo paperclipai/paperclip ")));
     assert.equal(git(dir, "status", "--porcelain"), before, "working tree unchanged");
     assert.equal(git(dir, "show-ref"), refsBefore, "refs unchanged");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--watch counts open PRs over 7 days and does not send a decided one to Beacon again", () => {
+  const { dir } = fixture();
+  try {
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      [
+        "#101 2026-11-20 decided long ago",
+        "#102 2026-11-20 not decided",
+        "#103 2026-12-01 young",
+        "#104 2026-11-20 closed upstream",
+        "decided #101 2026-12-01 port GRE-1 first answer",
+        "decided #101 2026-12-05 wait GRE-2 later answer wins",
+        "decided #102 2026-12-05 maybe GRE-3 not a decision",
+        "",
+      ].join("\n"),
+    );
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pr-101.txt"), "OPEN 2026-11-08T23:59:00Z fix: decided long ago\n");
+    writeFileSync(join(bin, "pr-102.txt"), "OPEN 2026-11-30T00:00:00Z fix: not decided\n");
+    writeFileSync(join(bin, "pr-103.txt"), "OPEN 2026-12-01T00:00:00Z fix: young\n");
+    writeFileSync(join(bin, "pr-104.txt"), "CLOSED 2026-11-01T00:00:00Z fix: closed upstream\n");
+    writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\ncat "${bin}/pr-$3.txt"\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const { BASH_ENV: _, ...env } = process.env;
+    const r = spawnSync("bash", [SCRIPT, "--upstream", "refs/upstream/nope", "--watch", "--today", "2026-12-08"], {
+      cwd: dir,
+      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /bad decided line: decided #102 2026-12-05 maybe/);
+    assert.equal(
+      r.stdout,
+      [
+        "## Watch (4 not merged)",
+        "#101 OPEN opened 2026-11-08 30d 2026-11-20 decided long ago -- fix: decided long ago  [decided: wait 2026-12-05 GRE-2]",
+        "#102 OPEN opened 2026-11-30 8d 2026-11-20 not decided -- fix: not decided  [to Beacon]",
+        "#103 OPEN opened 2026-12-01 7d 2026-12-01 young -- fix: young",
+        "#104 CLOSED opened 2026-11-01 37d 2026-11-20 closed upstream -- fix: closed upstream",
+        "Watch over 7 days: 2, oldest 30 days",
+        "To Beacon (no decision yet): #102",
+        "",
+      ].join("\n"),
+    );
+    // Nothing over 7 days: the note line says 0 and no Beacon line.
+    const none = spawnSync("bash", [SCRIPT, "--watch", "--today", "2026-11-09"], {
+      cwd: dir,
+      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+    assert.match(none.stdout, /\nWatch over 7 days: 0\n$/);
+    assert.doesNotMatch(none.stdout, /To Beacon/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

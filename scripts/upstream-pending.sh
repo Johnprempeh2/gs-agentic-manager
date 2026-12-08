@@ -58,9 +58,13 @@
 # subject ends in "(#<PR>)" for a listed PR goes under "Security-looking" with
 # "[watch: <reason>]". Remove the line when that commit is taken or skipped.
 # --watch prints only the watched PRs that are not merged yet ("#<PR> <state>
-# <date> <reason> -- <title>"), read with `gh pr view` (read-only), and a
-# "MERGED" line for each one merged but still in the file. No commit walk, no
-# upstream ref; always exits 0. Use it for the daily note.
+# opened <YYYY-MM-DD> <N>d <date> <reason> -- <title>"), read with `gh pr view`
+# (read-only), and a "MERGED" line for each one merged but still in the file.
+# Then "Watch over 7 days: N, oldest X days" (open PRs opened more than 7 days
+# before --today) for the daily note, and "To Beacon (no decision yet): #<PR> ..."
+# for those with no "decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task>" line
+# in doc/upstream-watch.txt. Send each to Beacon once, then add that line.
+# No commit walk, no upstream ref; always exits 0. Use it for the daily note.
 # --sorted <file> reads the daily check's verdicts (the "upstream-sort" document
 # on GRE-82, saved to a file): "<sha> <YYYY-MM-DD> take|adapt|skip <reason>",
 # a later line for the same sha wins. Each listed commit gets
@@ -114,7 +118,7 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
-    -h|--help) sed -n '2,82p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,86p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -129,11 +133,26 @@ WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
 
-# doc/upstream-watch.txt: "#<PR> <YYYY-MM-DD added> <reason>".
-# WATCH holds "<PR number> <date> <reason>" lines.
+# doc/upstream-watch.txt: "#<PR> <YYYY-MM-DD added> <reason>", and
+# "decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task> [note]" for Beacon's
+# decision on an open PR over 7 days. WATCH holds "<PR number> <date> <reason>"
+# lines; DECIDED holds "<PR number> <decision> <date> <task>" lines (a later
+# line for the same PR wins when read).
 WATCH=""
+DECIDED=""
 if [ -f "$WATCH_FILE" ]; then
   while read -r pr since reason; do
+    if [ "$pr" = "decided" ]; then
+      read -r dpr ddate dverdict dtask _ <<< "$since $reason"
+      dpr="${dpr#\#}"
+      if [[ "$dpr" =~ ^[0-9]+$ && "$ddate" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] &&
+        case "$dverdict" in port|wait|not-ours) true ;; *) false ;; esac; then
+        DECIDED="$dpr $dverdict $ddate ${dtask:-?}$NL$DECIDED"
+      else
+        echo "warning: doc/upstream-watch.txt: bad decided line: decided $since $reason" >&2
+      fi
+      continue
+    fi
     case "$pr" in ''|'#'|'#'[!0-9]*) continue ;; esac
     pr="${pr#\#}"
     if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
@@ -145,24 +164,64 @@ if [ -f "$WATCH_FILE" ]; then
 fi
 
 # --watch: the watched PRs not merged yet, by `gh pr view` (read-only).
+# Each open PR shows "opened <YYYY-MM-DD> <N>d" (UTC date of createdAt, days to
+# --today). One open more than 7 days gets "[decided: <decision> <date> <task>]"
+# when a decided line names it, else "[to Beacon]": send it to Beacon once for
+# port now, wait or not ours, then add the decided line.
 if [ "$WATCH_ONLY" -eq 1 ]; then
-  lines=() merged=()
+  # Days since 1970-01-01 for a YYYY-MM-DD date (no `date -d`: BSD and GNU differ).
+  day_number() {
+    local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2}))
+    [ "$m" -gt 2 ] || y=$((y - 1))
+    local era=$((y / 400)) yoe=$((y % 400)) mp=$(((m + 9) % 12))
+    local doy=$(((153 * mp + 2) / 5 + d - 1))
+    echo $((era * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468))
+  }
+  today_n="$(day_number "$TODAY")"
+  lines=() merged=() over=0 oldest=0 to_beacon=()
   while read -r pr since reason; do
     [ -n "$pr" ] || continue
-    if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,title --jq '.state + " " + .title' 2>/dev/null)"; then
+    if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,createdAt,title --jq '.state + " " + .createdAt + " " + .title' 2>/dev/null)"; then
       lines+=("#$pr ? $since $reason -- could not read with gh pr view")
       continue
     fi
-    state="${info%% *}"
+    state="${info%% *}" info="${info#* }"
+    opened="${info%% *}" title="${info#* }"
     if [ "$state" = "MERGED" ]; then
       merged+=("MERGED #$pr $since $reason -- in the pending list; remove the line when taken or skipped")
-    else
-      lines+=("#$pr $state $since $reason -- ${info#* }")
+      continue
     fi
+    age="" mark=""
+    if [[ "$opened" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2} ]]; then
+      opened="${opened:0:10}"
+      age=$((today_n - $(day_number "$opened")))
+      if [ "$state" = "OPEN" ] && [ "$age" -gt 7 ]; then
+        over=$((over + 1))
+        [ "$age" -le "$oldest" ] || oldest="$age"
+        case "$NL$DECIDED" in
+          *"$NL$pr "*)
+            entry="$NL$DECIDED"; entry="${entry#*"$NL$pr "}"; entry="${entry%%"$NL"*}"
+            mark="  [decided: $entry]" ;;
+          *) mark="  [to Beacon]"; to_beacon+=("#$pr") ;;
+        esac
+      fi
+      opened="opened $opened ${age}d"
+    else
+      opened="opened ?"
+    fi
+    lines+=("#$pr $state $opened $since $reason -- $title$mark")
   done <<< "$WATCH"
   echo "## Watch (${#lines[@]} not merged)"
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
   [ "${#merged[@]}" -eq 0 ] || printf '%s\n' "${merged[@]}"
+  if [ "$over" -eq 0 ]; then
+    echo "Watch over 7 days: 0"
+  else
+    echo "Watch over 7 days: $over, oldest $oldest days"
+  fi
+  if [ "${#to_beacon[@]}" -gt 0 ]; then
+    echo "To Beacon (no decision yet): ${to_beacon[*]}"
+  fi
   exit 0
 fi
 

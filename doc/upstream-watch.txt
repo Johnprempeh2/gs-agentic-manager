@@ -5,6 +5,14 @@
 # "[watch: <reason>]". `--watch` lists the ones not merged yet, for the daily note.
 # Remove a line when its commit is taken or skipped.
 # Format: #<PR> <YYYY-MM-DD added> <reason>
+#
+# Open PRs over 7 days (GRE-7781): `--watch` shows "opened <date> <N>d" and
+# "Watch over 7 days: N, oldest X days" for the daily note. An open PR over 7
+# days that touches code we have goes to Beacon once for one decision: port
+# (own security sync PR now), wait, or not-ours. Record it below the PR lines:
+#   decided #<PR> <YYYY-MM-DD decided> port|wait|not-ours <task> [note]
+# A PR with a decided line is not sent again (a later line for the same PR wins).
+# Remove the decided line with its PR line.
 #23161 2026-11-29 agents change their own sandbox and permission settings
 #22508 2026-11-25 request actor leaks into skill source auto-sync
 #22580 2026-11-25 decodeDuplexLine does not enforce the frame size bound
