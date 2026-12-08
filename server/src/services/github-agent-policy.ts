@@ -22,14 +22,19 @@ export type AgentGitHubPolicy = {
 /** The client prototype repo for GRE-6516: branches only, John merges (GRE-6577). */
 export const CLIENT_PROTOTYPE_REPO = "Johnprempeh2/greatstone-indago-platform";
 
+/** The client survey back end for GRE-7883: branches only, John merges (GRE-7909). */
+export const CLIENT_SURVEY_REPO = "Johnprempeh2/indago-portal";
+
 export const DEFAULT_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
   "Johnprempeh2/gs-agentic-manager",
   WEBSITE_REPO,
   CLIENT_PROTOTYPE_REPO,
+  CLIENT_SURVEY_REPO,
 ];
 
 export const DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
   CLIENT_PROTOTYPE_REPO,
+  CLIENT_SURVEY_REPO,
 ];
 
 /** Keystone reviews, merges and releases; it alone may push tags from a run. */

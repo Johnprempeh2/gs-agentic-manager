@@ -15,9 +15,12 @@ import {
   resolveManagedGitHubIdentitySelection,
   scrubGitCredentialText,
 } from "../services/git-credentials.ts";
-import { agentGitHubPolicy, CLIENT_PROTOTYPE_REPO } from "../services/github-agent-policy.ts";
+import { createServer } from "node:http";
+import { githubBrokerEnvironment, githubLauncherSource } from "@greatstone/adapter-utils/github-launcher";
+import { agentGitHubPolicy, CLIENT_PROTOTYPE_REPO, CLIENT_SURVEY_REPO } from "../services/github-agent-policy.ts";
 
 const prototypeRepo = CLIENT_PROTOTYPE_REPO.toLowerCase();
+const surveyRepo = CLIENT_SURVEY_REPO.toLowerCase();
 
 const toolAccess = vi.hoisted(() => ({ refreshManagedGitHubGrantAccess: vi.fn() }));
 vi.mock("../services/tool-access.js", () => ({ toolAccessService: () => toolAccess }));
@@ -343,16 +346,16 @@ describe("buildGitAuthInvocation", () => {
   });
 });
 
-describe("credential helper execution (real git, no network)", () => {
-  // An agent run puts its managed git launcher first on PATH. The launcher
-  // swaps in the live run's credential, so the test must reach the real git.
-  // Match the launcher by its folder too: a clean env (`env -i HOME PATH`, as
-  // the release test gate runs) keeps PATH but drops GSAM_GITHUB_LAUNCHER_DIR.
-  function isGitHubLauncherDir(entry: string) {
-    return entry === process.env.GSAM_GITHUB_LAUNCHER_DIR
-      || path.basename(path.dirname(entry)) === "paperclip-github-runtime";
-  }
+// An agent run puts its managed git launcher first on PATH. The launcher
+// swaps in the live run's credential, so the test must reach the real git.
+// Match the launcher by its folder too: a clean env (`env -i HOME PATH`, as
+// the release test gate runs) keeps PATH but drops GSAM_GITHUB_LAUNCHER_DIR.
+function isGitHubLauncherDir(entry: string) {
+  return entry === process.env.GSAM_GITHUB_LAUNCHER_DIR
+    || path.basename(path.dirname(entry)) === "paperclip-github-runtime";
+}
 
+describe("credential helper execution (real git, no network)", () => {
   async function runCredentialFill(description: string, options?: { repositories?: readonly string[] }) {
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-git-cred-fill-"));
     try {
@@ -441,13 +444,16 @@ describe("credential helper execution (real git, no network)", () => {
     expect(result.stdout).not.toContain("abc123");
   });
 
-  // GRE-6578: the default policy now includes the client prototype repository.
-  it("answers for the client prototype repository under the default policy, and still refuses others", async () => {
+  // GRE-6578 and GRE-7909: the default policy includes the client repositories.
+  it.each([
+    ["prototype", CLIENT_PROTOTYPE_REPO],
+    ["survey", CLIENT_SURVEY_REPO],
+  ])("answers for the client %s repository under the default policy, and still refuses others", async (_name, repo) => {
     const defaults = { repositories: agentGitHubPolicy("some-agent", {}).repositories };
-    const allowed = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}.git\n\n`, defaults);
+    const allowed = await runCredentialFill(`url=https://github.com/${repo}.git\n\n`, defaults);
     expect(allowed.code).toBe(0);
     expect(allowed.stdout).toContain("password=abc123");
-    const refused = await runCredentialFill(`url=https://github.com/${CLIENT_PROTOTYPE_REPO}-copy.git\n\n`, defaults);
+    const refused = await runCredentialFill(`url=https://github.com/${repo}-copy.git\n\n`, defaults);
     expect(refused.code).not.toBe(0);
     expect(refused.stdout).not.toContain("abc123");
   });
@@ -460,14 +466,15 @@ describe("credential helper execution (real git, no network)", () => {
 });
 
 describe("agentGitHubPolicy", () => {
-  it("allows the platform, website and client prototype repositories, and tags only for Keystone", () => {
+  it("allows the platform, website and client repositories, and tags only for Keystone", () => {
     expect(agentGitHubPolicy("some-agent", {})).toEqual({
       repositories: [
         "johnprempeh2/gs-agentic-manager",
         "johnprempeh2/greatstone-website",
         prototypeRepo,
+        surveyRepo,
       ],
-      branchOnlyRepositories: [prototypeRepo],
+      branchOnlyRepositories: [prototypeRepo, surveyRepo],
       allowTagPush: false,
     });
     expect(agentGitHubPolicy("003c68ec-ee61-4134-b748-01443997f802", {}).allowTagPush).toBe(true);
@@ -480,10 +487,92 @@ describe("agentGitHubPolicy", () => {
     })).toEqual({ repositories: ["owner/one", "owner/two"], branchOnlyRepositories: [], allowTagPush: true });
   });
 
-  it("keeps the client prototype repository branch-only when the list is overridden", () => {
+  it("keeps the client repositories branch-only when the list is overridden", () => {
     expect(agentGitHubPolicy("a1", {
       GSAM_GITHUB_AGENT_REPOSITORIES: CLIENT_PROTOTYPE_REPO,
     }).branchOnlyRepositories).toEqual([prototypeRepo]);
+    expect(agentGitHubPolicy("a1", {
+      GSAM_GITHUB_AGENT_REPOSITORIES: `${CLIENT_SURVEY_REPO} owner/other`,
+    }).branchOnlyRepositories).toEqual([surveyRepo]);
+  });
+
+  // GRE-7909: the default policy, fed through the run's git launcher, lets
+  // agents push branches to the survey repository but never to main.
+  describe("default policy through the git launcher", () => {
+    async function setup() {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-default-policy-"));
+      const bin = path.join(root, "managed"), realBin = path.join(root, "real"), log = path.join(root, "ran.log");
+      await fs.mkdir(bin);
+      await fs.mkdir(realBin);
+      await fs.writeFile(path.join(bin, "git"), githubLauncherSource(), { mode: 0o700 });
+      // Fake real git: answers the launcher's lookups and records what actually ran.
+      await fs.writeFile(path.join(realBin, "git"), `#!/usr/bin/env node
+const fs = require('node:fs'), a = process.argv.slice(2);
+while (a[0] === '-C') a.splice(0, 2);
+const remotes = { survey: ${JSON.stringify(`https://github.com/${CLIENT_SURVEY_REPO}.git`)},
+  other: 'https://github.com/Johnprempeh2/client-portal.git' };
+if (a[0] === 'remote' && a[1] === 'get-url') { const u = remotes[a[a.length - 1]]; if (!u) process.exit(2); console.log(u); process.exit(0); }
+if (a[0] === 'ls-remote') { console.log(a[a.length - 1]); process.exit(0); }
+if (a[0] === 'symbolic-ref') { console.log('feature'); process.exit(0); }
+if (a[0] === 'config' || a[0] === 'show-ref') process.exit(1);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
+`, { mode: 0o700 });
+      const policy = agentGitHubPolicy("some-agent", {});
+      const server = createServer((_req, res) => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ status: "available", policy, env: {
+          GH_TOKEN: "managed-token", GSAM_GIT_TOKEN: "managed-token", GSAM_GIT_REPOSITORIES: policy.repositories.join(" "),
+        } }));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as { port: number };
+      const env = {
+        PATH: [bin, realBin, ...(process.env.PATH ?? "").split(path.delimiter).filter((entry) => !isGitHubLauncherDir(entry))]
+          .join(path.delimiter),
+        GIT_CONFIG_GLOBAL: os.devNull,
+        GIT_CONFIG_SYSTEM: os.devNull,
+        ...githubBrokerEnvironment({}, { url: `http://127.0.0.1:${port}`, token: "run-capability" }),
+        GH_CONFIG_DIR: path.join(root, "config"),
+      };
+      const push = (...args: string[]) => new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+        const child = spawn(path.join(bin, "git"), ["push", ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ code, stderr }));
+      });
+      const ran = async () => (await fs.readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
+      const cleanup = async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await fs.rm(root, { recursive: true, force: true });
+      };
+      return { push, ran, cleanup };
+    }
+
+    it("allows a branch push to the survey repository and refuses main, tags, force and other repositories", async () => {
+      const { push, ran, cleanup } = await setup();
+      try {
+        expect(await push("survey", "GRE-7883-survey-api")).toEqual({ code: 0, stderr: "" });
+        expect(await push("-u", "survey", "HEAD")).toEqual({ code: 0, stderr: "" });
+        expect(await ran()).toHaveLength(2);
+        for (const [args, reason] of [
+          [["survey", "main"], "git push to main is not allowed"],
+          [["survey", "HEAD:refs/heads/master"], "git push to master is not allowed"],
+          [["survey", "--tags"], "pushes tags"],
+          [["--force", "survey", "feature"], "force-pushes"],
+          [["survey", "--delete", "feature"], "deletes a branch"],
+          [["other", "feature"], "git push to johnprempeh2/client-portal is not allowed"],
+        ] as const) {
+          const result = await push(...args);
+          expect(result.code, args.join(" ")).not.toBe(0);
+          expect(result.stderr).toContain("GS Agentic Manager: refused:");
+          expect(result.stderr).toContain(reason);
+        }
+        expect(await ran()).toHaveLength(2); // no refused push reached real git
+      } finally {
+        await cleanup();
+      }
+    });
   });
 });
 
