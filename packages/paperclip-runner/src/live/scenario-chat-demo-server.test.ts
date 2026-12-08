@@ -78,8 +78,8 @@ describe("Scenario chat deployment boundary", () => {
     };
     expect(forbiddenScenarioChatEnvironmentNames(unsafe)).toEqual([
       "AWS_SECRET_ACCESS_KEY",
-      "OPENAI_API_KEY",
       "GSAM_API_KEY",
+      "OPENAI_API_KEY",
       "VERCEL_TOKEN",
     ]);
     expect(() => assertScenarioChatEnvironmentSafe(unsafe)).toThrow(/forbidden environment names/);
