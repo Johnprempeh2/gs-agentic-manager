@@ -8,7 +8,8 @@
 # scripts/check-fork-workflows.mjs keeps it that way after upstream merges.
 #
 #   guard      the rebrand is complete, no upstream workflow came back and the
-#              ui token gates pass, and the metric tests (pnpm test:metrics)
+#              ui token gates pass, the metric tests (pnpm test:metrics), and
+#              every test file is run by CI or allowed (check-test-reach.mjs)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -147,6 +148,15 @@ jobs:
 
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
+
+      # GRE-7809: every *.test.ts, *.test.tsx and *.test.mjs file is run by a
+      # vitest lane or a step here, or listed with a reason in
+      # scripts/test-reach-allow.txt (which may only shrink). Under a second.
+      - name: Every test file is run by CI
+        run: |
+          base=()
+          if [ "${{ github.event_name }}" = pull_request ]; then base=(--base HEAD^1); fi
+          node scripts/check-test-reach.mjs "${base[@]}" && node --test scripts/check-test-reach.test.mjs
 
       # GRE-7023: the licence diff the Licence check job runs, including its
       # `check` line failing the step (--fail-on-check), on fixtures.
