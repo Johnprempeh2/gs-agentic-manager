@@ -168,6 +168,8 @@ describe("runner E2E campaign history", () => {
     vi.stubEnv("GSAM_RUNNER_E2E_SOURCE_REF", "refs/heads/target");
     vi.stubEnv("GITHUB_SHA", "trusted-master-sha");
     vi.stubEnv("GITHUB_REF", "refs/heads/master");
+    // Outside a workflow run: on GitHub Actions the current run URL wins.
+    vi.stubEnv("GITHUB_RUN_ID", "");
     const execution = runnerMatrix[0]!;
     const campaign = buildRunnerCampaign({
       campaignId: "target-provenance",
