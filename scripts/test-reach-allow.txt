@@ -27,21 +27,6 @@
 .github/scripts/tests/release-runner-cache.test.mjs  # .github/scripts test, no Fork CI step
 .github/scripts/tests/run-quality-gates.test.mjs  # .github/scripts test, no Fork CI step
 .github/scripts/tests/typecheck-rust-cache.test.mjs  # .github/scripts test, no Fork CI step
-packages/adapters/cursor-cloud/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-cloud/src/server/session.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-cloud/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-cloud/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-local/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-local/src/server/remote-command.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/cursor-local/src/server/test.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/server/acp.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/server/engine-availability.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/server/execute.acp-fallback.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/gemini-local/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
 packages/adapters/hermes/src/gateway/server/execute.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/gateway/ui/parse-stdout.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/index.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
@@ -53,19 +38,6 @@ packages/adapters/hermes/src/server/paperclip-task-bridge.test.ts  # hermes adap
 packages/adapters/hermes/src/server/prompt-rendering.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/ui/parse-stdout.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
 packages/adapters/hermes/src/ui/ui-parser-cjs.test.ts  # hermes adapter: not a vitest.config.ts project; its own vitest config only
-packages/adapters/kimi-local/src/server/acp.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/server/engine-availability.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/server/execute.acp-failure.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/server/execute.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/server/test.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/ui/build-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/kimi-local/src/ui/parse-stdout.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/pi-local/src/server/execute.bootstrap.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/pi-local/src/server/execute.remote.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/pi-local/src/server/models.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/pi-local/src/server/parse.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
-packages/adapters/pi-local/src/server/runtime-config.test.ts  # in vitest.config.ts projects but not in run-vitest-stable.mjs nonServerProjects, so no lane runs it
 packages/db/scripts/clean-poisoned-claude-sessions.test.ts  # db package vitest include is src/**/*.test.ts only
 packages/google-sheets-mcp-server/src/config.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/google-sheets-mcp-server/src/google-client.test.ts  # package with its own vitest config, not a vitest.config.ts project
@@ -368,8 +340,6 @@ scripts/verify-release-registry-state.test.mjs  # release script test (pnpm test
 scripts/whatsapp-web-relay.test.mjs  # repository script test with no Fork CI step
 server/scripts/memory-egress-check.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
 server/scripts/verify-runner-vendor-dependencies.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
-server/src/routes/setup-token-route.test.ts  # name matches run-vitest-stable.mjs routeTestPattern but sits outside __tests__, so neither server lane runs it (follow-up GRE-7809)
-server/src/services/openrouter-models.test.ts  # "openrouter" matches run-vitest-stable.mjs routeTestPattern but sits outside __tests__, so neither server lane runs it (follow-up GRE-7809)
 server/test-baselines/lifecycle-heartbeat.test.ts  # outside the server vitest include (src, scripts), no Fork CI step
 tests/fixtures/sandbox-env.test.mjs  # pnpm test:sandbox-env, not in Fork CI
 tests/lifecycle-baseline/accounting.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
