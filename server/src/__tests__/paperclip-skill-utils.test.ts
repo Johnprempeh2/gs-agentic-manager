@@ -10,6 +10,7 @@ import {
   listPaperclipSkillEntries,
   removeMaintainerOnlySkillSymlinks,
 } from "@greatstone/adapter-utils/server-utils";
+import { isAllowedContentType } from "../attachment-types.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -515,6 +516,30 @@ describe("paperclip skill utils", () => {
     expect(result.stdout).toContain("Uploaded artifact");
     expect(result.stdout).not.toContain("provider delivery");
     expect(result.stdout).not.toContain("bound for delivery");
+  });
+
+  // GRE-7842: macOS `file` labelled a voice note audio/x-m4a and chat
+  // delivery refused it. The helper must send a type chat delivery accepts.
+  it.each([
+    ["voice-note.m4a", "audio/mp4"],
+    ["voice-note.mp3", "audio/mpeg"],
+    ["voice-note.wav", "audio/wav"],
+    ["voice-note.caf", "audio/x-caf"],
+  ])("labels %s as %s for chat delivery", async (name, expected) => {
+    const root = await makeTempDir("paperclip-artifact-audio-");
+    cleanupDirs.add(root);
+    const filePath = path.join(root, name);
+    await fs.writeFile(filePath, Buffer.from([0, 1, 2, 3]));
+
+    const { stdout } = await execFileAsync(
+      "bash",
+      [artifactHelperPath, filePath, "--chat-comment", "Voice note", "--dry-run"],
+      { cwd: root, env: { PATH: process.env.PATH ?? "" } },
+    );
+    const settings = JSON.parse(stdout) as { contentType: string };
+
+    expect(settings.contentType).toBe(expected);
+    expect(isAllowedContentType(settings.contentType)).toBe(true);
   });
 
   it("documents governed agent interaction resolution invariants", async () => {

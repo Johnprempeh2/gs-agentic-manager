@@ -107,6 +107,11 @@ bash scripts/paperclip-upload-artifact.sh path/to/result.png \
   --chat-comment "Here is the requested image."
 ```
 
+Voice notes and other audio (`.m4a`, `.mp3`, `.wav`, `.caf`, `.ogg`) use the
+same command with no extra flags; the helper sets the audio type itself. They
+reach the chat as a playable audio file. In iMessage, a `.caf` file arrives as
+a native voice-note bubble.
+
 `--chat-comment` uses the current run-scoped API directly, so it does not depend
 on a separately installed CLI version. It first uploads the file and creates
 the same-run artifact work product, then binds that exact attachment to the
