@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brainArgs, brainEnv, parseBrainLine } from "./brain.js";
-import { FOLLOW_UP_PROMPT, VoiceCallManager, followUpText, resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
+import { FOLLOW_UP_PROMPT, VoiceAnswerLedger, VoiceCallManager, followUpText, unplayedAnswersComment, resolveVoiceCallSettings, speechClientFor, transcriptMarkdown, voiceCallReadiness, voiceCallSystemPrompt } from "./calls.js";
 import { SentenceChunker, createLocalSpeechClient, createOpenAiSpeechClient, speakable } from "./speech.js";
 import { runVoiceTool, type VoiceToolContext } from "./tools.js";
 import { applyCorrections, brainTurnText, composeVocabulary, sttPromptFor, vocabularyPrompt, withCorrection } from "./vocabulary.js";
@@ -365,11 +365,30 @@ describe("after the call", () => {
       () => { order.push("saved"); },
       () => { order.push("follow-up"); throw new Error("boom"); },
     );
-    const call = { id: "c", timer: setInterval(() => undefined, 60_000), brain: { stop: () => order.push("stopped") }, cleanup: null };
+    const call = { id: "c", timer: setInterval(() => undefined, 60_000), brain: { stop: () => order.push("stopped") }, cleanup: null, answers: new VoiceAnswerLedger() };
     manager.calls.set("c", call as never);
     await manager.end("c", "hung_up");
     expect(order).toEqual(["follow-up", "stopped", "saved"]);
     expect(manager.get("c")).toBeUndefined();
+  });
+
+  it("keeps only the answers not played to the end, in order", async () => {
+    const ledger = new VoiceAnswerLedger();
+    const first = ledger.open();
+    ledger.add(first, "Hello John.");
+    ledger.add(first, "Yes, I can hear you.");
+    const second = ledger.open();
+    ledger.add(second, "Two tasks are blocked.");
+    ledger.open(); // nothing was said
+    expect(ledger.unplayed()).toEqual(["Hello John. Yes, I can hear you.", "Two tasks are blocked."]);
+    const waiting = ledger.settled(60_000);
+    ledger.markPlayed(first);
+    ledger.markPlayed(second);
+    ledger.markPlayed(second);
+    await waiting;
+    expect(ledger.unplayed()).toEqual([]);
+    expect(unplayedAnswersComment([])).toBeNull();
+    expect(unplayedAnswersComment(["A.", "B."])).toBe("From the voice call (did not play):\n\nA.\n\nB.");
   });
 
   it("is on unless switched off in Settings", () => {

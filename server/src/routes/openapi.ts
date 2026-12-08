@@ -1639,6 +1639,7 @@ const AGENT_RUN_OPERATIONS = new Set([
 const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/voice-calls",
   "POST /api/voice-calls/{callId}/turns",
+  "POST /api/voice-calls/{callId}/answers/{answerId}/played",
   "DELETE /api/voice-calls/{callId}",
   "POST /api/voice-calls/{callId}/mcp",
   "GET /api/agents/{id}/project-access",
@@ -16471,6 +16472,14 @@ registerCurrentRoute({
   summary: "Send one spoken turn as audio (or ?greet=1 with no body); answers newline-delimited JSON events as the reply is spoken",
   query: z.object({ greet: z.literal("1").optional() }),
   responses: voiceCallResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/voice-calls/{callId}/answers/{answerId}/played",
+  tags: ["voice-calls"],
+  summary: "The browser played this answer to the end; answers it does not confirm are posted to the agent chat when the call ends",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registerCurrentRoute({
