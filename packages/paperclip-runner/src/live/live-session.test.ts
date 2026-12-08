@@ -1471,10 +1471,14 @@ describe("Capability live runnerd and Codex session", () => {
       store: new DurableCapabilityLiveSessionStore({ directory, binding }),
       transportFactory: fakeTransportFactory(state),
     });
+    // The 500ms budget above exists only to settle the killed turn. Without an
+    // override the resumed attempt inherits it from the checkpoint, so its
+    // reconcile and duplicate turn would race a wall clock on a loaded runner.
     const resumed = await resumedService.resume({
       sessionId: binding.sessionId,
       attemptId: "attempt-resumed",
       resumeOf: "attempt-killed",
+      turnTimeoutMs: 60_000,
     });
     expect(resumed.snapshot().providerThreadId).toBe(state.threadId);
     expect(resumed.snapshot().attempts).toMatchObject([
@@ -1487,6 +1491,9 @@ describe("Capability live runnerd and Codex session", () => {
       status: "interrupted",
     });
     state.holdAfterTool = false;
+    // Models a loaded CI runner: the resumed turn starts slower than the
+    // killed attempt's 500ms budget.
+    state.onTurnStart = () => new Promise<void>((resolve) => setTimeout(resolve, 600));
 
     const duplicate = await resumed.sendMessage("Apply idempotent progress once.");
     expect(duplicate.assistantText).toContain('"disposition":"duplicate"');
