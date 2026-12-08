@@ -807,6 +807,8 @@ export type {
   IssueQueuedCommentQueueState,
   IssueQueuedCommentSteeringDisposition,
   IssueCommentDerivedAuthorSource,
+  IssueCommentChatDelivery,
+  IssueCommentChatDeliveryState,
   IssueCommentMetadata,
   IssueCommentMetadataSection,
   IssueCommentMetadataRow,
