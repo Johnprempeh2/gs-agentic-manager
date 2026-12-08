@@ -58,7 +58,7 @@ describe("Codex security configuration", () => {
       SSH_AUTH_SOCK: "/agent/socket", GSAM_GIT_METADATA_ROOTS: '["/repo/.git","/repo/.git"]',
     }).join("\n");
     const allowlist = JSON.parse(args.split("\n").find((arg) => arg.startsWith("shell_environment_policy.include_only="))!.split("=", 2)[1]!);
-    expect(allowlist).toEqual(["GH_CONFIG_DIR", "HOME", "GSAM_GITHUB_AUTH_MODE", "GSAM_GITHUB_HOST_HOME", "GSAM_GIT_METADATA_ROOTS", "PATH", "SSH_AUTH_SOCK"]);
+    expect(allowlist).toEqual(["GH_CONFIG_DIR", "GSAM_GITHUB_AUTH_MODE", "GSAM_GITHUB_HOST_HOME", "GSAM_GIT_METADATA_ROOTS", "HOME", "PATH", "SSH_AUTH_SOCK"]);
     expect(args).not.toContain("must-not-cross");
     expect(args).not.toContain("OPENAI_API_KEY");
     expect(args).not.toContain("DATABASE_URL");
@@ -131,7 +131,7 @@ describe("Codex security configuration", () => {
     expect(serialized).toContain('":workspace_roots"={"."="write"}');
     expect(serialized).toContain('":workspace_roots"={"."="read"}');
     expect(serialized).toContain("network.enabled=true");
-    expect(serialized).toContain('shell_environment_policy.include_only=["LANG","GSAM_RUNNER_NETWORK_ACCESS","PATH"]');
+    expect(serialized).toContain('shell_environment_policy.include_only=["GSAM_RUNNER_NETWORK_ACCESS","LANG","PATH"]');
     expect(serialized).toContain('PATH="/safe/bin"');
     expect(serialized).toContain('LANG="C.UTF-8"');
     expect(serialized).not.toContain("OPENAI_API_KEY");
