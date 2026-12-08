@@ -15,6 +15,7 @@
 #   build      pnpm build: every workspace, including the runner's release
 #              binary built with cargo
 #   runner     the runner's Rust tests (the rebrand edits Rust sources)
+#   runner-typescript  the runner's own vitest and node:test suites (GRE-7856)
 #   server-security  the server's authz, cross-company and route contract
 #              tests (16 files, about 5 minutes), on every run
 #   journeys   the core journeys end to end in Chromium (tests/e2e/core-journeys, overnight-features and smoke-pages specs)
@@ -350,6 +351,66 @@ jobs:
       - name: Runner Rust checks and tests
         run: pnpm --filter @greatstone/paperclip-runner run check:runner
 
+  # GRE-7856 (register row 433): the runner's own TypeScript tests, which no
+  # other lane runs (the runner is not a root vitest.config.ts project). The
+  # node:test files by name, then the package's vitest.config.ts from the
+  # package folder (several suites resolve fixtures from the working
+  # directory). The vitest suites drive debug runner binaries (fake Codex app
+  # server, runnerd), so the job builds them with cargo first; that debug build
+  # has its own cache, written only from main pushes and the nightly run.
+  # Each --exclude is a suite that fails on main today; scripts/test-reach-allow.txt
+  # keeps it with the follow-up issue that owns the fix. Drop the --exclude
+  # with the fix. scripts/check-test-reach.mjs reads this command form.
+  runner-typescript:
+    name: Tests (runner TypeScript)
+    needs: dedupe
+    if: needs.dedupe.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/fork-setup
+        with:
+          rust: "true"
+
+      - name: Runner Rust debug build cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: packages/paperclip-runner/runner -> target
+          shared-key: fork-runner-debug
+          save-if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+
+      - name: Build the eval kernel and the runner's debug binaries
+        run: |
+          pnpm --filter @greatstone/paperclip-runner run ensure:eval-build-deps
+          pnpm --filter @greatstone/paperclip-runner run build:rust
+
+      - name: Runner node:test suites
+        run: |
+          node --test \
+            packages/paperclip-runner/scripts/aws-agentcore-provisioning.test.mjs \
+            packages/paperclip-runner/scripts/build-verified-provider-entrypoints.test.mjs \
+            packages/paperclip-runner/scripts/check-capability-inventory.test.mjs \
+            packages/paperclip-runner/scripts/check-numbered-milestones.test.mjs \
+            packages/paperclip-runner/scripts/local-provider-smoke-environment.test.mjs \
+            packages/paperclip-runner/scripts/materialize-opencode-binary.test.mjs \
+            packages/paperclip-runner/scripts/public-eval-chat.test.mjs \
+            packages/paperclip-runner/scripts/publish-runner-protocol-eval-history.test.mjs \
+            packages/paperclip-runner/scripts/render-runner-workflow-evalbook.test.mjs \
+            packages/paperclip-runner/scripts/runner-protocol-eval-campaign.test.mjs \
+            packages/paperclip-runner/scripts/runner-protocol-eval-metrics.test.mjs \
+            packages/paperclip-runner/scripts/validate-doc-links.test.mjs \
+            packages/paperclip-runner/test/acpx-sidecar-contract.test.mjs \
+            packages/paperclip-runner/test/protocol-contract.test.mjs
+
+      - name: Runner vitest suites
+        run: pnpm --dir packages/paperclip-runner exec vitest run --exclude src/catalog/operation-groups-doc.test.ts --exclude src/catalog/reconciliation.test.ts --exclude src/catalog/semantic-action-catalog.test.ts --exclude src/eval/workflow-evals.test.ts --exclude src/drivers/acpx/installation-integrity.test.ts
+
   # The server's company boundary and route contract tests, by file name: every
   # authz, cross-company and cross-tenant suite, the upload type rules and the
   # API document. A new route with no company boundary test fails here, on the
@@ -483,7 +544,7 @@ jobs:
   result:
     name: Fork CI
     if: always()
-    needs: [dedupe, guard, typecheck, build, server-security, journeys, runner, test]
+    needs: [dedupe, guard, typecheck, build, server-security, journeys, runner, runner-typescript, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
