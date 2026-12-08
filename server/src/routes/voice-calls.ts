@@ -53,6 +53,9 @@ const TOOL_LABELS: Record<string, string> = {
   end_call: "Ending the call",
 };
 
+/** How long a turn waits for the answer before it to finish; after that the brain is restarted. */
+const ANSWER_WAIT_MS = 90_000;
+
 function toolLabel(name: string) {
   const short = name.split("__").pop() ?? name;
   return TOOL_LABELS[short] ?? "Working on it";
@@ -261,10 +264,13 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       const call = ownCall(req);
       manager.touch(call);
       const abort = new AbortController();
+      // True while this turn's own answer is being written. A turn the person
+      // walks away from stops only that answer, never a later turn's.
+      let asking = false;
       res.on("close", () => {
         if (!res.writableEnded) {
           abort.abort();
-          call.brain.interrupt();
+          if (asking) call.brain.interrupt();
         }
       });
 
@@ -278,12 +284,12 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       };
 
       try {
-        if (call.brain.answering) {
-          call.brain.interrupt();
-          await call.brain.settle();
-        }
         let prompt: string;
         if (req.query.greet === "1") {
+          if (call.brain.answering) {
+            call.brain.interrupt();
+            await call.brain.settle();
+          }
           prompt = "(The call has just connected. Greet the person by name in one short, natural sentence and ask what they need. Do not use tools.)";
         } else {
           const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -305,6 +311,12 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
           }
           call.transcript.push({ who: "person", text: heard, at: new Date() });
           prompt = brainTurnText(heard, { applied: corrected.applied, unsure: transcript.unsure });
+          // Words said while the agent is still answering are answered next.
+          // Cutting the answer off here lost it before the person heard it
+          // (GRE-7828). The browser cancels an answer the person talks over,
+          // which interrupts it through the close handler above.
+          if (call.brain.answering) await call.brain.settle(ANSWER_WAIT_MS);
+          if (abort.signal.aborted) return res.end();
         }
 
         // Speak sentences in order, but synthesise each as soon as it is written.
@@ -327,6 +339,7 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
           });
         };
 
+        asking = true;
         for await (const event of call.brain.ask(prompt, abort.signal)) {
           if (event.type === "text") {
             for (const sentence of chunker.push(event.delta)) speak(sentence);
@@ -341,6 +354,7 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
             }
           }
         }
+        asking = false;
         await chain;
         if (spoken) call.transcript.push({ who: "agent", text: spoken, at: new Date() });
         manager.touch(call);

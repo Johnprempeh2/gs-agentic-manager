@@ -17,8 +17,10 @@ chat when the call ends.
    the chat, end the call) through the call's own MCP endpoint.
 4. Each sentence is turned into speech the moment it is written and streamed
    back, so the agent starts talking before it has finished thinking.
-5. If the person talks over the agent, playback stops at once and the brain
-   is interrupted (barge-in).
+5. If the person talks over the agent's voice, playback stops at once and the
+   brain is interrupted (barge-in). Talking while the agent is still thinking
+   cancels nothing: those words are answered next, after the answer in
+   progress, so the person always hears a reply.
 
 ## Choosing the setup (Settings, Voice calls)
 
