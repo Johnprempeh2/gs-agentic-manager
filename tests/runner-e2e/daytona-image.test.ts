@@ -76,6 +76,25 @@ describe("runner E2E Daytona image contract", () => {
     ]) {
       expect(dockerignore).toContain(developmentOnlyInput);
     }
+    const providerInstall = dockerfile.indexOf(
+      "pnpm install --frozen-lockfile --filter '@greatstone/paperclip-runner...'",
+    );
+    const runnerSourceCopy = dockerfile.indexOf(
+      "COPY packages ./packages",
+    );
+    const providerRevisionArg = dockerfile.indexOf(
+      "ARG GSAM_RUNNER_SOURCE_REVISION",
+    );
+    const cliInstall = dockerfile.indexOf("npm install -g");
+    const finalMetadataArgs = dockerfile.lastIndexOf(
+      "ARG GSAM_RUNNER_CONTENT_ID",
+    );
+    expect(providerInstall).toBeGreaterThan(0);
+    expect(runnerSourceCopy).toBeGreaterThan(0);
+    expect(runnerSourceCopy).toBeLessThan(providerInstall);
+    expect(providerInstall).toBeLessThan(providerRevisionArg);
+    expect(cliInstall).toBeGreaterThan(0);
+    expect(cliInstall).toBeLessThan(finalMetadataArgs);
   });
 
   it("hashes the audited image dependency closure rather than the repository revision", async () => {
