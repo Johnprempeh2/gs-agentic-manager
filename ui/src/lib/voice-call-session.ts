@@ -6,6 +6,12 @@ import { DEFAULT_VOICE_ACTIVITY, createVoiceActivityDetector, rmsLevel } from ".
  * utterance at a natural pause, sends it as 16 kHz WAV, plays back each
  * sentence of the answer the moment it arrives, and stops talking as soon as
  * the person talks over it (barge-in).
+ *
+ * An answer is only cut off once the person can hear it. Sound while the agent
+ * is still thinking (the person saying "hello?", a noise in the room) cancels
+ * nothing: words said then are answered next, in order. Cancelling on any
+ * sound threw away every answer before it played, so the person heard silence,
+ * spoke again and cancelled the next one too (GRE-7828).
  */
 
 export type VoiceCallPhase = "idle" | "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "ended" | "error";
@@ -104,7 +110,8 @@ export class VoiceCallSession {
   private vad = createVoiceActivityDetector();
   private preRoll: Float32Array[] = [];
   private utterance: Float32Array[] | null = null;
-  private turnAbort: AbortController | null = null;
+  /** Turns still being answered, oldest first; more than one when the person spoke while the agent thought. */
+  private turns = new Set<AbortController>();
   private playing: AudioBufferSourceNode | null = null;
   private playQueue: Promise<void> = Promise.resolve();
   private playGeneration = 0;
@@ -197,8 +204,13 @@ export class VoiceCallSession {
     if (callId) void voiceCallsApi.end(callId).catch(() => undefined);
   }
 
+  private abortTurns() {
+    for (const turn of this.turns) turn.abort();
+    this.turns.clear();
+  }
+
   private teardown() {
-    this.turnAbort?.abort();
+    this.abortTurns();
     this.stopPlayback();
     this.processor?.disconnect();
     this.source?.disconnect();
@@ -230,9 +242,11 @@ export class VoiceCallSession {
     }
 
     if (event === "start") {
-      // Barge-in: the person talks over the agent, so stop it at once.
-      if (this.snapshot.phase === "speaking" || this.snapshot.phase === "thinking" || this.pendingAudio > 0) {
-        this.turnAbort?.abort();
+      // Barge-in: the person talks over the agent, so stop it at once. Only
+      // while its voice is playing or queued: an answer still being thought
+      // out keeps going, or the person would never hear one.
+      if (agentTalking) {
+        this.abortTurns();
         this.stopPlayback();
       }
       this.utterance = [...this.preRoll];
@@ -293,9 +307,8 @@ export class VoiceCallSession {
   private async runTurn(audio: Blob | null) {
     const callId = this.callId;
     if (!callId) return;
-    this.turnAbort?.abort();
     const abort = new AbortController();
-    this.turnAbort = abort;
+    this.turns.add(abort);
     this.set({ phase: "thinking", activity: audio ? null : "Connecting", reply: "" });
     let endAfter = false;
     try {
@@ -322,6 +335,7 @@ export class VoiceCallSession {
             break;
         }
       }, abort.signal);
+      this.turns.delete(abort);
       if (abort.signal.aborted) return;
       if (endAfter) {
         await this.playQueue;
@@ -329,8 +343,9 @@ export class VoiceCallSession {
         this.set({ phase: "ended", activity: null });
         return;
       }
-      if (this.pendingAudio === 0 && this.snapshot.phase === "thinking") this.set({ phase: "listening", activity: null });
+      if (this.turns.size === 0 && this.pendingAudio === 0 && this.snapshot.phase === "thinking") this.set({ phase: "listening", activity: null });
     } catch (error) {
+      this.turns.delete(abort);
       if (abort.signal.aborted) return;
       this.fail(error);
     }

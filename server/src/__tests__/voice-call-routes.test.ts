@@ -85,6 +85,44 @@ describe("voice call routes", () => {
     expect(call.transcript.map((line) => line.who)).toEqual(["person", "agent"]);
   });
 
+  // GRE-7828: each new sound cut off the answer in progress, so the person
+  // never heard one. An answer is cut off only by the browser (barge-in).
+  it("does not cut off the answer in progress when the next turn hears nothing", async () => {
+    const manager = new VoiceCallManager();
+    const call = fakeCall();
+    (call.brain as unknown as { answering: boolean }).answering = true;
+    vi.mocked(call.speech.transcribe).mockResolvedValue({ text: "", unsure: [] });
+    manager.calls.set(call.id, call);
+    const res = await request(appWith(manager, { userId: "u1", source: "session" }))
+      .post("/api/voice-calls/call-1/turns")
+      .set("Content-Type", "audio/wav")
+      .send(Buffer.alloc(4000));
+    clearInterval(call.timer);
+    expect(res.text.trim().split("\n").map((line) => JSON.parse(line))).toEqual([{ type: "heard", text: "", unsure: [] }, { type: "done" }]);
+    expect(call.brain.interrupt).not.toHaveBeenCalled();
+    expect(call.brain.settle).not.toHaveBeenCalled();
+  });
+
+  it("answers words said while the agent is still answering after that answer, without cutting it off", async () => {
+    const manager = new VoiceCallManager();
+    const brainState = { answering: true };
+    const call = fakeCall();
+    Object.defineProperty(call.brain, "answering", { get: () => brainState.answering });
+    vi.mocked(call.brain.settle).mockImplementation(async () => {
+      brainState.answering = false;
+    });
+    manager.calls.set(call.id, call);
+    const res = await request(appWith(manager, { userId: "u1", source: "session" }))
+      .post("/api/voice-calls/call-1/turns")
+      .set("Content-Type", "audio/wav")
+      .send(Buffer.alloc(4000));
+    clearInterval(call.timer);
+    expect(call.brain.interrupt).not.toHaveBeenCalled();
+    expect(call.brain.settle).toHaveBeenCalledTimes(1);
+    const said = res.text.trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "say");
+    expect(said[0].text).toBe("Sure, one moment.");
+  });
+
   it("refuses someone else's call", async () => {
     const manager = new VoiceCallManager();
     const call = fakeCall();
