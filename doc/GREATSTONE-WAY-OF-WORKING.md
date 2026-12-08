@@ -416,8 +416,11 @@ Merging does not change the live app. A version goes live in these steps.
 
    It prints one line per merged pull request: the GRE id, the title and the
    issue's "Done when" items. A pull request with no `GRE-###` in its title or
-   branch name is flagged "NO GRE ID"; find its issue before the release note
-   goes out. It only reads git, `gh pr view` and the app. Tests:
+   branch name (for example a `claude/*` branch from John's own sessions) is
+   flagged "NO GRE ID" and listed under "Direct from John's sessions", grouped
+   by branch, with a "What to check" line taken from the pull request's test
+   plan ("no test plan in the PR" when it has none). Flint checks those lines
+   in the preview like any other. It only reads git, `gh pr view` and the app. Tests:
    `node --test scripts/greatstone-release-note.test.mjs`.
 4. **Preview (Flint).** Keystone hands the release issue to Flint with the
    `rc-*` tag and the release note. Flint starts the candidate on a copy of the
