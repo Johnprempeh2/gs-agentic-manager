@@ -71,6 +71,11 @@
 # "[sorted: <verdict> <date> <reason>]" and the header adds "Unsorted: N." (the
 # pending commits with no verdict). A malformed line gets a warning and is
 # ignored. The Monday sync moves the skip lines into doc/upstream-skipped.txt.
+# A "sorted-through <sha> <YYYY-MM-DD> <task> [note]" line in that file is the
+# baseline: commits at or before <sha> (its ancestors) that have no verdict line
+# get "[sorted: through <sha> <date> <task>]" and are not counted as unsorted.
+# The header then adds "Sorted through: <sha> (<date>, <task>)."; the last
+# such line wins.
 # A line in doc/upstream-adapt.txt whose commit is already skipped or taken
 # (skip file, taken file or a `taken` trailer) is stale: every run warns
 # "in adapt and skipped/taken: <sha>" on stderr. A line whose sha a commit
@@ -118,7 +123,7 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
-    -h|--help) sed -n '2,86p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,91p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -469,13 +474,27 @@ fi
 
 # --sorted: "<sha> <YYYY-MM-DD> take|adapt|skip <reason>". SORTED holds
 # "<full sha> <verdict> <date> <reason>" lines; the last one for a sha wins.
-SORTED=""
+# "sorted-through <sha> <YYYY-MM-DD> <task> [note]" is the baseline: the daily
+# checks before the file began sorted every upstream commit up to <sha>, so a
+# commit at or before it counts as sorted. THROUGH holds "<full sha> <date>
+# <task>" (the last line wins); a verdict line for a commit wins over it.
+SORTED="" THROUGH=""
 if [ -n "$SORTED_FILE" ]; then
   if [ ! -f "$SORTED_FILE" ]; then echo "error: --sorted $SORTED_FILE is not a file" >&2; exit 2; fi
   n=0
   while read -r sha since verdict reason; do
     n=$((n + 1))
     case "$sha" in ''|'#'*|'```'*) continue ;; esac
+    if [ "$sha" = "sorted-through" ]; then
+      read -r sha since verdict _ <<< "$since $verdict $reason"
+      if ! [[ "$sha" =~ ^[0-9a-fA-F]{7,40}$ && "$since" =~ $DATE_RE && -n "$verdict" ]]; then
+        echo "warning: $SORTED_FILE:$n is not 'sorted-through <sha> <YYYY-MM-DD> <task> [note]'" >&2
+        continue
+      fi
+      full="$(resolve "$sha" "$SORTED_FILE:$n")"
+      if [ -n "$full" ]; then THROUGH="$full $since $verdict"; fi
+      continue
+    fi
     if ! [[ "$sha" =~ ^[0-9a-fA-F]{7,40}$ && "$since" =~ $DATE_RE && "$verdict" =~ ^(take|adapt|skip)$ && -n "$reason" ]]; then
       echo "warning: $SORTED_FILE:$n is not '<sha> <YYYY-MM-DD> take|adapt|skip <reason>'" >&2
       continue
@@ -485,14 +504,12 @@ if [ -n "$SORTED_FILE" ]; then
   done < "$SORTED_FILE"
 fi
 UNSORTED=0
-
-# "  [sorted: <verdict> <date> <reason>]" for $1 (full sha), else nothing.
-sorted_mark() {
-  local entry
-  case "$NL$SORTED" in *"$NL$1 "*) ;; *) return 0 ;; esac
-  entry="$NL$SORTED"; entry="${entry##*"$NL$1 "}"; entry="${entry%%"$NL"*}"
-  printf '  [sorted: %s]' "$entry"
-}
+# "  [sorted: through <short sha> <date> <task>]" for the baseline commits.
+THROUGH_MARK=""
+if [ -n "$THROUGH" ]; then
+  read -r through_sha through_date through_task <<< "$THROUGH"
+  THROUGH_MARK="  [sorted: through $(git rev-parse --short "$through_sha") $through_date $through_task]"
+fi
 
 if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
 
@@ -713,6 +730,7 @@ OUR_MIGRATIONS="$(git ls-tree --name-only "$MAIN" "$MIGRATIONS_DIR/" \
 # One `git log` pass over the pending commits. For each commit that is not
 # taken or skipped, awk prints one line, fields split by \x1f:
 #   <full sha> <P if partial, else -> <%h %cs %s>[migration tag] <PR or empty> <1 if security-looking, else 0>
+#   <"<verdict> <date> <reason>" from --sorted, or T if at or before the sorted-through sha, else empty>
 # The migration tag is "  [migration: NNNN clash|free, ...]" for each
 # NNNN_*.sql the commit adds in $MIGRATIONS_DIR (clash when $MAIN has its own
 # NNNN). The PR is the "(#N)" at the end of the subject. Security-looking: the
@@ -722,13 +740,17 @@ OUR_MIGRATIONS="$(git ls-tree --name-only "$MAIN" "$MIGRATIONS_DIR/" \
 FS1=$'\x1f'
 PENDING="$(git log --reverse --no-merges --no-renames --name-status \
   --format='%x1e%H%x1f%h %cs %s%x1f%s%x1f%B%x1f' "$BASE..$UPSTREAM" ^"$MAIN" \
-  | MIGRATIONS_DIR="$MIGRATIONS_DIR" awk -v facts=<(printf '%s\n' "$DECIDED_FACTS"; printf '%s' "$OUR_MIGRATIONS" | awk 'NF { print "M " $0 }') '
+  | MIGRATIONS_DIR="$MIGRATIONS_DIR" awk -v facts=<(printf '%s\n' "$DECIDED_FACTS"; printf '%s' "$OUR_MIGRATIONS" | awk 'NF { print "M " $0 }'
+      [ -z "$THROUGH" ] || git rev-list "$through_sha" ^"$BASE" | awk '{ print "T " $0 }'
+      printf '%s' "$SORTED" | awk 'NF { print "S " $0 }') '
     BEGIN {
       while ((getline l < facts) > 0) {
         split(l, w, " ")
         if (w[1] == "X") drop[w[2]] = 1
         else if (w[1] == "P") part[w[2]] = 1
         else if (w[1] == "M") ours[w[2]] = 1
+        else if (w[1] == "T") through[w[2]] = 1
+        else if (w[1] == "S") sorted[w[2]] = substr(l, length(w[2]) + 4)
       }
       dir = ENVIRON["MIGRATIONS_DIR"] "/"
       RS = "\036"; FS = "\037"
@@ -760,11 +782,11 @@ PENDING="$(git log --reverse --no-merges --no-renames --name-status \
       pr = ""
       if (match($3, /\(#[0-9]+\)[[:space:]]*$/)) { pr = substr($3, RSTART + 2); sub(/\).*/, "", pr) }
       sec = (tolower($3) ~ ENVIRON["SECURITY_SUBJECT_RE"] || tolower($4) ~ ENVIRON["SECURITY_ID_RE"]) ? 1 : 0
-      printf "%s\037%s\037%s%s\037%s\037%s\n", $1, (($1 in part) ? "P" : "-"), $2, tag, pr, sec
+      printf "%s\037%s\037%s%s\037%s\037%s\037%s\n", $1, (($1 in part) ? "P" : "-"), $2, tag, pr, sec, (($1 in sorted) ? sorted[$1] : (($1 in through) ? "T" : ""))
     }')"
 
 security=() other=() partial=()
-while IFS="$FS1" read -r sha part line pr sec; do
+while IFS="$FS1" read -r sha part line pr sec verdict; do
   [ -n "$sha" ] || continue
   adapt_mark "$sha"
   line="$line$MARK"
@@ -773,8 +795,11 @@ while IFS="$FS1" read -r sha part line pr sec; do
   fi
   if [ "$part" = "P" ]; then partial+=("$line"); continue; fi
   if [ -n "$SORTED_FILE" ]; then
-    mark="$(sorted_mark "$sha")"
-    if [ -n "$mark" ]; then line="$line$mark"; else UNSORTED=$((UNSORTED + 1)); fi
+    case "$verdict" in
+      '') UNSORTED=$((UNSORTED + 1)) ;;
+      T) line="$line$THROUGH_MARK" ;;
+      *) line="$line  [sorted: $verdict]" ;;
+    esac
   fi
   ghsa="$(advisory_for "$sha" "$pr")$(watch_for "$pr")"
   if [ -n "$ghsa" ]; then
@@ -794,6 +819,7 @@ echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --s
 echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
 [ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
+[ -z "$THROUGH" ] || echo "Sorted through: $(git rev-parse --short "$through_sha") ($through_date, $through_task)."
 carried_line
 section() {
   local title="$1"; shift
