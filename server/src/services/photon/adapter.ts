@@ -30,6 +30,7 @@ import {
   type PhotonAttachmentLocator,
 } from "./attachments.js";
 import { MAX_ATTACHMENT_BYTES } from "../../attachment-types.js";
+import { markdownToPhoneText } from "./phone-text.js";
 
 export interface PhotonThread {
   lineId: string;
@@ -88,11 +89,17 @@ export function splitPhotonText(text: string, maximum = 4000): string[] {
   if (points.length) result.push(points.join(""));
   return result;
 }
-function textOf(message: AdapterPostableMessage): string {
-  if (typeof message === "string") return message;
-  if ("markdown" in message) return message.markdown;
+function textOf(
+  message: AdapterPostableMessage,
+  publicBaseUrl: string | null,
+): string {
+  // iMessage renders no Markdown; `raw` is already exact provider text.
+  const phone = (markdown: string) =>
+    markdownToPhoneText(markdown, { publicBaseUrl });
+  if (typeof message === "string") return phone(message);
+  if ("markdown" in message) return phone(message.markdown);
   if ("raw" in message) return message.raw;
-  if ("ast" in message) return stringifyMarkdown(message.ast);
+  if ("ast" in message) return phone(stringifyMarkdown(message.ast));
   if ("fallbackText" in message) return message.fallbackText ?? "";
   throw new Error("Photon requires a reviewed text or poll publication");
 }
@@ -115,6 +122,7 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
     readonly authentication: PhotonLineAuthentication,
     readonly state: PhotonState,
     client?: GrpcAdvancedIMessage,
+    readonly publicBaseUrl: () => string | null = () => null,
   ) {
     this.botUserId = authentication.identity.phoneNumber;
     this.client =
@@ -411,7 +419,7 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
   ): Promise<{ id: string; messageIds: string[] }> {
     const chat = await this.chatInfo(id);
     if (chat.isArchived) throw new Error("Photon conversation is unavailable");
-    const text = textOf(message);
+    const text = textOf(message, this.publicBaseUrl());
     const files =
       typeof message !== "string" && "files" in message
         ? (message.files ?? [])
