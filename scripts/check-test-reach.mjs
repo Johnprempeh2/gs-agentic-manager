@@ -159,26 +159,35 @@ export function testPatternsIn(commands) {
 
 // Whole-project vitest runs in workflow steps: `pnpm --dir <dir> exec vitest run`
 // runs that folder's vitest.config.ts, minus each `--exclude <glob>` (relative
-// to <dir>) on the same line. Other options take the --name=value form; a run
-// with a file filter (any other bare word) is not counted.
+// to <dir>) on the same line. `vitest run --config <dir>/vitest.config.ts`
+// (a package.json script such as test:e2e:runner:unit, GRE-7874) runs <dir>'s
+// config the same way. Other options take the --name=value form; a run with a
+// file filter (any other bare word) is not counted.
 export function vitestRunsIn(commands) {
   const runs = [];
   for (const command of commands) {
     for (const line of command.split("\n")) {
-      const match = /\bpnpm\s+--dir\s+(\S+)\s+exec\s+vitest\s+run\b(.*)$/.exec(line);
+      const match = /(?:\bpnpm\s+--dir\s+(\S+)\s+exec\s+)?\bvitest\s+run\b(.*)$/.exec(line);
       if (!match) continue;
       const words = match[2].trim().split(/\s+/).filter(Boolean);
       const exclude = [];
+      let config = null;
       let filtered = false;
       for (let i = 0; i < words.length; i += 1) {
         if (words[i] === "--exclude") {
           exclude.push(words[i + 1]);
           i += 1;
+        } else if (words[i] === "--config") {
+          config = words[i + 1];
+          i += 1;
         } else if (!words[i].startsWith("-")) {
           filtered = true;
         }
       }
-      if (!filtered) runs.push({ dir: match[1].replace(/^\.\//, "").replace(/\/$/, ""), exclude });
+      const configDir = config && /^(.+)\/vitest\.config\.(?:m?ts|js)$/.exec(config.replace(/^\.\//, ""))?.[1];
+      const dir = match[1] ?? configDir;
+      if (!dir || filtered || (match[1] && config)) continue;
+      runs.push({ dir: dir.replace(/^\.\//, "").replace(/\/$/, ""), exclude });
     }
   }
   return runs;
