@@ -135,6 +135,8 @@ import {
   type SuccessfulRunHandoffNotice,
 } from "./successful-run-handoff.js";
 import {
+  LOW_TRUST_SECRET_BINDING_DENIED_ACTION,
+  LOW_TRUST_SECRET_BINDING_DENIED_REASON,
   SANDBOX_PROVIDER_PLUGIN_NOT_READY_REASON,
   sandboxProviderPluginRemedy,
   buildExecutionReviewParticipantRecoveryNoticeSeed,
@@ -2644,6 +2646,8 @@ export function recoveryService(
                   : recoveryCause === "configuration_incomplete"
                     ? readConfigurationIncompletePayload(input.latestRun)?.reason === "ai_connection_unavailable"
                       ? "Reconnect the selected AI account or choose an available connection, then continue the task."
+                      : readConfigurationIncompletePayload(input.latestRun)?.reason === LOW_TRUST_SECRET_BINDING_DENIED_REASON
+                      ? LOW_TRUST_SECRET_BINDING_DENIED_ACTION
                       : readConfigurationIncompletePayload(input.latestRun)
                         ?.reason === SANDBOX_PROVIDER_PLUGIN_NOT_READY_REASON
                       ? `Board operator: the sandbox provider plugin named in the run failure is not ready; ${sandboxProviderPluginRemedy(
@@ -4267,9 +4271,25 @@ export function recoveryService(
       input.issue.companyId,
       input.issue.id,
     );
+    // GRE-7845: only a person can link the sender or reassign the task, so
+    // name the task's responsible user (the chat sponsor) as the unblock owner.
+    const lowTrustSecretDenied =
+      recoveryCause === "configuration_incomplete" &&
+      readConfigurationIncompletePayload(input.latestRun)?.reason ===
+        LOW_TRUST_SECRET_BINDING_DENIED_REASON;
     const updated = await issuesSvc.update(input.issue.id, {
       status: "blocked",
       blockedByIssueIds: blockerIds,
+      ...(lowTrustSecretDenied
+        ? {
+            unblockDescriptor: {
+              owner: input.issue.responsibleUserId
+                ? { userId: input.issue.responsibleUserId }
+                : "board",
+              action: LOW_TRUST_SECRET_BINDING_DENIED_ACTION,
+            },
+          }
+        : {}),
     });
     if (!updated) return null;
     if (isProviderQuotaWait) return updated;
