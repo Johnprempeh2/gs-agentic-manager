@@ -23,6 +23,28 @@ test("a negative fixture proves that a core import is rejected", async () => {
   assert.ok(violations[0].file.startsWith(defaultPackageRoot));
 });
 
+test("a negative fixture proves that workspace packages stay outside the boundary", async () => {
+  const violations = await checkForbiddenImports({
+    scanRoots: ["test-fixtures/forbidden-workspace-import"],
+    cargoRoots: [],
+    checkManifest: false,
+  });
+
+  assert.deepEqual(
+    violations.map(({ specifier, reason }) => ({ specifier, reason })),
+    [
+      {
+        specifier: "@greatstone/paperclip-eval-kernel",
+        reason: "reviewed workspace package may be imported only under src/eval/",
+      },
+      {
+        specifier: "@greatstone/shared",
+        reason: "GS Agentic Manager workspace packages are outside the standalone boundary",
+      },
+    ],
+  );
+});
+
 test("a negative Cargo fixture proves that a core path dependency is rejected", async () => {
   const violations = await checkForbiddenImports({
     scanRoots: [],

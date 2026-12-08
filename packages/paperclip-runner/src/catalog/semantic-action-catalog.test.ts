@@ -20,14 +20,17 @@ const packageRoot = resolve(
 );
 
 describe("semantic action catalog", () => {
-  it("advertises only icons accepted by the project API on both tool surfaces", async () => {
-    const { PROJECT_ICON_NAMES } = await import("../../../shared/src/constants.js");
+  // Parity with the project API's icon list lives in
+  // server/src/__tests__/runner-project-icon-parity.test.ts, outside the runner boundary.
+  it("advertises the same project icons on both tool surfaces", () => {
     const ajv = new Ajv2020({ allErrors: true, allowUnionTypes: true, strict: true });
+    const icons = (createProjectAction.live.descriptor.inputSchema as { properties: { icon: { enum: unknown[] } } }).properties.icon.enum;
+    expect(icons).toContain(null);
     for (const schema of [createProjectAction.live.descriptor.inputSchema, paperclipSemanticAction("create_project")!.inputSchema]) {
       const validate = ajv.compile(schema);
       const input = { name: "Onboarding", idempotencyKey: "onboarding" };
-      expect(schema).toMatchObject({ properties: { icon: { enum: [...PROJECT_ICON_NAMES, null] } } });
-      for (const icon of [...PROJECT_ICON_NAMES, null]) expect(validate({ ...input, icon }), String(icon)).toBe(true);
+      expect(schema).toMatchObject({ properties: { icon: { enum: icons } } });
+      for (const icon of icons) expect(validate({ ...input, icon }), String(icon)).toBe(true);
       expect(validate({ ...input, icon: "users" })).toBe(false);
     }
   });

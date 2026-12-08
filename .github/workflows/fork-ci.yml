@@ -400,7 +400,9 @@ jobs:
             packages/paperclip-runner/scripts/aws-agentcore-provisioning.test.mjs \
             packages/paperclip-runner/scripts/build-verified-provider-entrypoints.test.mjs \
             packages/paperclip-runner/scripts/check-capability-inventory.test.mjs \
+            packages/paperclip-runner/scripts/check-forbidden-imports.test.mjs \
             packages/paperclip-runner/scripts/check-numbered-milestones.test.mjs \
+            packages/paperclip-runner/scripts/check-tracked-imports.test.mjs \
             packages/paperclip-runner/scripts/local-provider-smoke-environment.test.mjs \
             packages/paperclip-runner/scripts/materialize-opencode-binary.test.mjs \
             packages/paperclip-runner/scripts/public-eval-chat.test.mjs \

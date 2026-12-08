@@ -40,6 +40,24 @@ test("a negative fixture proves that an untracked module is rejected", async () 
   assert.ok(violations.every((violation) => violation.file === consumer));
 });
 
+test("module specifiers inside string and template literals are not imports", async () => {
+  const source = resolve(defaultPackageRoot, "test-fixtures/string-literal-import/fixture-source.ts");
+  const violations = await checkTrackedImports({
+    scanRoots: ["test-fixtures/string-literal-import"],
+    trackedFiles: [source],
+  });
+
+  // Only the code-level imports remain: one inside a `${}` expression and one
+  // after the literals, which also proves the scan resumes correctly.
+  assert.deepEqual(
+    violations.map(({ specifier, line }) => ({ specifier, line })),
+    [
+      { specifier: "./absent-real.js", line: 11 },
+      { specifier: "./in-template-expression.js", line: 7 },
+    ],
+  );
+});
+
 test("every package.json script entry point is tracked", async () => {
   assert.deepEqual(await checkTrackedScriptEntryPoints(), []);
 });

@@ -79,16 +79,33 @@ function isForbiddenBrowserPackage(specifier) {
   );
 }
 
-function violationReason({ file, packageRoot, specifier }) {
+// Workspace packages the runner may use, each reviewed once with its reason.
+// A reviewed package stays a development dependency and may be imported only
+// under its listed source roots.
+const REVIEWED_WORKSPACE_DEPENDENCIES = new Map([
+  [
+    "@greatstone/paperclip-eval-kernel",
+    {
+      // GRE-7860: a workspace-private, development-only eval kernel behind the
+      // ./evals integration export; scripts/check-package-boundaries.mjs keeps
+      // it out of the runtime dependencies.
+      importRoots: ["src/eval/"],
+    },
+  ],
+]);
+
+async function publicRunnerImports(packageRoot) {
+  const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8"));
+  return new Set(
+    Object.keys(manifest.exports ?? {})
+      .filter((subpath) => subpath.startsWith("./"))
+      .map((subpath) => `@greatstone/paperclip-runner/${subpath.slice(2)}`),
+  );
+}
+
+function violationReason({ file, packageRoot, specifier, publicRunnerImports }) {
   const relativeFile = relative(packageRoot, file).split(/[\\/]/).join("/");
   const isExampleConsumer = relativeFile.startsWith("examples/");
-  const publicRunnerImports = new Set([
-    "@greatstone/paperclip-runner/browser",
-    "@greatstone/paperclip-runner/react",
-    "@greatstone/paperclip-runner/standalone",
-    "@greatstone/paperclip-runner/testing",
-    "@greatstone/paperclip-runner/styles.css",
-  ]);
   if (
     specifier.startsWith("@greatstone/paperclip-runner/") &&
     !publicRunnerImports.has(specifier)
@@ -103,7 +120,13 @@ function violationReason({ file, packageRoot, specifier }) {
     specifier !== "@greatstone/paperclip-runner" &&
     !publicRunnerImports.has(specifier)
   ) {
-    return "GS Agentic Manager workspace packages are outside the standalone boundary";
+    const reviewed = REVIEWED_WORKSPACE_DEPENDENCIES.get(specifier);
+    if (reviewed === undefined) {
+      return "GS Agentic Manager workspace packages are outside the standalone boundary";
+    }
+    if (!reviewed.importRoots.some((root) => relativeFile.startsWith(root))) {
+      return `reviewed workspace package may be imported only under ${reviewed.importRoots.join(", ")}`;
+    }
   }
 
   if (
@@ -152,7 +175,7 @@ async function manifestViolations(packageRoot) {
   const unreviewedDevelopmentDependencies = Object.keys(
     manifest.devDependencies ?? {},
   ).filter(
-    (name) => name.startsWith("@greatstone/"),
+    (name) => name.startsWith("@greatstone/") && !REVIEWED_WORKSPACE_DEPENDENCIES.has(name),
   );
   return [...runtimeDependencies, ...unreviewedDevelopmentDependencies]
     .filter(
@@ -217,6 +240,7 @@ export async function checkForbiddenImports({
 } = {}) {
   const violations = [];
   const files = [];
+  const runnerImports = await publicRunnerImports(packageRoot);
   for (const root of scanRoots) {
     files.push(...(await collectSourceFiles(resolve(packageRoot, root))));
   }
@@ -224,7 +248,12 @@ export async function checkForbiddenImports({
   for (const file of files.sort()) {
     const source = await readFile(file, "utf8");
     for (const { specifier, offset } of findSpecifiers(source)) {
-      const reason = violationReason({ file, packageRoot, specifier });
+      const reason = violationReason({
+        file,
+        packageRoot,
+        specifier,
+        publicRunnerImports: runnerImports,
+      });
       if (reason === null) {
         continue;
       }

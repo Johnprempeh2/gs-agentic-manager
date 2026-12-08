@@ -48,6 +48,120 @@ function isRelative(specifier) {
   return specifier.startsWith("./") || specifier.startsWith("../");
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of",
+  "return", "throw", "typeof", "void", "yield",
+]);
+
+function regexMayStartAt(source, index) {
+  let before = index - 1;
+  while (before >= 0 && /\s/.test(source[before])) {
+    before -= 1;
+  }
+  if (before < 0) {
+    return true;
+  }
+  if (/[A-Za-z0-9_$]/.test(source[before])) {
+    const word = source.slice(0, before + 1).match(/[A-Za-z_$][A-Za-z0-9_$]*$/)?.[0];
+    return word !== undefined && REGEX_PRECEDING_KEYWORDS.has(word);
+  }
+  return !/[)\]'"`]/.test(source[before]);
+}
+
+/**
+ * Offset ranges covered by string and template literal text (not `${}`
+ * expressions). Fixture sources a test writes to disk live in these, and their
+ * module specifiers are data, not imports of this package.
+ */
+export function findLiteralRanges(source) {
+  const ranges = [];
+  // One open-brace count per template expression we are inside.
+  const templateExpressions = [];
+  let index = 0;
+
+  const scanTemplate = (start) => {
+    let cursor = start;
+    while (cursor < source.length) {
+      const char = source[cursor];
+      if (char === "\\") {
+        cursor += 2;
+      } else if (char === "`") {
+        ranges.push([start, cursor]);
+        return cursor + 1;
+      } else if (char === "$" && source[cursor + 1] === "{") {
+        ranges.push([start, cursor]);
+        templateExpressions.push(0);
+        return cursor + 2;
+      } else {
+        cursor += 1;
+      }
+    }
+    ranges.push([start, cursor]);
+    return cursor;
+  };
+
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === "/" && next === "/") {
+      const end = source.indexOf("\n", index);
+      index = end === -1 ? source.length : end;
+    } else if (char === "/" && next === "*") {
+      const end = source.indexOf("*/", index + 2);
+      index = end === -1 ? source.length : end + 2;
+    } else if (char === "'" || char === '"') {
+      let cursor = index + 1;
+      while (cursor < source.length && source[cursor] !== char && source[cursor] !== "\n") {
+        cursor += source[cursor] === "\\" ? 2 : 1;
+      }
+      ranges.push([index + 1, cursor]);
+      index = cursor + 1;
+    } else if (char === "`") {
+      index = scanTemplate(index + 1);
+    } else if (char === "/" && regexMayStartAt(source, index)) {
+      let cursor = index + 1;
+      let inClass = false;
+      while (cursor < source.length && source[cursor] !== "\n") {
+        const current = source[cursor];
+        if (current === "\\") {
+          cursor += 1;
+        } else if (current === "[") {
+          inClass = true;
+        } else if (current === "]") {
+          inClass = false;
+        } else if (current === "/" && !inClass) {
+          break;
+        }
+        cursor += 1;
+      }
+      index = cursor + 1;
+    } else if (char === "{" && templateExpressions.length > 0) {
+      templateExpressions[templateExpressions.length - 1] += 1;
+      index += 1;
+    } else if (char === "}" && templateExpressions.length > 0) {
+      const depth = templateExpressions.length - 1;
+      if (templateExpressions[depth] === 0) {
+        templateExpressions.pop();
+        index = scanTemplate(index + 1);
+      } else {
+        templateExpressions[depth] -= 1;
+        index += 1;
+      }
+    } else {
+      index += 1;
+    }
+  }
+  return ranges;
+}
+
+/** Import specifiers whose `import`, `export` or `require` keyword is code. */
+export function findCodeSpecifiers(source) {
+  const ranges = findLiteralRanges(source);
+  return findSpecifiers(source).filter(
+    ({ offset }) => !ranges.some(([start, end]) => offset >= start && offset < end),
+  );
+}
+
 /**
  * Every on-disk path a bundler or `tsc` could pick for this specifier. The
  * check only needs one of them to be tracked.
@@ -131,7 +245,7 @@ export async function checkTrackedImports({
   const suspects = [];
   for (const file of files) {
     const source = await readFile(file, "utf8");
-    for (const { specifier, offset } of findSpecifiers(source)) {
+    for (const { specifier, offset } of findCodeSpecifiers(source)) {
       if (!isRelative(specifier) || /[?*]|\$\{/.test(specifier)) {
         continue;
       }
