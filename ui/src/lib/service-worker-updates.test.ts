@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startServiceWorkerUpdates } from "./service-worker-updates";
+import { APP_UPDATE_READY_EVENT, startServiceWorkerUpdates } from "./service-worker-updates";
 
 type Listener = () => void;
 
@@ -84,6 +84,19 @@ describe("startServiceWorkerUpdates", () => {
 
     docState.emit("visibilitychange");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the page an update is ready when the takeover lands while it is on screen", async () => {
+    const { container, emit } = fakeContainer({ controlled: true });
+    const docState = fakeDocument("visible");
+    const view = new EventTarget();
+    const ready = vi.fn();
+    view.addEventListener(APP_UPDATE_READY_EVENT, ready);
+    Object.assign(docState.doc, { defaultView: view });
+    startServiceWorkerUpdates({ container, documentRef: docState.doc, reload: vi.fn() });
+
+    emit("controllerchange");
+    expect(ready).toHaveBeenCalledTimes(1);
   });
 
   it("does not reload on a first-ever install", async () => {

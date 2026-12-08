@@ -86,6 +86,34 @@ describe("voice calls UI", () => {
     }
   });
 
+  it("on an iPhone, switches to a call audio session so silent mode does not mute the agent", async () => {
+    mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
+    const types: string[] = [];
+    const audioSession = { set type(value: string) { types.push(value); }, get type() { return types.at(-1) ?? "auto"; } };
+    const refused = Object.assign(new Error("denied"), { name: "NotAllowedError" });
+    class FakeAudioContext { state = "running"; resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }
+    const saved = {
+      mediaDevices: Object.getOwnPropertyDescriptor(navigator, "mediaDevices"),
+      audioContext: (window as { AudioContext?: unknown }).AudioContext,
+    };
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: vi.fn().mockRejectedValue(refused) }, configurable: true });
+    Object.defineProperty(navigator, "audioSession", { value: audioSession, configurable: true });
+    (window as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      await render(<VoiceCallHeaderButton companyId="c1" agent={{ id: "phone-a3", name: "Mikey" }} isMobile />);
+      await vi.waitFor(() => expect(container.querySelector("[data-testid=voice-call-header-start]")).not.toBeNull());
+      await act(async () => (container.querySelector("[data-testid=voice-call-header-start]") as HTMLButtonElement).click());
+      await flush();
+      // Set before the call's audio starts, and handed back when it ends.
+      expect(types).toEqual(["play-and-record", "auto"]);
+    } finally {
+      if (saved.mediaDevices) Object.defineProperty(navigator, "mediaDevices", saved.mediaDevices);
+      else delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      delete (navigator as { audioSession?: unknown }).audioSession;
+      (window as { AudioContext?: unknown }).AudioContext = saved.audioContext;
+    }
+  });
+
   it("on desktop, offers a labelled Call button in the header and no bar until a call starts", async () => {
     mockVoiceCallsApi.status.mockResolvedValue({ enabled: true, detail: null, speech: "local", model: "haiku", maxMinutes: 30 });
     await render(
