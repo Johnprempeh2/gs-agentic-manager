@@ -17,6 +17,15 @@ const ISSUES = {
   "GRE-60": "No acceptance section here.",
 };
 
+// Pull request bodies that the fake gh returns for `gh pr view <n> --json body`.
+const BODIES = {
+  41: "## Summary\nFix.\n\n## Test plan\n- [x] `pnpm test`\n- open the board\n\n## Risks\n- none",
+  46: "## What Changed\n- a\n\n## Verification\n\n- `npx vitest run src/chat` (3 pass)\n- tsc: no new errors\n\n## Risks\n- none",
+  47: "## Summary\nNo plan here.\n- just a list\n\n## Latest notes\n- not a test plan",
+  49: "## Summary\nx\n\n## Tests\n- `pnpm test:run` passes",
+  48: "Intro.\n\n**Test plan**\nOpen Messages on a phone.\nSend a message.\n",
+};
+
 // main: live tag, a merged PR with an id, one without, a squash merge whose
 // branch only gh knows, a direct commit, and a PR whose issue cannot be read.
 function fixture() {
@@ -38,7 +47,8 @@ function fixture() {
     git(repo, "commit", "--quiet", "-m", message);
   };
   const mergePr = (pr, branch, title, file) => {
-    git(repo, "checkout", "--quiet", "-b", branch);
+    // -B: one branch can carry more than one pull request.
+    git(repo, "checkout", "--quiet", "-B", branch);
     commit("work", file);
     git(repo, "checkout", "--quiet", "main");
     git(repo, "merge", "--quiet", "--no-ff", branch, "-m", `Merge pull request #${pr} from owner/${branch}`, "-m", title);
@@ -53,6 +63,7 @@ function fixture() {
   mergePr(44, "GRE-77-missing", "feat: issue the app does not know (GRE-77)");
 
   writeFileSync(join(dir, "issues.json"), JSON.stringify(ISSUES));
+  writeFileSync(join(dir, "bodies.json"), JSON.stringify(BODIES));
   const fake = (name, body) => {
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >> "${log}"\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
@@ -61,7 +72,11 @@ function fixture() {
 desc="$(jq -r --arg id "$id" '.[$id] // empty' "${join(dir, "issues.json")}")"
 [ -n "$desc" ] || exit 22
 jq -n --arg d "$desc" '{description: $d}'`);
-  fake("gh", `[ "$1 $2" = "pr view" ] && [ "$3" = 42 ] && echo GRE-49-release-card`);
+  fake("gh", `[ "$1 $2" = "pr view" ] || exit 1
+case "$*" in
+  *"--json body"*) jq -r --arg n "$3" '.[$n] // ""' "${join(dir, "bodies.json")}" ;;
+  *) [ "$3" = 42 ] && echo GRE-49-release-card ;;
+esac`);
   return { dir, repo, bin, log, mergePr };
 }
 
@@ -83,12 +98,16 @@ test("one line per merge, GRE id and Done when, flags missing ids", () => {
     assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout.trimEnd().split("\n");
     assert.deepEqual(lines, [
+      "Other merges:",
       "- #40 GRE-55 feat(ui): Decisions: Focus mode — Done when: Focus mode shows one card.; Works at phone width.",
-      "- #41 NO GRE ID fix: something with no issue (branch: fix/no-ticket)",
       "- #42 GRE-49 docs: one release card per day — Done when: one release card per day.",
       `- commit ${lines[3].split(" ")[2]} NO PR chore: direct push`,
       "- #43 GRE-60 fix(liveness): flag a blocked issue (GRE-60) — Done when: (no Done when in issue)",
       "- #44 GRE-77 feat: issue the app does not know (GRE-77) — Done when: (issue not read)",
+      "",
+      "Direct from John's sessions:",
+      "- branch fix/no-ticket:",
+      "  - #41 NO GRE ID fix: something with no issue (branch: fix/no-ticket) — What to check: `pnpm test`; open the board",
       "6 merged since live-2026-09-01.1 (to main); 2 flagged.",
     ]);
 
@@ -127,13 +146,60 @@ test("a merge with a migration is listed first under Big changes", () => {
   }
 });
 
+test("PRs with no GRE id are listed by branch with a What to check line", () => {
+  const fx = fixture();
+  try {
+    fx.mergePr(46, "claude/project-thread-abc", "Chat: steady scroll on phones");
+    fx.mergePr(47, "claude/other-xyz", "Docs: tidy");
+    fx.mergePr(48, "claude/project-thread-abc", "Chat: send button size");
+    fx.mergePr(49, "claude/other-xyz", "Calls: silent mode");
+    const r = run(fx, ["live-2026-09-01.1", "main", "--no-app"]);
+    assert.equal(r.status, 0, r.stderr);
+    const out = r.stdout.trimEnd();
+    const section = out.slice(out.indexOf("Direct from John's sessions:")).split("\n");
+    assert.deepEqual(section, [
+      "Direct from John's sessions:",
+      "- branch fix/no-ticket:",
+      "  - #41 NO GRE ID fix: something with no issue (branch: fix/no-ticket) — What to check: `pnpm test`; open the board",
+      "- branch claude/project-thread-abc:",
+      "  - #46 NO GRE ID Chat: steady scroll on phones (branch: claude/project-thread-abc) — What to check: `npx vitest run src/chat` (3 pass); tsc: no new errors",
+      "  - #48 NO GRE ID Chat: send button size (branch: claude/project-thread-abc) — What to check: Open Messages on a phone. Send a message.",
+      "- branch claude/other-xyz:",
+      "  - #47 NO GRE ID Docs: tidy (branch: claude/other-xyz) — What to check: no test plan in the PR",
+      "  - #49 NO GRE ID Calls: silent mode (branch: claude/other-xyz) — What to check: `pnpm test:run` passes",
+      "10 merged since live-2026-09-01.1 (to main); 6 flagged.",
+    ]);
+    // GRE merges stay under their own heading, above the new section.
+    assert.match(out, /^Other merges:\n- #40 GRE-55 /);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test("a range with only GRE PRs has no Direct section and no headings", () => {
+  const fx = fixture();
+  try {
+    git(fx.repo, "tag", "live-2026-09-02.1");
+    fx.mergePr(45, "GRE-61-only", "feat: only GRE work");
+    const r = run(fx, ["live-2026-09-02.1", "main", "--no-app"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /Direct from|Other merges|branch /);
+    assert.deepEqual(r.stdout.trimEnd().split("\n"), [
+      "- #45 GRE-61 feat: only GRE work — Done when: (app not read)",
+      "1 merged since live-2026-09-02.1 (to main); 0 flagged.",
+    ]);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
 test("--no-app --no-gh calls neither curl nor gh", () => {
   const fx = fixture();
   try {
     const r = run(fx, ["live-2026-09-01.1", "main", "--no-app", "--no-gh"]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^- #40 GRE-55 .* — Done when: \(app not read\)$/m);
-    assert.match(r.stdout, /^- #42 NO GRE ID docs: one release card per day \(branch: unknown\)$/m);
+    assert.match(r.stdout, /^  - #42 NO GRE ID docs: one release card per day \(branch: unknown\) — What to check: \(PR not read\)$/m);
     assert.equal(existsSync(fx.log), false);
   } finally {
     rmSync(fx.dir, { recursive: true, force: true });
