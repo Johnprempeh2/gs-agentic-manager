@@ -105,7 +105,18 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     }).catch(() => undefined);
   };
 
-  const manager = opts.manager ?? new VoiceCallManager(saveTranscript, (call, reason) => writeFollowUp(call, reason));
+  // Answers the person never heard go on the call's task as one comment from
+  // the agent, so a call with no sound still gets them an answer (GRE-7882).
+  const postUnplayed = async (call: VoiceCall, comment: string) => {
+    try {
+      const chat = await gsamRequest<{ id: string }>(call.tools, `/companies/${call.companyId}/chats/${encodeURIComponent(call.agentId)}`, { method: "POST", body: {} });
+      await issueService(db).addComment(chat.id, comment, { agentId: call.agentId });
+    } catch (error) {
+      logger.warn({ err: error, callId: call.id }, "Could not post the voice call's unplayed answers");
+    }
+  };
+
+  const manager = opts.manager ?? new VoiceCallManager(saveTranscript, (call, reason) => writeFollowUp(call, reason), postUnplayed);
   const instanceSettings = instanceSettingsService(db);
   const currentSettings = async () => resolveVoiceCallSettings(env, (await instanceSettings.getGeneral()).voiceCalls);
 
@@ -283,9 +294,13 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
         if (!abort.signal.aborted) res.write(`${JSON.stringify(event)}\n`);
       };
 
+      // The greeting answers nothing, so only answers to the person are kept
+      // until the browser says they played.
+      const greet = req.query.greet === "1";
+      let answerId: string | null = null;
       try {
         let prompt: string;
-        if (req.query.greet === "1") {
+        if (greet) {
           if (call.brain.answering) {
             call.brain.interrupt();
             await call.brain.settle();
@@ -328,6 +343,10 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
           const text = speakable(sentence);
           if (!text) return;
           spoken += (spoken ? " " : "") + text;
+          if (!greet) {
+            answerId ??= call.answers.open();
+            call.answers.add(answerId, text);
+          }
           const index = seq++;
           const audio = call.speech.synthesize(text, abort.signal).catch((error: unknown) => {
             logger.warn({ err: error }, "Voice synthesis failed");
@@ -335,7 +354,7 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
           });
           chain = chain.then(async () => {
             const result = await audio;
-            write({ type: "say", seq: index, text, audio: result ? result.audio.toString("base64") : null, contentType: result?.contentType ?? null });
+            write({ type: "say", seq: index, text, audio: result ? result.audio.toString("base64") : null, contentType: result?.contentType ?? null, answerId });
           });
         };
 
@@ -373,6 +392,16 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       if (!res.writableEnded) res.end();
     },
   );
+
+  // The browser played this answer to the end. Accepted while the call
+  // closes too: the agent's goodbye plays after the server has ended the call.
+  router.post("/voice-calls/:callId/answers/:answerId/played", async (req, res) => {
+    const call = manager.getOrClosing(req.params.callId as string);
+    if (!call) throw notFound("This call has ended");
+    if (req.actor.type !== "board" || req.actor.userId !== call.userId) throw forbidden("Not your call");
+    call.answers.markPlayed(req.params.answerId as string);
+    res.status(204).end();
+  });
 
   router.delete("/voice-calls/:callId", async (req, res) => {
     const call = ownCall(req);

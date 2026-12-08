@@ -109,6 +109,68 @@ export interface TranscriptLine {
   at: Date;
 }
 
+/**
+ * Every answer the agent spoke on a call, and whether the browser played it
+ * to the end. An answer the browser never confirms (cut off, no sound, a
+ * dropped line, the call ending first) is posted on the call's task when the
+ * call ends, so the person still gets it (GRE-7882).
+ */
+export class VoiceAnswerLedger {
+  private readonly answers: { id: string; text: string; played: boolean }[] = [];
+  private waiters: (() => void)[] = [];
+
+  open(): string {
+    const id = randomUUID();
+    this.answers.push({ id, text: "", played: false });
+    return id;
+  }
+
+  add(id: string, sentence: string) {
+    const answer = this.answers.find((item) => item.id === id);
+    if (answer) answer.text = answer.text ? `${answer.text} ${sentence}` : sentence;
+  }
+
+  markPlayed(id: string) {
+    const answer = this.answers.find((item) => item.id === id);
+    if (!answer || answer.played) return;
+    answer.played = true;
+    if (this.unplayed().length === 0) this.wake();
+  }
+
+  /** The text of every answer not played to the end, oldest first. */
+  unplayed(): string[] {
+    return this.answers.filter((item) => !item.played && item.text).map((item) => item.text);
+  }
+
+  /** Waits until every answer has played, or at most this long. */
+  settled(maxMs: number): Promise<void> {
+    if (this.unplayed().length === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.wake(), maxMs);
+      timer.unref?.();
+      this.waiters.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  private wake() {
+    const waiters = this.waiters;
+    this.waiters = [];
+    for (const waiter of waiters) waiter();
+  }
+}
+
+/** The one comment that holds a call's unplayed answers, or null when every answer played. */
+export function unplayedAnswersComment(answers: string[]): string | null {
+  if (answers.length === 0) return null;
+  return ["From the voice call (did not play):", ...answers].join("\n\n").slice(0, 10_000);
+}
+
+/** How long a call the agent ended waits for the browser to finish playing its goodbye. */
+export const UNPLAYED_ANSWER_GRACE_MS = 20_000;
+
 export interface VoiceCall {
   id: string;
   companyId: string;
@@ -125,6 +187,7 @@ export interface VoiceCall {
   startedAt: Date;
   lastActiveAt: Date;
   transcript: TranscriptLine[];
+  answers: VoiceAnswerLedger;
   endRequested: boolean;
   handedOffIssueId: string | null;
   followUp: boolean;
@@ -154,11 +217,15 @@ export interface StartVoiceCallInput {
 
 export class VoiceCallManager {
   readonly calls = new Map<string, VoiceCall>();
+  /** Calls being closed: the browser can still confirm an answer played. */
+  private readonly closing = new Map<string, VoiceCall>();
 
   constructor(
     private readonly onEnded: (call: VoiceCall, reason: string) => Promise<void> | void = () => {},
     /** Runs after the call is closed to the caller, while its brain is still up (the follow-up message). */
     private readonly beforeStop: (call: VoiceCall, reason: string) => Promise<void> | void = () => {},
+    /** Posts the comment holding the answers the person never heard, before the call's key goes. */
+    private readonly onUnplayed: (call: VoiceCall, comment: string) => Promise<void> | void = () => {},
   ) {}
 
   start(input: StartVoiceCallInput): VoiceCall {
@@ -211,6 +278,7 @@ export class VoiceCallManager {
       startedAt: new Date(),
       lastActiveAt: new Date(),
       transcript: [],
+      answers: new VoiceAnswerLedger(),
       endRequested: false,
       handedOffIssueId: null,
       followUp: settings.followUp,
@@ -226,6 +294,11 @@ export class VoiceCallManager {
 
   get(id: string): VoiceCall | undefined {
     return this.calls.get(id);
+  }
+
+  /** A live call, or one still closing. */
+  getOrClosing(id: string): VoiceCall | undefined {
+    return this.calls.get(id) ?? this.closing.get(id);
   }
 
   touch(call: VoiceCall) {
@@ -244,14 +317,30 @@ export class VoiceCallManager {
     const call = this.calls.get(id);
     if (!call) return;
     this.calls.delete(id);
+    this.closing.set(id, call);
     clearInterval(call.timer);
+    // When the agent hangs up, the browser is still playing its goodbye.
+    const answersSettled = reason === "agent_hung_up" ? call.answers.settled(UNPLAYED_ANSWER_GRACE_MS) : Promise.resolve();
     try {
-      await this.beforeStop(call, reason);
-    } catch {
-      // A follow-up that fails must never keep the call's process alive.
+      try {
+        await this.beforeStop(call, reason);
+      } catch {
+        // A follow-up that fails must never keep the call's process alive.
+      }
+      call.brain.stop();
+      await call.cleanup?.().catch(() => undefined);
+      await answersSettled;
+      const comment = unplayedAnswersComment(call.answers.unplayed());
+      if (comment) {
+        try {
+          await this.onUnplayed(call, comment);
+        } catch {
+          // Logged by the caller; the call still closes.
+        }
+      }
+    } finally {
+      this.closing.delete(id);
     }
-    call.brain.stop();
-    await call.cleanup?.().catch(() => undefined);
     await this.onEnded(call, reason);
   }
 

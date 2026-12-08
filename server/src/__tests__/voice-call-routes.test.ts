@@ -3,7 +3,7 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../middleware/error-handler.js";
 import { voiceCallRoutes } from "../routes/voice-calls.js";
-import { VoiceCallManager, type VoiceCall } from "../services/voice-calls/calls.js";
+import { VoiceAnswerLedger, VoiceCallManager, type VoiceCall } from "../services/voice-calls/calls.js";
 import type { BrainEvent } from "../services/voice-calls/brain.js";
 
 function fakeCall(overrides: Partial<VoiceCall> = {}): VoiceCall {
@@ -40,6 +40,7 @@ function fakeCall(overrides: Partial<VoiceCall> = {}): VoiceCall {
     startedAt: new Date(),
     lastActiveAt: new Date(),
     transcript: [],
+    answers: new VoiceAnswerLedger(),
     endRequested: false,
     handedOffIssueId: null,
     followUp: true,
@@ -121,6 +122,99 @@ describe("voice call routes", () => {
     expect(call.brain.settle).toHaveBeenCalledTimes(1);
     const said = res.text.trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "say");
     expect(said[0].text).toBe("Sure, one moment.");
+  });
+
+  // GRE-7882 (GRE-612, 8 Dec): Mikey's answers never played and nothing was
+  // posted, so John got no answer at all.
+  describe("answers the person never heard", () => {
+    const ask = (app: express.Express, greet = false) =>
+      request(app)
+        .post(`/api/voice-calls/call-1/turns${greet ? "?greet=1" : ""}`)
+        .set("Content-Type", "audio/wav")
+        .send(Buffer.alloc(greet ? 0 : 4000));
+    const saidIn = (res: request.Response) =>
+      res.text.trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "say");
+    const setup = () => {
+      const onUnplayed = vi.fn(async (_call: VoiceCall, _comment: string) => undefined);
+      const manager = new VoiceCallManager(undefined, undefined, onUnplayed);
+      const call = fakeCall();
+      manager.calls.set(call.id, call);
+      return { manager, call, onUnplayed, app: appWith(manager, { userId: "u1", source: "session" }) };
+    };
+
+    it("posts every unplayed answer, in order, as one comment on the task when the call ends", async () => {
+      const { manager, call, onUnplayed, app } = setup();
+      vi.mocked(call.speech.transcribe).mockResolvedValueOnce({ text: "Hello?", unsure: [] }).mockResolvedValueOnce({ text: "I can't hear you", unsure: [] });
+      const first = await ask(app);
+      const second = await ask(app);
+      expect(saidIn(first)[0].answerId).toEqual(expect.any(String));
+      expect(saidIn(second)[0].answerId).not.toBe(saidIn(first)[0].answerId);
+
+      await manager.end(call.id, "hung_up");
+      expect(onUnplayed).toHaveBeenCalledTimes(1);
+      const comment = onUnplayed.mock.calls[0]![1];
+      expect(comment.startsWith("From the voice call (did not play):\n\nSure, one moment. You asked: Hello?.")).toBe(true);
+      expect(comment.indexOf("You asked: Hello?")).toBeLessThan(comment.indexOf("You asked: I can't hear you"));
+    });
+
+    it("posts nothing when every answer played to the end", async () => {
+      const { manager, call, onUnplayed, app } = setup();
+      const res = await ask(app);
+      const played = await request(app).post(`/api/voice-calls/call-1/answers/${saidIn(res)[0].answerId}/played`);
+      expect(played.status).toBe(204);
+      await manager.end(call.id, "hung_up");
+      expect(onUnplayed).not.toHaveBeenCalled();
+    });
+
+    it("posts only the answers that did not play", async () => {
+      const { manager, call, onUnplayed, app } = setup();
+      vi.mocked(call.speech.transcribe).mockResolvedValueOnce({ text: "First", unsure: [] }).mockResolvedValueOnce({ text: "Second", unsure: [] });
+      const first = await ask(app);
+      await ask(app);
+      await request(app).post(`/api/voice-calls/call-1/answers/${saidIn(first)[0].answerId}/played`);
+      await manager.end(call.id, "hung_up");
+      expect(onUnplayed).toHaveBeenCalledTimes(1);
+      expect(onUnplayed.mock.calls[0]![1]).toContain("You asked: Second");
+      expect(onUnplayed.mock.calls[0]![1]).not.toContain("You asked: First");
+    });
+
+    it("does not keep the greeting, which answers nothing", async () => {
+      const { manager, call, onUnplayed, app } = setup();
+      const res = await ask(app, true);
+      expect(saidIn(res)[0].answerId).toBeNull();
+      await manager.end(call.id, "hung_up");
+      expect(onUnplayed).not.toHaveBeenCalled();
+    });
+
+    it("waits for the goodbye to play when the agent ends the call", async () => {
+      let ended!: () => void;
+      const closed = new Promise<void>((resolve) => (ended = resolve));
+      const onUnplayed = vi.fn(async () => undefined);
+      const manager = new VoiceCallManager(() => ended(), undefined, onUnplayed);
+      const call = fakeCall({ endRequested: true });
+      manager.calls.set(call.id, call);
+      const app = appWith(manager, { userId: "u1", source: "session" });
+      const res = await ask(app);
+      expect(res.text).toContain(`"type":"end"`);
+      expect(manager.get(call.id)).toBeUndefined();
+      // The browser finishes the goodbye after the server has ended the call.
+      const played = await request(app).post(`/api/voice-calls/call-1/answers/${saidIn(res)[0].answerId}/played`);
+      expect(played.status).toBe(204);
+      await closed;
+      expect(onUnplayed).not.toHaveBeenCalled();
+    });
+
+    it("refuses someone else's confirmation", async () => {
+      const { call, app } = setup();
+      const res = await ask(app);
+      const other = await request(appWith(new VoiceCallManager(), { userId: "u2", source: "session" })).post(`/api/voice-calls/call-1/answers/x/played`);
+      expect(other.status).toBe(404);
+      const manager = new VoiceCallManager();
+      manager.calls.set(call.id, call);
+      const forbidden = await request(appWith(manager, { userId: "u2", source: "session" })).post(`/api/voice-calls/call-1/answers/${saidIn(res)[0].answerId}/played`);
+      expect(forbidden.status).toBe(403);
+      clearInterval(call.timer);
+    });
   });
 
   it("refuses someone else's call", async () => {
