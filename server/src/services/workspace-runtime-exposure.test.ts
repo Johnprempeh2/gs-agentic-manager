@@ -1,3 +1,4 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -910,6 +911,118 @@ describe.each([false, true])("guest exposure-port collision reporting (base pair
     expect(diagnosis).not.toContain("Quarantined pair");
     expect(diagnosis).not.toContain("collided during startup");
   }, 25_000);
+});
+
+/**
+ * GRE-7950: the dedicated exposure range sits inside the Linux ephemeral range,
+ * so an outbound connection can take an assigned port between the allocator's
+ * probe and the guest's bind. No listener owns that port, so the verified-host
+ * quarantine never fires; before this fix the start failed terminally and a
+ * reconciled service stayed failed until someone restarted it by hand.
+ */
+describe("guest exposure-port collision with a transient outbound socket (GRE-7950)", () => {
+  let target: net.Server;
+  let targetPort: number;
+  const holders: ChildProcess[] = [];
+
+  beforeAll(async () => {
+    target = net.createServer((socket) => socket.on("error", () => undefined));
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    targetPort = (target.address() as net.AddressInfo).port;
+  });
+
+  afterEach(() => {
+    for (const holder of holders.splice(0)) holder.kill("SIGKILL");
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => target.close(() => resolve()));
+  });
+
+  /**
+   * Take `localPort` with a plain outbound connection, the way the kernel hands
+   * an ephemeral port to a client. Python, because libuv sets SO_REUSEADDR on an
+   * explicitly bound Node client socket, and that socket would not block the
+   * guest's bind. A kernel-assigned client port has no such flag. The flag is on
+   * only for the bind itself, so a TIME_WAIT remnant from an earlier test cannot
+   * refuse the holder, then off again so the held port blocks the guest.
+   */
+  async function holdWithOutboundSocket(localPort: number) {
+    const holder = spawn("python3", [
+      "-c",
+      [
+        "import socket, sys",
+        "s = socket.socket()",
+        "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
+        `s.bind(("127.0.0.1", ${localPort}))`,
+        "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)",
+        `s.connect(("127.0.0.1", ${targetPort}))`,
+        "print('held', flush=True)",
+        "sys.stdin.read()",
+      ].join("\n"),
+    ], { stdio: ["pipe", "pipe", "inherit"] });
+    holders.push(holder);
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout!.once("data", () => resolve());
+      holder.once("exit", (code) => reject(new Error(`outbound socket holder exited (${code})`)));
+    });
+  }
+
+  function brokerHoldingHmrPort(holdOn: (attempt: number) => boolean) {
+    const { broker } = createBroker();
+    const reservedAppPorts: number[] = [];
+    const recordingBroker: BrokerClient = {
+      ...broker,
+      async reserve(runtimeId, requested) {
+        reservedAppPorts.push(requested[0]!.port);
+        // After the allocator's probe, before the guest binds.
+        if (holdOn(reservedAppPorts.length)) await holdWithOutboundSocket(requested[1]!.port);
+        return broker.reserve(runtimeId, requested);
+      },
+    };
+    return { broker: recordingBroker, reservedAppPorts };
+  }
+
+  it.skipIf(process.platform !== "linux")("retries once on the next pair, without quarantine, and starts", async () => {
+    const { broker, reservedAppPorts } = brokerHoldingHmrPort((attempt) => attempt === 1);
+    installDeps({ broker });
+
+    const logs: string[] = [];
+    const [runtime] = await startRuntimeServicesForWorkspaceControl({
+      ...startInput(),
+      onLog: async (_stream, chunk) => {
+        logs.push(chunk);
+      },
+    });
+
+    expect(reservedAppPorts).toHaveLength(2);
+    expect(reservedAppPorts[1]).not.toBe(reservedAppPorts[0]);
+    expect(runtime.port).toBe(reservedAppPorts[1]);
+    expect(runtime.exposure?.state).toBe("ready");
+
+    const diagnosis = logs.join("");
+    expect(diagnosis).toContain("held by a non-listening socket");
+    expect(diagnosis).not.toContain("Quarantined pair");
+  }, 30_000);
+
+  it.skipIf(process.platform !== "linux")("fails terminally when the next pair is held the same way", async () => {
+    const { broker, reservedAppPorts } = brokerHoldingHmrPort(() => true);
+    installDeps({ broker });
+
+    const logs: string[] = [];
+    const error = await startRuntimeServicesForWorkspaceControl({
+      ...startInput(),
+      onLog: async (_stream, chunk) => {
+        logs.push(chunk);
+      },
+    }).then(() => null, (err: unknown) => err as Error);
+
+    // One retry, then the existing terminal error. The budget is bounded.
+    expect(error).not.toBeNull();
+    expect(error!.message).toContain("not verified");
+    expect(reservedAppPorts).toHaveLength(2);
+    expect(logs.join("")).not.toContain("Quarantined pair");
+  }, 30_000);
 });
 
 describe("classifyExposureHostCollisions gates quarantine on verified host state", () => {
