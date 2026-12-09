@@ -104,6 +104,11 @@ const support = await getEmbeddedPostgresTestSupport();
       await instanceSettingsService(db).updateExperimental({
         enableAgentChat: true,
       });
+      // runFor seeds runs as running and leaves them, so by the real-process
+      // test the shared database sits at the default instance cap (6). The
+      // real turn then waits for a slot or the 15 s admission re-check
+      // (GRE-7938). This file does not test admission; lift the cap.
+      await instanceSettingsService(db).updateGeneral({ runAdmission: { maxConcurrentRuns: 1000 } });
     }, 90000);
     afterAll(async () => {
       await db?.$client.end({ timeout: 0 });
@@ -724,8 +729,11 @@ const support = await getEmbeddedPostgresTestSupport();
         );
         await deliverConversationComments(db, chat, heartbeat.wakeup);
       };
+      // A deadline, not a poll count: a real child-process turn on a loaded
+      // runner can take well over 8 s to start and finish.
       const waitIdle = async () => {
-        for (let i = 0; i < 160; i += 1) {
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
           const current = await issueService(db).getById(chat.id);
           if (isWaitingConversation(current) && !current?.executionRunId)
             return;
@@ -804,7 +812,7 @@ const support = await getEmbeddedPostgresTestSupport();
         await new Promise<void>((resolve) => listener.close(() => resolve()));
         await rm(cwd, { recursive: true, force: true });
       }
-    }, 30000);
+    }, 120_000);
     it("parks successful native interaction-only turns without consuming unrelated or stale gates", async () => {
       const chat = await create();
       const message = await issueService(db).addComment(chat.id, "Plan the work", { userId: "local-board" });
