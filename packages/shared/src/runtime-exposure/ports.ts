@@ -49,8 +49,14 @@ export function isRuntimeExposureHmrPort(port: number): boolean {
 
 /**
  * True for any port the broker is allowed to expose (app OR HMR companion).
- * Everything else — privileged/reserved ports, `443`, ephemeral, unknown — is
+ * Everything else — privileged/reserved ports, `443`, unknown — is
  * deny-by-default.
+ *
+ * Both ranges sit inside the OS outbound (ephemeral) port range on default
+ * hosts: Linux 32768-60999 covers app and HMR, macOS 49152-65535 covers HMR. An
+ * outbound connection can therefore hold an exposure port. The ranges stay
+ * where they are (live Tailscale mappings use them); `gsam doctor` and the
+ * server health warning say how to reserve them (see ./ephemeral-overlap.ts).
  */
 export function isAllowedRuntimeExposurePort(port: number): boolean {
   return isRuntimeExposureAppPort(port) || isRuntimeExposureHmrPort(port);
