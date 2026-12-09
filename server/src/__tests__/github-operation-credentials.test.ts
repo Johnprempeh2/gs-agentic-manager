@@ -28,6 +28,7 @@ import {
   createDb,
   heartbeatRuns,
   issueComments,
+  issueWorkProducts,
   issues,
   projects,
   runIdentityContexts,
@@ -48,6 +49,11 @@ import {
   acceptSteeredIdentity,
 } from "../services/run-identity.js";
 import { resolveGitHubOperationCredentials } from "../services/github-operation-credentials.js";
+import {
+  CLIENT_SURVEY_REPO,
+  KEYSTONE_AGENT_ID,
+  keystonePullRequestUrls,
+} from "../services/github-agent-policy.js";
 import {
   filterResolvedGitHubConnectionsForRun,
   resolveManagedGitHubIdentitySelection,
@@ -223,6 +229,45 @@ const support = await getEmbeddedPostgresTestSupport();
       });
       await acceptSteeredIdentity(db, context!);
     }
+    // GRE-7990: Flint may merge a survey pull request only when a Keystone run
+    // recorded it; another agent's record, or another repository, does not count.
+    it("lists the survey pull requests Keystone's runs recorded", async () => {
+      const input = await seed();
+      const keystoneRunId = randomUUID();
+      await db.insert(agents).values({
+        id: KEYSTONE_AGENT_ID,
+        companyId: input.companyId,
+        name: "Keystone",
+        role: "engineer",
+        adapterType: "codex_local",
+      });
+      await db.insert(heartbeatRuns).values({
+        id: keystoneRunId,
+        companyId: input.companyId,
+        agentId: KEYSTONE_AGENT_ID,
+        status: "running",
+      });
+      const product = (url: string, createdByRunId: string | null) => ({
+        companyId: input.companyId,
+        issueId: input.issueId,
+        type: "pull_request",
+        provider: "github",
+        title: url,
+        url,
+        status: "active",
+        createdByRunId,
+      });
+      await db.insert(issueWorkProducts).values([
+        product(`https://github.com/${CLIENT_SURVEY_REPO}/pull/40`, keystoneRunId),
+        product("https://github.com/Johnprempeh2/gs-agentic-manager/pull/1424", keystoneRunId),
+        product(`https://github.com/${CLIENT_SURVEY_REPO}/pull/41`, input.runId),
+        product(`https://github.com/${CLIENT_SURVEY_REPO}/pull/42`, null),
+      ]);
+      expect(await keystonePullRequestUrls(db, input.companyId)).toEqual([
+        `https://github.com/${CLIENT_SURVEY_REPO}/pull/40`,
+      ]);
+      expect(await keystonePullRequestUrls(db, randomUUID())).toEqual([]);
+    });
     it("resolves A → B → A without retaining tokens, and records only redacted diagnostics", async () => {
       const input = await seed();
       await grant(input, "A");

@@ -17,7 +17,7 @@ import {
   resolveManagedGitHubCredential,
 } from "./git-credentials.js";
 import { secretService } from "./secrets.js";
-import { agentGitHubPolicy } from "./github-agent-policy.js";
+import { agentGitHubPolicy, FLINT_AGENT_ID, keystonePullRequestUrls } from "./github-agent-policy.js";
 import { resolveCoreTrustPreset } from "./trust-preset-resolver.js";
 import { isLowTrustQuarantined } from "./source-trust.js";
 
@@ -118,7 +118,12 @@ export async function resolveGitHubOperationCredentials(
   const { run, context } = await captureRunIdentity(db, input);
   if (!context) throw forbidden("This run predates managed GitHub credentials");
   // The launcher enforces this policy for every git and gh command (GRE-6168).
-  const policy = agentGitHubPolicy(input.agentId);
+  const policy = agentGitHubPolicy(input.agentId, process.env, {
+    // Flint merges Keystone's own pull requests on the merge repositories (GRE-7990).
+    keystonePullRequests: input.agentId === FLINT_AGENT_ID
+      ? await keystonePullRequestUrls(db, input.companyId).catch(() => [])
+      : [],
+  });
   let summary: GitHubCredentialSummary;
   let env: Record<string, string> = {};
   // A sponsored guest's responsible person is an internal accountability field,

@@ -17,7 +17,13 @@ import {
 } from "../services/git-credentials.ts";
 import { createServer } from "node:http";
 import { githubBrokerEnvironment, githubLauncherSource } from "@greatstone/adapter-utils/github-launcher";
-import { agentGitHubPolicy, CLIENT_PROTOTYPE_REPO, CLIENT_SURVEY_REPO } from "../services/github-agent-policy.ts";
+import {
+  agentGitHubPolicy,
+  CLIENT_PROTOTYPE_REPO,
+  CLIENT_SURVEY_REPO,
+  FLINT_AGENT_ID,
+  KEYSTONE_AGENT_ID,
+} from "../services/github-agent-policy.ts";
 
 const prototypeRepo = CLIENT_PROTOTYPE_REPO.toLowerCase();
 const surveyRepo = CLIENT_SURVEY_REPO.toLowerCase();
@@ -475,16 +481,24 @@ describe("agentGitHubPolicy", () => {
         surveyRepo,
       ],
       branchOnlyRepositories: [prototypeRepo, surveyRepo],
+      mergeRepositories: [],
+      mergePullRequests: [],
       allowTagPush: false,
     });
-    expect(agentGitHubPolicy("003c68ec-ee61-4134-b748-01443997f802", {}).allowTagPush).toBe(true);
+    expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, {}).allowTagPush).toBe(true);
   });
 
   it("reads overrides from the server environment", () => {
     expect(agentGitHubPolicy("a1", {
       GSAM_GITHUB_AGENT_REPOSITORIES: "Owner/One, owner/two.git bad",
       GSAM_GITHUB_TAG_PUSH_AGENT_IDS: "a1",
-    })).toEqual({ repositories: ["owner/one", "owner/two"], branchOnlyRepositories: [], allowTagPush: true });
+    })).toEqual({
+      repositories: ["owner/one", "owner/two"],
+      branchOnlyRepositories: [],
+      mergeRepositories: [],
+      mergePullRequests: [],
+      allowTagPush: true,
+    });
   });
 
   it("keeps the client repositories branch-only when the list is overridden", () => {
@@ -496,15 +510,47 @@ describe("agentGitHubPolicy", () => {
     }).branchOnlyRepositories).toEqual([surveyRepo]);
   });
 
+  // GRE-7990: Keystone merges on the survey repository; Flint merges only the
+  // pull requests Keystone's runs recorded; the prototype repository stays John's.
+  it("lets Keystone, and Flint for Keystone's pull requests, merge on the survey repository only", () => {
+    const keystonePullRequests = [
+      `https://github.com/${CLIENT_SURVEY_REPO}/pull/40`,
+      `https://github.com/${CLIENT_SURVEY_REPO}/pull/40/files`,
+      `https://github.com/${CLIENT_PROTOTYPE_REPO}/pull/7`,
+      "https://github.com/Johnprempeh2/gs-agentic-manager/pull/1424",
+      "not a url",
+    ];
+    expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, {}, { keystonePullRequests })).toMatchObject({
+      branchOnlyRepositories: [prototypeRepo, surveyRepo],
+      mergeRepositories: [surveyRepo],
+      mergePullRequests: [],
+    });
+    expect(agentGitHubPolicy(FLINT_AGENT_ID, {}, { keystonePullRequests })).toMatchObject({
+      branchOnlyRepositories: [prototypeRepo, surveyRepo],
+      mergeRepositories: [],
+      mergePullRequests: [`${surveyRepo}#40`],
+      allowTagPush: false,
+    });
+    expect(agentGitHubPolicy("some-agent", {}, { keystonePullRequests })).toMatchObject({
+      mergeRepositories: [],
+      mergePullRequests: [],
+    });
+    // No survey repository on the list means nothing to merge there.
+    expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, { GSAM_GITHUB_AGENT_REPOSITORIES: "owner/one" }).mergeRepositories).toEqual([]);
+  });
+
   // GRE-7909: the default policy, fed through the run's git launcher, lets
   // agents push branches to the survey repository but never to main.
   describe("default policy through the git launcher", () => {
-    async function setup() {
+    async function setup(agentId = "some-agent", keystonePullRequests: string[] = []) {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-default-policy-"));
       const bin = path.join(root, "managed"), realBin = path.join(root, "real"), log = path.join(root, "ran.log");
       await fs.mkdir(bin);
       await fs.mkdir(realBin);
-      await fs.writeFile(path.join(bin, "git"), githubLauncherSource(), { mode: 0o700 });
+      for (const name of ["git", "gh"]) await fs.writeFile(path.join(bin, name), githubLauncherSource(), { mode: 0o700 });
+      await fs.writeFile(path.join(realBin, "gh"), `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(['gh', ...process.argv.slice(2)]) + '\\n');
+`, { mode: 0o700 });
       // Fake real git: answers the launcher's lookups and records what actually ran.
       await fs.writeFile(path.join(realBin, "git"), `#!/usr/bin/env node
 const fs = require('node:fs'), a = process.argv.slice(2);
@@ -517,7 +563,7 @@ if (a[0] === 'symbolic-ref') { console.log('feature'); process.exit(0); }
 if (a[0] === 'config' || a[0] === 'show-ref') process.exit(1);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 `, { mode: 0o700 });
-      const policy = agentGitHubPolicy("some-agent", {});
+      const policy = agentGitHubPolicy(agentId, {}, { keystonePullRequests });
       const server = createServer((_req, res) => {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ status: "available", policy, env: {
@@ -534,20 +580,71 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
         ...githubBrokerEnvironment({}, { url: `http://127.0.0.1:${port}`, token: "run-capability" }),
         GH_CONFIG_DIR: path.join(root, "config"),
       };
-      const push = (...args: string[]) => new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-        const child = spawn(path.join(bin, "git"), ["push", ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+      const run = (program: "git" | "gh", args: readonly string[]) => new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+        const child = spawn(path.join(bin, program), args, { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
         let stderr = "";
         child.stderr.on("data", (chunk) => { stderr += String(chunk); });
         child.on("error", reject);
         child.on("close", (code) => resolve({ code, stderr }));
       });
+      const push = (...args: string[]) => run("git", ["push", ...args]);
+      const gh = (...args: string[]) => run("gh", args);
       const ran = async () => (await fs.readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
       const cleanup = async () => {
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await fs.rm(root, { recursive: true, force: true });
       };
-      return { push, ran, cleanup };
+      return { push, gh, ran, cleanup };
     }
+
+    const refused = (result: { code: number | null; stderr: string }, reason: string) => {
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("GS Agentic Manager: refused:");
+      expect(result.stderr).toContain(reason);
+    };
+
+    // GRE-7990: merge rights do not widen what may be pushed.
+    it("lets Keystone merge survey pull requests but not push to main, force-push or delete branches", async () => {
+      const { push, gh, ran, cleanup } = await setup(KEYSTONE_AGENT_ID);
+      try {
+        for (const args of [
+          ["pr", "merge", "34", "-R", CLIENT_SURVEY_REPO, "--squash"],
+          ["pr", "merge", "--squash", "--subject", "Survey API", `https://github.com/${CLIENT_SURVEY_REPO}/pull/35`],
+        ]) expect(await gh(...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
+        expect(await ran()).toHaveLength(2);
+        refused(await gh("pr", "merge", "34", "-R", CLIENT_SURVEY_REPO, "--delete-branch"), "deletes a branch");
+        refused(await gh("pr", "merge", "7", "-R", CLIENT_PROTOTYPE_REPO), `gh pr merge on ${prototypeRepo}`);
+        refused(await gh("pr", "merge", `https://github.com/${CLIENT_PROTOTYPE_REPO}/pull/7`, "-R", CLIENT_SURVEY_REPO), prototypeRepo);
+        refused(await gh("api", "-X", "PUT", `repos/${CLIENT_SURVEY_REPO}/pulls/34/merge`), "changes branches or merges");
+        refused(await push("survey", "main"), "git push to main is not allowed");
+        refused(await push("--force", "survey", "feature"), "force-pushes");
+        refused(await push("survey", "--delete", "feature"), "deletes a branch");
+        expect(await ran()).toHaveLength(2);
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it("lets Flint merge only Keystone's survey pull requests, and refuses other agents", async () => {
+      const keystone = [`https://github.com/${CLIENT_SURVEY_REPO}/pull/40`];
+      const flint = await setup(FLINT_AGENT_ID, keystone);
+      const other = await setup("some-agent", keystone);
+      try {
+        expect(await flint.gh("pr", "merge", "40", "-R", CLIENT_SURVEY_REPO, "--squash")).toEqual({ code: 0, stderr: "" });
+        expect(await flint.gh("pr", "merge", `https://github.com/${CLIENT_SURVEY_REPO}/pull/40`)).toEqual({ code: 0, stderr: "" });
+        refused(await flint.gh("pr", "merge", "41", "-R", CLIENT_SURVEY_REPO), `gh pr merge on ${surveyRepo} #41 is not allowed`);
+        // A branch name does not say which pull request; Flint must name its number.
+        refused(await flint.gh("pr", "merge", "GRE-1-x", "-R", CLIENT_SURVEY_REPO), "is not allowed");
+        refused(await flint.gh("pr", "merge", "40", "-R", CLIENT_SURVEY_REPO, "-d"), "deletes a branch");
+        expect(await flint.ran()).toHaveLength(2);
+        refused(await other.gh("pr", "merge", "40", "-R", CLIENT_SURVEY_REPO), `gh pr merge on ${surveyRepo} #40 is not allowed`);
+        refused(await other.gh("pr", "merge", "34", "-R", CLIENT_SURVEY_REPO), "is not allowed");
+        expect(await other.ran()).toEqual([]);
+      } finally {
+        await flint.cleanup();
+        await other.cleanup();
+      }
+    });
 
     it("allows a branch push to the survey repository and refuses main, tags, force and other repositories", async () => {
       const { push, ran, cleanup } = await setup();

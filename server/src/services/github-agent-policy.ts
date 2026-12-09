@@ -1,3 +1,6 @@
+import { and, eq, ilike, or } from "drizzle-orm";
+import type { Db } from "@greatstone/db";
+import { heartbeatRuns, issueWorkProducts } from "@greatstone/db";
 import { WEBSITE_REPO } from "./website/deploy-changes.js";
 
 /**
@@ -15,6 +18,10 @@ export type AgentGitHubPolicy = {
    * push to main or master, no force-push, no branch delete, no merge.
    */
   branchOnlyRepositories: string[];
+  /** Of `branchOnlyRepositories`, those this agent may still `gh pr merge` on. */
+  mergeRepositories: string[];
+  /** Single pull requests (`owner/name#123`) on branch-only repositories this agent may merge. */
+  mergePullRequests: string[];
   /** Only release agents push tags. Server release tooling uses host git, not this path. */
   allowTagPush: boolean;
 };
@@ -22,8 +29,17 @@ export type AgentGitHubPolicy = {
 /** The client prototype repo for GRE-6516: branches only, John merges (GRE-6577). */
 export const CLIENT_PROTOTYPE_REPO = "Johnprempeh2/greatstone-indago-platform";
 
-/** The client survey back end for GRE-7883: branches only, John merges (GRE-7909). */
+/**
+ * The client survey back end for GRE-7883: branches only (GRE-7909). Keystone
+ * merges its pull requests, and Flint merges Keystone's own (GRE-7990).
+ */
 export const CLIENT_SURVEY_REPO = "Johnprempeh2/indago-portal";
+
+export const KEYSTONE_AGENT_ID = "003c68ec-ee61-4134-b748-01443997f802";
+export const FLINT_AGENT_ID = "b2761071-0cf7-4e2c-b0e1-7ce40dd595c9";
+
+/** Branch-only repositories where Keystone, and Flint for Keystone's pull requests, merge. */
+export const AGENT_MERGE_REPOSITORIES: readonly string[] = [CLIENT_SURVEY_REPO];
 
 export const DEFAULT_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
   "Johnprempeh2/gs-agentic-manager",
@@ -38,9 +54,7 @@ export const DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES: readonly string[] = 
 ];
 
 /** Keystone reviews, merges and releases; it alone may push tags from a run. */
-export const DEFAULT_TAG_PUSH_AGENT_IDS: readonly string[] = [
-  "003c68ec-ee61-4134-b748-01443997f802",
-];
+export const DEFAULT_TAG_PUSH_AGENT_IDS: readonly string[] = [KEYSTONE_AGENT_ID];
 
 function listFromEnv(value: string | undefined): string[] | null {
   if (value === undefined) return null;
@@ -56,13 +70,57 @@ function normalizeRepositories(list: readonly string[]): string[] {
   return [...new Set(repositories)];
 }
 
-export function agentGitHubPolicy(agentId: string, env: NodeJS.ProcessEnv = process.env): AgentGitHubPolicy {
+const PULL_REQUEST_URL_RE = /^https:\/\/github\.com\/([a-z0-9_.-]+\/[a-z0-9_.-]+)\/pull\/(\d+)(?:[\/?#].*)?$/i;
+
+/**
+ * `keystonePullRequests`: pull request URLs Keystone's runs recorded as work
+ * products. Every agent pushes as the same GitHub user, so GitHub's author
+ * cannot tell Keystone apart; the run that recorded the link can.
+ */
+export function agentGitHubPolicy(
+  agentId: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { keystonePullRequests?: readonly string[] } = {},
+): AgentGitHubPolicy {
   const repositories = normalizeRepositories(
     listFromEnv(env.GSAM_GITHUB_AGENT_REPOSITORIES) ?? DEFAULT_AGENT_GITHUB_REPOSITORIES,
   );
   // An override of the repository list cannot lift the branch-only limit.
   const branchOnlyRepositories = normalizeRepositories(DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES)
     .filter((repository) => repositories.includes(repository));
+  const mergeable = normalizeRepositories(AGENT_MERGE_REPOSITORIES)
+    .filter((repository) => branchOnlyRepositories.includes(repository));
+  const mergeRepositories = agentId === KEYSTONE_AGENT_ID ? mergeable : [];
+  const mergePullRequests = agentId !== FLINT_AGENT_ID ? [] : [...new Set(
+    (options.keystonePullRequests ?? []).flatMap((url) => {
+      const match = PULL_REQUEST_URL_RE.exec(url.trim());
+      const repository = match?.[1].toLowerCase();
+      return repository && mergeable.includes(repository) ? [`${repository}#${Number(match![2])}`] : [];
+    }),
+  )];
   const tagAgents = listFromEnv(env.GSAM_GITHUB_TAG_PUSH_AGENT_IDS) ?? DEFAULT_TAG_PUSH_AGENT_IDS;
-  return { repositories, branchOnlyRepositories, allowTagPush: tagAgents.includes(agentId) };
+  return {
+    repositories,
+    branchOnlyRepositories,
+    mergeRepositories,
+    mergePullRequests,
+    allowTagPush: tagAgents.includes(agentId),
+  };
+}
+
+/** Pull request work products recorded by Keystone's runs on the merge repositories. */
+export async function keystonePullRequestUrls(db: Db, companyId: string): Promise<string[]> {
+  const rows = await db
+    .select({ url: issueWorkProducts.url })
+    .from(issueWorkProducts)
+    .innerJoin(heartbeatRuns, eq(issueWorkProducts.createdByRunId, heartbeatRuns.id))
+    .where(and(
+      eq(issueWorkProducts.companyId, companyId),
+      eq(issueWorkProducts.type, "pull_request"),
+      eq(heartbeatRuns.companyId, companyId),
+      eq(heartbeatRuns.agentId, KEYSTONE_AGENT_ID),
+      or(...AGENT_MERGE_REPOSITORIES.map((repository) =>
+        ilike(issueWorkProducts.url, `https://github.com/${repository}/pull/%`))),
+    ));
+  return rows.flatMap((row) => (row.url ? [row.url] : []));
 }
