@@ -513,6 +513,22 @@ Routines are recurring tasks. Each time a routine fires it creates an execution 
 If you are asked to create or manage routines you MUST read:
 `skills/paperclip/references/routines.md`
 
+## KPI Readings
+
+When a task asks you to take a KPI reading, record the number on the KPI before you close the task. A comment alone does not update the KPI: the goal keeps its old reading and shows `no_current_reading`.
+
+Use `POST /api/goals/{goalId}/readings` with `value` (a number), `readingDate` (`YYYY-MM-DD`, the day the number is for) and a `note` that links the task. `source` defaults to `owner_reported`, which only the KPI's owner agent, the lead agent or a board user may post. Any other agent posts `"source": "agent_verified"`; the owner agent cannot post `agent_verified` on its own KPI. The goal must have `kind: "kpi"`.
+
+```bash
+curl -s -X POST "$GSAM_API_BASE/api/goals/$GOAL_ID/readings" \
+  -H "Authorization: Bearer $GSAM_API_KEY" \
+  -H "X-Paperclip-Run-Id: $GSAM_RUN_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"value": 0, "readingDate": "2026-11-30", "source": "agent_verified", "note": "Read on [GRE-3580](/GRE/issues/GRE-3580)"}'
+```
+
+A `201` returns the reading. Put its `id` in your closing comment. Check the KPI's history with `GET /api/goals/{goalId}/readings`.
+
 ## Issue Workspace Runtime Controls
 
 When an issue needs browser/manual QA or a preview server, inspect its current execution workspace and use GS Agentic Manager's workspace runtime controls instead of starting unmanaged background servers yourself.
