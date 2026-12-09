@@ -401,6 +401,9 @@ describeEmbeddedPostgres("team chats", () => {
   it("gives a woken agent the directive and the recent thread", async () => {
     const { alice, a, chat } = await seed();
     await say(alice.actor, chat.id, `${mention(a)} what is the launch date?`);
+    // The route wakes A after it answers, as the last step of its background
+    // work. Wait for it so the reset never races that work (GRE-7937).
+    await vi.waitFor(() => expect(wakes).toEqual([{ agentId: a.id, reason: "issue_comment_mentioned" }]));
     const transcript = await teamChatService(ctx.db).transcript(chat.id);
     expect(transcript).toContain("what is the launch date?");
     expect(transcript).toContain(`agent://${a.id}`);
