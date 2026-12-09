@@ -321,7 +321,12 @@ Merging does not change the live app. A version goes live in these steps.
    open release task and the checks of each `live-*` tag of the last 7 days
    (a past tag with no live check shows `missed (no longer live)`). Act on the
    last line: `action: one live check of <tag>` means Keystone gives Flint that
-   one live check; `action: none` means nothing to do (GRE-767, GRE-919). Tag it:
+   one live check; `action: none` means nothing to do (GRE-767, GRE-919).
+   Keystone may also run `node scripts/greatstone-flaky-tests.mjs --days 7`
+   (read-only, `--json` for machines, about a minute): it lists each test that
+   failed Fork CI on `main` and then passed on a later run with no change to
+   its test file, with the failing run ids. A test on that list is flaky: open
+   a fix task for it rather than rerunning until green (GRE-7928). Tag it:
 
    ```sh
    git fetch origin
