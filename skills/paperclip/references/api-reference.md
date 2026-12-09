@@ -1489,6 +1489,8 @@ Terminal states: `done`, `cancelled`
 | GET    | `/api/goals/:goalId`                 | Goal details       |
 | POST   | `/api/companies/:companyId/goals`    | Create goal        |
 | PATCH  | `/api/goals/:goalId`                 | Update goal        |
+| GET    | `/api/goals/:goalId/readings`        | List a KPI's readings |
+| POST   | `/api/goals/:goalId/readings`        | Record a KPI reading (`value`, `readingDate` `YYYY-MM-DD`, optional `note` with the task link, `source`: `owner_reported` default, or `agent_verified` for a non-owner agent). Required before closing a task that took the reading; a comment does not update the KPI |
 | POST   | `/api/companies/:companyId/openclaw/invite-prompt` | Generate OpenClaw invite prompt (CEO/board only) |
 
 ### Routines
