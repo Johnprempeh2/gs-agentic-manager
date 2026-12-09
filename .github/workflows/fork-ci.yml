@@ -175,6 +175,10 @@ jobs:
       - name: Slowest tests table script
         run: node --test scripts/vitest-slowest.test.mjs
 
+      # GRE-7928: the flaky test report's own tests, on fixture run data (no gh, no network).
+      - name: Flaky test report script
+        run: node --test scripts/greatstone-flaky-tests.test.mjs
+
       # GRE-7523: the sandbox wait helper's ready, timeout and dead-start
       # exits, against a stub server (about 5 seconds).
       - name: Sandbox wait helper

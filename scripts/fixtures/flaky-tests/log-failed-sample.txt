@@ -1,0 +1,15 @@
+Tests (serialized 3/4)	UNKNOWN STEP	﻿2026-12-08T22:29:47.6894847Z Current runner version: '2.338.2'
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3557355Z      ^[[32m✓^[[39m creates a blocked task that says who must act^[[32m 22^[[2mms^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3557834Z      ^[[32m✓^[[39m moves a task to blocked when it names the task it waits on^[[32m 37^[[2mms^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3558406Z ^[[31m     ^[[31m×^[[31m moves a task to blocked when an existing blocker is still open^[[39m^[[32m 3^[[2mms^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3558932Z      ^[[32m✓^[[39m moves a task to blocked when it says who must act^[[32m 25^[[2mms^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3559419Z      ^[[32m✓^[[39m moves a task to blocked while a card on it waits for an answer^[[32m 30^[[2mms^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3575076Z 
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3576176Z ^[[31m⎯⎯⎯⎯⎯⎯⎯^[[39m^[[1m^[[41m Failed Tests 1 ^[[49m^[[22m^[[31m⎯⎯⎯⎯⎯⎯⎯^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3576515Z 
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3578492Z ^[[41m^[[1m FAIL ^[[22m^[[49m ^[[30m^[[45m @greatstone/server ^[[49m^[[39m src/__tests__/refuse-mystery-blocks-routes.test.ts^[[2m > ^[[22mGRE-2329: the issues API refuses mystery blocks^[[2m > ^[[22mmoves a task to blocked when an existing blocker is still open
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3588206Z ^[[31m^[[1mError^[[22m: Failed query: insert into "companies" ("id", "name", "description", "status", "pause_reason", "paused_at", "issue_prefix", "issue_counter", "budget_monthly_cents", "spent_monthly_cents", "minimum_wage_hourly_cents", "default_responsible_user_id", "require_board_approval_for_new_agents", "interaction_resolver_g
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:41:25.3597391Z ^[[90m ^[[2m❯^[[22m ../node_modules/.pnpm/drizzle-orm@0.45.2_@opentelemetry+api@1.9.1_kysely@0.29.5_pg@8.18.0_postgres@3.4.9_patch_hash_uil4xuf7icnddjurbgy2qn5oo4/node_modules/src/postgres-js/session.ts:^[[2m58:16^[[22m^[[39m
+Tests (serialized 3/4)	UNKNOWN STEP	2026-12-08T22:43:33.1743464Z ##[error]Process completed with exit code 1.
+Tests (runner TypeScript)	UNKNOWN STEP	2026-12-08T22:35:43.8957494Z  FAIL  src/live/runnerd-codex-transport.test.ts > preserves old warm-attach authority and event ownership across lost-ack
+Core journeys (e2e)	UNKNOWN STEP	2026-12-08T22:35:43.0000000Z   1) [chromium] › tests/e2e/board.spec.ts:12:3 › board › opens a task
