@@ -83,7 +83,11 @@ import {
   reserveExposure,
   type ExposureManagerDeps,
 } from "./runtime-exposure/exposure-manager.js";
-import { diagnoseRuntimeListenerBinds, readListenerBindFacts } from "./runtime-exposure/loopback-listener.js";
+import {
+  diagnoseRuntimeListenerBinds,
+  readListenerBindFacts,
+  readNonListeningSocketOnPort,
+} from "./runtime-exposure/loopback-listener.js";
 import { allocateExposurePortPair } from "./runtime-exposure/port-pair.js";
 import {
   buildExposureReservationLedger,
@@ -291,7 +295,19 @@ class RuntimeServicePortBindCollision extends Error {
    */
   readonly exposureReallocatable: boolean;
 
-  constructor(port: number, diagnosis: string | null = null, exposureReallocatable = false) {
+  /**
+   * True when a non-listening socket (an outbound connection) held the assigned
+   * exposure port, not a listener (GRE-7950). The pair is not quarantined, and a
+   * start spends at most one retry on this.
+   */
+  readonly transientExposureHolder: boolean;
+
+  constructor(
+    port: number,
+    diagnosis: string | null = null,
+    exposureReallocatable = false,
+    transientExposureHolder = false,
+  ) {
     super(
       `Runtime service could not bind allocated port ${port}` +
         (diagnosis ? ` (${diagnosis})` : ""),
@@ -300,6 +316,7 @@ class RuntimeServicePortBindCollision extends Error {
     this.port = port;
     this.diagnosis = diagnosis;
     this.exposureReallocatable = exposureReallocatable;
+    this.transientExposureHolder = transientExposureHolder;
   }
 }
 
@@ -4661,6 +4678,8 @@ async function allocateAndReserveExposure(input: {
   claimant: ExposureOwnerIdentity;
   /** Port this runtime already used, preserved when it is still safe to use. */
   preferredAppPort?: number | null;
+  /** App ports an earlier attempt of this start failed on; their pairs are skipped. */
+  excludedAppPorts?: ReadonlySet<number>;
 }): Promise<{ appPort: number; hmrPort: number; status: RuntimeExposureStatus; handle: string }> {
   const brokerMappings = await readBrokerExposureMappings();
   const ledger = await buildCompanyExposureReservationLedger({
@@ -4684,6 +4703,13 @@ async function allocateAndReserveExposure(input: {
     if (reservation.source === "quarantine" || !isExposureAdoptionPermitted(reservation.owner, input.claimant)) {
       reserved.add(port);
     }
+  }
+  // A pair this start already failed on stays out for the rest of the start, even
+  // when it was not quarantined (GRE-7950: an outbound socket held it briefly).
+  for (const appPort of input.excludedAppPorts ?? []) {
+    if (!isRuntimeExposureAppPort(appPort)) continue;
+    reserved.add(appPort);
+    reserved.add(deriveViteHmrPort(appPort));
   }
   const retryable = new Set(["reservation_conflict", "manual_mapping_present", "quarantined"]);
   const claimed: Array<{ appPort: number; hmrPort: number }> = [];
@@ -5874,6 +5900,8 @@ type StartLocalRuntimeServiceInput = {
   runtimeServiceId?: string;
   allowFixedPortFallback?: boolean;
   excludedPorts?: ReadonlySet<number>;
+  /** True once this start has spent its one retry on a transient exposure holder. */
+  transientExposureRetryUsed?: boolean;
   reuseKey: string | null;
   scopeType: "project_workspace" | "execution_workspace" | "run" | "agent";
   scopeId: string | null;
@@ -6217,6 +6245,7 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
           issueId: input.issue?.id ?? null,
         },
         preferredAppPort: stoppedReuseCandidate?.port ?? (explicitPort > 0 ? explicitPort : null),
+        excludedAppPorts: input.excludedPorts,
       })
     : null;
   // Loopback port this start claimed in-process for its own duration (PAP-17249). A bare
@@ -6812,9 +6841,11 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
     );
     let exposureCollisionDiagnosis: string | null = null;
     let exposureHostCollision = false;
+    let exposureTransientHolder = false;
     if (exposureTextNamesAssignedPort) {
       const facts: string[] = [];
       const hostStates: ExposurePortHostState[] = [];
+      const transientHolderPorts: number[] = [];
       for (const collisionPort of exposureAssignedPorts) {
         // `readLocalServicePortOwner` reads lsof and returns the listener pid, so a
         // non-null pid also proves a present listener. `readListenerBindFacts` reads
@@ -6835,14 +6866,33 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
           ownerProcessGroupId,
         });
         const boundTo = bind?.present ? bind.addresses.join(", ") : "no listener";
-        facts.push(`port ${collisionPort} bound to ${boundTo}, owner pid ${ownerPid ?? "none"}`);
+        // GRE-7950: with no listener, a named port can still be held by an
+        // outbound connection the kernel gave that port. Two signals must agree:
+        // /proc shows a non-listening socket on the port, and a bind like the
+        // guest's still fails now. /proc alone is not enough, because a TIME_WAIT
+        // left by an earlier lane's accepted connection shows up there but does
+        // not block a listener. Where /proc is missing the start stays terminal.
+        const heldByNonListener =
+          exposureNamedPorts.includes(collisionPort) && !bind?.present && ownerPid == null
+            && Boolean(await readNonListeningSocketOnPort(collisionPort).catch(() => null))
+            && !(await canBindRuntimePort(collisionPort).catch(() => true));
+        if (heldByNonListener) transientHolderPorts.push(collisionPort);
+        facts.push(
+          `port ${collisionPort} bound to ${boundTo}, owner pid ${ownerPid ?? "none"}`
+            + (heldByNonListener ? ", held by a non-listening socket" : ""),
+        );
       }
       exposureHostCollision = classifyExposureHostCollisions({
         childPid: child.pid ?? null,
         ports: hostStates,
       }).hostCollision;
+      exposureTransientHolder = !exposureHostCollision && transientHolderPorts.length > 0;
       exposureCollisionDiagnosis = facts.join("; ");
     }
+    // One retry on the next pair, never a quarantine: the holder is a short-lived
+    // client socket, and the synthetic-EADDRINUSE rule (no host socket at all)
+    // still fails terminally after a single allocation.
+    const exposureTransientRetry = exposureTransientHolder && !input.transientExposureRetryUsed;
     // Quarantine the whole assigned pair, not only the named port. The broker
     // allocates the app and HMR ports as one unit, so a re-allocation must skip
     // both to land on the next free pair.
@@ -6858,7 +6908,7 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
     // A start that never became ready is a failure, not a stop. Only a retryable
     // port collision is superseded by a fresh attempt, so that row stays "stopped"
     // (GRE-1002: the Live preview card read "Stopped" for a broken service).
-    const retryableCollision = Boolean(port && (bindCollision || exposureHostCollision));
+    const retryableCollision = Boolean(port && (bindCollision || exposureHostCollision || exposureTransientRetry));
     record.status = retryableCollision ? "stopped" : "failed";
     record.healthStatus = "unhealthy";
     record.lastUsedAt = new Date().toISOString();
@@ -6886,6 +6936,17 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
         ).catch(() => undefined);
       }
       throw new RuntimeServicePortBindCollision(port, exposureCollisionDiagnosis, true);
+    }
+    if (exposureTransientRetry && port) {
+      if (input.onLog) {
+        await input.onLog(
+          "stderr",
+          `[service:${serviceName}] exposure port ${port} collided during startup (EADDRINUSE); `
+            + `${exposureCollisionDiagnosis ?? "owner unavailable"}. `
+            + "Retrying once on the next pair without quarantine.\n",
+        ).catch(() => undefined);
+      }
+      throw new RuntimeServicePortBindCollision(port, exposureCollisionDiagnosis, true, true);
     }
     const deploymentBindConflict = /local_trusted requires server\.bind=loopback/i.test(
       `${failureMessage}\n${serviceOutputExcerpt}`,
@@ -6979,6 +7040,7 @@ async function startLocalRuntimeService(
   );
   const retryBindCollisions = fixedPortFallbackEnabled || portType === "auto";
   const deferReadiness = Boolean(options?.deferReadiness);
+  let transientExposureRetryUsed = Boolean(input.transientExposureRetryUsed);
 
   try {
     for (let attempt = 0; attempt < WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
@@ -6986,6 +7048,7 @@ async function startLocalRuntimeService(
         started = await spawnLocalRuntimeService({
           ...input,
           excludedPorts,
+          transientExposureRetryUsed,
           runtimeServiceId: provisioningRecord?.id ?? input.runtimeServiceId,
         });
         if (runtimeProvisionCommand) {
@@ -7008,6 +7071,7 @@ async function startLocalRuntimeService(
           throw error;
         }
         excludedPorts.add(error.port);
+        if (error.transientExposureHolder) transientExposureRetryUsed = true;
         started = null;
       }
     }
@@ -7755,6 +7819,7 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
       record: RuntimeServiceRecord;
     } | null;
     excludedPorts?: ReadonlySet<number>;
+    transientExposureRetryUsed?: boolean;
   },
 ): Promise<WorkspaceControlStartBatch> {
   const refs: RuntimeServiceRef[] = [];
@@ -7825,6 +7890,7 @@ async function startRuntimeServicesForWorkspaceControlUnlocked(
           : undefined,
       allowFixedPortFallback: options?.allowFixedPortFallback,
       excludedPorts: options?.excludedPorts,
+      transientExposureRetryUsed: options?.transientExposureRetryUsed,
       runtimeServiceId: requestedRuntimeServiceId ?? undefined,
       reuseKey,
       scopeType,
@@ -8041,6 +8107,7 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
     for (const initialPending of startBatch.pendingReadiness) {
       let pending: PendingRuntimeServiceReadiness | null = initialPending;
       const excludedPorts = new Set<number>();
+      let transientExposureRetryUsed = false;
 
       while (pending) {
         try {
@@ -8051,12 +8118,13 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
           await discardFailedDeferredRuntimeStart(input.db, pending.record);
           if (
             !(error instanceof RuntimeServicePortBindCollision)
-            || !canRetryDeferredPortBindCollision(pending.service, allowFixedPortFallback)
+            || !(error.exposureReallocatable || canRetryDeferredPortBindCollision(pending.service, allowFixedPortFallback))
           ) {
             throw error;
           }
 
           excludedPorts.add(error.port);
+          if (error.transientExposureHolder) transientExposureRetryUsed = true;
           if (excludedPorts.size >= WORKSPACE_RUNTIME_PORT_ALLOCATION_ATTEMPTS) {
             const portConfig = parseObject(pending.service.port);
             const portType = asString(portConfig.type, "");
@@ -8087,7 +8155,10 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
           await input.db.transaction(async (tx) => {
             const txDb = tx as unknown as Db;
             retryAllowsFixedPortFallback = await lockWorkspaceRuntimeStartParents(txDb, input);
-            if (!canRetryDeferredPortBindCollision(pending!.service, retryAllowsFixedPortFallback)) {
+            if (
+              !error.exposureReallocatable
+              && !canRetryDeferredPortBindCollision(pending!.service, retryAllowsFixedPortFallback)
+            ) {
               throw error;
             }
             retryBatch = await startRuntimeServicesForWorkspaceControlUnlocked(
@@ -8101,6 +8172,7 @@ async function startRuntimeServicesForWorkspaceControlInvocation(
                 allowFixedPortFallback: retryAllowsFixedPortFallback,
                 provisionCoordinator,
                 excludedPorts,
+                transientExposureRetryUsed,
               },
             );
           });
