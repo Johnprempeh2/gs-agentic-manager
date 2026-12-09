@@ -746,14 +746,29 @@ describe("Capability live runnerd and Codex session", () => {
     await writeFile(join(root, "existing.txt"), "before\n");
     const state = providerState();
     state.onTurnStart = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // turn/start is sent only after the pre-turn baseline has settled.
+      vi.useRealTimers();
       await writeFile(join(root, "existing.txt"), "after\n");
       await writeFile(join(root, "created.ts"), "export const created = true;\n");
     };
     const service = new CapabilityLiveSessionService({ transportFactory: fakeTransportFactory(state) });
     const session = await service.create({ workingDirectory: root });
 
-    const result = await session.sendMessage("edit the workspace");
+    // The pre-turn baseline races a wall-clock admission deadline. On a loaded
+    // CI runner the deadline won and no diff was recorded. Freeze timers until
+    // turn/start so only the real filesystem capture decides admission.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let result: Awaited<ReturnType<typeof session.sendMessage>>;
+    try {
+      result = await session.sendMessage("edit the workspace");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(result.snapshot.evidence).not.toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({ code: "workspace_baseline_deadline_exceeded" }),
+      }),
+    );
     expect(result.snapshot.workspaceDiffs).toHaveLength(1);
     expect(result.snapshot.workspaceDiffs?.[0]).toMatchObject({
       turnId: "turn-1",
