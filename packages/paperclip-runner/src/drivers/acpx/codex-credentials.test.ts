@@ -246,12 +246,12 @@ describe("managed Codex credentials", () => {
   });
 
   it("fails before auth mutation when two quorum candidates are occupied", async () => {
-    const fixture = await credentialFixture();
+    const {
+      fixture,
+      occupied: [first, second],
+    } = await occupiedQuorumFixture(2);
     const destination = join(fixture.home, "auth.json");
     await writeFile(destination, '{"sentinel":true}', { mode: 0o600 });
-    const ports = credentialLeasePorts(await realpath(fixture.home));
-    const first = await listenSilently(ports[0]);
-    const second = await listenSilently(ports[1]);
     try {
       await expect(
         stageManagedCodexCredential({
@@ -1692,6 +1692,27 @@ async function silentPrimaryQuorumFixture(
     return { fixture, occupied: owned[occupiedIndex]! };
   }
   throw new Error("Silent-primary credential fixture reservation exhausted.");
+}
+
+// Candidate ports sit in the ephemeral range, so a fresh home can hash onto a
+// port another process already holds (main CI run 48176283572). Retry with a
+// fresh home until this test owns its first `count` candidates.
+async function occupiedQuorumFixture(count: number) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const fixture = await credentialFixture();
+    const owned: Array<Awaited<ReturnType<typeof listenSilently>>> = [];
+    try {
+      for (const port of credentialLeasePorts(fixture.home).slice(0, count))
+        owned.push(await listenSilently(port));
+      return { fixture, occupied: owned };
+    } catch (error) {
+      await Promise.all(owned.map((listener) => listener.close()));
+      if ((error as NodeJS.ErrnoException).code === "EADDRINUSE" && attempt < 7)
+        continue;
+      throw error;
+    }
+  }
+  throw new Error("Occupied credential fixture reservation exhausted.");
 }
 
 function credentialLeasePorts(home: string): readonly number[] {
