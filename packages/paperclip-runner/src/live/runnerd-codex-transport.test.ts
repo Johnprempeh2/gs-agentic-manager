@@ -4400,6 +4400,20 @@ it.each(["held-ack", "lost-ack", "rejected-attach"] as const)(
           return rotate(identity, template);
         },
       );
+      // Activation replaces the old authority's state wholesale. attachRun
+      // polls for the attach result, so a fast runner can activate before
+      // rotateRunIdentity runs. Keep the old state as activation retires it.
+      const retiredStates: (typeof core.store.state)[] = [];
+      const commit = core.store.commit.bind(core.store);
+      vi.spyOn(core.store, "commit").mockImplementation((candidate) => {
+        if (
+          core.store.state.identity.runId === oldIdentity.runId &&
+          candidate.identity.runId !== oldIdentity.runId
+        ) {
+          retiredStates.push(structuredClone(core.store.state));
+        }
+        return commit(candidate);
+      });
       if (mode === "rejected-attach") {
         const queue = core.queueCommand.bind(core);
         vi.spyOn(core, "queueCommand").mockImplementation(
@@ -4466,7 +4480,8 @@ it.each(["held-ack", "lost-ack", "rejected-attach"] as const)(
         releaseCommit();
         await within("warm attach after old ACK", attachment, 10_000);
         expect(rotations).toHaveLength(1);
-        const retired = rotations[0]!;
+        expect(retiredStates).toHaveLength(1);
+        const retired = retiredStates[0]!;
         const attachedEvent = retired.committedEvents.find(
           (entry) => entry.sourceEventId === heldEvent!.sourceEventId,
         )!;
