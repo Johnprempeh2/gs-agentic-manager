@@ -27,6 +27,7 @@ import { stdin, stdout } from "node:process";
 import { pathToFileURL } from "node:url";
 import type { Request as ExpressRequest, RequestHandler } from "express";
 import { warnIfUnsupportedNodeVersion } from "@greatstone/shared/node-version";
+import { inspectRuntimeExposurePortRange } from "./services/runtime-exposure-port-range-health.js";
 import { describeAgentRunEnvScrub, scrubAgentRunEnvForServer } from "@greatstone/shared/agent-run-env";
 import { and, eq } from "drizzle-orm";
 import {
@@ -276,6 +277,7 @@ async function startServerWithDatabaseTeardown(
 ): Promise<StartedServer> {
   setStartupRecoveryPhase("starting");
   warnIfUnsupportedNodeVersion(process.versions.node, (message) => logger.warn(message));
+  for (const warning of inspectRuntimeExposurePortRange()) logger.warn(warning.message);
 
   // Tracing must be active (or have failed and logged) before the first DB
   // connection or the HTTP server exists — see instrumentation.ts.

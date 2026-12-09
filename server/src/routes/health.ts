@@ -40,6 +40,7 @@ import {
   type LiveBackupHealthWarning,
 } from "../services/live-backup-health.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { inspectRuntimeExposurePortRange } from "../services/runtime-exposure-port-range-health.js";
 import { isManagedWorkspaceInstance, resolveWorkspaceReadiness } from "../services/workspace-readiness.js";
 import {
   resolveWorkspaceReadinessLocalToken,
@@ -493,10 +494,12 @@ export function healthRoutes(
       : undefined;
     const liveBackup = inspectLiveBackup?.();
     const agentSandbox = exposeFullDetails ? await inspectAgentSandboxHealth() : null;
+    const runtimeExposurePorts = exposeFullDetails ? inspectRuntimeExposurePortRange() : [];
     const allWarnings = [
       ...(databaseBackup?.warnings ?? []),
       ...(liveBackup?.warnings ?? []),
       ...(agentSandbox?.warnings ?? []),
+      ...runtimeExposurePorts,
     ];
     const warnings = allWarnings.length ? allWarnings : undefined;
     const nativeRecovery = exposeFullDetails
