@@ -31,7 +31,7 @@ import {
 } from "../components/AgentBubbleActionRow";
 import { cn, formatDateTime } from "../lib/utils";
 import type { FeedbackVoteValue } from "@greatstone/shared";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 
 /**
  * Board Concierge Chat — a chat interface powered by the board-member skill.
@@ -1056,7 +1056,13 @@ export function BoardChat() {
       {/* Mobile: agent feed sheet (opened from the chat header) */}
       <div className="md:hidden">
         <Sheet open={mobileFeedOpen} onOpenChange={setMobileFeedOpen}>
-          <SheetContent side="bottom" className="h-(--sz-70vh) p-0 rounded-t-xl">
+          <SheetContent
+            side="bottom"
+            className="h-(--sz-70vh) p-0 rounded-t-xl"
+            aria-describedby={undefined}
+          >
+            {/* Names the dialog for screen readers; nothing visible (GRE-8035). */}
+            <SheetTitle className="sr-only">Agent feed</SheetTitle>
             <ActivityFeed />
           </SheetContent>
         </Sheet>
