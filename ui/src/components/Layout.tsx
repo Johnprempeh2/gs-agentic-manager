@@ -38,6 +38,7 @@ import { goBackOr, mobileBackFallback } from "../lib/mobile-back";
 import { startVisualViewportSync } from "../lib/ios-keyboard";
 import { WorktreeBanner } from "./WorktreeBanner";
 import { DevRestartBanner } from "./DevRestartBanner";
+import { AppUpdateNotice } from "./AppUpdateNotice";
 import { ConnectionNotice } from "./ConnectionNotice";
 import { NeedsYouAlert } from "./NeedsYouAlert";
 import { OfflineSnapshotSaver } from "./OfflineSnapshotSaver";
@@ -78,7 +79,6 @@ import { routeSectionKey, useRouteEnterMotion } from "../hooks/useRouteEnterMoti
 import { NotFoundPage } from "../pages/NotFound";
 import { PluginSlotMount, resolveRouteSidebarSlot, usePluginSlots } from "../plugins/slots";
 import { getAppDetailConnectionId } from "../lib/app-detail-route";
-import { APP_UPDATE_READY_EVENT } from "../lib/service-worker-updates";
 
 /** How long the pointer rests on the collapsed rail before it opens. */
 const PEEK_INTENT_MS = 180;
@@ -496,25 +496,6 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
 
   useCompanyPageMemory();
 
-  // A new release took over while GSAM is on screen. The page keeps the old
-  // version until it is hidden, which a phone's Home Screen app may not be for
-  // hours, so offer the reload instead of leaving old fixes out of reach.
-  useEffect(() => {
-    if (!pushToast) return;
-    const onUpdateReady = () => {
-      pushToast({
-        dedupeKey: "app-update-ready",
-        title: "A new version of GSAM is ready",
-        body: "Reload to use it.",
-        tone: "info",
-        ttlMs: 15_000,
-        action: { label: "Reload", onClick: () => window.location.reload() },
-      });
-    };
-    window.addEventListener(APP_UPDATE_READY_EVENT, onUpdateReady);
-    return () => window.removeEventListener(APP_UPDATE_READY_EVENT, onUpdateReady);
-  }, [pushToast]);
-
   useKeyboardShortcuts({
     enabled: keyboardShortcutsEnabled,
     onNewIssue: () => openNewIssue(),
@@ -714,6 +695,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     return (
       <ChatSetupSidebarProvider>
       <GeneralSettingsProvider value={{ keyboardShortcutsEnabled }}>
+        <AppUpdateNotice />
         <main id="main-content" className="h-dvh overflow-auto bg-background p-4 text-foreground">
           <RouteErrorBoundary>
             <Suspense fallback={<PageSkeleton variant="detail" />}>
@@ -753,6 +735,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
       </a>
       <WorktreeBanner />
       <DevRestartBanner devServer={health?.devServer} />
+      <AppUpdateNotice />
       <ConnectionNotice />
       <NeedsYouAlert />
       <OfflineSnapshotSaver />
