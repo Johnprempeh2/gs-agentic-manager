@@ -15,6 +15,10 @@
 // the test file, the test is listed: it flipped with no change to it. When the
 // test file changed, the failure counts as fixed and is not listed.
 //
+// Each `gh` read is tried twice. A run whose log still cannot be read gets a
+// warning on stderr and is listed under "Could not read" (`unread` in --json);
+// the rest of the report is still printed and the exit code is 0 (GRE-7934).
+//
 // Read-only: it calls `gh run list`, `gh run view`, `gh api` (GET) and
 // `git diff` / `git ls-files`. It posts, pushes and changes nothing. Keystone
 // may run it before a release (doc/GREATSTONE-WAY-OF-WORKING.md).
@@ -90,11 +94,12 @@ function passedIn(run, test) {
 
 /**
  * The report from run data; no gh or git calls.
- *   runs          [{ id, attempt, sha, at, conclusion, failures, jobs }]
+ *   runs          [{ id, attempt, sha, at, conclusion, failures, jobs, unread }]
  *                 failures: parseFailedTests of a failed run; jobs: { job name: conclusion }
+ *                 unread: gh could not read the run's log or jobs (failures unknown)
  *   changedFiles  (fromSha, toSha) => repo paths changed between them
  *   resolvePath   (test) => the test file's repo path
- * Returns { flips, fixed, stillFailing, unnamed }.
+ * Returns { flips, fixed, stillFailing, unnamed, unread }.
  */
 export function findFlips({ runs, changedFiles, resolvePath = (t) => t.file }) {
   const ordered = [...runs].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id || (a.attempt ?? 1) - (b.attempt ?? 1));
@@ -102,7 +107,8 @@ export function findFlips({ runs, changedFiles, resolvePath = (t) => t.file }) {
   const fixed = new Map();
   const stillFailing = new Map();
   const unnamed = [];
-  const add = (map, test, file, fail, pass) => {
+  const unread = [];
+  const add =(map, test, file, fail, pass) => {
     const key = testKey(test);
     const row = map.get(key) ?? { name: test.name, file, failingRuns: [], lastFailure: null, passingRuns: [] };
     if (!row.failingRuns.some((r) => r.id === fail.id && r.attempt === fail.attempt)) {
@@ -116,6 +122,10 @@ export function findFlips({ runs, changedFiles, resolvePath = (t) => t.file }) {
   };
 
   ordered.forEach((run, index) => {
+    if (run.unread) {
+      unread.push({ id: run.id, attempt: run.attempt ?? 1, sha: run.sha, at: run.at });
+      return;
+    }
     if (run.conclusion !== "failure") return;
     if (!run.failures?.length) {
       unnamed.push({ id: run.id, attempt: run.attempt ?? 1, sha: run.sha, at: run.at });
@@ -134,7 +144,7 @@ export function findFlips({ runs, changedFiles, resolvePath = (t) => t.file }) {
   });
 
   const list = (map) => [...map.values()].sort((a, b) => b.lastFailure.localeCompare(a.lastFailure) || a.file.localeCompare(b.file));
-  return { flips: list(flips), fixed: list(fixed), stillFailing: list(stillFailing), unnamed };
+  return { flips: list(flips), fixed: list(fixed), stillFailing: list(stillFailing), unnamed, unread };
 }
 
 const runLabel = (r) => (r.attempt > 1 ? `${r.id} (attempt ${r.attempt})` : String(r.id));
@@ -167,6 +177,10 @@ export function formatReport(report, { days, branch, runCount, failedCount }) {
     lines.push("");
     lines.push(`Failed runs with no test name in the log (build, typecheck or setup): ${report.unnamed.map(runLabel).join(", ")}`);
   }
+  if (report.unread?.length) {
+    lines.push("");
+    lines.push(`Could not read (gh failed twice; not counted): ${report.unread.map(runLabel).join(", ")}`);
+  }
   return lines.join("\n");
 }
 
@@ -198,43 +212,85 @@ function run(cmd, args) {
   return execFileSync(cmd, args, { encoding: "utf8", maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
 }
 
+const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
+
+/**
+ * A `gh` reader that tries each call twice (GRE-7934: GitHub sometimes drops a
+ * log stream with "stream error ... CANCEL"; the same call a minute later works).
+ *   exec   (args) => stdout; throws on failure
+ *   pause  (ms) => void, between the two tries
+ */
+export function ghWithRetry(exec, { retryDelayMs = 2000, pause = sleepSync } = {}) {
+  return (args) => {
+    try {
+      return exec(args);
+    } catch {
+      pause(retryDelayMs);
+      return exec(args);
+    }
+  };
+}
+
+function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 const jobMap = (jobs) => Object.fromEntries((jobs ?? []).map((j) => [j.name, j.conclusion]));
 
-function loadRuns({ repo, branch, workflow, days, now = new Date() }) {
+/**
+ * The completed Fork CI runs (and earlier attempts of reruns) of the last N days.
+ *   gh    (args) => stdout of `gh <args>`; give it ghWithRetry for the real thing
+ *   warn  (message) => void
+ * A run or attempt whose log or jobs cannot be read is kept with `unread: true`
+ * and a warning, so one bad read does not stop the report.
+ */
+export function loadRuns({ repo, branch, workflow, days, now = new Date() }, { gh, warn = () => {} }) {
   const since = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
-  const listed = JSON.parse(run("gh", [
+  const listed = JSON.parse(gh([
     "run", "list", "-R", repo, "--workflow", workflow, "--branch", branch, "--created", `>=${since}`,
     "--limit", "1000", "--json", "databaseId,headSha,status,conclusion,createdAt,startedAt,attempt",
   ]));
   const runs = [];
+  const readFailures = (entry, what) => {
+    try {
+      loadFailures(gh, repo, entry);
+    } catch (error) {
+      warn(`could not read ${what}: ${firstLine(error)}`);
+      entry.unread = true;
+    }
+  };
   for (const r of listed) {
     if (r.status !== "completed") continue;
     const attempt = r.attempt ?? 1;
     // Earlier attempts of a rerun: a failed attempt then a passing one is a flip on one commit.
     for (let k = 1; k < attempt; k += 1) {
+      const what = `attempt ${k} of run ${r.databaseId}`;
+      let a;
       try {
-        const a = JSON.parse(run("gh", ["api", `repos/${repo}/actions/runs/${r.databaseId}/attempts/${k}`]));
-        const entry = { id: r.databaseId, attempt: k, attemptOf: attempt, sha: a.head_sha ?? r.headSha, at: a.run_started_at ?? r.createdAt, conclusion: a.conclusion };
-        if (entry.conclusion === "failure") loadFailures(repo, entry);
-        runs.push(entry);
+        a = JSON.parse(gh(["api", `repos/${repo}/actions/runs/${r.databaseId}/attempts/${k}`]));
       } catch (error) {
-        process.stderr.write(`warning: could not read attempt ${k} of run ${r.databaseId}: ${error.message.split("\n")[0]}\n`);
+        warn(`could not read ${what}: ${firstLine(error)}`);
+        runs.push({ id: r.databaseId, attempt: k, attemptOf: attempt, sha: r.headSha, at: r.createdAt, conclusion: null, unread: true });
+        continue;
       }
+      const entry = { id: r.databaseId, attempt: k, attemptOf: attempt, sha: a.head_sha ?? r.headSha, at: a.run_started_at ?? r.createdAt, conclusion: a.conclusion };
+      if (entry.conclusion === "failure") readFailures(entry, what);
+      runs.push(entry);
     }
     const entry = { id: r.databaseId, attempt, attemptOf: attempt, sha: r.headSha, at: r.startedAt || r.createdAt, conclusion: r.conclusion };
-    if (entry.conclusion === "failure") loadFailures(repo, entry);
+    if (entry.conclusion === "failure") readFailures(entry, attempt > 1 ? `attempt ${attempt} of run ${r.databaseId}` : `run ${r.databaseId}`);
     runs.push(entry);
   }
   return runs;
 }
 
-function loadFailures(repo, entry) {
+function loadFailures(gh, repo, entry) {
   const attemptArgs = entry.attemptOf > 1 ? ["--attempt", String(entry.attempt)] : [];
-  entry.failures = parseFailedTests(run("gh", ["run", "view", String(entry.id), "-R", repo, ...attemptArgs, "--log-failed"]));
-  entry.jobs = jobMap(JSON.parse(run("gh", ["run", "view", String(entry.id), "-R", repo, ...attemptArgs, "--json", "jobs"])).jobs);
+  entry.failures = parseFailedTests(gh(["run", "view", String(entry.id), "-R", repo, ...attemptArgs, "--log-failed"]));
+  entry.jobs = jobMap(JSON.parse(gh(["run", "view", String(entry.id), "-R", repo, ...attemptArgs, "--json", "jobs"])).jobs);
 }
 
-function changedFilesFor(repo) {
+function changedFilesFor(repo, gh) {
   const cache = new Map();
   return (from, to) => {
     const key = `${from}..${to}`;
@@ -244,7 +300,7 @@ function changedFilesFor(repo) {
         files = run("git", ["diff", "--name-only", from, to]).split("\n").filter(Boolean);
       } catch {
         // The commits are not in this clone: ask GitHub (read-only compare).
-        files = run("gh", ["api", `repos/${repo}/compare/${from}...${to}`, "--jq", ".files[].filename"]).split("\n").filter(Boolean);
+        files = gh(["api", `repos/${repo}/compare/${from}...${to}`, "--jq", ".files[].filename"]).split("\n").filter(Boolean);
       }
       cache.set(key, files);
     }
@@ -280,9 +336,20 @@ function main() {
     process.stdout.write("node scripts/greatstone-flaky-tests.mjs [--days 7] [--json] [--repo owner/name] [--branch main]\n");
     return;
   }
-  const runs = loadRuns(opts);
+  const gh = ghWithRetry((args) => run("gh", args), { retryDelayMs: Number(process.env.GS_FLAKY_RETRY_MS ?? 2000) });
+  let runs;
+  try {
+    runs = loadRuns(opts, {
+      gh,
+      warn: (message) => process.stderr.write(`warning: ${message}\n`),
+    });
+  } catch (error) {
+    // Only the run list itself gets here: with no list there is no report.
+    process.stderr.write(`could not list Fork CI runs (gh failed twice): ${firstLine(error)}\n`);
+    process.exit(1);
+  }
   const paths = workspacePaths();
-  const report = findFlips({ runs, changedFiles: changedFilesFor(opts.repo), resolvePath: (t) => resolveTestPath(t, paths) });
+  const report = findFlips({ runs, changedFiles: changedFilesFor(opts.repo, gh), resolvePath: (t) => resolveTestPath(t, paths) });
   const meta = { days: opts.days, branch: opts.branch, runCount: runs.length, failedCount: runs.filter((r) => r.conclusion === "failure").length };
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({ ...meta, repo: opts.repo, workflow: opts.workflow, ...report }, null, 2)}\n`);
