@@ -6353,6 +6353,20 @@ export class InheritedWorkspaceReuseFailure extends Error {
   }
 }
 
+// The run was stopped (for example withdrawn for reassignment) while its
+// workspace was being realized. Cancellation during setup is a database write
+// only, so the setup keeps going until it checks. The folder stays for the next
+// run on the task; this run records no workspace row (GRE-7974).
+export class RunStoppedDuringWorkspaceSetup extends Error {
+  runStatus: string | null;
+
+  constructor(runId: string, runStatus: string | null) {
+    super(`Run ${runId} was stopped during workspace setup (${runStatus ?? "missing"})`);
+    this.name = "RunStoppedDuringWorkspaceSetup";
+    this.runStatus = runStatus;
+  }
+}
+
 export async function provisionExecutionWorkspaceForFreshnessDecision<
   T extends { warnings?: string[] },
 >(input: {
@@ -25329,6 +25343,19 @@ export function heartbeatService(
       const branchNameForInitialPersistence =
         pendingForwardBranchReconcile?.recordedBranchName ??
         executionWorkspace.branchName;
+      // A run stopped while realizing must not record the folder: the next
+      // owner's run may already be realizing the same folder and would make a
+      // second row on it (GRE-7974). Leave the folder for that run.
+      const runAfterWorkspaceRealization = await getRun(run.id);
+      if (
+        !runAfterWorkspaceRealization ||
+        isHeartbeatRunTerminalStatus(runAfterWorkspaceRealization.status)
+      ) {
+        throw new RunStoppedDuringWorkspaceSetup(
+          run.id,
+          runAfterWorkspaceRealization?.status ?? null,
+        );
+      }
       try {
         persistedExecutionWorkspace =
           resolvedWorkspaceReusePolicy.shouldRestoreExistingWorkspace &&
@@ -28624,6 +28651,17 @@ export function heartbeatService(
                 ? outerErr.reason
                 : "adopted_runner_authentication_timeout",
           }).catch(() => undefined);
+      } else if (outerErr instanceof RunStoppedDuringWorkspaceSetup) {
+        // The stop already settled the run, wakeup and issue lock. Only say
+        // why this run left no workspace row.
+        await appendRunEvent(run, {
+          eventType: "lifecycle",
+          stream: "system",
+          level: "info",
+          message:
+            "Run was stopped during workspace setup; the workspace was not recorded",
+          payload: { runStatus: outerErr.runStatus },
+        }).catch(() => undefined);
       } else if (outerErr instanceof StaleExecutionContinuationError) {
         // The queued continuation became obsolete before adapter dispatch.
         // Use cancellation settlement so wakeup, issue ownership, agent state,
