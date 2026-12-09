@@ -221,13 +221,31 @@ function checkGh(args, policy, env) {
     if (verb === 'edit' && visibility) return 'gh repo edit --visibility is not allowed for agents';
   }
   if (group === 'pr' && verb === 'merge') {
+    let selector = null, deletesBranch = false;
+    const rest = args.slice(args.indexOf('merge') + 1);
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (['-R', '--repo', '-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit'].includes(a)) { i++; continue; }
+      if (a === '-d' || a === '--delete-branch' || a === '--delete-branch=true') deletesBranch = true;
+      if (!a.startsWith('-') && selector === null) selector = a;
+    }
+    // A pull request URL names its own repository, whatever -R or the remotes say.
+    const url = /^https?:\/\/(?:www\.)?github\.com\/([^\/]+\/[^\/]+)\/pull\/(\d+)\b/i.exec(selector || '');
     // gh may pick any remote of the checkout, so without -R or GH_REPO check them all.
-    const explicit = repoFlag !== null ? repoFlag : env.GH_REPO;
+    const explicit = url ? url[1] : repoFlag !== null ? repoFlag : env.GH_REPO;
     const candidates = explicit ? [normalizeRepo(explicit)]
       : (makeGitQuery(env, [])(['config', '--get-regexp', '^remote\\..*\\.url$']) || '').split('\n')
         .map(line => githubRepo(line.replace(/^\S+\s+/, '')));
-    const merged = candidates.find(repo => repo && policy.branchOnlyRepositories.includes(repo));
-    if (merged) return 'gh pr merge on ' + merged + ' is not allowed; agents push branches only there';
+    const number = url ? url[2] : /^#?\d+$/.test(selector || '') ? selector.replace('#', '') : null;
+    // GRE-7990: the broker names the branch-only repositories, or single pull
+    // requests, this agent may merge. Branch delete stays refused there.
+    const mayMerge = (repo) => policy.mergeRepositories.includes(repo)
+      || (number !== null && policy.mergePullRequests.includes(repo + '#' + Number(number)));
+    const merged = candidates.find(repo => repo && policy.branchOnlyRepositories.includes(repo) && (deletesBranch || !mayMerge(repo)));
+    if (merged) {
+      return deletesBranch && mayMerge(merged) ? 'gh pr merge --delete-branch deletes a branch on ' + merged + '; agents push branches only there'
+        : 'gh pr merge on ' + merged + (number === null ? '' : ' #' + Number(number)) + ' is not allowed for this agent; agents push branches only there';
+    }
   }
   if (group === 'release' && !GH_READ_VERBS.has(verb) && !policy.allowTagPush) return 'gh release ' + verb + ' creates or changes releases; only release agents do that';
   if ((group === 'secret' || group === 'variable') && !GH_READ_VERBS.has(verb)) return 'gh ' + group + ' ' + verb + ' changes repository settings';
@@ -316,6 +334,8 @@ async function main() {
         policy = {
           repositories: repoList(given.repositories),
           branchOnlyRepositories: repoList(given.branchOnlyRepositories),
+          mergeRepositories: repoList(given.mergeRepositories),
+          mergePullRequests: repoList(given.mergePullRequests).filter(r => /^[^\/#]+\/[^\/#]+#\d+$/.test(r)),
           allowTagPush: given.allowTagPush === true,
         };
         for (const [key, value] of Object.entries(result.env || {})) {

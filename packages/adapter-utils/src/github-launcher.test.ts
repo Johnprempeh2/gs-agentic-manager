@@ -372,6 +372,21 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ progr
         expect(await ran()).toEqual([]);
       });
 
+      // GRE-7990: the broker may name branch-only repositories, or single pull
+      // requests, an agent merges; branch delete and pushes stay refused.
+      it("merges only where the policy names the repository or the pull request", async () => {
+        const { run, ran } = await setup({ ...branchOnly, mergeRepositories: [acme] });
+        expect(await run("gh", "pr", "merge", "1", "-R", "Johnprempeh2/acme-platform")).toEqual({ code: 0, stderr: "" });
+        expect((await run("gh", "pr", "merge", "1", "-R", "Johnprempeh2/acme-platform", "--delete-branch")).stderr).toContain("deletes a branch");
+        expect((await run("git", "push", "acme", "main")).stderr).toContain("git push to main is not allowed");
+        const single = await setup({ ...branchOnly, mergePullRequests: [`${acme}#2`, "not-a-pr"] });
+        expect(await single.run("gh", "pr", "merge", "#2", "-R", "Johnprempeh2/acme-platform")).toEqual({ code: 0, stderr: "" });
+        expect((await single.run("gh", "pr", "merge", "3", "-R", "Johnprempeh2/acme-platform")).stderr).toContain("#3 is not allowed");
+        expect((await single.run("gh", "pr", "merge", "-R", "Johnprempeh2/acme-platform")).stderr).toContain("gh pr merge on");
+        expect(await ran()).toHaveLength(1);
+        expect(await single.ran()).toHaveLength(1);
+      });
+
       it("still refuses a repository that is not on the list", async () => {
         const { run, ran } = await setup(branchOnly);
         expect((await run("git", "push", "client", "feature")).stderr).toContain("git push to johnprempeh2/client-portal is not allowed");
