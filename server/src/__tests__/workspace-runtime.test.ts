@@ -8025,11 +8025,13 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
     const reservePort = async () => {
       for (let attempt = 0; attempt < 100; attempt += 1) {
         const probe = net.createServer();
-        // macOS can allocate an entire ephemeral range above 55535. Pick a
-        // bounded candidate so the test's HMR companion remains a valid port.
+        // Keep the port and its HMR companion (+10000) below 32768, outside the
+        // Linux and macOS ephemeral ranges. Inside them, an outbound connection
+        // on the runner can take the port between this probe and the guest's
+        // bind, and the guest then exits with EADDRINUSE (GRE-7946).
         await new Promise<void>((resolve) => {
           probe.once("error", () => resolve());
-          probe.listen(20_000 + Math.floor(Math.random() * 20_000), "127.0.0.1", resolve);
+          probe.listen(20_000 + Math.floor(Math.random() * 2_768), "127.0.0.1", resolve);
         });
         if (!probe.listening) continue;
         const address = probe.address();
@@ -8147,9 +8149,18 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
         );
       },
     };
+    // The dedicated HTTPS pair (42000-42999 + 52000-52999) sits inside the Linux
+    // ephemeral range, and Linux hands even ports to outbound connections. One
+    // of them can take 42000 or 52000 between the allocator's probe and the
+    // guest's bind. The guest then exits with EADDRINUSE while no listener owns
+    // the port, which the runtime reports as an unverified collision and does
+    // not retry, so the restart counts as failed (GRE-7946). Skipping the even
+    // app ports keeps the allocated pair odd, away from outbound connections.
+    const isOddExposurePortFree = async (port: number) =>
+      (port < 42_000 || port > 42_999 || port % 2 === 1) && await isLoopbackPortFree(port);
     const installExposureDeps = () => setWorkspaceRuntimeExposureDepsForTests({
       broker,
-      isPortAvailable: isLoopbackPortFree,
+      isPortAvailable: isOddExposurePortFree,
       isBrokerAvailable: async () => true,
       resolveHostname: async () => "runner.tail123.ts.net",
       probeHealth: async () => true,
