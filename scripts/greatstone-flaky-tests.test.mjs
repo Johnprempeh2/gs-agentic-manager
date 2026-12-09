@@ -4,10 +4,14 @@
 // vitest colours kept) and 48177136507 (runner TypeScript), plus one
 // Playwright failure line written by hand.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
-  findFlips, formatReport, parseArgs, parseFailedTests, resolveTestPath,
+  findFlips, formatReport, ghWithRetry, loadRuns, parseArgs, parseFailedTests, resolveTestPath,
 } from "./greatstone-flaky-tests.mjs";
 
 const sampleLog = readFileSync(new URL("./fixtures/flaky-tests/log-failed-sample.txt", import.meta.url), "utf8");
@@ -92,7 +96,7 @@ test("a failure fixed by a change to the test file is not listed", () => {
 test("no failures gives an empty list", () => {
   const runs = [passed(1, "aaa", "2026-12-08T10:00:00Z"), passed(2, "bbb", "2026-12-08T11:00:00Z")];
   const report = findFlips({ runs, changedFiles: () => { throw new Error("no diff needed"); }, resolvePath });
-  assert.deepEqual(report, { flips: [], fixed: [], stillFailing: [], unnamed: [] });
+  assert.deepEqual(report, { flips: [], fixed: [], stillFailing: [], unnamed: [], unread: [] });
   assert.match(formatReport(report, { days: 7, branch: "main", runCount: 2, failedCount: 0 }), /No test failed and then passed/);
 });
 
@@ -119,6 +123,113 @@ test("a failed attempt then a passing rerun of the same commit is a flip; failed
   assert.deepEqual(report.flips[0].passingRuns, [{ id: 7, attempt: 2, sha: "aaa", at: "2026-12-08T10:40:00Z" }]);
   assert.deepEqual(report.unnamed.map((r) => r.id), [8]);
   assert.match(formatReport(report, { days: 1, branch: "main", runCount: 3, failedCount: 2 }), /passed in: +7 \(attempt 2\) @ aaa/);
+});
+
+// ---- gh reads (GRE-7934): one dropped log stream must not stop the report ----
+
+const STREAM_ERROR = "Command failed: gh run view 48171378230 --log-failed\nstream error: stream ID 1; CANCEL; received from peer";
+const LISTED = [
+  { databaseId: 48171378230, headSha: "8b509da99", status: "completed", conclusion: "failure", createdAt: "2026-12-08T21:59:40Z", startedAt: "2026-12-08T21:59:42Z", attempt: 1 },
+  { databaseId: 48176283572, headSha: "ca7ce02fe", status: "completed", conclusion: "failure", createdAt: "2026-12-08T22:25:50Z", startedAt: "2026-12-08T22:25:54Z", attempt: 1 },
+  { databaseId: 48189060774, headSha: "b4518027b", status: "completed", conclusion: "success", createdAt: "2026-12-08T23:41:10Z", startedAt: "2026-12-08T23:41:18Z", attempt: 1 },
+];
+const LOGS = {
+  48171378230: sampleLog.split("\n").filter((l) => l.includes("refuse-mystery-blocks")).join("\n"),
+  48176283572: sampleLog.split("\n").filter((l) => l.includes("runnerd-codex-transport")).join("\n"),
+};
+const JOBS = {
+  48171378230: [{ name: "Tests (serialized 3/4)", conclusion: "failure" }],
+  48176283572: [{ name: "Tests (serialized 3/4)", conclusion: "success" }, { name: "Tests (runner TypeScript)", conclusion: "failure" }],
+};
+const OPTS = { repo: "o/r", branch: "main", workflow: "fork-ci.yml", days: 7, now: new Date("2026-12-09T01:00:00Z") };
+
+/** A fake `gh`: `logFailures` = how many times the log read of run 48171378230 throws first. */
+function fakeGh({ logFailures }) {
+  const calls = [];
+  let left = logFailures;
+  const exec = (args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "run" && args[1] === "list") return JSON.stringify(LISTED);
+    const id = args[2];
+    if (args.includes("--log-failed")) {
+      if (id === "48171378230" && left > 0) {
+        left -= 1;
+        throw new Error(STREAM_ERROR);
+      }
+      return LOGS[id];
+    }
+    if (args.includes("jobs")) return JSON.stringify({ jobs: JOBS[id] });
+    throw new Error(`unexpected gh call: ${args.join(" ")}`);
+  };
+  return { exec, calls };
+}
+
+test("a gh read that fails once is retried, and the report is whole", () => {
+  const { exec, calls } = fakeGh({ logFailures: 1 });
+  const pauses = [];
+  const warnings = [];
+  const runs = loadRuns(OPTS, { gh: ghWithRetry(exec, { pause: (ms) => pauses.push(ms) }), warn: (m) => warnings.push(m) });
+
+  assert.equal(calls.filter((c) => c.startsWith("run view 48171378230") && c.endsWith("--log-failed")).length, 2);
+  assert.deepEqual(pauses, [2000]);
+  assert.deepEqual(warnings, []);
+  assert.equal(runs.some((r) => r.unread), false);
+  const report = findFlips({ runs, changedFiles: () => [], resolvePath });
+  assert.equal(report.flips.length, 2);
+  assert.deepEqual(report.unread, []);
+});
+
+test("a gh read that always fails gives a warning naming the run, the rest of the report, and lists the run as unread", () => {
+  const { exec, calls } = fakeGh({ logFailures: Infinity });
+  const warnings = [];
+  const runs = loadRuns(OPTS, { gh: ghWithRetry(exec, { pause: () => {} }), warn: (m) => warnings.push(m) });
+
+  // Tried twice, then given up; the other runs are still read.
+  assert.equal(calls.filter((c) => c.startsWith("run view 48171378230") && c.endsWith("--log-failed")).length, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^could not read run 48171378230: Command failed/);
+  assert.equal(runs.length, 3);
+
+  const report = findFlips({ runs, changedFiles: () => [], resolvePath });
+  assert.deepEqual(report.unread.map((r) => r.id), [48171378230]);
+  assert.deepEqual(report.unnamed, [], "an unread run is not a run with no test name");
+  assert.deepEqual(report.flips.map((f) => f.file), ["packages/paperclip-runner/src/live/runnerd-codex-transport.test.ts"]);
+  assert.match(formatReport(report, { days: 7, branch: "main", runCount: 3, failedCount: 2 }), /Could not read \(gh failed twice; not counted\): 48171378230/);
+});
+
+test("the command exits 0 with a warning and the report when one run's log cannot be read (text and --json)", () => {
+  // A fake `gh` on PATH: the log of run 111 always fails; everything else answers.
+  const dir = mkdtempSync(join(tmpdir(), "flaky-gh-"));
+  try {
+    const fake = join(dir, "gh");
+    writeFileSync(fake, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const out = (v) => process.stdout.write(typeof v === "string" ? v : JSON.stringify(v));
+if (args[0] === "run" && args[1] === "list") out([
+  { databaseId: 111, headSha: "aaa", status: "completed", conclusion: "failure", createdAt: "2026-12-08T10:00:00Z", startedAt: "2026-12-08T10:00:00Z", attempt: 1 },
+  { databaseId: 222, headSha: "aaa", status: "completed", conclusion: "success", createdAt: "2026-12-08T11:00:00Z", startedAt: "2026-12-08T11:00:00Z", attempt: 1 },
+]);
+else if (args.includes("--log-failed")) { process.stderr.write("stream error: stream ID 1; CANCEL; received from peer\\n"); process.exit(1); }
+else if (args.includes("jobs")) out({ jobs: [] });
+else { process.stderr.write("unexpected: " + args.join(" ")); process.exit(1); }
+`);
+    chmodSync(fake, 0o755);
+    const script = fileURLToPath(new URL("./greatstone-flaky-tests.mjs", import.meta.url));
+    const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, GS_FLAKY_RETRY_MS: "0" };
+
+    const text = spawnSync(process.execPath, [script, "--days", "7"], { encoding: "utf8", env });
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stderr, /^warning: could not read run 111: /m);
+    assert.doesNotMatch(text.stderr, /\n\s+at /, "no stack trace");
+    assert.match(text.stdout, /2 runs, 1 failed/);
+    assert.match(text.stdout, /Could not read \(gh failed twice; not counted\): 111/);
+
+    const json = spawnSync(process.execPath, [script, "--json"], { encoding: "utf8", env });
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout).unread, [{ id: 111, attempt: 1, sha: "aaa", at: "2026-12-08T10:00:00Z" }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("parses the command line", () => {
