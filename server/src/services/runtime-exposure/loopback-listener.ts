@@ -141,6 +141,42 @@ export async function readListenerBindFacts(port: number): Promise<ListenerBindF
 }
 
 /**
+ * True when a socket that is NOT listening holds `port` as its local port, for
+ * example an outbound connection the kernel gave that port to (GRE-7950).
+ *
+ * The exposure range sits inside the Linux ephemeral range, so a client socket
+ * can take an assigned port between the allocator's probe and the guest's bind.
+ * That socket blocks the guest's `listen()` but is invisible to a listener check.
+ */
+export function nonListeningSocketOnPort(
+  tcp: ProcListenerRow[],
+  tcp6: ProcListenerRow[],
+  port: number,
+): boolean {
+  const wantHex = port.toString(16).toUpperCase().padStart(4, "0");
+  return [...tcp, ...tcp6].some(
+    (row) => row.localPortHex.toUpperCase() === wantHex && row.state !== TCP_STATE_LISTEN,
+  );
+}
+
+/** Read whether a non-listening socket holds `port`. Unreadable `/proc` yields null. */
+export async function readNonListeningSocketOnPort(port: number): Promise<boolean | null> {
+  let tcp: ProcListenerRow[];
+  try {
+    tcp = parseProcNetListeners(await readFile("/proc/net/tcp", "utf8"));
+  } catch {
+    return null;
+  }
+  let tcp6: ProcListenerRow[] = [];
+  try {
+    tcp6 = parseProcNetListeners(await readFile("/proc/net/tcp6", "utf8"));
+  } catch {
+    /* optional table */
+  }
+  return nonListeningSocketOnPort(tcp, tcp6, port);
+}
+
+/**
  * Build the operator-facing diagnosis for a set of ports about to be exposed, or
  * null when nothing is provably wrong.
  *

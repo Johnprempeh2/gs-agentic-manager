@@ -5,6 +5,7 @@ import {
   diagnoseRuntimeListenerBinds,
   formatProcAddressHex,
   listenerBindFactsForPort,
+  nonListeningSocketOnPort,
   parseProcNetListeners,
 } from "./loopback-listener.js";
 
@@ -38,6 +39,29 @@ describe("formatProcAddressHex", () => {
   it("renders the IPv6 loopback and wildcard forms /proc actually stores", () => {
     expect(formatProcAddressHex("00000000000000000000000001000000")).toBe("::1");
     expect(formatProcAddressHex("00000000000000000000000000000000")).toBe("::");
+  });
+});
+
+describe("nonListeningSocketOnPort (GRE-7950)", () => {
+  const parse = (...rows: string[]) => parseProcNetListeners(`${TCP_HEADER}\n${rows.join("\n")}\n`);
+
+  it("sees an outbound connection that holds the port", () => {
+    // 01 = ESTABLISHED: the client side of a connection the kernel gave this port.
+    expect(nonListeningSocketOnPort(parse(tcpRow("0100007F", APP_PORT_HEX, "01")), [], APP_PORT)).toBe(true);
+  });
+
+  it("sees a TIME_WAIT socket on the port, in either table", () => {
+    expect(nonListeningSocketOnPort([], parseProcNetListeners(
+      `${TCP6_HEADER}\n${tcp6Row("00000000000000000000000001000000", APP_PORT_HEX, "06")}\n`,
+    ), APP_PORT)).toBe(true);
+  });
+
+  it("ignores a listener, which the host-collision path owns", () => {
+    expect(nonListeningSocketOnPort(parse(tcpRow("0100007F", APP_PORT_HEX)), [], APP_PORT)).toBe(false);
+  });
+
+  it("ignores a non-listening socket on a different port", () => {
+    expect(nonListeningSocketOnPort(parse(tcpRow("0100007F", portHex(APP_PORT + 1), "01")), [], APP_PORT)).toBe(false);
   });
 });
 
