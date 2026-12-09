@@ -12,7 +12,7 @@
 # fetch is needed (GRE-8007). Harbor runs it by hand on the npm repos, e.g.
 #
 #   scripts/licence-diff.sh origin/main HEAD --repo ../greatstone-website
-#   scripts/licence-diff.sh <last checked commit> origin/main --repo ../indago-portal
+#   scripts/licence-diff.sh <last checked commit> origin/main --repo ../<client portal checkout>
 #
 # With pnpm-lock.yaml, for each ref it copies only pnpm-lock.yaml, pnpm-workspace.yaml, .npmrc,
 # patches/ and the package.json files (`git archive`) into a temp dir and runs

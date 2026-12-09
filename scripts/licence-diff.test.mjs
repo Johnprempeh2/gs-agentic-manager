@@ -89,8 +89,8 @@ test("--fail-on-check exits 3 on a check line and 0 when every line is ok", () =
   }
 });
 
-// GRE-8007: an npm repo (package-lock.json only, like greatstone-website and
-// indago-portal) read with --repo; no install, the licences come from the lockfile.
+// GRE-8007: an npm repo (package-lock.json only, like the website) read with
+// --repo; no install, the licences come from the lockfile.
 test("licence-diff.sh --repo lists ok and check lines from a package-lock.json diff", () => {
   const SH = new URL("./licence-diff.sh", import.meta.url).pathname;
   const dir = mkdtempSync(join(tmpdir(), "gs-licence-diff-npm-"));
