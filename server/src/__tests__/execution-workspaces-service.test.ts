@@ -2339,6 +2339,113 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     await expect(fs.access(seeded.worktreePath)).rejects.toThrow();
   }, 20_000);
 
+  describe("two rows on one worktree folder (GRE-7970)", () => {
+    // The GRE-7935 order: a run withdrawn for reassignment left a row on the
+    // worktree folder, and the next assignee's run made a second row on the same
+    // folder. A child issue's run was live on the second row when the parent
+    // issue was set done. The sweep then archived the first row and removed the
+    // shared folder, so the live run failed with workspace_validation_failed.
+    async function seedSharedFolder() {
+      const seeded = await seedTerminalWorkspace({ mergedPr: true });
+      const orphanWorkspaceId = randomUUID();
+      const [liveRow] = await db
+        .select()
+        .from(executionWorkspaces)
+        .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+      await db.insert(executionWorkspaces).values({
+        ...liveRow!,
+        id: orphanWorkspaceId,
+        metadata: { source: "project_primary", createdByRuntime: true },
+        createdAt: new Date(liveRow!.createdAt.getTime() - 2_000),
+        updatedAt: new Date(liveRow!.updatedAt.getTime() - 2_000),
+      });
+      const agentId = randomUUID();
+      const runId = randomUUID();
+      const childIssueId = randomUUID();
+      await db.insert(agents).values({
+        id: agentId,
+        companyId: seeded.companyId,
+        name: "Summit",
+        role: "engineer",
+        status: "active",
+        adapterType: "codex_local",
+        adapterConfig: {},
+        runtimeConfig: {},
+        permissions: {},
+      });
+      await db.insert(heartbeatRuns).values({
+        id: runId,
+        companyId: seeded.companyId,
+        agentId,
+        status: "running",
+        contextSnapshot: { issueId: childIssueId, executionWorkspaceId: seeded.executionWorkspaceId },
+      });
+      // The child inherits the parent's workspace, as GRE-7939 did.
+      await db.insert(issues).values({
+        id: childIssueId,
+        companyId: seeded.companyId,
+        projectId: seeded.projectId,
+        parentId: seeded.sourceIssueId,
+        title: "Child on the parent's worktree",
+        status: "in_progress",
+        priority: "medium",
+        executionWorkspaceId: seeded.executionWorkspaceId,
+        checkoutRunId: runId,
+        executionRunId: runId,
+      });
+      return { ...seeded, orphanWorkspaceId, runId, childIssueId };
+    }
+
+    async function statusOf(executionWorkspaceId: string) {
+      const [row] = await db
+        .select({ status: executionWorkspaces.status, cleanupReason: executionWorkspaces.cleanupReason })
+        .from(executionWorkspaces)
+        .where(eq(executionWorkspaces.id, executionWorkspaceId));
+      return row;
+    }
+
+    it("keeps the folder while another open row uses it, then removes it once that row is finished", async () => {
+      const seeded = await seedSharedFolder();
+
+      const whileLive = await svc.sweepTerminalWorkspaces();
+
+      // The orphan row is archived as a record only; the folder stays for the
+      // live run on the other row.
+      expect(whileLive).toMatchObject({ archived: 0, archivedSharedPath: 1, cleanupFailed: 0 });
+      expect(await statusOf(seeded.orphanWorkspaceId)).toMatchObject({
+        status: "archived",
+        cleanupReason: "issue_terminal | folder_kept_shared_with_open_workspace",
+      });
+      expect(await statusOf(seeded.executionWorkspaceId)).toMatchObject({ status: "active" });
+      await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
+      expect(await readGit(seeded.worktreePath, ["rev-parse", "HEAD"])).toBe(seeded.headSha);
+
+      // The live run finishes and closes the child. The next sweep removes the
+      // folder through the row that used it, so nothing is left behind.
+      await db.update(heartbeatRuns).set({ status: "succeeded" }).where(eq(heartbeatRuns.id, seeded.runId));
+      await db
+        .update(issues)
+        .set({ status: "done", completedAt: new Date(), checkoutRunId: null, executionRunId: null })
+        .where(eq(issues.id, seeded.childIssueId));
+      const afterRun = await svc.sweepTerminalWorkspaces();
+
+      expect(afterRun).toMatchObject({ archived: 1, archivedSharedPath: 0 });
+      expect(await statusOf(seeded.executionWorkspaceId)).toMatchObject({ status: "archived" });
+      await expect(fs.access(seeded.worktreePath)).rejects.toThrow();
+    }, 30_000);
+
+    it("refuses a manual close of a row whose folder another open row uses", async () => {
+      const seeded = await seedSharedFolder();
+
+      const readiness = await svc.getCloseReadiness(seeded.orphanWorkspaceId);
+
+      expect(readiness?.isDestructiveCloseAllowed).toBe(false);
+      expect(readiness?.blockingReasons).toContain(
+        "Another open workspace uses the same folder. Close that workspace first.",
+      );
+    }, 20_000);
+  });
+
   it("allows archiving shared workspace sessions with warnings even when issues are still open", async () => {
     const companyId = randomUUID();
     const projectId = randomUUID();

@@ -92,6 +92,26 @@ function openLinkedIssueFilter(workspace: { id: string; companyId: string }) {
   );
 }
 
+// Matches the other open workspace rows that record the same folder. Two rows
+// can record one worktree: a run withdrawn for reassignment still persisted its
+// row, and the next assignee's run made a second row on the same path
+// (GRE-7970, GRE-7935). Every live-run and linked-issue guard is keyed on the
+// row id, so removing the folder for one row must wait while another open row
+// still records it. Returns null when the row records no folder.
+function openWorkspaceSharingPathFilter(
+  workspace: { id: string; companyId: string; cwd: string | null; providerRef: string | null },
+) {
+  const paths = [...new Set([workspace.providerRef, workspace.cwd].filter((value): value is string => Boolean(value)))];
+  if (paths.length === 0) return null;
+  return and(
+    eq(executionWorkspaces.companyId, workspace.companyId),
+    ne(executionWorkspaces.id, workspace.id),
+    inArray(executionWorkspaces.status, ["active", "idle", "in_review"]),
+    isNull(executionWorkspaces.closedAt),
+    or(inArray(executionWorkspaces.providerRef, paths), inArray(executionWorkspaces.cwd, paths)),
+  );
+}
+
 // Return the timestamp when an issue became terminal. A `done` issue uses
 // `completedAt`. A `cancelled` issue uses `cancelledAt`. The reaper cooldown
 // measures the age of the terminal transition from this timestamp. Fall back to
@@ -118,6 +138,9 @@ function runBoundToWorkspaceSql(workspaceId: string) {
   return sql<boolean>`(${heartbeatRuns.contextSnapshot} ->> 'executionWorkspaceId') = ${workspaceId}`;
 }
 export const ISSUE_TERMINAL_WORKSPACE_CLEANUP_REASON = "issue_terminal";
+// Added to the cleanup reason when the reaper archives a row but keeps its
+// folder, because another open row records the same folder (GRE-7970).
+const SHARED_PATH_KEPT_REASON = "folder_kept_shared_with_open_workspace";
 
 // The reopen-failure reason kept on the row when a rebuild does not finish. The
 // value is sanitized: it never contains a repository URL, a host path, or git
@@ -1515,6 +1538,19 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
       .where(openLinkedIssueFilter(workspace));
   }
 
+  async function findOpenWorkspaceSharingPath(
+    workspace: Pick<ExecutionWorkspaceRow, "id" | "companyId" | "cwd" | "providerRef">,
+  ) {
+    const filter = openWorkspaceSharingPathFilter(workspace);
+    if (!filter) return null;
+    return db
+      .select({ id: executionWorkspaces.id })
+      .from(executionWorkspaces)
+      .where(filter)
+      .limit(1)
+      .then((rows) => rows[0] ?? null);
+  }
+
   async function listDeliveryPullRequestProducts(
     workspace: Pick<ExecutionWorkspaceRow, "companyId" | "sourceIssueId">,
   ) {
@@ -2664,6 +2700,17 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         }
       }
 
+      // A person closing this row from the UI runs the same folder removal as
+      // the reaper, so refuse it while another open row records the folder
+      // (GRE-7970).
+      if (
+        !isSharedWorkspace
+        && !isRecordOnlyExecutionWorkspace(executionWorkspace)
+        && await findOpenWorkspaceSharingPath(workspace)
+      ) {
+        blockingReasons.push("Another open workspace uses the same folder. Close that workspace first.");
+      }
+
       if (isSharedWorkspace) {
         warnings.push("This shared workspace session points at project workspace infrastructure. Archiving it only removes the session record.");
       }
@@ -2841,6 +2888,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
           skippedCooldown: 0,
           clearedStaleReopenPending: 0,
           keptNoticePosted: 0,
+          archivedSharedPath: 0,
         };
       }
       terminalSweepInProgress = true;
@@ -2908,6 +2956,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         clearedStaleReopenPending: 0,
         keptNoticePosted: 0,
         patchedAndRemoved: 0,
+        archivedSharedPath: 0,
       };
 
       for (const workspace of candidates) {
@@ -2967,6 +3016,65 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         // every mode, because archiving it strands the open issue's next run.
         if ((await listOpenLinkedIssues(workspace)).length > 0) {
           result.skippedOpenLinkedIssue += 1;
+          continue;
+        }
+        // Another open row records the same folder, and its runs and issues are
+        // invisible to the guards below, which key on this row's id. Removing
+        // the folder here failed a live run on the other row with
+        // workspace_validation_failed (GRE-7970). Archive this row's record and
+        // leave the folder to the row that still uses it; that row's own sweep
+        // removes it once it is finished.
+        const sharingPathFilter = recordOnly ? null : openWorkspaceSharingPathFilter(workspace);
+        if (sharingPathFilter && !reopenPending && await findOpenWorkspaceSharingPath(workspace)) {
+          if (await workspaceHasActiveRun(workspace)) {
+            result.skippedActiveRun += 1;
+            continue;
+          }
+          const closedAt = now();
+          const archivedRecord = await db.transaction(async (tx) => {
+            await acquireExecutionWorkspaceLifecycleLock(tx, workspace.id);
+            return tx
+              .update(executionWorkspaces)
+              .set({
+                status: "archived",
+                closedAt,
+                cleanupReason: `${ISSUE_TERMINAL_WORKSPACE_CLEANUP_REASON} | ${SHARED_PATH_KEPT_REASON}`,
+                metadata: bumpExecutionWorkspaceLifecycleGeneration(
+                  workspace.metadata as Record<string, unknown> | null,
+                ),
+                updatedAt: closedAt,
+              })
+              .where(and(
+                eq(executionWorkspaces.id, workspace.id),
+                eq(executionWorkspaces.companyId, workspace.companyId),
+                inArray(executionWorkspaces.status, ["active", "idle", "in_review"]),
+                isNull(executionWorkspaces.closedAt),
+                sql<boolean>`(${executionWorkspaces.metadata} ->> ${EXECUTION_WORKSPACE_REOPEN_PENDING_METADATA_KEY}) IS DISTINCT FROM 'true'`,
+                notExists(
+                  tx.select({ one: sql`1` }).from(issues).where(openLinkedIssueFilter(workspace)),
+                ),
+              ))
+              .returning()
+              .then((rows) => rows[0] ?? null);
+          });
+          if (!archivedRecord) {
+            result.skippedRace += 1;
+            continue;
+          }
+          result.archivedSharedPath += 1;
+          await logActivity(db, {
+            companyId: archivedRecord.companyId,
+            actorType: "system",
+            actorId: "workspace_terminality_reaper",
+            action: "execution_workspace.issue_terminal_archived",
+            entityType: "execution_workspace",
+            entityId: archivedRecord.id,
+            details: {
+              sourceIssueId: archivedRecord.sourceIssueId,
+              folderKept: true,
+              cleanupReason: archivedRecord.cleanupReason,
+            },
+          });
           continue;
         }
         // Archive only when removing the worktree loses nothing: no uncommitted
@@ -3155,6 +3263,12 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
               notExists(
                 tx.select({ one: sql`1` }).from(issues).where(openLinkedIssueFilter(workspace)),
               ),
+              // Re-check that no other open row records the same folder, so a
+              // row made on this path after the loop check still keeps it
+              // (GRE-7970).
+              sharingPathFilter
+                ? notExists(tx.select({ one: sql`1` }).from(executionWorkspaces).where(sharingPathFilter))
+                : undefined,
               // Re-check the cooldown under the lifecycle lock. This predicate
               // matches the loop check above: block the archive when any issue in
               // the tree became terminal after the cutoff. A null cutoff means
