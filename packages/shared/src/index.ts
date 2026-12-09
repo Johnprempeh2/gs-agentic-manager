@@ -3232,6 +3232,21 @@ export {
   buildRuntimeExposureHealthUrl,
 } from "./runtime-exposure/ports.js";
 export {
+  LINUX_IP_LOCAL_PORT_RANGE_PATH,
+  LINUX_IP_LOCAL_RESERVED_PORTS_PATH,
+  MACOS_DEFAULT_EPHEMERAL_PORT_RANGE,
+  RUNTIME_EXPOSURE_PORT_RANGES,
+  RUNTIME_EXPOSURE_SYSCTL_CONF_PATH,
+  buildLinuxReservedPortsValue,
+  evaluateRuntimeExposureEphemeralOverlap,
+  findUnreservedEphemeralOverlap,
+  formatPortRange,
+  parseLinuxEphemeralPortRange,
+  parseLinuxReservedPorts,
+  type PortRange,
+  type RuntimeExposureEphemeralOverlapReport,
+} from "./runtime-exposure/ephemeral-overlap.js";
+export {
   RUNTIME_EXPOSURE_BIND_MODE,
   RUNTIME_EXPOSURE_BIND_HOST,
   commandSelectsBindMode,

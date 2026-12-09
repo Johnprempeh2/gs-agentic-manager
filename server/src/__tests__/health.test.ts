@@ -40,6 +40,12 @@ vi.mock("../dev-server-status.js", () => ({
   toDevServerHealthStatus: vi.fn(),
 }));
 
+// Reads the host's /proc port settings; a default Linux host warns.
+const mockInspectRuntimeExposurePortRange = vi.hoisted(() => vi.fn());
+vi.mock("../services/runtime-exposure-port-range-health.js", () => ({
+  inspectRuntimeExposurePortRange: mockInspectRuntimeExposurePortRange,
+}));
+
 function createApp(
   db?: Db,
   serverInfo = testServerInfo,
@@ -68,6 +74,7 @@ describe("GET /health", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockReadPersistedDevServerStatus.mockReturnValue(undefined);
+    mockInspectRuntimeExposurePortRange.mockReturnValue([]);
     // Keep these responses independent of whether this host has bwrap.
     vi.stubEnv("GSAM_AGENT_SECRET_SHIELD", "off");
   });
@@ -349,6 +356,19 @@ describe("GET /health", () => {
     expect(res.status).toBe(200);
     expect(res.body.databaseBackup).toMatchObject({ status: "ok", lastFailure: null, warnings: [] });
     expect(res.body.warnings).toBeUndefined();
+  });
+
+  it("warns when the runtime exposure ports are in the OS outbound port range (GRE-7956)", async () => {
+    const warning = {
+      code: "runtime_exposure_ports_in_ephemeral_range",
+      message: "Runtime exposure ports 42000-42999 are inside the Linux outbound port range.",
+    };
+    mockInspectRuntimeExposurePortRange.mockReturnValue([warning]);
+
+    const res = await request(createApp(createHealthyDb())).get("/health");
+
+    expect(res.status).toBe(200);
+    expect(res.body.warnings).toEqual([warning]);
   });
 
   it("reports the nightly live backup and merges its warnings", async () => {
