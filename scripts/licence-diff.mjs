@@ -3,6 +3,8 @@
 //
 //   node scripts/licence-diff.mjs <base.json> <head.json> [<base label> <head label>] [--fail-on-check]
 //
+//   node scripts/licence-diff.mjs --from-package-lock <package-lock.json>
+//
 // Used by scripts/licence-diff.sh, which makes the two JSON files. Exits 0 once
 // both files are read: the output is the report. With --fail-on-check (CI,
 // GRE-7023) it exits 3 after printing when any line is `check`.
@@ -47,6 +49,25 @@ export function index(report) {
   return byName;
 }
 
+// A `pnpm licenses ls --json`-shaped report from an npm package-lock.json
+// (lockfileVersion 2 or 3), for the repos that use npm (GRE-8007). Each
+// installed package is a `node_modules/...` entry with its own `license`;
+// workspace links and the root project are not dependencies and are skipped.
+export function fromPackageLock(lock) {
+  if (!lock?.packages) {
+    throw new Error(`package-lock.json lockfileVersion ${lock?.lockfileVersion} has no "packages"; regenerate it with npm 7 or later`);
+  }
+  const report = {};
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (!path.includes("node_modules/") || entry.link) continue;
+    const name = entry.name ?? path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+    const raw = entry.license;
+    const licence = (typeof raw === "string" ? raw : raw?.type ?? "").trim() || "Unknown";
+    (report[licence] ??= []).push({ name, versions: [entry.version], license: licence });
+  }
+  return report;
+}
+
 // Rows for head packages that are new, or whose licence is not one the same
 // package had on base. A version bump under the same licence is not listed.
 export function diff(baseReport, headReport) {
@@ -78,6 +99,11 @@ export function render(rows, baseLabel = "base", headLabel = "head") {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
+  if (argv[0] === "--from-package-lock") {
+    // Used by licence-diff.sh: print the report for one package-lock.json.
+    console.log(JSON.stringify(fromPackageLock(JSON.parse(readFileSync(argv[1], "utf8")))));
+    process.exit(0);
+  }
   const failOnCheck = argv.includes("--fail-on-check");
   const [baseFile, headFile, baseLabel, headLabel] = argv.filter((a) => a !== "--fail-on-check");
   if (!baseFile || !headFile) {

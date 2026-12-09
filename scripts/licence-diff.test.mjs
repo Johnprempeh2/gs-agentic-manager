@@ -88,3 +88,51 @@ test("--fail-on-check exits 3 on a check line and 0 when every line is ok", () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// GRE-8007: an npm repo (package-lock.json only, like the website) read with
+// --repo; no install, the licences come from the lockfile.
+test("licence-diff.sh --repo lists ok and check lines from a package-lock.json diff", () => {
+  const SH = new URL("./licence-diff.sh", import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), "gs-licence-diff-npm-"));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const git = (...args) => {
+    const r = spawnSync("git", args, { cwd: dir, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const lock = (packages) => JSON.stringify({
+    name: "site", lockfileVersion: 3, requires: true,
+    packages: { "": { name: "site", version: "1.0.0" }, ...packages },
+  });
+  const entry = (version, license) => ({ version, resolved: "https://registry.npmjs.org/x.tgz", license });
+  try {
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "site", version: "1.0.0" }));
+    writeFileSync(join(dir, "package-lock.json"), lock({ "node_modules/left-pad": entry("1.0.0", "MIT") }));
+    git("add", "."); git("commit", "-qm", "base");
+    writeFileSync(join(dir, "package-lock.json"), lock({
+      "node_modules/left-pad": entry("1.1.0", "MIT"),
+      "node_modules/@scope/brand-new": entry("2.0.0", "MIT"),
+      "node_modules/left-pad/node_modules/copyleft": entry("3.0.0", "GPL-3.0"),
+      "packages/local": { name: "local", version: "0.0.0" },
+      "node_modules/local": { resolved: "packages/local", link: true },
+    }));
+    git("add", "."); git("commit", "-qm", "head");
+
+    const run = (...extra) => spawnSync("bash", [SH, "HEAD^1", "HEAD", "--repo", dir, ...extra], { encoding: "utf8" });
+    const r = run();
+    assert.equal(r.status, 0, r.stderr);
+    const lines = r.stdout.trim().split("\n");
+    assert.match(lines[0], /^Licence diff HEAD\^1 \([0-9a-f]+\) -> HEAD \([0-9a-f]+\): 2 new or changed, 1 to check\.$/);
+    assert.deepEqual(lines.slice(1), [
+      "check  copyleft@3.0.0  GPL-3.0  (new)",
+      "ok     @scope/brand-new@2.0.0  MIT  (new)",
+    ]);
+    assert.equal(run("--fail-on-check").status, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
