@@ -12,6 +12,7 @@ import {
   managedInstallChecks,
   nodeRuntimeCheck,
   portCheck,
+  runtimeExposurePortRangeChecks,
   secretsCheck,
   serviceHealthChecks,
   storageCheck,
@@ -124,6 +125,10 @@ export async function doctor(opts: {
   const portResult = await portCheck(config);
   results.push(portResult);
   printResult(portResult);
+  for (const result of runtimeExposurePortRangeChecks()) {
+    results.push(result);
+    printResult(result);
+  }
 
   // 10. Runtime and managed install checks
   const nodeResult = nodeRuntimeCheck();
