@@ -26444,7 +26444,7 @@ export function heartbeatService(
         };
         flushHeldRunOutput = async () => {
           for (const stream of ["stdout", "stderr"] as const) {
-            // A held prefix is never written as plaintext: it ends as a marker.
+            // A held tail that reached a token stem ends as a marker; a shorter one is plain text.
             const tail = githubTokens.finish(stream);
             if (tail) await onLog(stream, tail);
           }
