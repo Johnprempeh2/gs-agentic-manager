@@ -8,7 +8,7 @@ describe("workspace and smoke child environment", () => {
     const env = workspaceProcessEnv({ HOST: "127.0.0.1", PORT: "12345", TASK_BINDING: "synthetic" }, {
       PATH: "/usr/bin", LANG: "C", UNKNOWN_AUTHORITY: "synthetic",
       GH_TOKEN: "synthetic", DATABASE_URL: "synthetic",
-      PAPERCLIP_API_KEY: "synthetic", NODE_OPTIONS: "--require=/synthetic/module",
+      GSAM_API_KEY: "synthetic", NODE_OPTIONS: "--require=/synthetic/module",
       MULTILINE_AUTHORITY: "first\nINJECTED_NAME=synthetic\nlast",
     });
     const names = JSON.parse(execFileSync(process.execPath,

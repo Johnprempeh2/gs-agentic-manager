@@ -10,7 +10,7 @@ export function workspaceProcessEnv(
 
 // GSAM: the provision script and `worktree reseed` find this instance's data
 // folder through these keys. They hold paths, not credentials, so they pass by
-// name; without them a new worktree seeds from ~/.paperclip instead.
+// name; without them a new worktree seeds from the legacy default home instead.
 export const WORKSPACE_INSTANCE_LOCATION_ENV_KEYS = [
   "GSAM_HOME",
   "GSAM_INSTANCE_ID",
