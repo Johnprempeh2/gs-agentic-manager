@@ -437,6 +437,14 @@ jobs:
       - name: Runner E2E harness unit tests
         run: pnpm test:e2e:runner:unit
 
+      # GRE-8097 (register row 512, slice 4): the lifecycle-baseline harness's
+      # own 15 .ts tests (the R1/R2 harness), through its vitest config's unit
+      # and runner lanes, filtered to tests/lifecycle-baseline (the lanes' server
+      # suites already run in the server shards). About 20 seconds. Its
+      # report.test.mjs runs in pnpm test:metrics.
+      - name: Lifecycle baseline harness tests
+        run: pnpm test:lifecycle-baseline:ci
+
   # The server's company boundary and route contract tests, by file name: every
   # authz, cross-company and cross-tenant suite, the upload type rules and the
   # API document. A new route with no company boundary test fails here, on the
