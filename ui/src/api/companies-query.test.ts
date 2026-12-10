@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { companyDirectoryQueryOptions, companyListQueryOptions, resolveAccountUserId } from "./companies-query";
+import { companyDirectoryQueryOptions, companyListQueryOptions, prefetchAccountAndCompanies, resolveAccountUserId } from "./companies-query";
 import { ApiError } from "./client";
 import { queryKeys } from "../lib/queryKeys";
 
@@ -135,5 +135,33 @@ describe("an invalidated session is not a current identity", () => {
     mockAuthApi.getSession.mockResolvedValueOnce({ user: { id: "user-2" } });
 
     await expect(resolveAccountUserId(queryClient)).resolves.toBe("user-2");
+  });
+});
+
+describe("prefetchAccountAndCompanies", () => {
+  it("warms the session, then the signed-in account's company list, under the shell's keys", async () => {
+    const queryClient = new QueryClient();
+    mockAuthApi.getSession.mockResolvedValueOnce({ user: { id: "user-9" }, session: { userId: "user-9" } });
+    mockCompaniesApi.list.mockResolvedValueOnce([{ id: "company-1" }]);
+
+    await prefetchAccountAndCompanies(queryClient);
+
+    expect(queryClient.getQueryData(queryKeys.auth.session)).toEqual({ user: { id: "user-9" }, session: { userId: "user-9" } });
+    expect(queryClient.getQueryData(companyListQueryOptions("user-9").queryKey)).toEqual({
+      companies: [{ id: "company-1" }],
+      unauthorized: false,
+    });
+    expect(queryClient.getQueryData(companyListQueryOptions(null).queryKey)).toBeUndefined();
+  });
+
+  it("does not key a company list to anonymous when the session lookup fails", async () => {
+    const queryClient = new QueryClient();
+    mockAuthApi.getSession.mockRejectedValueOnce(new Error("offline"));
+    const listCallsBefore = mockCompaniesApi.list.mock.calls.length;
+
+    await expect(prefetchAccountAndCompanies(queryClient)).resolves.toBeUndefined();
+
+    expect(mockCompaniesApi.list.mock.calls.length).toBe(listCallsBefore);
+    expect(queryClient.getQueryData(companyListQueryOptions(null).queryKey)).toBeUndefined();
   });
 });
