@@ -880,6 +880,12 @@ function createProcessOutputCapture(maxBytes: number): ProcessOutputAccumulator 
   };
 }
 
+// GSAM: repo git hooks (post-checkout runs the worktree seed) read the
+// instance location keys, so git children keep them by name.
+function hostGitProcessEnv(explicit: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return workspaceProcessEnv({ ...pickInheritedEnv(WORKSPACE_INSTANCE_LOCATION_ENV_KEYS), ...explicit });
+}
+
 async function executeProcess(input: {
   command: string;
   args: string[];
@@ -904,7 +910,7 @@ async function executeProcess(input: {
     const child = spawn(input.command, input.args, {
       cwd: input.cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: input.env ?? workspaceProcessEnv(),
+      env: input.env ?? hostGitProcessEnv(),
     });
     const stdout = createProcessOutputCapture(input.maxStdoutBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
     const stderr = createProcessOutputCapture(input.maxStderrBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
@@ -1010,7 +1016,7 @@ export async function refreshRemoteTrackingBaseRef(
       "--prune",
       remoteTracking.remote,
       `+refs/heads/${remoteTracking.branch}:refs/remotes/${remoteTracking.remote}/${remoteTracking.branch}`,
-    ], repoRoot, auth ? { env: workspaceProcessEnv(auth.env) } : undefined);
+    ], repoRoot, auth ? { env: hostGitProcessEnv(auth.env) } : undefined);
     return [];
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
