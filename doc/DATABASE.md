@@ -424,6 +424,26 @@ plugin-owned database schemas. See `doc/DEVELOPING.md` for the current
 `gsam db:backup` / `pnpm db:backup` commands and backup retention
 configuration.
 
+Before retention removes older backups, GS Agentic Manager reads the complete new
+archive. It checks the gzip trailer, a supported SQL header, table schema, and the
+end marker. A complete archive of an empty database (no tables and no rows) is
+accepted. A rejected archive fails the backup and leaves retention history intact.
+This is a structural check. It does not prove that a restore will succeed; keep
+running restore drills.
+
+Native `pg_dump` and `psql` receive the database password through a temporary
+private libpq password file. The password is removed from the command arguments.
+These commands ignore inherited `PGPASSWORD` and `PGPASSFILE` values. Put the
+password in the configured database URL userinfo. Password and passfile query
+parameters are rejected. The private file is removed after the command exits.
+
+The JavaScript export keeps timestamps as PostgreSQL text, including microseconds
+and infinity. COPY exports materialize one table (after any row filter) in a
+session-local temporary heap, then read it in 128-page ranges. Each statement has
+a 55-second timeout. The temporary heap is removed when that session closes. This
+bounds each COPY statement; it does not provide one transaction snapshot across
+all tables.
+
 Database backups do not include non-database instance files such as local-disk
 uploads, workspace files, or the local encrypted secrets master key. Back those paths
 up separately when you need full instance disaster recovery.
