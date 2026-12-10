@@ -46,20 +46,27 @@ export function issueRefFromPath(pathname: string): string | null {
 }
 
 /**
+ * The task page and the composer's editor, which the page loads on first use
+ * (GRE-8192). Lists and hovered links fetch both, so a task opened from them
+ * shows its editor at once. The editor goes first: it is one large file and
+ * runs while the page's many small files are still arriving, so both are in
+ * by the time the page resolves.
+ */
+export function preloadIssueDetailPageForNavigation(): void {
+  preloadMarkdownEditor();
+  preloadIssueDetailPage();
+}
+
+/**
  * Fetch the task page right after the caller's list has painted. Waiting for
- * an idle moment was too late: a quick click still beat it. The composer's
- * editor, which the page loads on first use (GRE-8192), comes with it, so a
- * task opened from here shows its editor at once.
+ * an idle moment was too late: a quick click still beat it.
  */
 export function usePreloadIssueDetailPageAfterPaint(ready: boolean): void {
   useEffect(() => {
     if (!ready || pending) return;
     let timeout: number | undefined;
     const frame = window.requestAnimationFrame(() => {
-      timeout = window.setTimeout(() => {
-        preloadIssueDetailPage();
-        preloadMarkdownEditor();
-      }, 0);
+      timeout = window.setTimeout(preloadIssueDetailPageForNavigation, 0);
     });
     return () => {
       window.cancelAnimationFrame(frame);

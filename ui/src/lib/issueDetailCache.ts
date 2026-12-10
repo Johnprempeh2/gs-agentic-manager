@@ -4,7 +4,7 @@ import { activityApi } from "@/api/activity";
 import { heartbeatsApi } from "@/api/heartbeats";
 import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
-import { issueRefFromPath, preloadIssueDetailPage } from "@/lib/issue-detail-page";
+import { issueRefFromPath, preloadIssueDetailPageForNavigation } from "@/lib/issue-detail-page";
 import { getNextIssueCommentPageParam, ISSUE_COMMENT_PAGE_SIZE } from "@/lib/optimistic-issue-comments";
 
 const ISSUE_DETAIL_QUERY_PREFIX = ["issues", "detail"] as const;
@@ -214,7 +214,7 @@ export function prefetchIssueDetailForNavigation(
     issue?: Issue | null;
   },
 ) {
-  preloadIssueDetailPage();
+  preloadIssueDetailPageForNavigation();
   return Promise.all([
     prefetchIssueDetail(queryClient, issueRef, options),
     prefetchIssueComments(queryClient, issueRef),
