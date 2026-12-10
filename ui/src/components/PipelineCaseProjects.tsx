@@ -77,7 +77,7 @@ export function PipelineCaseProjects({ caseId, companyId }: { caseId: string; co
             <li key={row.link.id} className="flex items-center gap-2 py-2 text-sm">
               <span
                 className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: row.project.color ?? "var(--project-seed)" }}
+                style={{ backgroundColor: row.project.color ?? "var(--project-none)" }}
               />
               <Link to={projectUrl(row.project)} className="min-w-0 flex-1 truncate font-medium text-foreground hover:underline">
                 {row.project.name}

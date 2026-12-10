@@ -1734,7 +1734,7 @@ export function NewIssueDialog() {
                     <>
                       <span
                         className="h-3.5 w-3.5 shrink-0 rounded-sm"
-                        style={{ backgroundColor: currentProject.color ?? "var(--project-seed)" }}
+                        style={{ backgroundColor: currentProject.color ?? "var(--project-none)" }}
                       />
                       <span className="truncate">{option.label}</span>
                     </>
@@ -1749,7 +1749,7 @@ export function NewIssueDialog() {
                     <>
                       <span
                         className="h-3.5 w-3.5 shrink-0 rounded-sm"
-                        style={{ backgroundColor: project?.color ?? "var(--project-seed)" }}
+                        style={{ backgroundColor: project?.color ?? "var(--project-none)" }}
                       />
                       <span className="truncate">{option.label}</span>
                     </>
