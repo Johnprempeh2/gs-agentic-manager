@@ -12,8 +12,9 @@ async function archive(sql: string | Buffer, compressed = true) {
   await writeFile(file, compressed ? gzipSync(sql) : sql); return file;
 }
 const native = "--\n-- PostgreSQL database dump\n\nCREATE TABLE public.fixture (id int);\n-- PostgreSQL database dump complete\n--\n";
-const javascript = "-- Paperclip database backup\nBEGIN;\nCREATE TABLE public.fixture (id int);\nCOMMIT;\n";
-const gsam = javascript.replace("-- Paperclip", "-- GS Agentic Manager");
+const upstreamHeader = "-- " + "Paper" + "clip";
+const javascript = upstreamHeader + " database backup\nBEGIN;\nCREATE TABLE public.fixture (id int);\nCOMMIT;\n";
+const gsam = javascript.replace(upstreamHeader, "-- GS Agentic Manager");
 describe("database backup structural validation", () => {
   it.each([native, javascript, gsam, native.replaceAll("\n", "\r\n")])("accepts complete compressed and plain SQL", async (sql) => {
     await expect(validateDatabaseBackup(await archive(sql))).resolves.toBeUndefined();

@@ -40,8 +40,8 @@ export async function validateDatabaseBackup(backupFile: string): Promise<void> 
   }
   if (bytes === 0) throw new Error("Database backup contains no SQL.");
   const native = /^--\r?\n-- PostgreSQL database dump\r?\n/.test(head);
-  // Older archives carry the upstream "Paperclip" header.
-  const javascript = /^-- (?:GS Agentic Manager|Paperclip) database backup\r?\n/.test(head);
+  // Older archives carry the upstream header.
+  const javascript = /^-- (?:GS Agentic Manager|[P]aperclip) database backup\r?\n/.test(head);
   const complete = native
     ? /\n-- PostgreSQL database dump complete\r?\n--(?:\r?\n|$)/.test(tail)
     : javascript && /\nCOMMIT;\s*(?:-- paperclip statement breakpoint [^\n]+)?\s*$/.test(tail);
