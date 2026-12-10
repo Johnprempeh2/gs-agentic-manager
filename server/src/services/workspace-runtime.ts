@@ -1,3 +1,4 @@
+import { WORKSPACE_INSTANCE_LOCATION_ENV_KEYS, pickInheritedEnv, workspaceProcessEnv } from "./workspace-process-env.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -105,7 +106,7 @@ import {
   type PersistedExposureRowSnapshot,
 } from "./runtime-exposure/port-reservation.js";
 import { resolveTailscaleDnsName } from "./runtime-exposure/tailscale-hostname.js";
-import { applySharedRunnerBuildDir } from "../runner-build-dir.js";
+import { RUNNER_BUILD_ENV_KEYS, applySharedRunnerBuildDir } from "../runner-build-dir.js";
 
 export function resolveShell(): string {
   const fallback = process.platform === "win32" ? "sh" : "/bin/sh";
@@ -903,7 +904,7 @@ async function executeProcess(input: {
     const child = spawn(input.command, input.args, {
       cwd: input.cwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: input.env ?? process.env,
+      env: input.env ?? workspaceProcessEnv(),
     });
     const stdout = createProcessOutputCapture(input.maxStdoutBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
     const stderr = createProcessOutputCapture(input.maxStderrBytes ?? DEFAULT_EXECUTE_PROCESS_OUTPUT_BYTES);
@@ -1009,7 +1010,7 @@ export async function refreshRemoteTrackingBaseRef(
       "--prune",
       remoteTracking.remote,
       `+refs/heads/${remoteTracking.branch}:refs/remotes/${remoteTracking.remote}/${remoteTracking.branch}`,
-    ], repoRoot, auth ? { env: { ...process.env, ...auth.env } } : undefined);
+    ], repoRoot, auth ? { env: workspaceProcessEnv(auth.env) } : undefined);
     return [];
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
@@ -2984,7 +2985,9 @@ function buildWorkspaceCommandEnv(input: {
   agent: ExecutionWorkspaceAgentRef;
   created: boolean;
 }) {
-  const env: NodeJS.ProcessEnv = applySharedRunnerBuildDir({ ...process.env });
+  const env: NodeJS.ProcessEnv = applySharedRunnerBuildDir(workspaceProcessEnv(
+    pickInheritedEnv([...WORKSPACE_INSTANCE_LOCATION_ENV_KEYS, ...RUNNER_BUILD_ENV_KEYS]),
+  ));
   env.GSAM_WORKSPACE_CWD = input.worktreePath;
   env.GSAM_WORKSPACE_PATH = input.worktreePath;
   env.GSAM_WORKSPACE_WORKTREE_PATH = input.worktreePath;
@@ -3264,7 +3267,7 @@ function buildExecutionWorkspaceCleanupEnv(input: {
   };
   projectWorkspaceCwd?: string | null;
 }) {
-  const env: NodeJS.ProcessEnv = sanitizeRuntimeServiceBaseEnv(process.env);
+  const env: NodeJS.ProcessEnv = sanitizeRuntimeServiceBaseEnv(workspaceProcessEnv());
   env.GSAM_WORKSPACE_CWD = input.workspace.cwd ?? "";
   env.GSAM_WORKSPACE_PATH = input.workspace.cwd ?? "";
   env.GSAM_WORKSPACE_WORKTREE_PATH =
@@ -5191,7 +5194,7 @@ function resolveWorkspaceCommandExecution(input: {
     input.workspace.cwd,
   );
   const env = {
-    ...sanitizeRuntimeServiceBaseEnv(process.env),
+    ...sanitizeRuntimeServiceBaseEnv(workspaceProcessEnv()),
     ...input.adapterEnv,
     ...renderRuntimeServiceEnv({
       envConfig: parseObject(input.command.env),
@@ -6342,7 +6345,7 @@ async function spawnLocalRuntimeService(input: StartLocalRuntimeServiceInput): P
     runtimeEnvOverrides[key] = value;
   }
   const env: Record<string, string> = {
-    ...sanitizeRuntimeServiceBaseEnv(process.env),
+    ...sanitizeRuntimeServiceBaseEnv(workspaceProcessEnv()),
     ...runtimeEnvOverrides,
   } as Record<string, string>;
   // Managed GS Agentic Manager worktrees are development environments, so their UI

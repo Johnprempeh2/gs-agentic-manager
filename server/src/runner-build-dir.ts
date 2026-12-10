@@ -15,6 +15,9 @@ import path from "node:path";
 // apart per checkout; see the note there.
 export const SHARED_RUNNER_BUILD_DIR_ENV = "CARGO_BUILD_BUILD_DIR";
 export const SHARED_RUNNER_BUILD_DIR_NAME = "gsam-cargo-build";
+// The keys applySharedRunnerBuildDir reads. Workspace commands get a closed
+// env, so these pass by name to keep the caller's choice (GRE-8149).
+export const RUNNER_BUILD_ENV_KEYS = ["CI", SHARED_RUNNER_BUILD_DIR_ENV, "CARGO_TARGET_DIR"] as const;
 
 export function defaultSharedRunnerBuildDir(input: {
   platform?: NodeJS.Platform;

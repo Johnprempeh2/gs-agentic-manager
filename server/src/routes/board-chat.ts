@@ -1,3 +1,4 @@
+import { projectInheritedExecutionEnv } from "@greatstone/adapter-utils/inherited-env";
 import { Router } from "express";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -384,7 +385,7 @@ export function boardChatRoutes(
     const proc = spawn("claude", args, {
       stdio: ["pipe", "pipe", "pipe"],
       cwd: "/tmp",
-      env: boardChatClaudeEnv(process.env, credential, configDir, {
+      env: boardChatClaudeEnv(projectInheritedExecutionEnv(), credential, configDir, {
         GSAM_API_URL: apiUrl,
         GSAM_COMPANY_ID: companyId,
       }),

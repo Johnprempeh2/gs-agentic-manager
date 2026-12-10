@@ -1,3 +1,4 @@
+import { WORKSPACE_INSTANCE_LOCATION_ENV_KEYS, pickInheritedEnv, workspaceProcessEnv } from "../services/workspace-process-env.js";
 import { spawn } from "node:child_process";
 import { accessSync, constants as fsConstants, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -696,12 +697,12 @@ export function executionWorkspaceRoutes(db: Db, opts: { pluginWorkerManager?: P
               "--backup-target",
             ], {
               cwd: baseWorkspaceCwd,
-              env: {
-                ...process.env,
+              env: workspaceProcessEnv({
+                ...pickInheritedEnv(WORKSPACE_INSTANCE_LOCATION_ENV_KEYS),
                 GSAM_SEED_EXPECTED_COMPANY_ID: existing.companyId,
                 GSAM_WORKSPACE_BASE_CWD: baseWorkspaceCwd,
                 GSAM_PROJECT_WORKSPACE_ID: existing.projectWorkspaceId ?? "",
-              },
+              }),
               stdio: ["ignore", "pipe", "pipe"],
             });
             child.stdout?.on("data", (chunk: Buffer) => {
