@@ -678,7 +678,9 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     runStatus?: "running" | "queued" | "failed" | "interrupted";
     processPid?: number | null;
     processGroupId?: number | null;
-    processLossRetryCount?: number;
+    // Transient retries this run already spent, as live retries record them:
+    // a failed source run linked through retryOfRunId plus the attempt count.
+    spentTransientRetries?: number;
     runtimeMode?: "legacy" | "native";
     includeIssue?: boolean;
     runErrorCode?: string | null;
@@ -726,6 +728,24 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       claimedAt: now,
     });
 
+    const spentTransientRetries = input?.spentTransientRetries ?? 0;
+    const retryOfRunId = spentTransientRetries > 0 ? randomUUID() : null;
+    if (retryOfRunId) {
+      await db.insert(heartbeatRuns).values({
+        id: retryOfRunId,
+        companyId,
+        agentId,
+        invocationSource: "assignment",
+        triggerDetail: "system",
+        status: "failed",
+        contextSnapshot: input?.includeIssue === false ? {} : { issueId },
+        errorCode: "process_lost",
+        error: "Process lost -- server may have restarted",
+        startedAt: now,
+        finishedAt: now,
+      });
+    }
+
     await db.insert(heartbeatRuns).values({
       id: runId,
       companyId,
@@ -740,7 +760,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
           : { ...(input?.contextSnapshot ?? {}), issueId },
       processPid: input?.processPid ?? null,
       processGroupId: input?.processGroupId ?? null,
-      processLossRetryCount: input?.processLossRetryCount ?? 0,
+      ...(retryOfRunId
+        ? {
+            retryOfRunId,
+            scheduledRetryAttempt: spentTransientRetries,
+            scheduledRetryReason: "transient_failure",
+          }
+        : {}),
       ...(input?.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
       errorCode: input?.runErrorCode ?? null,
       error: input?.runError ?? null,
@@ -768,7 +794,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       });
     }
 
-    return { companyId, agentId, runId, wakeupRequestId, issueId };
+    return { companyId, agentId, runId, wakeupRequestId, issueId, retryOfRunId };
   }
 
   async function seedEnvironmentLeaseFixture(input: {
@@ -3634,7 +3660,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       expect(run?.status).toBe("failed");
       expect(run?.errorCode).toBe("process_lost");
       expect(run?.error).toBe(
-        `Process lost -- child pid ${child.pid} is no longer running after hot-restart adoption; its output after the restart was not captured; retrying once`,
+        `Process lost -- child pid ${child.pid} is no longer running after hot-restart adoption; its output after the restart was not captured; retry 1 of 2`,
       );
       expect(run?.resultJson).toMatchObject({ hotRestart: { adopted: true } });
 
@@ -4409,11 +4435,11 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
   );
 
   it("does not bypass unknown process outcomes through immediate continuation recovery", async () => {
-    const { agentId, runId, issueId } = await seedRunFixture({
+    const { agentId, runId, issueId, retryOfRunId } = await seedRunFixture({
       adapterType: "process",
       agentStatus: "idle",
       processPid: 999_999_999,
-      processLossRetryCount: 1,
+      spentTransientRetries: 2,
     });
     const heartbeat = heartbeatService(db);
     await heartbeat.reapOrphanedRuns();
@@ -4424,7 +4450,16 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
         .select()
         .from(heartbeatRuns)
         .where(eq(heartbeatRuns.agentId, agentId)),
-    ).toEqual([expect.objectContaining({ id: runId, status: "failed" })]);
+    ).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: retryOfRunId, status: "failed" }),
+      expect.objectContaining({ id: runId, status: "failed" }),
+    ]));
+    expect(
+      await db
+        .select()
+        .from(heartbeatRuns)
+        .where(eq(heartbeatRuns.agentId, agentId)),
+    ).toHaveLength(2);
     expect(
       await db
         .select()
@@ -4440,11 +4475,11 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
 
   it("blocks failed recovery work in place during immediate terminal-run cleanup", async () => {
     const sourceIssueId = randomUUID();
-    const { companyId, agentId, runId, issueId } = await seedRunFixture({
+    const { companyId, agentId, runId, issueId, retryOfRunId } = await seedRunFixture({
       adapterType: "process",
       agentStatus: "idle",
       processPid: 999_999_999,
-      processLossRetryCount: 1,
+      spentTransientRetries: 2,
       runErrorCode: "process_lost",
       runError: "Authorization: Bearer sk-test-recovery-secret",
     });
@@ -4478,12 +4513,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     expect(result.reaped).toBe(1);
     expect(result.runIds).toEqual([runId]);
 
+    // No new retry run: only the spent source run and the lost run remain.
     const runs = await db
       .select()
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.agentId, agentId));
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.status).toBe("failed");
+    expect(runs.map((run) => run.id).sort()).toEqual([runId, retryOfRunId].sort());
+    expect(runs.find((run) => run.id === runId)?.status).toBe("failed");
 
     const [recoveryIssue] = await db
       .select()
@@ -4524,10 +4560,10 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
   });
 
   it("does not block paused-tree work when immediate continuation recovery is suppressed by the hold", async () => {
-    const { companyId, agentId, runId, issueId } = await seedRunFixture({
+    const { companyId, agentId, runId, issueId, retryOfRunId } = await seedRunFixture({
       agentStatus: "idle",
       processPid: 999_999_999,
-      processLossRetryCount: 1,
+      spentTransientRetries: 2,
     });
     await db.insert(issueTreeHolds).values({
       companyId,
@@ -4543,12 +4579,13 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     expect(result.reaped).toBe(1);
     expect(result.runIds).toEqual([runId]);
 
+    // No new retry run: only the spent source run and the lost run remain.
     const runs = await db
       .select()
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.agentId, agentId));
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.status).toBe("failed");
+    expect(runs.map((run) => run.id).sort()).toEqual([runId, retryOfRunId].sort());
+    expect(runs.find((run) => run.id === runId)?.status).toBe("failed");
 
     const issue = await db
       .select()
@@ -4576,6 +4613,74 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       .from(issueComments)
       .where(eq(issueComments.issueId, issueId));
     expect(comments).toHaveLength(0);
+  });
+
+  // GRE-8085: process loss spends the shared transient budget (2 retries) and
+  // says so in the run error. Once the budget is spent, the lost retry ends
+  // the task `blocked` with the board as the named owner (GRE-395).
+  it("names the true retry count on each process loss and blocks the task once the budget is spent", async () => {
+    const { agentId, runId, issueId } = await seedRunFixture({
+      agentStatus: "idle",
+      processPid: 999_999_999,
+    });
+    const heartbeat = heartbeatService(db);
+    const loseRun = async (id: string) => {
+      await db
+        .update(heartbeatRuns)
+        .set({
+          status: "running",
+          processPid: 999_999_999,
+          startedAt: new Date("2026-03-19T00:00:00.000Z"),
+          updatedAt: new Date("2026-03-19T00:00:00.000Z"),
+        })
+        .where(eq(heartbeatRuns.id, id));
+      await db
+        .update(issues)
+        .set({ executionRunId: id, checkoutRunId: id, status: "in_progress" })
+        .where(eq(issues.id, issueId));
+      const result = await heartbeat.reapOrphanedRuns();
+      expect(result.runIds).toEqual([id]);
+      const [lost] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id));
+      const [retry] = await db
+        .select()
+        .from(heartbeatRuns)
+        .where(eq(heartbeatRuns.retryOfRunId, id));
+      return { lost, retry };
+    };
+
+    const first = await loseRun(runId);
+    expect(first.lost).toMatchObject({ status: "failed", errorCode: "process_lost" });
+    expect(first.lost?.error).toBe(
+      "Process lost -- child pid 999999999 is no longer running; retry 1 of 2",
+    );
+    expect(first.retry).toMatchObject({
+      status: "scheduled_retry",
+      scheduledRetryAttempt: 1,
+      scheduledRetryReason: "transient_failure",
+    });
+
+    const second = await loseRun(first.retry!.id);
+    expect(second.lost?.error).toBe(
+      "Process lost -- child pid 999999999 is no longer running; retry 2 of 2",
+    );
+    expect(second.retry).toMatchObject({
+      status: "scheduled_retry",
+      scheduledRetryAttempt: 2,
+    });
+
+    const third = await loseRun(second.retry!.id);
+    expect(third.lost?.error).toBe(
+      "Process lost -- child pid 999999999 is no longer running; retry budget spent (2 of 2); not retrying",
+    );
+    expect(third.retry).toBeUndefined();
+    expect(
+      await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId)),
+    ).toHaveLength(3);
+
+    const [issue] = await db.select().from(issues).where(eq(issues.id, issueId));
+    expect(issue?.status).toBe("blocked");
+    expect(issue?.unblockDescriptor).toMatchObject({ owner: "board" });
+    expect(issue?.executionRunId).toBeNull();
   });
 
   it("allows conversation continuation after a transient remote-compaction failure", async () => {

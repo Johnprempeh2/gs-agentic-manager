@@ -9471,6 +9471,21 @@ function buildProcessLossMessage(
   return "Process lost -- server may have restarted";
 }
 
+// GRE-8085: name the retry this loss spends from the shared transient budget
+// (scheduleBoundedRetryForRun), so the run error shows the real count.
+function describeProcessLossRetry(run: {
+  scheduledRetryAttempt?: number | null;
+  scheduledRetryReason?: string | null;
+  contextSnapshot?: Record<string, unknown> | null;
+}) {
+  const maxAttempts = BOUNDED_TRANSIENT_HEARTBEAT_RETRY_MAX_ATTEMPTS;
+  const attempt =
+    executionRetryAttemptCount(run, BOUNDED_TRANSIENT_HEARTBEAT_RETRY_REASON) + 1;
+  return attempt <= maxAttempts
+    ? `retry ${attempt} of ${maxAttempts}`
+    : `retry budget spent (${maxAttempts} of ${maxAttempts}); not retrying`;
+}
+
 function readHotRestartAdoptionMetadata(
   resultJson: Record<string, unknown> | null | undefined,
 ) {
@@ -17281,6 +17296,7 @@ export function heartbeatService(
     | { outcome: "skipped" }
     | { outcome: "resumed"; cause: SetupRepairCause; retryRunId: string }
     | { outcome: "blocked"; cause: SetupRepairCause; reason: string }
+    | { outcome: "paused"; cause: SetupRepairCause }
   > {
     const now = opts?.now ?? new Date();
     const cause = classifySetupRepairCause(run);
@@ -17500,6 +17516,13 @@ export function heartbeatService(
         await issuesSvc.addComment(issueId, blockedComment, {}, blockedCommentOptions);
       }
       return { outcome: "blocked", cause, reason: decision.reason };
+    }
+
+    // GRE-8085: a paused tree already has an owner and a way back (the hold
+    // and its release). Leave it paused, as the release path does, and do
+    // not fall back to another retry.
+    if (await treeControlSvc.getActivePauseHoldGate(run.companyId, issueId)) {
+      return { outcome: "paused", cause };
     }
 
     // A lost process retry would get another generic continuation retry from
@@ -20590,11 +20613,12 @@ export function heartbeatService(
         readNonEmptyString(runContext.wakeReason) === "issue_monitor_due" &&
         monitorNextCheckAt !== undefined &&
         (!monitorNextCheckAt || monitorNextCheckAt.getTime() <= now.getTime());
+      // GRE-8085: the retry limit is the shared transient budget spent in
+      // enqueueProcessLossRetry, not a per-run process-loss counter.
       const shouldRetry =
-        (run.processLossRetryCount ?? 0) < 1 &&
-        ((tracksLegacyLocalChild &&
+        (tracksLegacyLocalChild &&
           (!!run.processPid || !!run.processGroupId)) ||
-          monitorDispatchLostWithoutFutureWake);
+        monitorDispatchLostWithoutFutureWake;
       if (!(await revokeExpiredLegacyController(db, run))) continue;
       // An adopted child's stdout pipe closed with the old server, so its
       // result never reaches this server. Say so instead of a bare loss.
@@ -20604,6 +20628,9 @@ export function heartbeatService(
       const baseMessage = adoptedAfterHotRestart
         ? `${buildProcessLossMessage(run)} after hot-restart adoption; its output after the restart was not captured`
         : buildProcessLossMessage(run);
+      const lossMessage = shouldRetry
+        ? `${baseMessage}; ${describeProcessLossRetry(run)}`
+        : baseMessage;
       const conversationContinuationEligible = await runUsedConversationAdapter(db, run);
 
       const failureWrite = await setRunStatusFromLive(
@@ -20611,7 +20638,7 @@ export function heartbeatService(
         "failed",
         ["running"],
         {
-          error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
+          error: lossMessage,
           errorCode: "process_lost",
           finishedAt: now,
           resultJson: (() => {
@@ -20622,9 +20649,7 @@ export function heartbeatService(
                 conversationContinuationEligible,
                 resultJson: parseObject(run.resultJson),
                 errorCode: "process_lost",
-                errorMessage: shouldRetry
-                  ? `${baseMessage}; retrying once`
-                  : baseMessage,
+                errorMessage: lossMessage,
               },
             );
             return result;
@@ -20640,7 +20665,7 @@ export function heartbeatService(
         failureWrite.run;
       await setWakeupStatus(run.wakeupRequestId, "failed", {
         finishedAt: now,
-        error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
+        error: lossMessage,
       });
       if (!finalizedRun) finalizedRun = await getRun(run.id);
       if (!finalizedRun) continue;
