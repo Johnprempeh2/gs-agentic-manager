@@ -396,7 +396,11 @@ export function projectSafeChatPublication(
   const interaction = input.interaction ? projectCard(input.interaction) : null;
 
   return {
-    text: projectSafeChatPublicationText(input.text),
+    // A file may travel without a caption; text-only posts keep the fallback.
+    text:
+      attachmentIds && !input.text.trim()
+        ? ""
+        : projectSafeChatPublicationText(input.text),
     ...(attachmentIds ? { attachmentIds } : {}),
     ...(input.progressState ? { progressState: input.progressState } : {}),
     ...(interaction ?? {}),

@@ -14459,7 +14459,8 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             payload: projectSafeChatPublication({
               classification: "external",
               source: fromApp ? "explicit_board_send" : "agent_comment",
-              text: `Shared ${file.name ?? "a file"}.`,
+              // No caption: the file is the message (GRE-8096).
+              text: "",
               attachmentIds: [file.id],
             }),
             state: "pending",
@@ -31484,7 +31485,8 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             payload: projectSafeChatPublication({
               classification: "external",
               source: "explicit_board_send",
-              text: `Shared ${file.originalFilename ?? "a file"}.`,
+              // No caption: the file is the message (GRE-8096).
+              text: "",
               attachmentIds: [file.id],
             }),
             state: "pending",
@@ -32854,6 +32856,31 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     });
   }
 
+  // File publications carry no caption (GRE-8096). A surface that cannot
+  // deliver the file itself still names it, as the old caption did.
+  async function fileOnlyPublicationText(
+    publication: typeof chatPublications.$inferSelect,
+    payload: SafeChatPublicationPayload,
+  ): Promise<string> {
+    if (payload.text || !payload.attachmentIds?.length) return payload.text;
+    const rows = await db
+      .select({ id: issueAttachments.id, name: assets.originalFilename })
+      .from(issueAttachments)
+      .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
+      .where(
+        and(
+          eq(issueAttachments.companyId, publication.companyId),
+          eq(issueAttachments.issueId, publication.issueId),
+          inArray(issueAttachments.id, payload.attachmentIds),
+        ),
+      );
+    const names = new Map(rows.map((row) => [row.id, row.name]));
+    const label = payload.attachmentIds
+      .map((id) => names.get(id) ?? "a file")
+      .join(", ");
+    return projectSafeChatPublicationText(`Shared ${label}.`);
+  }
+
   async function publicationFiles(
     publication: typeof chatPublications.$inferSelect,
     payload: SafeChatPublicationPayload,
@@ -33925,7 +33952,11 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       if (!reply && !(mirrored?.userId && !input.publication.commentId))
         throw forbidden("WhatsApp Web only delivers the assigned agent's final response");
       return endpointRuntime.postWhatsAppWebPublication(
-        input.conversation.externalThreadId, input.publication.id, renderPublicationTransportText(input.payload),
+        input.conversation.externalThreadId,
+        input.publication.id,
+        input.payload.text
+          ? renderPublicationTransportText(input.payload)
+          : await fileOnlyPublicationText(input.publication, input.payload),
       );
     }
     const card = safeCardForPublication(input.payload, input.endpoint.provider);
@@ -33968,6 +33999,11 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           files = uploads;
         }
       } else if (files.length === 0) {
+        if (!text)
+          text = await fileOnlyPublicationText(
+            input.publication,
+            input.payload,
+          );
         const taskUrl = safeChatTaskUrl(
           getTaskBaseUrl(),
           input.publication.issueId,

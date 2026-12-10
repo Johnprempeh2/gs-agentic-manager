@@ -43636,7 +43636,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
           { threadId: channel.thread.id, text: provider === "slack" ? `**Owner User (via GS Agentic Manager)**\n\n${text}` : text },
           {
             threadId: channel.thread.id,
-            text: provider === "slack" ? "" : "Shared selected-1.txt.",
+            text: "",
             files: [
               expect.objectContaining({
                 filename: "selected-1.txt",
@@ -43754,7 +43754,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         expect(resumedRuntime?.posts).toEqual(
           [2, 3].map((index) => ({
             threadId: channel.thread.id,
-            text: provider === "slack" ? "" : `Shared selected-${index}.txt.`,
+            text: "",
             files: [
               expect.objectContaining({
                 filename: `selected-${index}.txt`,
@@ -45056,7 +45056,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       { threadId: dm.thread.id, text: "Telegram file delivery" },
       {
         threadId: dm.thread.id,
-        text: "Shared telegram-result.txt.",
+        text: "",
         attachments: [
           expect.objectContaining({
             name: "telegram-result.txt",
@@ -46165,7 +46165,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       },
       {
         threadId: channel.thread.id,
-        text: "Shared direct-selection.png.",
+        text: "",
         files: [
           expect.objectContaining({
             filename: "direct-selection.png",
@@ -46176,7 +46176,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       },
       {
         threadId: channel.thread.id,
-        text: "Shared orange-tabby.png.",
+        text: "",
         files: [
           expect.objectContaining({
             filename: "orange-tabby.png",
@@ -46187,7 +46187,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       },
       {
         threadId: channel.thread.id,
-        text: "Shared cat-notes.pdf.",
+        text: "",
         files: [
           expect.objectContaining({
             filename: "cat-notes.pdf",

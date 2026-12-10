@@ -138,6 +138,25 @@ describe("chat publication projection", () => {
     });
   });
 
+  it("lets a file travel without a caption but keeps the fallback for text-only posts", () => {
+    const attachmentId = "11111111-1111-4111-8111-111111111111";
+    expect(
+      projectSafeChatPublication({
+        classification: "external",
+        source: "agent_comment",
+        text: "",
+        attachmentIds: [attachmentId],
+      }),
+    ).toEqual({ text: "", attachmentIds: [attachmentId] });
+    expect(
+      projectSafeChatPublication({
+        classification: "external",
+        source: "agent_comment",
+        text: "",
+      }).text,
+    ).toBe("Update available in GS Agentic Manager.");
+  });
+
   it("fails closed for malformed attachment and callback ids", () => {
     expect(() =>
       projectSafeChatPublication({

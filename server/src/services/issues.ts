@@ -13573,7 +13573,8 @@ export function issueService(db: Db) {
                 payload: projectSafeChatPublication({
                   classification: "external",
                   source: "agent_comment",
-                  text: `Shared ${attachment.originalFilename ?? "a file"}.`,
+                  // No caption: the file is the message (GRE-8096).
+                  text: "",
                   attachmentIds: [attachment.id],
                 }),
                 state: "pending",
@@ -13840,7 +13841,8 @@ export function issueService(db: Db) {
                 payload: projectSafeChatPublication({
                   classification: "external",
                   source: "agent_comment",
-                  text: `Shared ${asset.originalFilename ?? "a file"}.`,
+                  // No caption: the file is the message (GRE-8096).
+                  text: "",
                   attachmentIds: [attachment.id],
                 }),
                 state: "pending",
