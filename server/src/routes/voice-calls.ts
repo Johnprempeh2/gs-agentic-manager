@@ -2,7 +2,9 @@ import express, { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { agents, authUsers, companies, type Db } from "@greatstone/db";
-import { badRequest, forbidden, notFound } from "../errors.js";
+import { badRequest, forbidden, notFound, unprocessable } from "../errors.js";
+import { MAX_ATTACHMENT_BYTES } from "../attachment-types.js";
+import { MAX_VOICE_NOTE_CHARS, synthesizeVoiceNote } from "../services/voice-calls/voice-notes.js";
 import { logActivity } from "../services/activity-log.js";
 import { agentMessageService } from "../services/agent-messages.js";
 import { issueService } from "../services/issues.js";
@@ -444,6 +446,45 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       call.tools,
     );
     return send({ isError: result.isError, content: [{ type: "text", text: result.text }] });
+  });
+
+  // A voice note for the phone (John, 10 Dec 2026): the agent sends text and
+  // gets back a CAF file, which Messages shows as a voice note. The agent then
+  // attaches it to its chat reply with the upload helper, as for any file.
+  router.post("/agents/me/voice-notes", express.json({ limit: "64kb" }), async (req, res) => {
+    if (req.actor.type !== "agent" || !req.actor.agentId || !req.actor.companyId) {
+      throw forbidden("Agent authentication required");
+    }
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) throw badRequest("text is required");
+    if (text.length > MAX_VOICE_NOTE_CHARS * 2) throw badRequest(`text must be at most ${MAX_VOICE_NOTE_CHARS} characters once spoken`);
+    const speech = speechClientFor(await currentSettings());
+    const health = speech ? await speech.health() : { ok: false, detail: "Speech is not set up" };
+    if (!speech || !health.ok) {
+      throw unprocessable(`Voice notes need speech, which is not available: ${health.detail ?? "the voice service is not running"}. Set it in Settings > Organisation > Voice calls, or reply in text.`);
+    }
+    let audio: Buffer;
+    try {
+      audio = await synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
+    } catch (error) {
+      throw unprocessable(`Could not make the voice note: ${error instanceof Error ? error.message : "speech failed"}`);
+    }
+    if (audio.length > MAX_ATTACHMENT_BYTES) throw unprocessable("The voice note is too long to send; shorten it or reply in text");
+    await logActivity(db, {
+      companyId: req.actor.companyId,
+      actorType: "agent",
+      actorId: req.actor.agentId,
+      agentId: req.actor.agentId,
+      runId: req.actor.runId ?? null,
+      action: "voice_note.created",
+      entityType: "agent",
+      entityId: req.actor.agentId,
+      details: { characters: text.length, bytes: audio.length, speech: speech.provider },
+    }).catch(() => undefined);
+    res.setHeader("Content-Type", "audio/x-caf");
+    res.setHeader("Content-Disposition", 'attachment; filename="voice-note.caf"');
+    res.setHeader("Cache-Control", "no-store");
+    res.send(audio);
   });
 
   return { router, manager };

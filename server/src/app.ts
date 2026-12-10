@@ -90,6 +90,8 @@ import { registerWebsitePublishStarter } from "./services/website/publish-approv
 import { websitePublishStarter } from "./services/website/publish.js";
 import { intelligenceRoutes } from "./routes/intelligence.js";
 import { voiceCallRoutes } from "./routes/voice-calls.js";
+import { instanceSettingsService } from "./services/instance-settings.js";
+import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-calls/calls.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
@@ -727,6 +729,15 @@ export async function createApp(
       } finally {
         await boardAuth.revokeBoardApiKey(key.id, { userId, revokedVia: "board_api_key_lifecycle" }).catch(() => undefined);
       }
+    },
+    // Voice notes from a phone are written out with the voice call speech
+    // settings, so the agent can read what was said.
+    transcribeVoiceNote: async (audio, contentType) => {
+      const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
+      const speech = speechClientFor(settings);
+      if (!speech) return null;
+      const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
+      return transcript.text || null;
     },
   });
   if (opts.connectivityWatch) {
