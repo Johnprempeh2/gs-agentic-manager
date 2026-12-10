@@ -3169,6 +3169,12 @@ export function createCapabilityRunnerdProviderEnvironment(input: {
     const apiKey = input.options.environment?.[key];
     if (apiKey?.trim()) environment[key] = apiKey;
   }
+  // The session config.toml names this variable via bearer_token_env_var.
+  // Codex's shell environment policy keeps it out of model commands.
+  const assignedGateway = nativeMcpLaunchBinding(
+    input.options.environment ?? {},
+  );
+  if (assignedGateway) environment.GSAM_NATIVE_MCP_TOKEN = assignedGateway.token;
   return environment;
 }
 

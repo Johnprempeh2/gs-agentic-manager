@@ -125,6 +125,7 @@ describe("runtime context materialization", () => {
     );
     await writeFile(join(instructions, "AGENTS.md"), "Instructions\n");
     await writeFile(join(hostSkills, "SKILL.md"), "# Must not leak\n");
+    const token = `gateway-secret-${"x".repeat(32)}`;
 
     await prepareIsolatedCodexHome({
       context: context(assigned, instructions),
@@ -133,7 +134,7 @@ describe("runtime context materialization", () => {
       nativeMcp: nativeMcpLaunchBinding({
         GSAM_NATIVE_MCP_NAME: "paperclip-assigned",
         GSAM_NATIVE_MCP_URL: "https://paperclip.example/mcp",
-        GSAM_NATIVE_MCP_TOKEN: "x".repeat(40),
+        GSAM_NATIVE_MCP_TOKEN: token,
       }),
     });
 
@@ -150,7 +151,14 @@ describe("runtime context materialization", () => {
     expect(config).toContain("shell_snapshot = false");
     expect(config).toContain("paperclip-assigned");
     expect(config).toContain('default_tools_approval_mode = "approve"');
-    expect(config).toContain("Bearer ");
+    // The gateway token reaches Codex through its process environment only;
+    // the session config names the variable and never holds the token.
+    expect(config).toContain(
+      'bearer_token_env_var = "GSAM_NATIVE_MCP_TOKEN"',
+    );
+    expect(config).not.toContain(token);
+    expect(config).not.toContain("Bearer");
+    expect(config).not.toContain("http_headers");
     expect(config).not.toContain("unassigned");
   });
 

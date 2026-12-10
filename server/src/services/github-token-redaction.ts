@@ -44,8 +44,10 @@ export function createGitHubTokenStreamRedactor() {
     finish(stream: string): string {
       const state = states.get(stream);
       states.delete(stream);
-      // Do not disclose interrupted prefixes, even on cancellation/error.
-      return state?.prefix ? REDACTED_EVENT_VALUE : "";
+      if (!state?.prefix) return "";
+      // A tail that already reached a token stem stays hidden, even on
+      // cancellation/error. A shorter tail (g, gh, git, github) holds no secret.
+      return state.prefix.startsWith("github_") ? REDACTED_EVENT_VALUE : state.prefix;
     },
   };
 }

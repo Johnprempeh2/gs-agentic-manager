@@ -33,6 +33,14 @@ describe("GitHub token output redaction", () => {
     expect(redactGitHubTokenValues("github.com ordinary identifiers")).toBe("github.com ordinary identifiers");
     expect(r.chunk("out", "github.com ordinary identifiers!") + r.finish("out")).toBe("github.com ordinary identifiers!");
   });
+  it.each(["Done: logging", "fatal: not a git", "see gh", "github"])("writes a tail short of a token stem as plain text: %s", text => {
+    const r = createGitHubTokenStreamRedactor();
+    expect(r.chunk("out", text) + r.finish("out")).toBe(text);
+  });
+  it.each(["github_", "github_p", "github_pa", "ghp_"])("still masks a tail that reached a token stem: %s", tail => {
+    const r = createGitHubTokenStreamRedactor();
+    expect(r.chunk("out", `before ${tail}`) + r.finish("out")).toBe(`before ${masked}`);
+  });
   // Upstream hooks the stream redactor into agent-identity-redaction.ts; here
   // it runs inside the run-log chunk sanitizer.
   const sanitize = (redactor: ReturnType<typeof createGitHubTokenStreamRedactor>, chunk: string, runSecretValues: string[] = []) =>
