@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { pinoHttp } from "pino-http";
 import { HTTP_LOG_REDACT_PATHS } from "./http-log-redaction.js";
 import {
+  isAuthenticationHttpRequest,
   isMcpSseStreamRefusal,
   isMemoryContentHttpRequest,
   isPrivateWebhookHttpRequest,
@@ -114,6 +115,7 @@ function requestLogUrl(req: {
   originalUrl?: unknown;
   url?: unknown;
 }) {
+  if (isAuthenticationHttpRequest(requestClassificationUrl(req))) return "/api/auth";
   return isPrivateWebhook(req)
     ? privateWebhookLogUrl(requestClassificationUrl(req))
     : stripSecretBearingUrlParts(typeof req.url === "string" ? req.url : "");
@@ -124,6 +126,10 @@ export function createHttpLogger(baseLogger: Logger) {
     logger: baseLogger,
     serializers: {
       req(req: Record<string, unknown> & { url?: unknown }) {
+        if (isAuthenticationHttpRequest(typeof req.url === "string" ? req.url : undefined)) {
+          // A closed projection excludes unknown session fields and header copies.
+          return { id: req.id, method: req.method, url: "/api/auth" };
+        }
         if (
           isPrivateWebhook({
             method: typeof req.method === "string" ? req.method : undefined,
@@ -166,7 +172,7 @@ export function createHttpLogger(baseLogger: Logger) {
       ) {
         // A provider error may also be reflected in response headers. Keep the
         // same content-free contract on both sides of a webhook request.
-        return res.raw?.req && isPrivateWebhook(res.raw.req)
+        return res.raw?.req && (isAuthenticationHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateWebhook(res.raw.req))
           ? { statusCode: res.statusCode }
           : res;
       },
@@ -202,6 +208,9 @@ export function createHttpLogger(baseLogger: Logger) {
     customErrorObject(req, _res, _err, value) {
       // pino-http serializes res.err independently of customProps/errorContext.
       // Do not rely on a particular error handler having sanitized an SDK Error.
+      if (isAuthenticationHttpRequest(requestClassificationUrl(req))) {
+        return { ...value, err: { type: "Error", message: "Authentication request failed" } };
+      }
       return isPrivateWebhook(req)
         ? {
             ...value,
@@ -212,6 +221,12 @@ export function createHttpLogger(baseLogger: Logger) {
     customProps(req, res) {
       if (res.statusCode >= 400) {
         const ctx = (res as any).__errorContext;
+        if (isAuthenticationHttpRequest(requestClassificationUrl(req))) {
+          return {
+            reqBody: "[REDACTED]",
+            ...(ctx || (res as any).err ? { errorContext: { name: "Error" } } : {}),
+          };
+        }
         if (isPrivateWebhook(req)) {
           // Omit, rather than recursively redact, the entire provider payload.
           // This applies equally before/after parsing and with/without context.

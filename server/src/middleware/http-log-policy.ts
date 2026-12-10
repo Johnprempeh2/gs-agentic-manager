@@ -50,6 +50,21 @@ const SECRET_SENSITIVE_HTTP_PATHS = [
 ];
 const SECRET_SENSITIVE_HTTP_METHODS = new Set(["POST", "PUT", "PATCH"]);
 
+/** Authentication paths and payloads can carry session or reset credentials. */
+export function isAuthenticationHttpRequest(url: string | undefined): boolean {
+  if (!url) return false;
+  const path = normalizePath(url).replace(/^https?:\/\/[^/]*/i, "");
+  const matches = (value: string) => /^\/api\/auth(?:\/|$)/i.test(value);
+  // Keep raw namespaces private even if a rejected URL has dot segments.
+  if (matches(path)) return true;
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    return matches(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 const TOOL_CALL_HTTP_PATHS = [
   /^\/api\/tool-gateway\/tools\/call\/?$/i,
   /^\/api\/tool-gateway\/gateways\/[^/]+\/mcp\/?$/i,
@@ -104,6 +119,7 @@ export function isSecretSensitiveHttpRequest(
   method: string | undefined,
   url: string | undefined,
 ): boolean {
+  if (isAuthenticationHttpRequest(url)) return true;
   if (isPrivateWebhookHttpRequest(method, url)) return true;
   if (!method || !url) return false;
   if (!SECRET_SENSITIVE_HTTP_METHODS.has(method.toUpperCase())) return false;

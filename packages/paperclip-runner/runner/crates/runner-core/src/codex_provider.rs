@@ -785,6 +785,8 @@ const CODEX_PROVIDER_ENVIRONMENT_KEYS: &[&str] = &[
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
     "GSAM_RUNNER_EXTERNAL_SANDBOX",
+    // Named by the session config.toml through `bearer_token_env_var`.
+    "GSAM_NATIVE_MCP_TOKEN",
 ];
 
 fn codex_permission_profile(provider: &str, external_sandbox: bool) -> &'static str {
@@ -4579,6 +4581,8 @@ done
     fn codex_provider_accepts_only_the_controller_derived_external_sandbox_bit() {
         assert!(CODEX_PROVIDER_ENVIRONMENT_KEYS.contains(&"GSAM_RUNNER_EXTERNAL_SANDBOX"));
         assert!(!CODEX_PROVIDER_ENVIRONMENT_KEYS.contains(&"GSAM_SANDBOX_MODE"));
+        // GRE-8161: config.toml names this through `bearer_token_env_var`.
+        assert!(CODEX_PROVIDER_ENVIRONMENT_KEYS.contains(&"GSAM_NATIVE_MCP_TOKEN"));
         assert_eq!(
             codex_permission_profile("codex", true),
             "paperclip-runner-external-sandbox"

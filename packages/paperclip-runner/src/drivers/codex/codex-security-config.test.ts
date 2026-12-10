@@ -50,6 +50,22 @@ describe("Codex security configuration", () => {
     }
   });
 
+  // GRE-8161: Codex reads the gateway token for `bearer_token_env_var` from
+  // its own process environment. Model-issued commands must not inherit it.
+  it("keeps the native MCP gateway token out of model command environments", () => {
+    const token = `gateway-secret-${"x".repeat(32)}`;
+    const args = createIsolatedCodexAppServerArgs({
+      HOME: "/provider", PATH: "/usr/bin:/bin",
+      GSAM_NATIVE_MCP_NAME: "paperclip-assigned",
+      GSAM_NATIVE_MCP_URL: "https://paperclip.example/mcp",
+      GSAM_NATIVE_MCP_TOKEN: token,
+    }).join("\n");
+    const allowlist = JSON.parse(args.split("\n").find((arg) => arg.startsWith("shell_environment_policy.include_only="))!.split("=", 2)[1]!);
+    expect(allowlist).not.toContain("GSAM_NATIVE_MCP_TOKEN");
+    expect(args).not.toContain("GSAM_NATIVE_MCP_TOKEN");
+    expect(args).not.toContain(token);
+  });
+
   it("restores host Git resources without exposing the provider home", () => {
     const args = createIsolatedCodexAppServerArgs({
       HOME: "/provider", CODEX_HOME: "/provider", PATH: "/usr/bin:/bin", GSAM_GITHUB_AUTH_MODE: "host",

@@ -275,9 +275,12 @@ export function approvalService(db: Db) {
           decidedAt: now,
           updatedAt: now,
         })
-        .where(eq(approvals.id, id))
+        .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
         .returning()
-        .then((rows) => rows[0]);
+        .then((rows) => {
+          if (!rows[0]) throw unprocessable("Approval changed while requesting revision");
+          return rows[0];
+        });
     },
 
     resubmit: async (id: string, payload?: Record<string, unknown>) => {
@@ -297,9 +300,12 @@ export function approvalService(db: Db) {
           decidedAt: null,
           updatedAt: now,
         })
-        .where(eq(approvals.id, id))
+        .where(and(eq(approvals.id, id), eq(approvals.status, "revision_requested")))
         .returning()
-        .then((rows) => rows[0]);
+        .then((rows) => {
+          if (!rows[0]) throw unprocessable("Approval changed while resubmitting");
+          return rows[0];
+        });
     },
 
     listComments: async (approvalId: string) => {

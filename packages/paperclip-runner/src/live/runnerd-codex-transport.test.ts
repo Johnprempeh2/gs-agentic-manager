@@ -1554,6 +1554,51 @@ it("passes the configured Codex API key only through the provider process enviro
   expect(environment.GSAM_API_KEY).toBeUndefined();
 });
 
+// GRE-8161: the session config.toml names GSAM_NATIVE_MCP_TOKEN through
+// `bearer_token_env_var`, so the token must reach the Codex process env.
+it("passes the assigned native MCP token only through the Codex provider environment", () => {
+  const token = `gateway-secret-${"x".repeat(32)}`;
+  const identity = {
+    runnerInstanceId: "runner-1",
+    environmentLeaseId: "lease-1",
+    runId: "run-1",
+    normalizedSessionId: "session-1",
+    turnId: "turn-1",
+    itemId: "item-1",
+  };
+  const environment = createCapabilityRunnerdProviderEnvironment({
+    provider: "codex",
+    options: {
+      provider: "codex",
+      environment: {
+        PATH: "/bin",
+        GSAM_NATIVE_MCP_NAME: "paperclip-assigned",
+        GSAM_NATIVE_MCP_URL: "https://paperclip.example/mcp",
+        GSAM_NATIVE_MCP_TOKEN: ` ${token} `,
+        GSAM_API_KEY: "must-not-reach-provider",
+      },
+    },
+    identity,
+    codexHome: "/isolated/codex-home",
+    runtimeContextPath: "/isolated/runtime-context.json",
+    hasRuntimeContext: false,
+  });
+  expect(environment.GSAM_NATIVE_MCP_TOKEN).toBe(token);
+  expect(environment.GSAM_NATIVE_MCP_NAME).toBeUndefined();
+  expect(environment.GSAM_NATIVE_MCP_URL).toBeUndefined();
+  expect(environment.GSAM_API_KEY).toBeUndefined();
+
+  const unbound = createCapabilityRunnerdProviderEnvironment({
+    provider: "codex",
+    options: { provider: "codex", environment: { PATH: "/bin" } },
+    identity,
+    codexHome: "/isolated/codex-home",
+    runtimeContextPath: "/isolated/runtime-context.json",
+    hasRuntimeContext: false,
+  });
+  expect(unbound.GSAM_NATIVE_MCP_TOKEN).toBeUndefined();
+});
+
 it("passes only the Anthropic credential to Claude Managed runnerd", () => {
   const environment = createCapabilityRunnerdProviderEnvironment({
     provider: "claude_managed",
