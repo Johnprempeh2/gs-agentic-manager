@@ -259,3 +259,47 @@ describe("InboxIssueTrailingColumns attribution", () => {
     expect(text).not.toContain("Unknown");
   });
 });
+
+describe("InboxIssueTrailingColumns project column", () => {
+  it("falls back to the --project-none token when the project has no colour", () => {
+    renderLeading(
+      <InboxIssueTrailingColumns
+        issue={makeIssue({ updatedAt: new Date("2026-04-06T12:00:00.000Z") })}
+        columns={["project"]}
+        projectName="Website"
+        projectColor={null}
+        workspaceName={null}
+        assigneeName={null}
+        currentUserId="user-1"
+        parentIdentifier={null}
+        parentTitle={null}
+      />,
+    );
+
+    const dot = container?.querySelector<HTMLElement>("span.rounded-full");
+    expect(dot?.style.backgroundColor).toBe("var(--project-none)");
+    const pill = dot?.parentElement as HTMLElement;
+    expect(pill.textContent).toContain("Website");
+    // Contrast math still gets a parseable colour, so the text colour is always set.
+    expect(pill.style.color).not.toBe("");
+  });
+
+  it("keeps the project's own colour when it has one", () => {
+    renderLeading(
+      <InboxIssueTrailingColumns
+        issue={makeIssue({ updatedAt: new Date("2026-04-06T12:00:00.000Z") })}
+        columns={["project"]}
+        projectName="Website"
+        projectColor="var(--status-task-done)"
+        workspaceName={null}
+        assigneeName={null}
+        currentUserId="user-1"
+        parentIdentifier={null}
+        parentTitle={null}
+      />,
+    );
+
+    const dot = container?.querySelector<HTMLElement>("span.rounded-full");
+    expect(dot?.style.backgroundColor).toBe("var(--status-task-done)");
+  });
+});

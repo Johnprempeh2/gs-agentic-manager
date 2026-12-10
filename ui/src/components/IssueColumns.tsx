@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { deriveOriginatingActor, type Issue } from "@greatstone/shared";
 import { Columns3 } from "lucide-react";
 import { pickTextColorForPillBg } from "@/lib/color-contrast";
+import { PROJECT_NONE_TOKEN, projectNoneHex } from "@/lib/project-color";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -420,13 +421,15 @@ export function InboxIssueTrailingColumns({
 
         if (column === "project") {
           if (projectName) {
-            // token-extraction: allowlisted — accentColor also feeds pickTextColorForPillBg() contrast math; a var() string can't be parsed as a hex color there.
-            const accentColor = projectColor ?? "#64748b";
+            // A project with no colour uses the --project-none token everywhere (GRE-8180).
+            // pickTextColorForPillBg() needs a hex string, so the token's value is read once from the document.
+            const accentColor = projectColor ?? PROJECT_NONE_TOKEN;
+            const contrastColor = projectColor ?? projectNoneHex();
             return (
               <span
                 key={column}
                 className="inline-flex min-w-0 items-center gap-2 text-xs font-medium"
-                style={{ color: pickTextColorForPillBg(accentColor, 0.12) }}
+                style={{ color: pickTextColorForPillBg(contrastColor, 0.12) }}
               >
                 <span
                   className="h-1.5 w-1.5 shrink-0 rounded-full"

@@ -520,7 +520,7 @@ function PluginSdkProjectPicker({
         null,
         createElement("span", {
           className: "h-3.5 w-3.5 shrink-0 rounded-sm",
-          style: { backgroundColor: selectedProject.color ?? "#6366f1" },
+          style: { backgroundColor: selectedProject.color ?? "var(--project-none)" },
         }),
         createElement("span", { className: "truncate" }, option.label),
       );
@@ -533,7 +533,7 @@ function PluginSdkProjectPicker({
         null,
         createElement("span", {
           className: "h-3.5 w-3.5 shrink-0 rounded-sm",
-          style: { backgroundColor: project?.color ?? "#6366f1" },
+          style: { backgroundColor: project?.color ?? "var(--project-none)" },
         }),
         createElement("span", { className: "truncate" }, option.label),
       );
