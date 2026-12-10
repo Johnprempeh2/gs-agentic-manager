@@ -122,6 +122,8 @@ BETTER_AUTH_SECRET=$(openssl rand -hex 32) \
 
 PostgreSQL data persists in a named Docker volume (`pgdata`). GS Agentic Manager data persists in `paperclip-data`.
 
+PostgreSQL publishes port 5432 on `127.0.0.1` only. The server connects to it on the Compose network. To connect to the database from another machine, change the `db` port mapping in `docker/docker-compose.yml`.
+
 ### Untrusted PR review
 
 Isolated container for reviewing untrusted pull requests with Codex or Claude, without exposing your host machine. See `doc/UNTRUSTED-PR-REVIEW.md` for the full workflow.

@@ -550,7 +550,8 @@ describe("HTTP logger redaction", () => {
     const output = chunks.join("");
     expect(output).not.toContain(inviteToken);
     const log = JSON.parse(output.trim());
-    expect(log.req.headers["x-gsam-invite-token"]).toBe("[Redacted]");
+    // /api/auth logs a closed projection with no headers at all (upstream #23464).
+    expect(log.req).toEqual({ id: expect.any(Number), method: "POST", url: "/api/auth" });
     expect(log.res.statusCode).toBe(status);
   });
 
