@@ -54,6 +54,13 @@
  *     HSL channels. Wrapping one in hsl() creates an invalid declaration and
  *     can void an entire composed box-shadow.
  *
+ *   Gate 5 — zero RAW-HEX PROJECT COLOUR FALLBACKS anywhere in ui/src
+ *     (including lib/ and plugins/, which gates 1-3 skip, and ignoring the
+ *     allowlist). A project with no colour always uses the --project-none
+ *     token (GRE-8180, register row 532), so `project.color ?? "#6366f1"`,
+ *     `projectColor || '#64748b'` and the like fail. Test files are not
+ *     scanned (mock project data may carry hex colours).
+ *
  * The ALLOWLIST is parsed from the machine-readable block in
  * ui/src/index.css (search for "── ALLOWLIST" below it), one entry per
  * line in the form:
@@ -256,6 +263,48 @@ function findLegacyHslVarWrapperIssues(content) {
   }));
 }
 
+// ── Gate 5: raw-hex project colour fallbacks ─────────────────────────────
+// A project colour expression (`projectColor`, `project.color`,
+// `selectedProject?.color`, `row.project.color`, `option.projectColor`, ...)
+// followed by `??` or `||` and a quoted hex literal. The only allowed fallback
+// is the --project-none token, so the regex does not need an allowlist.
+export const PROJECT_HEX_FALLBACK_RE =
+  /(?:[\w$]+\??\.)*(?:projectColor|[\w$]*[Pp]roject[\w$]*\??\.color)\s*(?:\?\?|\|\|)\s*["'`]#[0-9a-fA-F]{3,8}\b/g;
+
+export function findProjectHexFallbackIssues(content) {
+  return Array.from(content.matchAll(PROJECT_HEX_FALLBACK_RE), (match) => ({
+    index: match.index,
+    snippet: match[0],
+  }));
+}
+
+function walkAll(dir, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) walkAll(p, out);
+    else if (/\.(tsx?|jsx?)$/.test(entry.name) && !/\.test\.(tsx?|jsx?)$/.test(entry.name)) out.push(p);
+  }
+}
+
+/** Every production source file under ui/src (lib/ and plugins/ included). */
+export function scanProjectHexFallbacks(uiSrc = UI_SRC) {
+  const files = [];
+  walkAll(uiSrc, files);
+  files.sort();
+  const violations = [];
+  for (const filePath of files) {
+    const content = readFileSync(filePath, "utf8");
+    for (const issue of findProjectHexFallbackIssues(content)) {
+      violations.push({
+        file: ("ui/src/" + relative(uiSrc, filePath)).split("\\").join("/"),
+        line: lineNumberAt(content, issue.index),
+        snippet: issue.snippet,
+      });
+    }
+  }
+  return violations;
+}
+
 function lineNumberAt(content, index) {
   return content.slice(0, index).split("\n").length;
 }
@@ -264,7 +313,7 @@ function main() {
   const allowlist = loadAllowlist(CSS_PATH);
   const files = listFiles();
 
-  const violations = { gate1: [], gate2: [], gate3: [], gate4: [] };
+  const violations = { gate1: [], gate2: [], gate3: [], gate4: [], gate5: [] };
   let allowlistedSkips = 0;
 
   for (const filePath of files) {
@@ -302,6 +351,8 @@ function main() {
     });
   }
 
+  violations.gate5 = scanProjectHexFallbacks();
+
   const totalViolations = Object.values(violations).reduce((total, gate) => total + gate.length, 0);
 
   console.log("check-token-gates summary");
@@ -313,12 +364,16 @@ function main() {
   console.log(`  Gate 2 (arbitrary bracket vals): ${violations.gate2.length === 0 ? "CLEAN" : `${violations.gate2.length} violation(s)`}`);
   console.log(`  Gate 3 (raw font-size):        ${violations.gate3.length === 0 ? "CLEAN" : `${violations.gate3.length} violation(s)`}`);
   console.log(`  Gate 4 (legacy hsl(var())):    ${violations.gate4.length === 0 ? "CLEAN" : `${violations.gate4.length} violation(s)`}`);
+  console.log(`  Gate 5 (raw project hex):      ${violations.gate5.length === 0 ? "CLEAN" : `${violations.gate5.length} violation(s)`}`);
 
   if (totalViolations > 0) {
     console.log("\nViolations:\n");
     for (const [gateName, list] of Object.entries(violations)) {
       if (list.length === 0) continue;
       console.log(`── ${gateName} ──`);
+      if (gateName === "gate5") {
+        console.log("  A project with no colour uses the --project-none token, never a hex (GRE-8180).");
+      }
       for (const v of list) {
         console.log(`  ${v.file}:${v.line}  ${v.snippet}`);
       }
@@ -338,4 +393,8 @@ function relPathToPosix(filePath) {
   return ("ui/src/" + relative(UI_SRC, filePath)).split("\\").join("/");
 }
 
-main();
+// Run only when invoked directly, so scripts/check-token-gates.test.mjs can
+// import the gate functions without triggering a repo-wide scan.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
