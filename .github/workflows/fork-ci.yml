@@ -149,6 +149,11 @@ jobs:
       - name: UI token gates
         run: npm run --silent check:token-gates
 
+      # GRE-8180: the token gate script's own tests (gate 5 fails on a raw
+      # project hex and passes on clean source). Under a second.
+      - name: Token gate script tests
+        run: node --test scripts/check-token-gates.test.mjs
+
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
 
