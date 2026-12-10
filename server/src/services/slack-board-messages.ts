@@ -144,7 +144,7 @@ export async function mirrorSlackBoardComment(
     if (!publication)
       throw new Error("Slack Board publication identity already exists");
     const files = await db
-      .select({ id: issueAttachments.id, name: assets.originalFilename })
+      .select({ id: issueAttachments.id })
       .from(issueAttachments)
       .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
       .where(
@@ -174,7 +174,7 @@ export async function mirrorSlackBoardComment(
           payload: projectSafeChatPublication({
             classification: "external",
             source: "explicit_board_send",
-            text: `Shared ${file.name ?? "a file"}.`,
+            text: "",
             attachmentIds: [file.id],
           }),
           state: "pending",
