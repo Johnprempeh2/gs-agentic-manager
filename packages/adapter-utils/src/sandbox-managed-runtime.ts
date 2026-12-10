@@ -1,3 +1,4 @@
+import { projectInheritedExecutionEnv } from "./inherited-env.js";
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -803,7 +804,7 @@ async function persistDurableSeedArchive(input: {
 async function execTar(args: string[]): Promise<void> {
   await execFile("tar", args, {
     env: {
-      ...process.env,
+      ...projectInheritedExecutionEnv(),
       COPYFILE_DISABLE: "1",
     },
     maxBuffer: 32 * 1024 * 1024,

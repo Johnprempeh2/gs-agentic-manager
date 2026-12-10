@@ -1,3 +1,4 @@
+import { projectInheritedExecutionEnv } from "@greatstone/adapter-utils/inherited-env";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -286,7 +287,7 @@ function createSpawnRunner(input: {
       [...input.gitArgsPrefix, "-C", runInput.canonicalWorkspacePath, ...runInput.args],
       {
         cwd: runInput.canonicalWorkspacePath,
-        env: runInput.env ?? process.env,
+        env: runInput.env ?? projectInheritedExecutionEnv(),
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
