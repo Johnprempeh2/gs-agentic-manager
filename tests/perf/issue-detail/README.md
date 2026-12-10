@@ -10,7 +10,15 @@ The rig starts an isolated seeded GS Agentic Manager instance, runs five samples
 
 Scenarios:
 
-- S1 warm in-app navigation: loads the Issues list, clears the waterfall, and clicks the seeded issue.
+- S1 warm in-app navigation: loads the Issues list, waits for it to settle
+  (network idle, capped at 15 s), clears the waterfall, and clicks the seeded
+  issue. The warm budgets judge this one. `issueDetailWarmSettle` is how long
+  the list took to settle; `issueDetailWarmSettleCapped` counts samples that hit
+  the cap, which should stay 0.
+- S1e warm early click: the same, but clicks the moment the link is visible
+  while the shell is still loading. Reported as
+  `issueDetailWarmEarlyClick*` so the cost of an early click stays visible; no
+  budget (GRE-8196).
 - S2 cold open: creates a fresh browser context and deep-links to the seeded issue.
 
 Profiles:
@@ -30,6 +38,15 @@ itself started (`pageCodeRequestsBeforeContentPaint`). A warm open should start
 none: the list fetches the task page first (GRE-2761). The count goes by
 request start, because lazily imported chunks can report 0 bytes in the
 DevTools protocol and drop out of the byte totals.
+
+The harness stops its server with SIGTERM so embedded Postgres removes its
+`/tmp/.s.PGSQL.<port>` socket. A killed cluster leaves the socket behind, and
+after about 20 runs no port is left to start on. To check that back-to-back
+runs leave nothing behind:
+
+```sh
+tests/perf/issue-detail/repeat-check.sh 25
+```
 
 Outputs include `baseline.md`, `baseline.json`, and a Chrome trace for the first run of each scenario/profile. Open `*.trace.json` in Chrome DevTools Performance to inspect the `issue-detail:*` user-timing marks.
 

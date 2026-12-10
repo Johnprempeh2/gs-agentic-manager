@@ -11,6 +11,19 @@ const HEADER_MEASURE = "issue-detail:navigate→header-paint";
 const CONTENT_MEASURE = "issue-detail:navigate→content-paint";
 const HEADER_MARK = "issue-detail:header-paint";
 const CONTENT_MARK = "issue-detail:content-paint";
+// The warm open measures in-app navigation, so it clicks once the list has settled
+// (network idle) rather than the moment the link appears. The cap stops a page that
+// never goes idle from hanging the run; capped samples are flagged (GRE-8199).
+const SETTLE_CAP_MS = 15_000;
+
+const S1_WARM = "S1 warm in-app navigation";
+// Clicks the moment the link is visible, while the shell is still loading, so the
+// cost of an early click stays visible. Reported only; budgets judge S1_WARM.
+const S1_EARLY = "S1e warm early click";
+const S2_COLD = "S2 cold open";
+const SCENARIOS = [S1_WARM, S1_EARLY, S2_COLD] as const;
+type Scenario = typeof SCENARIOS[number];
+const SCENARIO_SLUGS: Record<Scenario, string> = { [S1_WARM]: "s1", [S1_EARLY]: "s1e", [S2_COLD]: "s2" };
 
 type Profile = {
   name: "unthrottled" | "fast-4g-4x-cpu";
@@ -35,9 +48,12 @@ type NetworkRecord = {
 };
 
 type RunMetrics = {
-  scenario: "S1 warm in-app navigation" | "S2 cold open";
+  scenario: Scenario;
   profile: Profile["name"];
   run: number;
+  // Warm opens: time from the link appearing to the click, and whether the settle cap ran out.
+  settleMs: number | null;
+  settleCapped: boolean | null;
   headerPaintMs: number;
   contentPaintMs: number;
   ttfbMs: number | null;
@@ -92,8 +108,8 @@ const PROFILES = requestedProfiles?.length
 if (requestedProfiles?.length && PROFILES.length !== requestedProfiles.length) {
   throw new Error(`Unknown GSAM_ISSUE_PERF_PROFILES entry; expected any of ${ALL_PROFILES.map((profile) => profile.name).join(", ")}`);
 }
-// Each run is three fresh-browser samples (about 1 s each unthrottled, far longer throttled); leave room for seeding.
-const TEST_TIMEOUT_MS = 10 * 60_000 + RUNS * PROFILES.length * 3 * 60_000;
+// Each run is four fresh-browser samples (about 1 s each unthrottled, far longer throttled); leave room for seeding.
+const TEST_TIMEOUT_MS = 10 * 60_000 + RUNS * PROFILES.length * 4 * 60_000;
 
 function median(values: number[]): number {
   const sorted = [...values].sort((left, right) => left - right);
@@ -318,18 +334,26 @@ function summarizeNetwork(records: Map<string, NetworkRecord>, seedData: Seed, c
   };
 }
 
-async function runScenario(browser: Browser, baseURL: string, seedData: Seed, profile: Profile, scenario: RunMetrics["scenario"], run: number): Promise<RunMetrics> {
+async function runScenario(browser: Browser, baseURL: string, seedData: Seed, profile: Profile, scenario: Scenario, run: number): Promise<RunMetrics> {
+  const cold = scenario === S2_COLD;
   const context = await browser.newContext({ baseURL });
   const page = await context.newPage();
-  await installVitalObserver(page, scenario.startsWith("S2"));
+  await installVitalObserver(page, cold);
   const session = await configureProfile(context, page, profile);
   const network = await startNetworkCapture(session);
-  const tracePath = path.join(OUTPUT_DIR, `${scenario.slice(0, 2).toLowerCase()}-${profile.name}-run-${run}.trace.json`);
+  const tracePath = path.join(OUTPUT_DIR, `${SCENARIO_SLUGS[scenario]}-${profile.name}-run-${run}.trace.json`);
+  let settleMs: number | null = null;
+  let settleCapped: boolean | null = null;
 
-  if (scenario.startsWith("S1")) {
+  if (!cold) {
     await page.goto(`/${seedData.prefix}/issues`);
     const issueLink = page.locator("[data-inbox-issue-link]", { hasText: seedData.title }).first();
     await expect(issueLink).toBeVisible({ timeout: PAGE_READY_TIMEOUT_MS });
+    if (scenario === S1_WARM) {
+      const settleStart = Date.now();
+      settleCapped = await page.waitForLoadState("networkidle", { timeout: SETTLE_CAP_MS }).then(() => false, () => true);
+      settleMs = Date.now() - settleStart;
+    }
     network.clear();
     await page.evaluate(() => {
       window.__GSAM_ISSUE_DETAIL_NAVIGATE_START__ = performance.now();
@@ -341,15 +365,15 @@ async function runScenario(browser: Browser, baseURL: string, seedData: Seed, pr
 
   // The loading shell and the thread both render a header briefly; timing comes from user-timing marks.
   await expect(page.getByTestId("issue-detail-header").first()).toBeVisible({ timeout: PAGE_READY_TIMEOUT_MS });
-  const paint = await readPaintMetrics(page, scenario.startsWith("S2"));
+  const paint = await readPaintMetrics(page, cold);
   const summary = summarizeNetwork(network, seedData, paint.contentPaintEpochMs);
   const { contentPaintEpochMs: _contentPaintEpochMs, ...reportedPaint } = paint;
-  const scenarioPaint = scenario.startsWith("S1")
-    ? { ...reportedPaint, ttfbMs: null, fcpMs: null, lcpMs: null }
-    : reportedPaint;
-  const metrics = { scenario, profile: profile.name, run, ...scenarioPaint, ...summary };
+  const scenarioPaint = cold
+    ? reportedPaint
+    : { ...reportedPaint, ttfbMs: null, fcpMs: null, lcpMs: null };
+  const metrics = { scenario, profile: profile.name, run, settleMs, settleCapped, ...scenarioPaint, ...summary };
   if (run === 1) await writeTrace(tracePath, metrics, network);
-  if (scenario.startsWith("S2") && profile.name === "unthrottled" && run === 1) {
+  if (cold && profile.name === "unthrottled" && run === 1) {
     await page.screenshot({ path: path.join(OUTPUT_DIR, "issue-detail-loaded.png"), fullPage: true });
   }
   await context.close();
@@ -359,7 +383,7 @@ async function runScenario(browser: Browser, baseURL: string, seedData: Seed, pr
   return metrics;
 }
 
-async function runScenarioWithBrowserRetry(baseURL: string, seedData: Seed, profile: Profile, scenario: RunMetrics["scenario"], run: number): Promise<RunMetrics> {
+async function runScenarioWithBrowserRetry(baseURL: string, seedData: Seed, profile: Profile, scenario: Scenario, run: number): Promise<RunMetrics> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const sampleBrowser = await chromium.launch();
     try {
@@ -408,16 +432,24 @@ async function runBoardSample(browser: Browser, baseURL: string, storageState: s
 function buildMetricsSummary(results: RunMetrics[], boardResults: BoardMetrics[]) {
   const stats = (values: number[]) => ({ n: values.length, medianMs: Math.round(median(values)), p95Ms: Math.round(percentile(values, 95)), maxMs: Math.round(Math.max(...values)) });
   const counts = (values: number[]) => ({ n: values.length, median: Math.round(median(values)), max: Math.max(...values) });
-  return Object.fromEntries(PROFILES.map((profile) => [profile.name, {
-    issueDetailWarmContentPaint: stats(results.filter((r) => r.profile === profile.name && r.scenario === "S1 warm in-app navigation").map((r) => r.contentPaintMs)),
-    issueDetailColdContentPaint: stats(results.filter((r) => r.profile === profile.name && r.scenario === "S2 cold open").map((r) => r.contentPaintMs)),
-    boardColdReady: stats(boardResults.filter((r) => r.profile === profile.name).map((r) => r.boardReadyMs)),
-    issueDetailWarmPageCodeRequests: counts(results.filter((r) => r.profile === profile.name && r.scenario === "S1 warm in-app navigation").map((r) => r.pageCodeRequestsBeforeContentPaint)),
-  }]));
+  return Object.fromEntries(PROFILES.map((profile) => {
+    const samples = (scenario: Scenario) => results.filter((r) => r.profile === profile.name && r.scenario === scenario);
+    return [profile.name, {
+      issueDetailWarmContentPaint: stats(samples(S1_WARM).map((r) => r.contentPaintMs)),
+      issueDetailColdContentPaint: stats(samples(S2_COLD).map((r) => r.contentPaintMs)),
+      boardColdReady: stats(boardResults.filter((r) => r.profile === profile.name).map((r) => r.boardReadyMs)),
+      issueDetailWarmPageCodeRequests: counts(samples(S1_WARM).map((r) => r.pageCodeRequestsBeforeContentPaint)),
+      // How long the list took to settle before the warm click, and how many samples hit the cap.
+      issueDetailWarmSettle: stats(samples(S1_WARM).map((r) => r.settleMs ?? NaN)),
+      issueDetailWarmSettleCapped: counts(samples(S1_WARM).map((r) => (r.settleCapped ? 1 : 0))),
+      issueDetailWarmEarlyClickContentPaint: stats(samples(S1_EARLY).map((r) => r.contentPaintMs)),
+      issueDetailWarmEarlyClickPageCodeRequests: counts(samples(S1_EARLY).map((r) => r.pageCodeRequestsBeforeContentPaint)),
+    }];
+  }));
 }
 
 function buildMarkdown(results: RunMetrics[], boardResults: BoardMetrics[] = []): string {
-  const rows = PROFILES.flatMap((profile) => ["S1 warm in-app navigation", "S2 cold open"].map((scenario) => {
+  const rows = PROFILES.flatMap((profile) => SCENARIOS.map((scenario) => {
     const samples = results.filter((result) => result.profile === profile.name && result.scenario === scenario);
     const nullableMedian = (values: Array<number | null>) => {
       const present = values.filter((value): value is number => value !== null);
@@ -445,7 +477,7 @@ function buildMarkdown(results: RunMetrics[], boardResults: BoardMetrics[] = [])
     ...Object.entries(buildMetricsSummary(results, boardResults)).flatMap(([profile, measures]) =>
       Object.entries(measures).map(([measure, value]) => "medianMs" in value
         ? `| ${profile} | ${measure} | ${value.n} | ${formatMs(value.medianMs)} | ${formatMs(value.p95Ms)} | ${formatMs(value.maxMs)} |`
-        : `| ${profile} | ${measure} (requests) | ${value.n} | ${value.median} | - | ${value.max} |`)),
+        : `| ${profile} | ${measure} (count) | ${value.n} | ${value.median} | - | ${value.max} |`)),
     "",
     "Raw samples and Chrome traces are in the same output directory.",
   ].join("\n");
@@ -464,8 +496,9 @@ test("issue-detail baseline", async ({ request, baseURL }) => {
 
   for (const profile of PROFILES) {
     for (let run = 1; run <= RUNS; run += 1) {
-      results.push(await runScenarioWithBrowserRetry(baseURL!, seedData, profile, "S1 warm in-app navigation", run));
-      results.push(await runScenarioWithBrowserRetry(baseURL!, seedData, profile, "S2 cold open", run));
+      for (const scenario of SCENARIOS) {
+        results.push(await runScenarioWithBrowserRetry(baseURL!, seedData, profile, scenario, run));
+      }
       const boardBrowser = await chromium.launch();
       try {
         boardResults.push(await runBoardSample(boardBrowser, baseURL!, boardState, seedData, profile, run));

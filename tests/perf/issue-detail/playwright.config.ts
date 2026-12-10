@@ -45,6 +45,10 @@ export default defineConfig({
     url: `${BASE_URL}/api/health`,
     reuseExistingServer: false,
     timeout: 120_000,
+    // Playwright otherwise SIGKILLs the server, so embedded Postgres never removes
+    // /tmp/.s.PGSQL.<port>; after about 20 runs the port lookahead is used up (GRE-8199).
+    // SIGTERM lets the server stop Postgres cleanly.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
     stdout: "pipe",
     stderr: "pipe",
     env: {
