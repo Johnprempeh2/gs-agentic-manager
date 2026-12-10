@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import type { AdapterExecutionContext } from "@greatstone/adapter-utils";
 import {
   CODEX_MANAGED_MCP_BLOCK_END as MANAGED_MCP_BLOCK_END,
@@ -36,6 +37,12 @@ export type ManagedCodexMcpGateway = {
   endpointPath: string;
   bearerToken: string;
 };
+
+/** Stable across resumes, gateway ordering and sanitized server-name collisions.
+ * Values are bound only to this invocation's child environment, never config. */
+export function managedCodexMcpTokenEnvVar(name: string): string {
+  return `GSAM_MCP_TOKEN_${createHash("sha256").update(name).digest("hex").slice(0, 24).toUpperCase()}`;
+}
 
 export function mergeManagedCodexMcpGateways(
   primary: ManagedCodexMcpGateway[],
@@ -348,7 +355,7 @@ function buildManagedMcpBlock(input: {
       "",
       `[mcp_servers.${tomlString(managedName)}]`,
       `url = ${tomlString(url)}`,
-      `http_headers = { Authorization = ${tomlString(`Bearer ${gateway.bearerToken}`)} }`,
+      `bearer_token_env_var = ${tomlString(managedCodexMcpTokenEnvVar(gateway.name))}`,
     );
   });
   lines.push(MANAGED_MCP_BLOCK_END);
@@ -366,7 +373,10 @@ export async function writeManagedCodexMcpConfig(input: {
    * CODEX_HOME is left as the user wrote it.
    */
   dropUnmanagedServers?: boolean;
-}): Promise<{ configPath: string; warnings: string[] }> {
+}): Promise<{ configPath: string; warnings: string[]; env: Record<string, string> }> {
+  if (new Set(input.gateways.map(gateway => gateway.name)).size !== input.gateways.length) {
+    throw new Error("Managed Codex MCP gateway names must be unique");
+  }
   const configPath = path.join(input.codexHome, "config.toml");
   await fs.mkdir(input.codexHome, { recursive: true });
   const existing = await fs.readFile(configPath, "utf8").catch((error) => {
@@ -394,7 +404,10 @@ export async function writeManagedCodexMcpConfig(input: {
     : `${unmanagedConfig}${unmanagedConfig ? "\n" : ""}`;
   await fs.writeFile(configPath, next, { mode: 0o600 });
   await fs.chmod(configPath, 0o600);
-  return { configPath, warnings: [...dropWarnings, ...warnings] };
+  const env = Object.fromEntries(input.gateways.map(gateway => [
+    managedCodexMcpTokenEnvVar(gateway.name), gateway.bearerToken,
+  ]));
+  return { configPath, warnings: [...dropWarnings, ...warnings], env };
 }
 
 /**
@@ -589,10 +602,10 @@ async function stageCodexHomeEntry(
   // Stage every regular file `0600`, not just `auth.json`. The staged dir is a
   // 0700 mkdtemp and each file is read back only by the owner (Codex in-sandbox +
   // copy-back), so nothing needs group/other read. This is least privilege and,
-  // critically, keeps secret-bearing entries protected: `config.toml` embeds the
-  // managed MCP `Authorization = "Bearer …"` header (and the source writer
-  // persists it 0600), so a per-file credential allowlist would silently
-  // downgrade it to 0644 in a world-readable tmpdir.
+  // critically, keeps secret-bearing entries protected: `auth.json` holds the
+  // OAuth token, and a user `config.toml` may carry its own secrets (managed MCP
+  // tokens are bound by env var name only), so a per-file credential allowlist
+  // would silently downgrade them to 0644 in a world-readable tmpdir.
   await fs.writeFile(target, bytes, { mode: 0o600 });
   // Explicit chmod so the mode is 0600 regardless of the process umask.
   await fs.chmod(target, 0o600);
@@ -612,7 +625,7 @@ async function stageCodexHomeEntry(
  *   keyring-credential mode, or no `config.json`, is not an error.
  * - **`mkdtemp` guarantees the staged dir is `0700`** on POSIX, and every staged
  *   regular file is written `0600` (least privilege), so staged credentials —
- *   `auth.json` (OAuth token) and `config.toml` (managed MCP bearer header) —
+ *   `auth.json` (OAuth token) and `config.toml` (user settings) —
  *   are never group/other-readable.
  * - **Fail-closed** — any *unexpected* I/O error removes the partial temp dir
  *   and re-throws, so a run never proceeds with a partial or empty home.

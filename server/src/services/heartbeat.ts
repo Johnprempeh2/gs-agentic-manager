@@ -654,6 +654,7 @@ import {
 import { REDACTED_EVENT_VALUE, redactEventPayload, redactSensitiveText } from "../redaction.js";
 import { redactInvitationTokens } from "../middleware/invitation-token-redaction.js";
 import { createRunSecretRedactionRegistry } from "./run-secret-redaction.js";
+import { createGitHubTokenStreamRedactor } from "./github-token-redaction.js";
 import {
   hasSessionCompactionThresholds,
   resolvePaperclipRunnerIdleTimeoutMs,
@@ -3866,7 +3867,9 @@ function redactInlineBase64ImageData(chunk: string) {
 /**
  * The text a run-log chunk is stored as: current-user and credential-shape
  * redaction, then every secret value the run holds, including secrets it read
- * from the API after launch (GRE-517, GRE-6519).
+ * from the API after launch (GRE-517, GRE-6519). With `githubTokens`,
+ * GitHub token prefixes are then masked across chunk boundaries on `stream`,
+ * after registered values so a registered value is still replaced whole.
  */
 export function sanitizeRunLogChunk(
   chunk: string,
@@ -3874,13 +3877,15 @@ export function sanitizeRunLogChunk(
     runId: string;
     runSecretValues: readonly string[];
     currentUserRedactionOptions?: Parameters<typeof redactCurrentUserText>[1];
+    githubTokens?: { redactor: ReturnType<typeof createGitHubTokenStreamRedactor>; stream: string };
   },
 ) {
+  const redacted = redactRunSecretValues(
+    redactCurrentUserText(chunk, input.currentUserRedactionOptions),
+    withLiveRunSecretValues(input.runId, input.runSecretValues),
+  );
   return compactRunLogChunk(
-    redactRunSecretValues(
-      redactCurrentUserText(chunk, input.currentUserRedactionOptions),
-      withLiveRunSecretValues(input.runId, input.runSecretValues),
-    ),
+    input.githubTokens ? input.githubTokens.redactor.chunk(input.githubTokens.stream, redacted) : redacted,
   );
 }
 
@@ -26206,6 +26211,8 @@ export function heartbeatService(
       } = { current: null };
       let stdoutExcerpt = "";
       let stderrExcerpt = "";
+      // Writes out a GitHub token prefix still held at the end of a stream.
+      let flushHeldRunOutput = async () => {};
       let outputSeq = Number(run.lastOutputSeq ?? 0);
       let lastOutputFlushAt: Date | null = run.lastOutputAt ?? null;
       let lastLogRuntimeStatusTouchMs = 0;
@@ -26352,12 +26359,18 @@ export function heartbeatService(
           parseObject(runtimeConfig.env),
           { secretKeys },
         );
+        // Broker-minted GitHub tokens are not in the run's secret values, and a
+        // printed token can be split across chunks.
+        const githubTokens = createGitHubTokenStreamRedactor();
         const onLog = async (stream: "stdout" | "stderr", chunk: string) => {
           const sanitizedChunk = sanitizeRunLogChunk(chunk, {
             runId: run.id,
             runSecretValues,
             currentUserRedactionOptions,
+            githubTokens: { redactor: githubTokens, stream },
           });
+          // The whole chunk is a held token prefix or a suppressed token body.
+          if (!sanitizedChunk && chunk) return;
           if (stream === "stdout")
             stdoutExcerpt = appendExcerpt(stdoutExcerpt, sanitizedChunk);
           if (stream === "stderr")
@@ -26428,6 +26441,13 @@ export function heartbeatService(
               truncated: payloadChunk.length !== sanitizedChunk.length,
             },
           });
+        };
+        flushHeldRunOutput = async () => {
+          for (const stream of ["stdout", "stderr"] as const) {
+            // A held tail that reached a token stem ends as a marker; a shorter one is plain text.
+            const tail = githubTokens.finish(stream);
+            if (tail) await onLog(stream, tail);
+          }
         };
         if (runScopedMentionedSkillKeys.length > 0) {
           await onLog(
@@ -28292,6 +28312,7 @@ export function heartbeatService(
               sha256?: string;
               compressed: boolean;
             } | null = null;
+            await flushHeldRunOutput();
             if (handle) {
               logSummary = await runLogStore.finalize(handle);
             }
@@ -28492,6 +28513,7 @@ export function heartbeatService(
         } | null = null;
         if (handle) {
           try {
+            await flushHeldRunOutput();
             logSummary = await runLogStore.finalize(handle);
           } catch (finalizeErr) {
             logger.warn(

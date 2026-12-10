@@ -1,34 +1,30 @@
 #!/usr/bin/env node
+// Usage: GSAM_PERF_BASE_URL=<sandbox url> pnpm perf:issue-chat-long-thread [--allow-live]
+// No default base URL, and port 3100 (the live app) needs --allow-live (GRE-8172).
 
-import { chromium } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolvePerfTarget, selectBoardToken } from "./measure-issue-chat-long-thread-lib.mjs";
 
-const baseUrl = (process.env.GSAM_PERF_BASE_URL || "http://localhost:3100").replace(/\/$/, "");
-const companyPrefix = process.env.GSAM_PERF_COMPANY_PREFIX;
-const url = companyPrefix
-  ? `${baseUrl}/${companyPrefix}/tests/perf/long-thread`
-  : `${baseUrl}/tests/perf/long-thread`;
-const origin = new URL(url).origin;
+const target = resolvePerfTarget();
+if (target.error) {
+  console.error(target.error);
+  process.exit(2);
+}
+const { url, origin } = target;
 
 function loadBoardToken() {
   const authPath = path.resolve(os.homedir(), ".gsam/auth.json");
   try {
-    const auth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
-    const credentials = auth.credentials || {};
-    const matching = Object.values(credentials).find((entry) => {
-      if (!entry || !entry.token || !entry.apiBase) return false;
-      return new URL(entry.apiBase).origin === origin;
-    });
-    if (matching?.token) return matching.token;
-    const fallback = Object.values(credentials).find((entry) => entry?.token);
-    return fallback?.token ?? null;
+    return selectBoardToken(JSON.parse(fs.readFileSync(authPath, "utf-8")), origin);
   } catch {
     return null;
   }
 }
 
+// Loaded after the checks so a refused run starts no browser.
+const { chromium } = await import("@playwright/test");
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const boardToken = process.env.GSAM_PERF_BEARER_TOKEN || loadBoardToken();
