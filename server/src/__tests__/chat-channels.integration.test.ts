@@ -42325,7 +42325,8 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       expect.objectContaining({
         id: first.id,
         state: "published",
-        payload: expect.objectContaining({ attachmentIds: [attachment.id] }),
+        // Board files mirror to Slack without a "Shared <name>." caption (GRE-8112).
+        payload: expect.objectContaining({ text: "", attachmentIds: [attachment.id] }),
       }),
     ]);
     await expect(
