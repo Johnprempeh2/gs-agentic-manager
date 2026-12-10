@@ -430,8 +430,8 @@ export function FeedCard({
   const verb = formatVerb(event.action, details, isPinned ? "pinned" : "chronological");
   const iconSpec = getIconSpec(event, details, isActive);
 
-  const mutedTextBase = isMuted ? "text-subtle-foreground" : "text-(--hex-959596)";
-  const mutedTextHover = isMuted ? "" : "group-hover:text-white";
+  const mutedTextBase = isMuted ? "text-subtle-foreground" : "text-muted-foreground";
+  const mutedTextHover = isMuted ? "" : "group-hover:text-foreground";
 
   const card = (
     <Card

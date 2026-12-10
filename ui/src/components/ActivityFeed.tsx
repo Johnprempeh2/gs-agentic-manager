@@ -289,14 +289,14 @@ function CollapsedFeedGroup({
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="min-w-0 flex-1 truncate">
-              <span data-fc="actor" className="font-medium text-(--hex-959596) group-hover:text-white">{actorName}</span>
-              <span data-fc="verb" className="ml-1 text-(--hex-959596)">made {group.events.length} updates to</span>
+              <span data-fc="actor" className="font-medium text-muted-foreground group-hover:text-foreground">{actorName}</span>
+              <span data-fc="verb" className="ml-1 text-muted-foreground">made {group.events.length} updates to</span>
             </span>
             <span data-fc="time" className="text-muted-foreground shrink-0">
               {timeAgo(group.latestEvent.createdAt)}
             </span>
           </span>
-          <span data-fc="title" className="break-words leading-snug text-(--hex-959596) group-hover:text-white">{entityName ?? group.entityId}</span>
+          <span data-fc="title" className="break-words leading-snug text-muted-foreground group-hover:text-foreground">{entityName ?? group.entityId}</span>
         </span>
       </button>
       {expanded && (
