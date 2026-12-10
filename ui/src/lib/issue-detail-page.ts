@@ -58,19 +58,15 @@ export function preloadIssueDetailPageForNavigation(): void {
 }
 
 /**
- * Fetch the task page right after the caller's list has painted. Waiting for
- * an idle moment was too late: a quick click still beat it.
+ * Fetch the task page as soon as the caller's list has rendered. Waiting for
+ * an idle moment was too late: a quick click still beat it. So was waiting a
+ * frame and a tick: the list now renders while the shell is still booting
+ * (GRE-8192), and the boot's long tasks pushed that frame past the first
+ * click. Issuing the requests costs the paint nothing.
  */
 export function usePreloadIssueDetailPageAfterPaint(ready: boolean): void {
   useEffect(() => {
     if (!ready || pending) return;
-    let timeout: number | undefined;
-    const frame = window.requestAnimationFrame(() => {
-      timeout = window.setTimeout(preloadIssueDetailPageForNavigation, 0);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timeout);
-    };
+    preloadIssueDetailPageForNavigation();
   }, [ready]);
 }
