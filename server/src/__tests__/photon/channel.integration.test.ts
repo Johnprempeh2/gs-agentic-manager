@@ -113,7 +113,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
       delete process.env.GSAM_SECRETS_MASTER_KEY_FILE;
     else process.env.GSAM_SECRETS_MASTER_KEY_FILE = oldKey;
   });
-  async function setup(shared = false) {
+  async function setup(shared = false, serviceOptions: { transcribeVoiceNote?: (audio: Buffer, contentType: string) => Promise<string | null> } = {}) {
     const companyId = randomUUID(),
       agentId = randomUUID(),
       userId = randomUUID();
@@ -254,6 +254,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
         heartbeat: { wakeup },
         storage,
         scheduleDeferredWork: () => {},
+        ...serviceOptions,
       });
       services.push(service);
       return service;
@@ -926,6 +927,45 @@ describe.sequential("iMessage Photon channel control plane", () => {
           ),
         ),
     ).toHaveLength(1);
+  }, 30_000);
+  it("writes out a voice note from the phone for the agent", async () => {
+    const transcribeVoiceNote = vi.fn(async () => "Can you send me the Northwind deck?");
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const audio = Buffer.from("caf voice note bytes");
+    const event = photonEvent(3, t.f.chat, "");
+    event.message.content.attachments.push({
+      guid: "voice-guid",
+      fileName: "Audio Message.caf",
+      mimeType: "audio/x-caf",
+      totalBytes: audio.length,
+      isHidden: false,
+      isSticker: false,
+    } as any);
+    t.f.client.attachments.downloadStream.mockImplementation(() =>
+      stream([
+        { type: "header", info: { guid: "voice-guid", totalBytes: audio.length } },
+        { type: "primaryChunk", data: audio },
+      ]),
+    );
+    await t.deliver(event);
+    expect(transcribeVoiceNote).toHaveBeenCalledTimes(1);
+    expect(transcribeVoiceNote).toHaveBeenCalledWith(audio, "audio/x-caf");
+    const [link] = await db
+      .select()
+      .from(chatMessageLinks)
+      .where(
+        and(
+          eq(chatMessageLinks.endpointId, t.endpoint.id),
+          eq(chatMessageLinks.providerMessageId, event.message.guid),
+        ),
+      );
+    const [comment] = await db
+      .select({ body: issueComments.body })
+      .from(issueComments)
+      .where(eq(issueComments.id, link.commentId!));
+    expect(comment.body).toContain('Voice note, transcribed: "Can you send me the Northwind deck?"');
   }, 30_000);
   it("retries a delayed HEIC after restart without another comment or a premature wake", async () => {
     const t = await setup();

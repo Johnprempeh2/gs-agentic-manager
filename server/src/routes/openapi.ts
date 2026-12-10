@@ -4085,6 +4085,15 @@ registry.registerPath({
   responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/voice-notes",
+  tags: ["agents"],
+  summary: "Speak text as a voice note (audio/x-caf) for the agent to attach to a phone chat reply",
+  request: { body: { content: { "application/json": { schema: z.object({ text: z.string().min(1) }) } } } },
+  responses: { 200: r.ok(), 400: r.badRequest, 403: r.forbidden, 422: r.unprocessable },
+});
+
 const AgentSecretListResponseSchema = z.object({
   secrets: z.array(
     z.object({

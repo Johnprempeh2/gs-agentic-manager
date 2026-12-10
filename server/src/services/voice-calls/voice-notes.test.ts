@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import type { SpeechClient } from "./speech.js";
+import {
+  joinPcm,
+  pcmToCaf,
+  readWav,
+  speechChunks,
+  synthesizeVoiceNote,
+  VOICE_NOTE_TRANSCRIPT_PREFIX,
+  withVoiceNoteTranscript,
+} from "./voice-notes.js";
+
+function wav(samples: number[], opts: { sampleRate?: number; dataSize?: number; extraChunk?: boolean } = {}) {
+  const sampleRate = opts.sampleRate ?? 24000;
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((sample, index) => data.writeInt16LE(sample, index * 2));
+  const fmt = Buffer.alloc(24);
+  fmt.write("fmt ", 0, "ascii");
+  fmt.writeUInt32LE(16, 4);
+  fmt.writeUInt16LE(1, 8);
+  fmt.writeUInt16LE(1, 10);
+  fmt.writeUInt32LE(sampleRate, 12);
+  fmt.writeUInt32LE(sampleRate * 2, 16);
+  fmt.writeUInt16LE(2, 20);
+  fmt.writeUInt16LE(16, 22);
+  const extra = opts.extraChunk ? Buffer.concat([Buffer.from("LIST", "ascii"), Buffer.from([3, 0, 0, 0]), Buffer.from([1, 2, 3, 0])]) : Buffer.alloc(0);
+  const dataHeader = Buffer.alloc(8);
+  dataHeader.write("data", 0, "ascii");
+  dataHeader.writeUInt32LE(opts.dataSize ?? data.length, 4);
+  const body = Buffer.concat([Buffer.from("WAVE", "ascii"), fmt, extra, dataHeader, data]);
+  const riff = Buffer.alloc(8);
+  riff.write("RIFF", 0, "ascii");
+  riff.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riff, body]);
+}
+
+describe("voice notes", () => {
+  it("reads PCM from a WAV, past other chunks and with a streamed data size", () => {
+    expect(readWav(wav([1, -2, 3], { extraChunk: true })).data).toEqual(wav([1, -2, 3]).subarray(44));
+    const streamed = readWav(wav([5, 6], { dataSize: 0xffffffff }));
+    expect(streamed.data.length).toBe(4);
+    expect(streamed.sampleRate).toBe(24000);
+    expect(() => readWav(Buffer.from("not audio"))).toThrow(/WAV/);
+  });
+
+  it("wraps PCM as a linear PCM CAF file", () => {
+    const pcm = joinPcm([readWav(wav([1, 2])), readWav(wav([3]))]);
+    const caf = pcmToCaf(pcm);
+    expect(caf.toString("ascii", 0, 4)).toBe("caff");
+    expect(caf.readUInt16BE(4)).toBe(1);
+    expect(caf.toString("ascii", 8, 12)).toBe("desc");
+    expect(caf.readBigInt64BE(12)).toBe(32n);
+    expect(caf.readDoubleBE(20)).toBe(24000);
+    expect(caf.toString("ascii", 28, 32)).toBe("lpcm");
+    expect(caf.readUInt32BE(32)).toBe(2); // little-endian flag
+    expect(caf.readUInt32BE(44)).toBe(1); // channels
+    expect(caf.readUInt32BE(48)).toBe(16);
+    expect(caf.toString("ascii", 52, 56)).toBe("data");
+    expect(caf.readBigInt64BE(56)).toBe(BigInt(4 + 6));
+    expect(caf.subarray(68)).toEqual(pcm.data);
+    expect(() => joinPcm([readWav(wav([1])), readWav(wav([1], { sampleRate: 16000 }))])).toThrow(/format/);
+  });
+
+  it("splits long text at sentence ends under the speech limit", () => {
+    const sentence = "This is one sentence of about forty characters. ";
+    const chunks = speechChunks(sentence.repeat(50), 200);
+    expect(chunks.every((chunk) => chunk.length <= 200)).toBe(true);
+    expect(chunks.join(" ").replace(/\s+/g, " ").trim()).toBe(sentence.repeat(50).trim());
+    expect(speechChunks("word ".repeat(100), 50).every((chunk) => chunk.length <= 50)).toBe(true);
+  });
+
+  it("speaks each piece and joins them into one voice note", async () => {
+    const spoken: string[] = [];
+    const speech: SpeechClient = {
+      provider: "local",
+      health: async () => ({ ok: true }),
+      transcribe: async () => ({ text: "", unsure: [] }),
+      synthesize: async (text) => {
+        spoken.push(text);
+        return { audio: wav([1, 2]), contentType: "audio/wav" };
+      },
+    };
+    const caf = await synthesizeVoiceNote(speech, `**Morning John.** ${"All good here. ".repeat(80)}`);
+    expect(spoken.length).toBeGreaterThan(1);
+    expect(spoken[0]).toMatch(/^Morning John\./);
+    expect(caf.readBigInt64BE(56)).toBe(BigInt(4 + spoken.length * 4));
+    await expect(synthesizeVoiceNote(speech, "a".repeat(2001))).rejects.toThrow(/2000/);
+  });
+
+  it("adds a transcript once, under the message it came with", () => {
+    const first = withVoiceNoteTranscript("", ["Can you send me the deck?"]);
+    expect(first).toBe(`${VOICE_NOTE_TRANSCRIPT_PREFIX} "Can you send me the deck?"`);
+    expect(withVoiceNoteTranscript(first, ["again"])).toBe(first);
+    expect(withVoiceNoteTranscript("See this", ["  "])).toBe("See this");
+    expect(withVoiceNoteTranscript("See this", ["hello"])).toBe(`See this\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+  });
+});

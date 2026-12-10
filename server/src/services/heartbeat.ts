@@ -8986,7 +8986,7 @@ export async function phoneMirrorNoteFor(db: Db, companyId: string, issueId: str
   const bound = list.filter((row) => row.bound).map((row) => label(row.provider));
   const linked = list.filter((row) => !row.bound).map((row) => label(row.provider));
   const lines = ["", "Phone chat:"];
-  if (bound.length) lines.push(`This chat is also this person's ${bound.join(" and ")} chat with you. Everything you write here is texted to their phone, and their texts arrive here. To text them, reply here or use the messaging send tool; nothing else is needed. Files you attach here are sent too. Approval requests you send reach them with an APPROVE/REJECT code they can text back.`);
+  if (bound.length) lines.push(`This chat is also this person's ${bound.join(" and ")} chat with you. Everything you write here is texted to their phone, and their texts arrive here. To text them, reply here or use the messaging send tool; nothing else is needed. Files you attach here are sent too. Approval requests you send reach them with an APPROVE/REJECT code they can text back. To answer with a voice note, when they send you one or ask for it, POST {"text": "what to say"} to /api/agents/me/voice-notes, save the audio/x-caf reply as voice-note.caf, and attach it with the upload helper's --chat-comment, giving the same words as the comment; it arrives as a voice note. Their voice notes arrive here written out after "Voice note, transcribed:".`);
   if (linked.length) lines.push(`This person has linked ${linked.join(" and ")} to you. As soon as they text you once from it, this chat continues there and your messages here reach their phone. Until then you cannot start that chat yourself, so ask them to send you one text.`);
   return lines.join("\n");
 }

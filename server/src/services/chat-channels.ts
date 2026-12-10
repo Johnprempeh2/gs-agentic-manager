@@ -232,6 +232,7 @@ import { logger } from "../middleware/logger.js";
 import { providerSetupJson } from "./provider-setup-errors.js";
 import { redactSensitiveText } from "../redaction.js";
 import type { StorageService } from "../storage/types.js";
+import { withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
 import {
   createChatSdkRuntime,
   DiscordAdapterCompatibilityError,
@@ -1514,6 +1515,11 @@ export interface ChatChannelServiceOptions {
     approvalId: string;
     decision: "approve" | "reject";
   }) => Promise<void>;
+  /**
+   * Writes out a voice note a person sent from their phone, so the agent can
+   * read what they said. Returns null when speech is not set up.
+   */
+  transcribeVoiceNote?: (audio: Buffer, contentType: string) => Promise<string | null>;
   /**
    * Provider webhooks await only the durable ingress write, then finish task
    * processing outside the provider response budget. Tests may leave this off
@@ -11642,7 +11648,63 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         );
       }
     }
+    await transcribePhoneVoiceNotes(input, storedIds);
     return { storedIds, omissionReasons };
+  }
+
+  /**
+   * Agents cannot listen to audio, so a voice note from a phone chat is
+   * written out into the message it came with (John, 10 Dec 2026). A failed
+   * transcription leaves the message and the audio as they were.
+   */
+  async function transcribePhoneVoiceNotes(
+    input: { endpoint: EndpointRow; issueCommentId: string },
+    storedIds: string[],
+  ) {
+    const transcribe = options.transcribeVoiceNote;
+    const storage = options.storage;
+    if (!transcribe || !storage || storedIds.length === 0) return;
+    if (!["imessage-photon", "whatsapp-web"].includes(input.endpoint.provider)) return;
+    try {
+      const audio = await db
+        .select({ objectKey: assets.objectKey, contentType: assets.contentType })
+        .from(issueAttachments)
+        .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(
+          eq(issueAttachments.companyId, input.endpoint.companyId),
+          eq(issueAttachments.issueCommentId, input.issueCommentId),
+          inArray(issueAttachments.id, storedIds),
+          like(assets.contentType, "audio/%"),
+        ))
+        .orderBy(asc(issueAttachments.createdAt), asc(issueAttachments.id));
+      if (audio.length === 0) return;
+      const transcripts: string[] = [];
+      for (const file of audio.slice(0, 3)) {
+        const object = await storage.getObject(input.endpoint.companyId, file.objectKey);
+        const chunks: Buffer[] = [];
+        for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const text = await transcribe(Buffer.concat(chunks), file.contentType);
+        if (text?.trim()) transcripts.push(text.trim());
+      }
+      if (transcripts.length === 0) return;
+      const [comment] = await db
+        .select({ body: issueComments.body })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, input.issueCommentId), eq(issueComments.companyId, input.endpoint.companyId)));
+      if (!comment) return;
+      const body = withVoiceNoteTranscript(comment.body, transcripts);
+      if (body !== comment.body) {
+        await db
+          .update(issueComments)
+          .set({ body, updatedAt: new Date() })
+          .where(and(eq(issueComments.id, input.issueCommentId), eq(issueComments.companyId, input.endpoint.companyId)));
+      }
+    } catch (error) {
+      logger.warn(
+        { endpointId: input.endpoint.id, commentId: input.issueCommentId, error: redactError(error) },
+        "phone voice note could not be transcribed",
+      );
+    }
   }
 
   function attachmentOmissionDetail(result: {
