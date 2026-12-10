@@ -187,6 +187,22 @@ describe("local process sandbox", () => {
     expect(target.env?.HTTP_PROXY).toBeUndefined();
   });
 
+  it.runIf(process.platform === "linux")("masks the server-private root after every bind for unscoped workers", async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-private-mask-"));
+    cleanup.push(workspace);
+    const target = await buildLocalProcessSandboxSpawnTarget({
+      executable: process.execPath,
+      args: ["-e", "console.log('ok')"],
+      cwd: workspace,
+      options: { workspaceDir: workspace, protectServerPrivatePaths: true },
+    });
+
+    const mask = target.args.lastIndexOf("--tmpfs");
+    expect(target.args.slice(mask, mask + 2)).toEqual(["--tmpfs", "/run/paperclip-private"]);
+    expect(target.args.slice(mask).filter((arg) => arg === "--bind" || arg === "--ro-bind" || arg === "--dev-bind")).toEqual([]);
+    expect(target.args).not.toContain("--unshare-net");
+  });
+
   it.runIf(process.platform === "linux")("forwards allowed proxy targets with a deep TMPDIR and rejects other hosts", async () => {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-network-proxy-"));
     cleanup.push(workspace);

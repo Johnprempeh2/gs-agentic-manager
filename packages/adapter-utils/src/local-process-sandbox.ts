@@ -20,6 +20,8 @@ export interface LocalProcessSandboxPathAlias {
 
 export interface LocalProcessSandboxOptions {
   workspaceDir: string;
+  /** Internal: mask controller-private sources even without a filesystem scope. */
+  protectServerPrivatePaths?: boolean;
   filesystemScope?: "workspace" | null;
   managedPaths?: LocalProcessSandboxPath[];
   extraPaths?: LocalProcessSandboxPath[];
@@ -601,7 +603,7 @@ export async function buildLocalProcessSandboxSpawnTarget(input: {
   }
   const filesystemScope = input.options.filesystemScope ?? null;
   const networkScope = input.options.networkScope ?? null;
-  if (!filesystemScope && !networkScope) throw new Error("Local process sandbox requires a filesystem or network scope.");
+  if (!filesystemScope && !networkScope && !input.options.protectServerPrivatePaths) throw new Error("Local process sandbox requires a filesystem or network scope.");
 
   const workspaceDir = normalizeAbsolutePath(input.options.workspaceDir, "Sandbox workspaceDir");
   const cwd = normalizeAbsolutePath(input.cwd, "Sandbox cwd");
@@ -645,7 +647,7 @@ export async function buildLocalProcessSandboxSpawnTarget(input: {
       "--symlink", "usr/lib64", "/lib64",
     );
     const created = new Set<string>(["/", "/proc", "/dev", "/tmp"]);
-    const mounted = new Set<string>();
+    const mounted = new Set<string>(["/bin", "/sbin", "/lib", "/lib64"]);
     const mount = async (source: string, access: LocalProcessSandboxAccess) => {
       const normalized = normalizeAbsolutePath(source, "Sandbox path");
       if (mounted.has(normalized) || !(await pathExists(normalized))) return;
@@ -727,6 +729,13 @@ export async function buildLocalProcessSandboxSpawnTarget(input: {
         await fs.rm(tempDir, { recursive: true, force: true });
       };
     }
+  }
+
+  // Apply after every bind so a broad or explicit mount cannot re-expose
+  // controller sources. Both branches above already mount a fresh /proc, so
+  // parent root/FDs stay unreachable (GRE-1094).
+  if (input.options.protectServerPrivatePaths || await pathExists("/run/paperclip-private")) {
+    args.push("--tmpfs", "/run/paperclip-private");
   }
 
   if (networkScope) {
