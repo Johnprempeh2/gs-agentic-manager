@@ -407,6 +407,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
       qualify,
       chats,
       wakeup,
+      storage,
       restart: async () => {
         await service.shutdown();
         runtime = new ChatSdkRuntime();
@@ -475,6 +476,72 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const secretSafe = JSON.stringify(await t.service.get(t.endpoint.id));
     expect(secretSafe).not.toContain("private-line-token");
     expect(secretSafe).not.toContain('"projectSecret"');
+  }, 30_000);
+  // GRE-8096: an image sent to the person's Messages chat arrives on its own,
+  // without a separate "Shared <file name>." text bubble.
+  it("sends a board-selected image without a caption", async () => {
+    const t = await setup();
+    const conversation = await t.start();
+    await t.qualify();
+    const body = Buffer.from("png bytes", "utf8");
+    const stored = await t.storage.putFile({
+      companyId: t.companyId,
+      namespace: `issues/${conversation.issueId}`,
+      originalFilename: "survey-1440.png",
+      contentType: "image/png",
+      body,
+    });
+    const attachment = await issueService(db).createAttachment({
+      issueId: conversation.issueId,
+      provider: stored.provider,
+      objectKey: stored.objectKey,
+      contentType: stored.contentType,
+      byteSize: stored.byteSize,
+      sha256: stored.sha256,
+      originalFilename: stored.originalFilename,
+      createdByUserId: t.userId,
+    });
+    const send = t.f.client.messages.sendText;
+    send.mockClear();
+
+    await t.service.publishBoardMessage(
+      t.endpoint.id,
+      conversation.id,
+      "Here is the survey screen",
+      "photon-image-1",
+      t.userId,
+      [attachment.id],
+    );
+    await t.service.processPendingPublications();
+
+    const publications = await db
+      .select({
+        idempotencyKey: chatPublications.idempotencyKey,
+        payload: chatPublications.payload,
+        state: chatPublications.state,
+      })
+      .from(chatPublications)
+      .where(
+        sql`${chatPublications.idempotencyKey} like ${`explicit-board:${t.endpoint.id}:${conversation.id}:photon-image-1%`}`,
+      )
+      .orderBy(chatPublications.createdAt);
+    expect(publications).toEqual([
+      expect.objectContaining({
+        payload: { text: "Here is the survey screen" },
+        state: "published",
+      }),
+      {
+        idempotencyKey: `explicit-board:${t.endpoint.id}:${conversation.id}:photon-image-1:attachment:${attachment.id}`,
+        payload: { text: "", attachmentIds: [attachment.id] },
+        state: "published",
+      },
+    ]);
+    expect(t.f.client.attachments.upload).toHaveBeenCalledTimes(1);
+    expect(t.f.client.messages.sendAttachment).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls.map((call) => call[1])).toEqual([
+      "Here is the survey screen",
+      "uploaded-file",
+    ]);
   }, 30_000);
   // GRE-7898: one reply with a lost receipt held every later reply in the
   // person's Messages chat as a silent `pending` row.
