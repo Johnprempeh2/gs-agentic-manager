@@ -335,7 +335,9 @@ export async function prepareIsolatedCodexHome(input: {
           // upstream server. It enforces connection grants and human approvals
           // for every operation; the provider must deliver calls to that gate.
           'default_tools_approval_mode = "approve"',
-          `http_headers = { Authorization = ${JSON.stringify(`Bearer ${input.nativeMcp.token}`)} }`,
+          // Codex reads the token from its own process environment; the
+          // provider environment carries it, so it never lands on disk.
+          'bearer_token_env_var = "GSAM_NATIVE_MCP_TOKEN"',
           "",
         ]
       : []),

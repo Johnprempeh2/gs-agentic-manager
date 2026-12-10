@@ -1004,6 +1004,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         Object.assign(env, paperclipBridge.env);
       }
     }
+    // Current runtime bindings override configured values without changing server state.
+    Object.assign(env, managedMcp.env);
     const effectiveEnv = Object.fromEntries(
       Object.entries(mergeAgentHostEnv(env)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",

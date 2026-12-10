@@ -316,7 +316,10 @@ describe("codex execute", () => {
       expect(configText).not.toContain("https://raw.example/mcp");
       expect(configText).toContain("[mcp_servers.\"github\"]");
       expect(configText).toContain('url = "http://paperclip.local:3100/api/tool-gateway/gateways/gateway-1/mcp"');
-      expect(configText).toContain('Authorization = "Bearer pcgw_secret-managed-token"');
+      // The token is bound through the child env, never written to config (upstream #23462).
+      expect(configText).toMatch(/bearer_token_env_var = "GSAM_MCP_TOKEN_[0-9A-F]{24}"/);
+      expect(configText).not.toContain("pcgw_secret-managed-token");
+      expect(configText).not.toContain("http_headers");
       expect(logs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

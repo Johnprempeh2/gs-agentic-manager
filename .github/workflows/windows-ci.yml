@@ -89,6 +89,11 @@ jobs:
       # symlink privilege, which the Codex managed home uses. Make sure this PC
       # is like a customer's (Developer Mode off), show what the standard user
       # may do, then run the Codex home tests as that user.
+      #
+      # vitest runs through node, not npx: npm 11.21.2+ (Node 24.23.0 on the
+      # runner image) quotes the bin name, and cmd then resolves the pnpm
+      # shim's %~dp0 to the working directory, so npx looks for
+      # ..\vitest\vitest.mjs above the checkout (npm/cli#10344).
       - name: Developer Mode off, as on a customer's PC
         shell: powershell
         run: |
@@ -102,7 +107,7 @@ jobs:
       - name: Codex home tests as a standard user
         shell: powershell
         run: |
-          & scripts/windows/run-as-standard-user.ps1 -Name codex-home -TimeoutMinutes 15 -Command "set ""GSAM_EXPECT_NO_SYMLINKS=1"" && npx vitest run packages/adapters/codex-local/src/server/codex-home-windows.test.ts"
+          & scripts/windows/run-as-standard-user.ps1 -Name codex-home -TimeoutMinutes 15 -Command "set ""GSAM_EXPECT_NO_SYMLINKS=1"" && node node_modules\vitest\vitest.mjs run packages/adapters/codex-local/src/server/codex-home-windows.test.ts"
           exit $LASTEXITCODE
 
       - name: Unit tests (paths, processes, dev runner)
@@ -120,9 +125,10 @@ jobs:
             src/__tests__/local-service-supervisor.test.ts
 
       # From the repository root: adapter-utils has no vitest config of its own.
+      # Through node, not npx, for the same reason as the Codex home tests.
       - name: Unit tests (adapters)
         run: |
-          npx vitest run \
+          node node_modules/vitest/vitest.mjs run \
             packages/adapter-utils/src/server-utils.test.ts \
             packages/adapter-utils/src/server-utils-env.test.ts \
             packages/adapter-utils/src/process-kill-guard.test.ts \
