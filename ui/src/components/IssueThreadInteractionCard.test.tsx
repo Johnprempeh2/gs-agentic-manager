@@ -88,6 +88,13 @@ vi.mock("@/lib/router", () => ({
 }));
 
 vi.mock("@/api/connection-intents", () => ({ connectionIntentsApi: connectionIntentsApiMocks }));
+// The card loads its connection body on demand (GRE-8192), so the setup flow
+// inside its dialog now really mounts here; it needs the app's providers, which
+// this card test does not set up. The dialog shell is what these tests check.
+vi.mock(import("@/features/connections/ConnectionSetupFlow"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  ConnectionSetupFlow: () => <div data-testid="connection-setup-flow-stub" />,
+}));
 
 const issuesApiMocks = vi.hoisted(() => ({
   listDocumentRevisions: vi.fn(),
@@ -123,6 +130,20 @@ function renderCard(
   return container;
 }
 
+// The connection body loads on demand (GRE-8192): give its placeholder a tick to be replaced.
+async function renderConnectionCard(
+  props: Partial<ComponentProps<typeof IssueThreadInteractionCard>> = {},
+) {
+  const host = renderCard(props);
+  // The first load runs the module through the test transform, which takes real time.
+  for (let attempt = 0; attempt < 300 && host.querySelector('[aria-busy="true"]'); attempt += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  return host;
+}
+
 afterEach(() => {
   if (root) {
     act(() => root?.unmount());
@@ -135,7 +156,7 @@ afterEach(() => {
 describe("IssueThreadInteractionCard", () => {
   it("opens the shared connection setup for the addressed user", async () => {
     connectionIntentsApiMocks.setupOptions.mockResolvedValue({ existingConnections: [] });
-    const host = renderCard({
+    const host = await renderConnectionCard({
       interaction: pendingConnectionIntentInteraction,
       currentUserId: issueThreadInteractionFixtureMeta.currentUserId,
     });
@@ -161,8 +182,8 @@ describe("IssueThreadInteractionCard", () => {
     expect(dialog?.textContent).toContain("Complete connection setup without leaving this task.");
   });
 
-  it("keeps connection resolution controls exclusive to the addressed user", () => {
-    const host = renderCard({
+  it("keeps connection resolution controls exclusive to the addressed user", async () => {
+    const host = await renderConnectionCard({
       interaction: pendingConnectionIntentInteraction,
       currentUserId: "another-user",
     });
@@ -1484,8 +1505,8 @@ describe("IssueThreadInteractionCard connection-authorization card", () => {
 describe("IssueThreadInteractionCard connection-intent card", () => {
   const USER_LABELS = new Map([[issueThreadInteractionFixtureMeta.currentUserId, "Carol"]]);
 
-  it("offers the addressed user the shared setup entry point and Not now", () => {
-    const host = renderCard({
+  it("offers the addressed user the shared setup entry point and Not now", async () => {
+    const host = await renderConnectionCard({
       interaction: pendingConnectionIntentInteraction,
       currentUserId: issueThreadInteractionFixtureMeta.currentUserId,
     });
@@ -1496,8 +1517,8 @@ describe("IssueThreadInteractionCard connection-intent card", () => {
     expect(host.textContent).toContain("Access is added only for this agent");
   });
 
-  it("shows another viewer only who it is waiting for", () => {
-    const host = renderCard({
+  it("shows another viewer only who it is waiting for", async () => {
+    const host = await renderConnectionCard({
       interaction: pendingConnectionIntentInteraction,
       currentUserId: "user-someone-else",
       userLabelMap: USER_LABELS,
@@ -1509,8 +1530,8 @@ describe("IssueThreadInteractionCard connection-intent card", () => {
     expect(host.innerHTML).not.toContain("authorizationUrl");
   });
 
-  it("renders retry and connected terminal states without generic confirmation actions", () => {
-    const retry = renderCard({
+  it("renders retry and connected terminal states without generic confirmation actions", async () => {
+    const retry = await renderConnectionCard({
       interaction: retryConnectionIntentInteraction,
       currentUserId: issueThreadInteractionFixtureMeta.currentUserId,
     });
@@ -1520,7 +1541,7 @@ describe("IssueThreadInteractionCard connection-intent card", () => {
     act(() => root?.unmount());
     retry.remove();
     root = null;
-    const connected = renderCard({
+    const connected = await renderConnectionCard({
       interaction: connectedConnectionIntentInteraction,
       currentUserId: issueThreadInteractionFixtureMeta.currentUserId,
     });

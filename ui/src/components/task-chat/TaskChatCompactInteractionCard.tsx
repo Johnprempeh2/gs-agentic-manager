@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useState,
@@ -28,7 +30,14 @@ import type {
   PaperclipQuestionSet,
 } from "@greatstone/adapter-utils";
 import { IssueThreadInteractionCard } from "@/components/IssueThreadInteractionCard";
-import { ConnectionIntentInteractionBody } from "@/features/connections/ConnectionIntentInteractionBody";
+// The connection card carries the whole connection setup flow, agent config
+// form and adapter registry (about 20 files, 700 KB). Fetched when such a card
+// is on the thread, not with every task page (GRE-8192).
+const ConnectionIntentInteractionBody = lazy(() =>
+  import("@/features/connections/ConnectionIntentInteractionBody").then((module) => ({
+    default: module.ConnectionIntentInteractionBody,
+  })),
+);
 import { DraftReviewCard } from "@/components/DraftReviewCard";
 import { StepsCard } from "@/components/StepsCard";
 import { AgentQuestionCard } from "@/components/AgentQuestionCard";
@@ -2094,11 +2103,13 @@ export function TaskChatCompactInteractionCard({
         audienceLabel={audienceLabel}
         presentation={presentation}
       >
-        <ConnectionIntentInteractionBody
-          interaction={interaction}
-          currentUserId={currentUserId}
-          addresseeLabel={addresseeLabel ?? "the addressed user"}
-        />
+        <Suspense fallback={<div className="min-h-(--sz-120px) animate-pulse rounded-md bg-muted/40" aria-busy="true" />}>
+          <ConnectionIntentInteractionBody
+            interaction={interaction}
+            currentUserId={currentUserId}
+            addresseeLabel={addresseeLabel ?? "the addressed user"}
+          />
+        </Suspense>
       </InteractionShell>
     );
   }

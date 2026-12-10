@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { preloadMarkdownEditor } from "../components/MarkdownEditor";
 import { ISSUE_DETAIL_PATH } from "./issue-detail-path";
 
 type IssueDetailPageModule = typeof import("../pages/IssueDetail");
@@ -46,14 +47,19 @@ export function issueRefFromPath(pathname: string): string | null {
 
 /**
  * Fetch the task page right after the caller's list has painted. Waiting for
- * an idle moment was too late: a quick click still beat it.
+ * an idle moment was too late: a quick click still beat it. The composer's
+ * editor, which the page loads on first use (GRE-8192), comes with it, so a
+ * task opened from here shows its editor at once.
  */
 export function usePreloadIssueDetailPageAfterPaint(ready: boolean): void {
   useEffect(() => {
     if (!ready || pending) return;
     let timeout: number | undefined;
     const frame = window.requestAnimationFrame(() => {
-      timeout = window.setTimeout(preloadIssueDetailPage, 0);
+      timeout = window.setTimeout(() => {
+        preloadIssueDetailPage();
+        preloadMarkdownEditor();
+      }, 0);
     });
     return () => {
       window.cancelAnimationFrame(frame);
