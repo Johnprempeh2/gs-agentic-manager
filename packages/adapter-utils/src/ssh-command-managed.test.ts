@@ -37,7 +37,7 @@ async function runner() {
   });
 }
 
-const identity = { PAPERCLIP_RUN_ID: "fixture-run", PAPERCLIP_COMPANY_ID: "fixture-company", PAPERCLIP_AGENT_ID: "fixture-agent" };
+const identity = { GSAM_RUN_ID: "fixture-run", GSAM_COMPANY_ID: "fixture-company", GSAM_AGENT_ID: "fixture-agent" };
 
 describe("SSH command-managed run supervision", () => {
   it.skipIf(process.platform !== "linux")("supervises identity-bound commands without changing shell arguments or stdin", async () => {
@@ -49,15 +49,15 @@ describe("SSH command-managed run supervision", () => {
 
   it.skipIf(process.platform !== "linux")("supervises identified SSH commands without changing argv or leaking the supervisor marker to children", async () => {
     const result = await (await runner()).execute({ command: process.execPath,
-      args: ["-e", "console.log(JSON.stringify({ arg: process.argv[1], marker: process.env.PAPERCLIP_SSH_RUN_SUPERVISOR ?? null, run: process.env.PAPERCLIP_RUN_ID }))", "quote's argument"],
+      args: ["-e", "console.log(JSON.stringify({ arg: process.argv[1], marker: process.env.GSAM_SSH_RUN_SUPERVISOR ?? null, run: process.env.GSAM_RUN_ID }))", "quote's argument"],
       env: identity, timeoutMs: 5000 });
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ arg: "quote's argument", marker: null, run: "fixture-run" });
   });
 
   it("keeps the existing launch for commands without the full run identity", async () => {
-    const result = await (await runner()).execute({ command: "sh", args: ["-c", 'printf "%s\\n" "${PAPERCLIP_SSH_RUN_SUPERVISOR:-none}"'],
-      env: { PAPERCLIP_RUN_ID: "fixture-run" }, timeoutMs: 5000 });
+    const result = await (await runner()).execute({ command: "sh", args: ["-c", 'printf "%s\\n" "${GSAM_SSH_RUN_SUPERVISOR:-none}"'],
+      env: { GSAM_RUN_ID: "fixture-run" }, timeoutMs: 5000 });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe("none\n");
   });

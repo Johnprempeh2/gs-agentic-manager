@@ -1216,13 +1216,13 @@ const LOGIN_PROFILE_SOURCE_LINES = [
 
 /** Run identity comes from the server, never a provider command argument. */
 function supervisedSshCommand(command: string, args: string[], env: Record<string, string>) {
-  const runId = env.PAPERCLIP_RUN_ID;
-  const supervised = !!(runId && env.PAPERCLIP_COMPANY_ID && env.PAPERCLIP_AGENT_ID);
+  const runId = env.GSAM_RUN_ID;
+  const supervised = !!(runId && env.GSAM_COMPANY_ID && env.GSAM_AGENT_ID);
   const argv = supervised ? ["python3", "-c", SSH_RUN_SUPERVISOR, command, ...args] : [command, ...args];
   return {
     supervised,
     command: argv.map((arg) => shellQuote(arg)).join(" "),
-    env: supervised ? { ...env, PAPERCLIP_SSH_RUN_SUPERVISOR: runId } : env,
+    env: supervised ? { ...env, GSAM_SSH_RUN_SUPERVISOR: runId } : env,
   };
 }
 

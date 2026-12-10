@@ -24,8 +24,8 @@ const identity = () => ({ runId: randomUUID(), companyId: randomUUID(), agentId:
 async function user() { return (await exec("id", ["-un"], { env })).stdout.trim(); }
 function start(code: string, id: ReturnType<typeof identity>, controlled = false) {
   const child = spawn("python3", ["-c", SSH_RUN_SUPERVISOR, "python3", "-c", code], {
-    env: { ...env, PAPERCLIP_RUN_ID: id.runId, PAPERCLIP_COMPANY_ID: id.companyId,
-      PAPERCLIP_AGENT_ID: id.agentId, PAPERCLIP_SSH_RUN_SUPERVISOR: id.runId },
+    env: { ...env, GSAM_RUN_ID: id.runId, GSAM_COMPANY_ID: id.companyId,
+      GSAM_AGENT_ID: id.agentId, GSAM_SSH_RUN_SUPERVISOR: id.runId },
     stdio: [controlled ? "pipe" : "ignore", "pipe", "pipe"],
   });
   children.push(child);

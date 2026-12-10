@@ -8,7 +8,7 @@ try:
         raise RuntimeError()
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     child_env = dict(os.environ)
-    child_env.pop("PAPERCLIP_SSH_RUN_SUPERVISOR", None)
+    child_env.pop("GSAM_SSH_RUN_SUPERVISOR", None)
     child = subprocess.Popen(sys.argv[1:], env=child_env)
     code = None
     while True:
@@ -41,7 +41,7 @@ try:
     assert not any(opt.startswith('hidepid=') and opt != 'hidepid=0'
                    for mount in proc_mounts for opt in mount[3].split(','))
     own = os.getpid()
-    expected = {('PAPERCLIP_' + k).encode(): target[v].encode() for k,v in
+    expected = {('GSAM_' + k).encode(): target[v].encode() for k,v in
                 [('RUN_ID','runId'), ('COMPANY_ID','companyId'), ('AGENT_ID','agentId')]}
     assert not all(os.environ.get(k.decode(), '').encode() == v for k,v in expected.items())
     control_ancestors = {own}
@@ -74,7 +74,7 @@ try:
                 probe = 'process-environment'
                 env = dict(x.split(b'=', 1) for x in open(p + '/environ', 'rb').read().split(b'\0') if b'=' in x)
                 rows[pid] = (int(stat[1]), stat[19], all(env.get(k) == v for k,v in expected.items()),
-                             env.get(b'PAPERCLIP_SSH_RUN_SUPERVISOR') == target['runId'].encode())
+                             env.get(b'GSAM_SSH_RUN_SUPERVISOR') == target['runId'].encode())
             except (FileNotFoundError, ProcessLookupError): continue
         return rows
     def freeze(pid, identity):

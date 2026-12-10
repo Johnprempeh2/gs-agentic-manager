@@ -5,8 +5,8 @@ input stream. An early remote exit rejects the transfer and ends its local
 children. It does not cause an unhandled stream error in the server.
 
 Commands run through the SSH command-managed runner use a Linux child subreaper
-when their explicit environment contains `PAPERCLIP_RUN_ID`,
-`PAPERCLIP_COMPANY_ID` and `PAPERCLIP_AGENT_ID`. The subreaper retains detached
+when their explicit environment contains `GSAM_RUN_ID`,
+`GSAM_COMPANY_ID` and `GSAM_AGENT_ID`. The subreaper retains detached
 children, including children that clear their environment. Commands without the
 complete identity keep their existing execution path.
 
