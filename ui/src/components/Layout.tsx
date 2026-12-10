@@ -32,6 +32,7 @@ import { MobileBottomNav } from "./MobileBottomNav";
 import { isSettingsWindowFrame } from "./SettingsWindow";
 import { AddToHomeScreen } from "./AddToHomeScreen";
 import { PageSkeleton } from "./PageSkeleton";
+import { ShellBootProbe } from "./ShellBootProbe";
 import { PullToRefresh } from "./PullToRefresh";
 import { useOptionalBreadcrumbs } from "../context/BreadcrumbContext";
 import { goBackOr, mobileBackFallback } from "../lib/mobile-back";
@@ -908,6 +909,8 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
                   {/* Pages load when opened; keep the shell up while one arrives. */}
                   <Suspense fallback={<PageSkeleton variant="detail" />}>
                     <Outlet />
+                    {/* Mounts with the page: opens the badge queries once it has settled (GRE-8197). */}
+                    <ShellBootProbe />
                   </Suspense>
                 </RouteErrorBoundary>
               )}

@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppsSidebar } from "./AppsSidebar";
+import { markShellSettled } from "@/lib/shell-boot";
 import { contextualSidebarStyles } from "./contextual-sidebar-styles";
 
 const sidebarNavItemMock = vi.hoisted(() => vi.fn());
@@ -92,6 +93,8 @@ describe("AppsSidebar", () => {
     route.pathname = "/SLA/apps";
     container = document.createElement("div");
     document.body.appendChild(container);
+    // The Review badge query waits for the first page to settle (GRE-8197); here there is no page.
+    markShellSettled();
     mockToolsApi.listActionRequests.mockResolvedValue({ actionRequests: [] });
   });
 

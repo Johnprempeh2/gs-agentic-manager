@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { NeedsMe } from "@greatstone/shared";
 import { decisionsFeedApi } from "../api/decisionsFeed";
 import { queryKeys } from "../lib/queryKeys";
+import { useShellSettled } from "../lib/shell-boot";
 
 /** The one Decisions feed (GRE-263). List and Focus read the same query. */
 export function useDecisionsFeed(companyId: string | null | undefined) {
@@ -39,8 +40,13 @@ export function decisionsCountOf(needsMe: Pick<NeedsMe, "decisionCount">): numbe
 /**
  * The one Decisions count: sidebar badge, mobile nav and the Decisions header
  * all read it from the same query, so the numbers cannot disagree.
+ *
+ * The badge's query waits for the shell boot gate (GRE-8197): on a cold open
+ * the page's own requests go first, then needs-me starts and keeps polling.
+ * Pages that show the list call `useNeedsMe` directly and are not held.
  */
 export function useDecisionsCount(companyId: string | null | undefined): number {
-  const { data } = useNeedsMe(companyId);
+  const ready = useShellSettled();
+  const { data } = useNeedsMe(ready ? companyId : null);
   return data ? decisionsCountOf(data) : 0;
 }

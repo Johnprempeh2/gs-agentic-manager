@@ -10,6 +10,7 @@ import { Sidebar } from "./Sidebar";
 import { findTourTarget } from "./FeatureTour";
 import { WELCOME_TOUR } from "@/lib/welcome-tour";
 import { openSidebarCustomise } from "@/lib/sidebar-layout";
+import { markShellSettled } from "@/lib/shell-boot";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const mockHeartbeatsApi = vi.hoisted(() => ({
@@ -247,6 +248,8 @@ describe("Sidebar", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    // The badge queries wait for the first page to settle (GRE-8197); here there is no page.
+    markShellSettled();
     mockMemoryGraphApi.settings.mockResolvedValue(memorySettings(false));
     mockAgentsApi.list.mockResolvedValue([]);
     mockHeartbeatsApi.liveRunsForCompany.mockResolvedValue([]);
