@@ -45446,7 +45446,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     expect(posts.slice(1)).toEqual(
       media.map((item) => ({
         threadId: dm.thread.id,
-        text: `Shared ${item.filename}.`,
+        text: "",
         attachments: [
           expect.objectContaining({
             mimeType: item.contentType,
@@ -45534,7 +45534,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       expect(filePosts).toEqual(
         media.map((item) => ({
           threadId: dm.thread.id,
-          text: `Shared ${item.filename}.`,
+          text: "",
           attachments: [
             expect.objectContaining({
               type: "file",
