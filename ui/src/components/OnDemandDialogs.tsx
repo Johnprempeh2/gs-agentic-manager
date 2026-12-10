@@ -5,6 +5,8 @@ import { lazyPage } from "../lib/lazy-page";
 import { isOnboardingPath } from "../lib/onboarding-route";
 
 const loadNewIssueDialog = () => import("./NewIssueDialog");
+/** Quiet time after mount before the New task dialog's code is fetched ahead of a click. */
+export const NEW_ISSUE_DIALOG_PREFETCH_DELAY_MS = 3000;
 const NewIssueDialog = lazyPage(loadNewIssueDialog, "NewIssueDialog");
 const NewProjectDialog = lazyPage(() => import("./NewProjectDialog"), "NewProjectDialog");
 const NewGoalDialog = lazyPage(() => import("./NewGoalDialog"), "NewGoalDialog");
@@ -34,16 +36,24 @@ export function OnDemandCreateDialogs() {
   const goal = useOpenedOnce(newGoalOpen);
   const agent = useOpenedOnce(newAgentOpen);
 
-  // New task is the one people reach for most; fetch it once the page is idle
-  // so the first tap opens straight away.
+  // New task is the one people reach for most; fetch it ahead of the first tap,
+  // but only after a quiet moment. The browser reports idle while a cold page
+  // still waits on its own requests, and the dialog brings the Markdown editor
+  // (about 20 files, 1 MB) that then queued ahead of the board's columns (GRE-8192).
   useEffect(() => {
     const prefetch = () => void loadNewIssueDialog().catch(() => {});
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(prefetch, { timeout: 5000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = window.setTimeout(prefetch, 3000);
-    return () => window.clearTimeout(id);
+    let idleId: number | undefined;
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(prefetch, { timeout: 5000 });
+      } else {
+        prefetch();
+      }
+    }, NEW_ISSUE_DIALOG_PREFETCH_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== undefined) window.cancelIdleCallback(idleId);
+    };
   }, []);
 
   return (

@@ -39,6 +39,7 @@ import { sharedTaskDefaults } from "./lib/share-target";
 import { UNPREFIXED_BOARD_ROOTS } from "./lib/company-routes";
 import { lazyPage } from "./lib/lazy-page";
 import { isIssueDetailPageLoaded, isIssueDetailPath, loadedIssueDetailPage, loadIssueDetailPage, preloadIssueDetailPage } from "./lib/issue-detail-page";
+import { loadedIssuesPage, loadIssuesPage } from "./lib/issues-page";
 import {
   isOnboardingWizardActive,
   onboardingStepForCompany,
@@ -63,7 +64,7 @@ const Projects = lazyPage(() => import("./pages/Projects"), "Projects");
 const ProjectDetail = lazyPage(() => import("./pages/ProjectDetail"), "ProjectDetail");
 const ProjectWorkspaceDetail = lazyPage(() => import("./pages/ProjectWorkspaceDetail"), "ProjectWorkspaceDetail");
 const Workspaces = lazyPage(() => import("./pages/Workspaces"), "Workspaces");
-const Issues = lazyPage(() => import("./pages/Issues"), "Issues");
+const Issues = lazyPage(loadIssuesPage, "Issues", loadedIssuesPage);
 const Search = lazyPage(() => import("./pages/Search"), "Search");
 const AgentChat = lazyPage(() => import("./pages/AgentChat"), "AgentChat");
 const TeamChat = lazyPage(() => import("./pages/TeamChat"), "TeamChat");
