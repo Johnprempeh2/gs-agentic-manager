@@ -67,6 +67,8 @@ export default defineConfig({
       GSAM_DEPLOYMENT_EXPOSURE: "private",
     },
   },
-  outputDir: "../../../test-results/issue-detail-perf/playwright",
+  outputDir: process.env.GSAM_ISSUE_PERF_OUTPUT_DIR
+    ? path.resolve(process.env.GSAM_ISSUE_PERF_OUTPUT_DIR, "playwright")
+    : "../../../test-results/issue-detail-perf/playwright",
   reporter: [["list"]],
 });

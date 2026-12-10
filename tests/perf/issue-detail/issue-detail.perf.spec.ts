@@ -5,7 +5,8 @@ import { chromium, expect, test, type Browser, type BrowserContext, type Page } 
 
 const requestedRuns = Number(process.env.GSAM_ISSUE_PERF_RUNS ?? 5);
 const RUNS = Number.isFinite(requestedRuns) ? Math.max(5, Math.floor(requestedRuns)) : 5;
-const OUTPUT_DIR = path.resolve(process.cwd(), "test-results/issue-detail-perf");
+// GSAM_ISSUE_PERF_OUTPUT_DIR keeps a parallel run (repeat-check.sh) off the report s2-check reads.
+const OUTPUT_DIR = path.resolve(process.cwd(), process.env.GSAM_ISSUE_PERF_OUTPUT_DIR ?? "test-results/issue-detail-perf");
 const PAGE_READY_TIMEOUT_MS = 90_000;
 const HEADER_MEASURE = "issue-detail:navigate→header-paint";
 const CONTENT_MEASURE = "issue-detail:navigate→content-paint";

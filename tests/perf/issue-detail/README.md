@@ -48,6 +48,11 @@ runs leave nothing behind:
 tests/perf/issue-detail/repeat-check.sh 25
 ```
 
+It gives each run its own data dir and writes reports to
+`test-results/issue-detail-repeat/`. Use `GSAM_ISSUE_PERF_OUTPUT_DIR` the same
+way for any run alongside `pnpm test:metrics:s2`, which reads
+`test-results/issue-detail-perf/metrics.json`.
+
 Outputs include `baseline.md`, `baseline.json`, and a Chrome trace for the first run of each scenario/profile. Open `*.trace.json` in Chrome DevTools Performance to inspect the `issue-detail:*` user-timing marks.
 
 ## Large data: task list and long task (GRE-5821)
