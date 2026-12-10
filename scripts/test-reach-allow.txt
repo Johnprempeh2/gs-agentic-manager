@@ -150,22 +150,6 @@ server/scripts/memory-egress-check.test.mjs  # server vitest include has scripts
 server/scripts/verify-runner-vendor-dependencies.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
 server/test-baselines/lifecycle-heartbeat.test.ts  # outside the server vitest include (src, scripts), no Fork CI step
 tests/fixtures/sandbox-env.test.mjs  # pnpm test:sandbox-env, not in Fork CI
-tests/lifecycle-baseline/accounting.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/acknowledgement-reply.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/attachment-readback.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/authority.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/github-setup-guidance.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/monitor-reschedule-after-max-attempts.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/preview-run-redaction.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/preview-status-count.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/preview-update-git-token.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/process-cleanup-race.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/project-git-consent.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/report.test.mjs  # pnpm test:lifecycle-baseline:support, not in Fork CI
-tests/lifecycle-baseline/review-decision-wake.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/review-handoff-owner-stage.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
-tests/lifecycle-baseline/runner.test.ts  # lifecycle baseline harness test, no Fork CI step and no vitest project
 tests/memory-acceptance/runner.test.mjs  # pnpm test:memory-acceptance:self, not in Fork CI
 tests/release-switch-tests/run.test.mjs  # release switch-test runner self test, not in Fork CI
 tests/runner-acceptance/catalog.test.ts  # runner acceptance: pnpm test:runner-acceptance, not in Fork CI
