@@ -705,3 +705,17 @@ describe("issue validators", () => {
     expect(parsed.success).toBe(false);
   });
 });
+
+describe("storedIssueCommentMetadataSchema", () => {
+  it("keeps the server-set outreach marker that requests may not send", async () => {
+    const { storedIssueCommentMetadataSchema } = await import("./issue.js");
+    const stored = {
+      version: 1,
+      outreach: { priority: "normal", approvalId: "72b4faf3-da78-42b7-9339-1e493a247b6f", subjectKey: "mission-1" },
+      sections: [{ title: "Authorization", rows: [{ type: "key_value", label: "Reason", value: "internal_agent_write" }] }],
+      authorizationReason: "internal_agent_write",
+    };
+    expect(storedIssueCommentMetadataSchema.parse(stored).outreach?.approvalId).toBe("72b4faf3-da78-42b7-9339-1e493a247b6f");
+    expect(issueCommentMetadataSchema.safeParse(stored).success).toBe(false);
+  });
+});

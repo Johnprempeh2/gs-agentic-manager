@@ -1190,6 +1190,21 @@ export const issueCommentMetadataSchema = z
 
 export type IssueCommentMetadata = z.infer<typeof issueCommentMetadataSchema>;
 
+/**
+ * Metadata as stored. Adds server-set keys that a request may never send
+ * (agent message outreach, which carries the inline approval card), so reads
+ * keep them instead of dropping the whole metadata object.
+ */
+export const storedIssueCommentMetadataSchema = issueCommentMetadataSchema.extend({
+  outreach: z
+    .object({
+      priority: z.enum(["urgent", "normal", "fyi"]),
+      subjectKey: z.string().nullable().optional(),
+      approvalId: z.string().nullable().optional(),
+    })
+    .optional(),
+});
+
 export const addIssueCommentSchema = z.object({
   clientRequestId: z.string().uuid().optional(),
   body: multilineTextSchema.pipe(z.string().min(1)),

@@ -7,6 +7,7 @@ import { useSidebar } from "../context/SidebarContext";
 import { projectsApi } from "../api/projects";
 import { SIDEBAR_SCROLL_RESET_STATE } from "../lib/navigation-scroll";
 import { queryKeys } from "../lib/queryKeys";
+import { shellLaneQueryFn } from "../lib/shell-boot";
 import { useSidebarActive } from "../lib/sidebar-active";
 import { cn, projectRouteRef, SIDEBAR_RAIL_HIDDEN_LABEL } from "../lib/utils";
 import {
@@ -49,7 +50,8 @@ export function SidebarStarredProjects() {
 
   const { data: projects } = useQuery({
     queryKey: queryKeys.projects.list(selectedCompanyId!),
-    queryFn: () => projectsApi.list(selectedCompanyId!),
+    // Sidebar data: through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn(() => projectsApi.list(selectedCompanyId!)),
     enabled: !!selectedCompanyId,
   });
   const membershipsQuery = useResourceMemberships(selectedCompanyId);

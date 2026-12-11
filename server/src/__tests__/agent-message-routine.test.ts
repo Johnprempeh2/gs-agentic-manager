@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { activityLog, agents, routineTriggers, routines } from "@greatstone/db";
 import {
   AGENT_MESSAGE_ROUTINE_ORIGIN_KIND,
+  AGENT_MESSAGE_ROUTINE_PREVIOUS_DESCRIPTIONS,
   AGENT_MESSAGE_ROUTINE_TEMPLATE,
   TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND,
   TEAM_CHAT_MORNING_ROUTINE_TEMPLATE,
@@ -26,6 +27,8 @@ describe("Keep people posted routine template", () => {
     expect(text).toContain("send nothing to anyone who does not");
     expect(text).toContain("ONE idea per person");
     expect(text).toContain("Shall I set it up?");
+    expect(text).toContain("POST /api/agents/me/missions");
+    expect(text).toContain("GET /api/agents/me/missions");
   });
 });
 
@@ -103,5 +106,22 @@ describeEmbeddedPostgres("Keep people posted routine", () => {
     const [morning] = await ctx.db.select().from(routines).where(eq(routines.originKind, TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND));
     expect(morning?.assigneeAgentId).toBe(everest.id);
     expect(morning?.description).toContain(`/api/companies/${companyId}/issues?q=`);
+  });
+
+  it("brings a routine on the older wording up to date, and leaves a hand-edited one alone", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Refresh");
+    await addAgent(companyId, "Everest", { role: "ceo" });
+    const first = await ensureAgentMessageRoutine(ctx.db, companyId);
+    const routineId = (first as { routineId: string }).routineId;
+    const older = AGENT_MESSAGE_ROUTINE_PREVIOUS_DESCRIPTIONS[0]!.replaceAll("{companyId}", companyId);
+    await ctx.db.update(routines).set({ description: older }).where(eq(routines.id, routineId));
+    expect(await ensureAgentMessageRoutine(ctx.db, companyId)).toEqual({ status: "updated", routineId });
+    const [updated] = await ctx.db.select().from(routines).where(eq(routines.id, routineId));
+    expect(updated!.description).toContain("POST /api/agents/me/missions");
+
+    await ctx.db.update(routines).set({ description: "Only tell me about leads." }).where(eq(routines.id, routineId));
+    expect(await ensureAgentMessageRoutine(ctx.db, companyId)).toEqual({ status: "exists", routineId });
+    const [kept] = await ctx.db.select().from(routines).where(eq(routines.id, routineId));
+    expect(kept!.description).toBe("Only tell me about leads.");
   });
 });

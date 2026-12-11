@@ -24,6 +24,8 @@ export function TaskChatApprovalCard({ approvalId }: { approvalId: string }) {
       setError(null);
       queryClient.setQueryData(queryKeys.approvals.detail(approvalId), updated);
       if (selectedCompanyId) queryClient.invalidateQueries({ queryKey: ["approvals", selectedCompanyId] });
+      // A mission plan just set up (or declined) changes the Missions strip.
+      if (selectedCompanyId && updated.type === "mission_plan") queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
     },
     onError: (err) => setError(`That did not go through. Please try again. (${err instanceof Error ? err.message : "no details"})`),
   });

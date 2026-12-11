@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { agentMessageRoutes } from "../routes/agent-messages.js";
 import { agentMessageService, resolveExecutives } from "../services/agent-messages.js";
+import { issueService } from "../services/issues.js";
 import {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -164,6 +165,9 @@ describeEmbeddedPostgres("agent messages", () => {
     expect(ok.status).toBe(201);
     const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, ok.body.commentId));
     expect(comment!.metadata?.outreach).toEqual({ priority: "normal", subjectKey: null, approvalId: pending!.id });
+    // The chat reads comments through the issue service: the card marker must survive that read.
+    const listed = await issueService(ctx.db).listComments(ok.body.issueId, {});
+    expect(listed.find((c) => c.id === ok.body.commentId)?.metadata?.outreach?.approvalId).toBe(pending!.id);
     const decided = await request(app).post("/api/agents/me/messages").send({ userId: john, body: "Again", approvalId: done!.id });
     expect(decided.status).toBe(422);
     expect(decided.body.error).toContain("already approved");

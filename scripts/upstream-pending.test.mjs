@@ -433,7 +433,81 @@ test("--check flags an adapt line whose commit is skipped or taken, else passes"
     git(dir, "update-ref", "-d", "refs/upstream/master");
     r = check();
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, "ok: no adapt line is skipped, taken or ported.\n");
+    assert.equal(r.stdout, "ok: no adapt line is skipped, taken or ported; no Upstream line lacks taken|partial.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Upstream merges two PRs we ported while they were open: new squash shas.
+function mergeUpstreamPrs(dir) {
+  git(dir, "checkout", "--quiet", "upstream");
+  const squash = (file, subject) => {
+    writeFileSync(join(dir, file), `${file}\n`);
+    git(dir, "add", file);
+    git(dir, "commit", "--quiet", "-m", subject);
+    return git(dir, "rev-parse", "HEAD");
+  };
+  const fromBody = squash("h", "fix(security): redact tokens in run output (#30)");
+  const fromFile = squash("i", "fix(auth): keep secrets out of logs (#31)");
+  git(dir, "update-ref", "refs/upstream/master", "upstream");
+  git(dir, "checkout", "--quiet", "main");
+  return { fromBody, fromFile };
+}
+
+test("counts an Upstream-PR line or a #<PR> taken-file row against the upstream commit ending in (#<PR>)", () => {
+  const { dir, base } = fixture();
+  try {
+    const short = (sha) => sha.slice(0, 7);
+    const { fromBody, fromFile } = mergeUpstreamPrs(dir);
+    let out = run(dir, "--base", base, "--main", "main");
+    assert.match(out, /Upstream commits: 9\. Pending: 4\. Partial: 1\./);
+    assert.ok(out.includes(short(fromBody)) && out.includes(short(fromFile)), out);
+    writeFileSync(join(dir, "ours-h"), "ours-h\n");
+    git(dir, "add", "ours-h");
+    git(dir, "commit", "--quiet", "-m", "Security sync: redact tokens\n\nUpstream-PR: #30 taken\nCo-Authored-By: x <x@example.com>");
+    writeFileSync(join(dir, "doc/upstream-taken.txt"), `# comment\n#31 partial abc1234 PR #31: only the log part\n`, { flag: "a" });
+    out = run(dir, "--base", base, "--main", "main");
+    assert.match(out, /Upstream commits: 9\. Pending: 2\. Partial: 2\./);
+    const pendingPart = out.slice(out.indexOf("## ")).split("## Partial")[0];
+    assert.ok(!pendingPart.includes(short(fromBody)) && !pendingPart.includes(short(fromFile)), out);
+    assert.match(out.split("## Partial")[1], new RegExp(`\\n${short(fromFile)} `));
+    assert.ok(!out.includes(short(fromBody)), out);
+    assert.equal(run(dir, "--base", base, "--main", "main", "--count").trim(), "2");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--check warns on an Upstream-Commit or Upstream-PR line with no taken|partial word until the taken file covers it", () => {
+  const { dir, base, up } = fixture();
+  try {
+    const check = () => spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", "--check"], { cwd: dir, encoding: "utf8" });
+    writeFileSync(join(dir, "ours-h"), "ours-h\n");
+    git(dir, "add", "ours-h");
+    git(dir, "commit", "--quiet", "-m", `Security sync: port\n\nUpstream-Commit: ${up.security.slice(0, 10)}\nUpstream-Commit: ${up.plain.slice(0, 9)} adapted\nUpstream-PR: #40`);
+    const ours = git(dir, "rev-parse", "--short=10", "HEAD");
+    const r = check();
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(
+      r.stdout,
+      [
+        `no taken|partial word: ${git(dir, "rev-parse", "--short", "HEAD")} Upstream-Commit: ${up.security.slice(0, 10)}`,
+        `no taken|partial word: ${git(dir, "rev-parse", "--short", "HEAD")} Upstream-Commit: ${up.plain.slice(0, 9)} adapted`,
+        `no taken|partial word: ${git(dir, "rev-parse", "--short", "HEAD")} Upstream-PR: #40`,
+        "",
+      ].join("\n"),
+    );
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8" });
+    assert.equal(full.status, 0, full.stderr);
+    assert.match(full.stderr, /^warning: no taken\|partial word: \S+ Upstream-PR: #40$/m);
+    // The bare lines do not count: both commits are still pending.
+    assert.match(full.stdout, /Pending: 2\./);
+    // A taken-file row naming our commit covers its lines; no history rewrite.
+    writeFileSync(join(dir, "doc/upstream-taken.txt"), `#40 taken ${ours} PR #40: port\n`, { flag: "a" });
+    const ok = check();
+    assert.equal(ok.status, 0, ok.stdout);
+    assert.match(ok.stdout, /^ok: /);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

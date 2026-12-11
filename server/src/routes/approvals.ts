@@ -62,6 +62,7 @@ import { commerceRefundApprovals } from "../services/website/commerce-refund-app
 import { commercePublishApprovals, type TellRequester } from "../services/website/commerce-publish-approval.js";
 import { websiteAccessService } from "../services/website/access.js";
 import { commerceChangeApprovals } from "../services/website/commerce-change-approval.js";
+import { missionService } from "../services/missions.js";
 import type { WebsiteDataBridgeOptions } from "../services/website/data-bridge.js";
 
 function redactApprovalPayload<T extends { payload: Record<string, unknown> }>(approval: T): T {
@@ -127,6 +128,7 @@ export function approvalRoutes(
   const commercePublish = commercePublishApprovals(db, options.websiteDataBridge, tellRequester("commerce-publish-request"));
   const websiteAccess = websiteAccessService(db, options.websiteDataBridge, tellRequester("website-access-change"));
   const commerceChanges = commerceChangeApprovals(db, options.websiteDataBridge, tellRequester("commerce-change-request"));
+  const missions = missionService(db, { heartbeat });
   const strictSecretsMode = process.env.GSAM_SECRETS_STRICT_MODE === "true";
 
   async function lostReviewPathIssueIds(
@@ -495,6 +497,8 @@ export function approvalRoutes(
     if (applied) approval = await websiteAccess.applyApproval(approval, decidedByUserId);
     // GRE-4783: the commerce settings change is made in the approver's name, once; the site's refusal closes the card.
     if (applied) approval = await commerceChanges.applyApproval(approval, decidedByUserId);
+    // Missions (John, 11 Dec 2026): the person's yes sets the whole plan up at once.
+    if (applied) approval = await missions.applyApproval(approval, decidedByUserId);
     // Applied after the card: the budget sweep settles it if the server stops in between.
     if (applied && approval.type === BUDGET_TOP_UP_APPROVAL_TYPE) await topUps.settleApproval(approval);
 

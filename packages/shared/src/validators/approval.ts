@@ -3,8 +3,9 @@ import { APPROVAL_TYPES } from "../constants.js";
 import { multilineTextSchema } from "./text.js";
 
 export const createApprovalSchema = z.object({
-  // Only the server opens a permission_grant item, from a real refusal (GRE-601).
-  type: z.enum(APPROVAL_TYPES).exclude(["permission_grant"]),
+  // Only the server opens a permission_grant item, from a real refusal (GRE-601). A mission_plan
+  // comes only from POST /agents/me/missions, which checks the plan.
+  type: z.enum(APPROVAL_TYPES).exclude(["permission_grant", "mission_plan"]),
   requestedByAgentId: z.string().guid().optional().nullable(),
   payload: z.record(z.string(), z.unknown()),
   issueIds: z.array(z.string().guid()).optional(),

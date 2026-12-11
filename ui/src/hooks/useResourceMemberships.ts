@@ -5,6 +5,7 @@ import type {
   ResourceMemberships,
 } from "@greatstone/shared";
 import { resourceMembershipsApi } from "../api/resourceMemberships";
+import { shellLaneQueryFn } from "../lib/shell-boot";
 import { useToastActions } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 
@@ -163,7 +164,8 @@ export function starredResourceIds(
 export function useResourceMemberships(companyId: string | null | undefined) {
   return useQuery({
     queryKey: queryKeys.resourceMemberships.mine(companyId ?? "__none__"),
-    queryFn: () => resourceMembershipsApi.listMine(companyId!),
+    // Sidebar data (stars): through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn(() => resourceMembershipsApi.listMine(companyId!)),
     enabled: !!companyId,
   });
 }

@@ -10,7 +10,7 @@ import { dashboardApi } from "../api/dashboard";
 import { heartbeatsApi } from "../api/heartbeats";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
-import { useShellSettled } from "../lib/shell-boot";
+import { shellLaneQueryFn, useShellSettled } from "../lib/shell-boot";
 import {
   filterLocalInboxArchivedIssues,
   useLocalInboxArchiveIssueIds,
@@ -67,7 +67,8 @@ export function useInboxDismissals(
 
   const { data: dismissals = [] } = useQuery({
     queryKey,
-    queryFn: () => inboxDismissalsApi.list(companyId!),
+    // Shell data: through the shell lane, so a task someone opens goes first (GRE-8220).
+    queryFn: shellLaneQueryFn(() => inboxDismissalsApi.list(companyId!)),
     enabled: !!companyId && options.enabled !== false,
   });
 
@@ -200,13 +201,13 @@ export function useInboxBadge(companyId: string | null | undefined) {
 
   const { data: approvals = [] } = useQuery({
     queryKey: queryKeys.approvals.list(companyId!),
-    queryFn: () => approvalsApi.list(companyId!),
+    queryFn: shellLaneQueryFn(() => approvalsApi.list(companyId!)),
     enabled: active,
   });
 
   const { data: joinRequests = [] } = useQuery({
     queryKey: queryKeys.access.joinRequests(companyId!),
-    queryFn: async () => {
+    queryFn: shellLaneQueryFn(async () => {
       try {
         return await accessApi.listJoinRequests(companyId!, "pending_approval");
       } catch (err) {
@@ -215,7 +216,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
         }
         throw err;
       }
-    },
+    }),
     enabled: active,
     retry: false,
   });
@@ -229,7 +230,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
   });
   const { data: dashboard, dataUpdatedAt: dashboardUpdatedAt } = useQuery({
     queryKey: dashboardQueryKey,
-    queryFn: () => dashboardApi.summary(companyId!),
+    queryFn: shellLaneQueryFn(() => dashboardApi.summary(companyId!)),
     enabled: active,
   });
   usePublishSharedQueryData(sharedDashboard, dashboard, dashboardUpdatedAt);
@@ -243,13 +244,13 @@ export function useInboxBadge(companyId: string | null | undefined) {
   });
   const { data: mineIssuesRaw = [], dataUpdatedAt: mineIssuesUpdatedAt } = useQuery({
     queryKey: mineIssuesQueryKey,
-    queryFn: () =>
+    queryFn: shellLaneQueryFn(() =>
       issuesApi.list(companyId!, {
         touchedByUserId: "me",
         inboxArchivedByUserId: "me",
         status: INBOX_ISSUE_STATUSES,
         limit: INBOX_BADGE_ISSUE_LIMIT,
-      }),
+      })),
     enabled: active,
     refetchOnWindowFocus: false,
     staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
@@ -264,7 +265,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
 
   const { data: heartbeatRuns = [] } = useQuery({
     queryKey: [...queryKeys.heartbeats(companyId!), "limit", INBOX_BADGE_HEARTBEAT_RUN_LIMIT],
-    queryFn: () => heartbeatsApi.list(companyId!, undefined, INBOX_BADGE_HEARTBEAT_RUN_LIMIT, { summary: true }),
+    queryFn: shellLaneQueryFn(() => heartbeatsApi.list(companyId!, undefined, INBOX_BADGE_HEARTBEAT_RUN_LIMIT, { summary: true })),
     enabled: active,
     refetchOnWindowFocus: false,
     staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,

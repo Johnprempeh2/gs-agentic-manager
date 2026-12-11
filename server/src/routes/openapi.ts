@@ -440,6 +440,10 @@ import {
   linkDeepDiveFileSchema,
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
+  proposeMissionSchema,
+  startMissionFromReplySchema,
+  updateMissionSchema,
+  createStandingOrderSchema,
 } from "@greatstone/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_API_PATH,
@@ -4122,6 +4126,96 @@ registry.registerPath({
   tags: ["agents"],
   summary: "List leads, deals and packs going cold, ranked by money at stake, each with the next step to draft (Everest and executive agents only)",
   request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/missions",
+  tags: ["agents"],
+  summary: "Propose a mission to a person: a plan card in their chat; their yes sets up the mission task, step tasks and check-ins (executive agents only)",
+  request: { body: { content: { "application/json": { schema: proposeMissionSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/missions/{approvalId}/start",
+  tags: ["agents"],
+  summary: "Start a proposed mission because the person said a clear yes in the chat that carries its card (their message id is the approval)",
+  request: { params: z.object({ approvalId: z.string().uuid() }), body: { content: { "application/json": { schema: startMissionFromReplySchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/missions",
+  tags: ["agents"],
+  summary: "List the missions the current agent runs or proposed, with step progress",
+  request: { query: z.object({ all: z.enum(["true", "1"]).optional(), userId: z.string().optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/agents/me/missions/{approvalId}",
+  tags: ["agents"],
+  summary: "Pause (optionally until a date), resume, cancel or change the check-in cadence of a mission the current agent runs, as the person asked",
+  request: { params: z.object({ approvalId: z.string().uuid() }), body: { content: { "application/json": { schema: updateMissionSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/missions/{approvalId}",
+  tags: ["agents"],
+  summary: "One mission the current agent runs, with each step's task and status",
+  request: { params: z.object({ approvalId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions",
+  tags: ["companies"],
+  summary: "List the signed-in person's missions with step progress (everyone=true for all, board only)",
+  request: { params: z.object({ companyId: z.string().uuid() }), query: z.object({ all: z.enum(["true", "1"]).optional(), everyone: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/standing-orders",
+  tags: ["agents"],
+  summary: "Set up a standing order for a person: a routine the agent runs on a schedule, with results sent to their chat (executive agents only)",
+  request: { body: { content: { "application/json": { schema: createStandingOrderSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/standing-orders",
+  tags: ["agents"],
+  summary: "List the standing orders the current agent runs",
+  request: { query: z.object({ userId: z.string().optional(), all: z.enum(["true", "1"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/standing-orders/{routineId}",
+  tags: ["agents"],
+  summary: "Stop a standing order the current agent runs",
+  request: { params: z.object({ routineId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/standing-orders",
+  tags: ["companies"],
+  summary: "List the signed-in person's standing orders",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 
