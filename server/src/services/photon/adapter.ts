@@ -419,6 +419,13 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
     timer.unref();
     this.typing.set(id, timer);
   }
+  private async pauseBeforeBubble(id: string, next: string): Promise<void> {
+    const base = Number(process.env.GSAM_PHOTON_BUBBLE_PAUSE_MS ?? (process.env.VITEST ? 0 : 400));
+    if (!Number.isFinite(base) || base <= 0) return;
+    await this.client.chats.setTyping(this.decodeThreadId(id).chatGuid, true).catch(() => undefined);
+    const ms = Math.min(1800, base + Array.from(next).length * 12);
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
   async endTyping(id: string): Promise<void> {
     if (this.typing.has(id)) clearTimeout(this.typing.get(id));
     this.typing.delete(id);
@@ -493,6 +500,8 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
         options,
       );
       messageIds.push(lastId);
+      // Between texts, show typing for a moment, as a person would (John, 11 Dec 2026).
+      if (index < parts.length - 1) await this.pauseBeforeBubble(id, parts[index + 1]);
     }
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
