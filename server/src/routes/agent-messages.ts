@@ -4,6 +4,7 @@ import { sendAgentMessageSchema } from "@greatstone/shared";
 import { unauthorized, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { agentMessageService, type AgentMessageService } from "../services/agent-messages.js";
+import { moneyRadarService } from "../services/money-radar.js";
 
 // Agent messages (John, 6 Dec 2026): Everest and the executive agents message
 // people first. Agents below them get a 403 that names who to report to.
@@ -50,6 +51,18 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
   router.delete("/agents/me/messages/scheduled/:id", async (req, res) => {
     const { agentId, companyId, runId } = agentActor(req);
     res.json(await messages.cancelScheduled(companyId, agentId, req.params.id as string, { runId }));
+  });
+
+  /**
+   * Money radar: leads, deals and packs going cold, ranked by value at stake,
+   * each with the next step to draft. Same people as messaging may read it.
+   */
+  router.get("/agents/me/money-radar", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    await messages.assertExecutive(companyId, agentId);
+    const raw = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+    const limit = raw !== undefined && Number.isFinite(raw) ? raw : undefined;
+    res.json(await moneyRadarService(db).scan(companyId, { limit }));
   });
 
   return router;
