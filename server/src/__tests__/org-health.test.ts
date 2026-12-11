@@ -39,8 +39,26 @@ describe("org health rules", () => {
     expect(findings[2]!.why).toContain("(Budget reached)");
     expect(findings[3]!.why).toContain("last with: Claude rate limit");
     expect(findings[4]!.why).toBe("In progress with no update for 4 days, with Scout.");
-    expect(orgHealthHeadline(findings)).toBe("3 agents in trouble and 3 tasks stuck, blocked or unowned. 2 need fixing first.");
+    expect(orgHealthHeadline(findings)).toBe("3 agents in trouble and 3 tasks late, stuck, blocked or unowned. 2 need fixing first.");
     expect(orgHealthHeadline([])).toContain("healthy");
+  });
+
+  it("treats due dates as promises: late work first, a nudge the day before", () => {
+    const task = (id: string, dueDate: string, status = "in_progress") => ({ id, identifier: id, title: "Work", status, assigneeAgentId: "a1", assigneeUserId: null, updatedAt: NOW, dueDate });
+    const findings = classifyOrgHealth({
+      now: NOW,
+      today: "2026-12-11",
+      agents: [{ id: "a1", name: "Lintel", status: "idle", pauseReason: null, openTasks: 3 }],
+      failedRuns: [],
+      tasks: [task("L5", "2026-12-06"), task("L1", "2026-12-10"), task("T1", "2026-12-12", "todo"), task("T2", "2026-12-12"), task("F", "2026-12-20", "todo")],
+    });
+    expect(findings.map((f) => [f.kind, f.severity, f.identifier])).toEqual([
+      ["task_overdue", "high", "L5"],
+      ["task_overdue", "medium", "L1"],
+      ["task_due_soon", "low", "T1"],
+    ]);
+    expect(findings[1]!.why).toBe("1 day past its due date (2026-12-10), with Lintel.");
+    expect(findings[2]!.why).toBe("Due tomorrow and not started, with Lintel.");
   });
 });
 

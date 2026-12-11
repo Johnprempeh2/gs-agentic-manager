@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lt, lte, ne } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { agents, heartbeatRuns, issues } from "@greatstone/db";
 
@@ -16,7 +16,9 @@ export type OrgHealthKind =
   | "paused_with_work"
   | "task_stuck"
   | "task_blocked"
-  | "task_unowned";
+  | "task_unowned"
+  | "task_overdue"
+  | "task_due_soon";
 
 export interface OrgHealthFinding {
   kind: OrgHealthKind;
@@ -59,7 +61,11 @@ export interface OrgHealthInput {
     assigneeAgentId: string | null;
     assigneeUserId: string | null;
     updatedAt: Date;
+    /** YYYY-MM-DD, when the task has one. */
+    dueDate?: string | null;
   }>;
+  /** Today in the company's day (YYYY-MM-DD, London). */
+  today?: string;
 }
 
 const days = (now: Date, then: Date) => Math.floor((now.getTime() - then.getTime()) / DAY);
@@ -104,7 +110,31 @@ export function classifyOrgHealth(input: OrgHealthInput): OrgHealthFinding[] {
     });
   }
 
+  const today = input.today ?? input.now.toISOString().slice(0, 10);
+  const dayGap = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
   for (const task of input.tasks) {
+    if (!task.dueDate) continue;
+    const label = task.identifier ? `${task.identifier} ${task.title}` : task.title;
+    const owner = task.assigneeAgentId ? agentName.get(task.assigneeAgentId) ?? "its agent" : task.assigneeUserId ? "a person" : "nobody";
+    const base = { agentId: task.assigneeAgentId, agentName: task.assigneeAgentId ? agentName.get(task.assigneeAgentId) ?? null : null, issueId: task.id, identifier: task.identifier };
+    const late = dayGap(task.dueDate, today);
+    if (late > 0) {
+      out.push({
+        ...base, kind: "task_overdue", severity: late > 3 ? "high" : "medium", title: clip(label),
+        why: `${late} day${late === 1 ? "" : "s"} past its due date (${task.dueDate}), with ${owner}.`,
+        fix: "A broken promise: get it finished today or agree a new date with whoever asked for it, and tell them before they have to chase.",
+      });
+    } else if (late >= -1 && task.status === "todo") {
+      out.push({
+        ...base, kind: "task_due_soon", severity: "low", title: clip(label),
+        why: `Due ${late === 0 ? "today" : "tomorrow"} and not started, with ${owner}.`,
+        fix: "Get it started now, or warn whoever asked for it that it will slip and say when it will land.",
+      });
+    }
+  }
+
+  for (const task of input.tasks) {
+    if (task.dueDate && dayGap(task.dueDate, today) >= -1 && (dayGap(task.dueDate, today) > 0 || task.status === "todo")) continue;
     const quiet = days(input.now, task.updatedAt);
     const owner = task.assigneeAgentId ? agentName.get(task.assigneeAgentId) ?? "its agent" : task.assigneeUserId ? "a person" : null;
     const label = task.identifier ? `${task.identifier} ${task.title}` : task.title;
@@ -139,7 +169,7 @@ export function orgHealthHeadline(findings: OrgHealthFinding[]): string {
   const tasks = findings.filter((f) => f.issueId).length;
   const parts = [];
   if (agentsHurting) parts.push(`${agentsHurting} agent${agentsHurting === 1 ? "" : "s"} in trouble`);
-  if (tasks) parts.push(`${tasks} task${tasks === 1 ? "" : "s"} stuck, blocked or unowned`);
+  if (tasks) parts.push(`${tasks} task${tasks === 1 ? "" : "s"} late, stuck, blocked or unowned`);
   return `${parts.join(" and ")}. ${findings.filter((f) => f.severity === "high").length} need fixing first.`;
 }
 
@@ -192,13 +222,33 @@ export function orgHealthService(db: Db, deps: { now?: () => Date } = {}) {
         .orderBy(issues.updatedAt)
         .limit(400);
 
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+      const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+      const dueRows = await db
+        .select({
+          id: issues.id, identifier: issues.identifier, title: issues.title, status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId, assigneeUserId: issues.assigneeUserId, updatedAt: issues.updatedAt, dueDate: issues.dueDate,
+        })
+        .from(issues)
+        .where(and(
+          eq(issues.companyId, companyId),
+          inArray(issues.status, ["todo", "in_progress", "blocked"]),
+          isNull(issues.conversationAgentId),
+          isNull(issues.hiddenAt),
+          isNull(issues.tabledAt),
+          lte(issues.dueDate, tomorrow),
+        ))
+        .orderBy(issues.dueDate)
+        .limit(200);
+      const seen = new Set(dueRows.map((row) => row.id));
       const findings = classifyOrgHealth({
+        today,
         now: at,
         agents: agentRows.map((row) => ({ ...row, openTasks: open.get(row.id) ?? 0 })),
         failedRuns: [...failed.values()],
-        tasks: taskRows,
+        tasks: [...dueRows, ...taskRows.filter((row) => !seen.has(row.id))],
       });
-      const counts = { agent_error: 0, runs_failing: 0, paused_with_work: 0, task_stuck: 0, task_blocked: 0, task_unowned: 0 } as Record<OrgHealthKind, number>;
+      const counts = { agent_error: 0, runs_failing: 0, paused_with_work: 0, task_stuck: 0, task_blocked: 0, task_unowned: 0, task_overdue: 0, task_due_soon: 0 } as Record<OrgHealthKind, number>;
       for (const finding of findings) counts[finding.kind] += 1;
       return { generatedAt: at.toISOString(), findings: findings.slice(0, limit), counts, headline: orgHealthHeadline(findings) };
     },

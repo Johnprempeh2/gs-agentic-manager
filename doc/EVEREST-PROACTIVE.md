@@ -60,7 +60,7 @@ When a person makes a real decision, Everest logs it with MCP `decision_log` (ti
 
 ## Self-healing org
 
-`GET /api/agents/me/org-health` lists agents in an error state, agents failing two or more runs in a day, paused agents holding open work, tasks in progress with no update for 3 days, tasks blocked for 2 days and todo tasks nobody owns. Each finding comes with the fix to try first. The night shift works it from the top and counts what it fixed. Code: `server/src/services/org-health.ts`.
+`GET /api/agents/me/org-health` lists tasks past their due date and tasks due tomorrow and not started (promises about to break), agents in an error state, agents failing two or more runs in a day, paused agents holding open work, tasks in progress with no update for 3 days, tasks blocked for 2 days and todo tasks nobody owns. Each finding comes with the fix to try first. The night shift works it from the top and counts what it fixed. Code: `server/src/services/org-health.ts`.
 
 ## Meeting autopilot
 
