@@ -64,6 +64,19 @@ jobs:
           rust: "true"
           save-pnpm-store: "true"
 
+      # The runner image picks the Node 24 that .nvmrc resolves to, so an image
+      # move can change Node and npm with no repo change (GRE-8175). Name them
+      # in the job summary. Read-only; runs even when Setup failed.
+      - name: Runner image and Node/npm versions
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          summary="| Image OS | Image version | Node | npm |
+          | --- | --- | --- | --- |
+          | ${ImageOS:-unknown} | ${ImageVersion:-unknown} | $(node -v 2>/dev/null || echo unknown) | $(npm -v 2>/dev/null || echo unknown) |"
+          echo "$summary"
+          printf '### Runner\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
+
       - name: Runner Rust build cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -174,6 +187,19 @@ jobs:
         uses: ./.github/actions/fork-setup
         with:
           rust: "true"
+
+      # The runner image picks the Node 24 that .nvmrc resolves to, so an image
+      # move can change Node and npm with no repo change (GRE-8175). Name them
+      # in the job summary. Read-only; runs even when Setup failed.
+      - name: Runner image and Node/npm versions
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          summary="| Image OS | Image version | Node | npm |
+          | --- | --- | --- | --- |
+          | ${ImageOS:-unknown} | ${ImageVersion:-unknown} | $(node -v 2>/dev/null || echo unknown) | $(npm -v 2>/dev/null || echo unknown) |"
+          echo "$summary"
+          printf '### Runner\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Runner Rust build cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
