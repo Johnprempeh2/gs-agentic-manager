@@ -9,7 +9,7 @@ import postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import { withPrivatePgPass } from "./backup-pgpass.js";
 import { validateDatabaseBackup } from "./backup-validation.js";
-import { writeDatabaseCopyStream } from "./backup-copy.js";
+import { resumeDatabaseCopySession, withDatabaseCopyDeadline, writeDatabaseCopyStream } from "./backup-copy.js";
 
 export type BackupRetentionPolicy = {
   dailyDays: number;
@@ -84,6 +84,7 @@ const backupTimestampText = {
 const DEFAULT_BACKUP_WRITE_BUFFER_BYTES = 1024 * 1024;
 const BACKUP_DATA_CURSOR_ROWS = 100;
 const BACKUP_COPY_STATEMENT_TIMEOUT_MS = 55_000;
+const BACKUP_COPY_START_DEADLINE_MS = BACKUP_COPY_STATEMENT_TIMEOUT_MS + 30_000;
 const BACKUP_COPY_HEAP_PAGES = 128;
 const BACKUP_CLI_STDERR_BYTES = 64 * 1024;
 const BACKUP_BREAKPOINT_DETECT_BYTES = 64 * 1024;
@@ -1027,10 +1028,15 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
           if (!Number.isSafeInteger(pages) || pages < 0) throw new Error("Invalid backup snapshot heap size");
           for (let first = 0; first < pages; first += BACKUP_COPY_HEAP_PAGES) {
             const end = first + BACKUP_COPY_HEAP_PAGES;
-            const copyStream = await copySql.unsafe(
-              `COPY (SELECT ${colNames} FROM ${snapshotTable} WHERE ctid >= '(${first},0)'::tid AND ctid < '(${end},0)'::tid) TO STDOUT`,
-            ).readable();
+            const copyStream = await withDatabaseCopyDeadline(
+              copySql.unsafe(
+                `COPY (SELECT ${colNames} FROM ${snapshotTable} WHERE ctid >= '(${first},0)'::tid AND ctid < '(${end},0)'::tid) TO STDOUT`,
+              ).readable(),
+              BACKUP_COPY_START_DEADLINE_MS,
+              `COPY of ${qualifiedTableName} pages ${first}-${end}`,
+            );
             await writeDatabaseCopyStream(copyStream, (chunk) => writer.writeRaw(chunk));
+            resumeDatabaseCopySession(copyStream);
           }
           // Closing the session also drops the heap after a COPY/disk error.
           await copySql.unsafe(`DROP TABLE ${snapshotTable}`);
