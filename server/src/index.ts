@@ -2483,10 +2483,13 @@ async function startServerWithDatabaseTeardown(
     const speedToLead = speedToLeadService(db as any, { heartbeat });
     const decisions = agentDecisionService(db as any);
     const meetings = meetingAutopilotService(db as any, { heartbeat });
-    let watchSweepRunning = false;
-    const watchSweep = setInterval(() => {
-      if (watchSweepRunning) return;
-      watchSweepRunning = true;
+    // A self-scheduling timeout, not setInterval: each pass waits for the last
+    // to finish, and the startup tests keep their hold on the scheduler interval.
+    const scheduleWatchSweep = () => {
+      const timer = setTimeout(runWatchSweep, 60_000);
+      timer.unref?.();
+    };
+    const runWatchSweep = () => {
       void watches
         .sweep()
         .then((tally) => {
@@ -2507,11 +2510,9 @@ async function startServerWithDatabaseTeardown(
           if (tally.briefs || tally.followUps || tally.failed) logger.info({ tally }, "meeting autopilot");
         })
         .catch((err) => logger.warn({ err }, "watch sweep failed"))
-        .finally(() => {
-          watchSweepRunning = false;
-        });
-    }, 60_000);
-    watchSweep.unref?.();
+        .finally(scheduleWatchSweep);
+    };
+    scheduleWatchSweep();
   }
 
   if (config.databaseBackupEnabled) {
