@@ -114,6 +114,7 @@
     "check:eval-kernel": "pnpm --filter @greatstone/paperclip-eval-kernel test",
     "ensure:eval-build-deps": "pnpm --filter @greatstone/paperclip-eval-kernel build",
     "generate:capability-inventory": "node scripts/generate-capability-inventory.mjs",
+    "shift:capability-lines": "node scripts/generate-capability-inventory.mjs --shift-lines",
     "generate:protocol-coverage": "pnpm run build:typescript && node scripts/generate-protocol-coverage.mjs",
     "check:protocol-coverage": "node scripts/generate-protocol-coverage.mjs --check",
     "check:capability-inventory": "node scripts/check-capability-inventory.mjs",
