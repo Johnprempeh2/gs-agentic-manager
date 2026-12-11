@@ -1,3 +1,4 @@
+import { Input } from "../../components/ui/input";
 import { NativeSelect } from "../../components/ui/native-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { configFieldsForSection } from "../config-sections";
@@ -459,11 +460,11 @@ export function CodexLocalConfigFields({
           hint="After this much inactivity, runnerd checkpoints and suspends the provider session. The maximum is 24 hours."
         >
           {isCreate ? (
-            <input
+            <Input
               type="number"
               min={1}
               max={GSAM_RUNNER_IDLE_TIMEOUT_MAX_MS}
-              className={inputClass}
+              className="font-mono"
               value={runnerIdleTimeoutMs}
               onChange={(event) =>
                 set!({
@@ -607,9 +608,9 @@ export function CodexLocalConfigFields({
             hint="Defaults to 0, which closes the ACP process after each run while retaining persistent session state."
           >
             {isCreate ? (
-              <input
+              <Input
                 type="number"
-                className={inputClass}
+                className="font-mono"
                 value={values!.codexAcpWarmHandleIdleMs ?? 0}
                 onChange={(e) =>
                   set!({ codexAcpWarmHandleIdleMs: Number(e.target.value) })

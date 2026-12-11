@@ -44,6 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import {
   Popover,
@@ -2028,8 +2029,8 @@ export function NewIssueDialog() {
               <div className="text-(length:--text-micro) text-muted-foreground">
                 Choose whether this task uses the project's usual setup, a fresh separate copy, or one already in use.
               </div>
-              <select
-                className="w-full rounded border border-border bg-transparent px-2 py-1.5 text-xs outline-none"
+              <NativeSelect
+                className="h-8 text-xs"
                 value={executionWorkspaceMode}
                 onChange={(e) => {
                   setExecutionWorkspaceMode(e.target.value);
@@ -2043,7 +2044,7 @@ export function NewIssueDialog() {
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               {executionWorkspaceMode === "reuse_existing" && (
                 <ReusableExecutionWorkspaceSelect
                   value={selectedExecutionWorkspaceId}

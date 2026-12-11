@@ -42,6 +42,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { FolderOpen, Heart, ChevronDown, X, Copy, Check, ExternalLink, Loader2, TriangleAlert, Bug } from "lucide-react";
 import { asBoolean, asFiniteNumber, asObject, cn, formatClockTime } from "../lib/utils";
 import { copyTextToClipboard } from "../lib/clipboard";
@@ -1537,8 +1538,8 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           <div className={cn(cards ? "border border-border rounded-lg p-4 space-y-3" : "px-4 pb-3 space-y-3")}>
             <Field label="Environment override">
               <div className="space-y-2">
-                <select
-                  className={inputClass}
+                <NativeSelect
+                  className="font-mono"
                   value={currentDefaultEnvironmentId}
                   onChange={(event) => {
                     const nextValue = event.target.value;
@@ -1555,7 +1556,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                       {environmentDisplayLabel(environment)}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
             </Field>
           </div>
@@ -1684,7 +1685,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           {/* Working directory */}
           {showLegacyWorkingDirectoryField && (
             <Field label="Working directory (deprecated)" hint={help.cwd}>
-              <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5">
+              <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 focus-within:border-ring focus-within:ring-field-halo focus-within:shadow-(--gs-field-glow) focus-within:ring-(length:--rad-3)">
                 <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <DraftInput
                   value={
@@ -1698,7 +1699,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                       : mark("adapterConfig", "cwd", v || undefined)
                   }
                   immediate
-                  className="w-full bg-transparent outline-none text-sm font-mono placeholder:text-subtle-foreground"
+                  className="rounded-none border-0 bg-transparent px-0 py-0 font-mono text-sm shadow-none placeholder:text-subtle-foreground focus-visible:shadow-none focus-visible:ring-0"
                   placeholder="/path/to/project"
                 />
                 <ChoosePathButton />

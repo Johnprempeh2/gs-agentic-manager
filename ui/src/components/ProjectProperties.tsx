@@ -15,6 +15,8 @@ import { useCompany } from "../context/CompanyContext";
 import { queryKeys } from "../lib/queryKeys";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AlertCircle, Archive, ArchiveRestore, Check, ExternalLink, Loader2, Trash2 } from "lucide-react";
 import { ChoosePathButton } from "./PathInstructionsModal";
@@ -608,8 +610,8 @@ export function ProjectProperties({ project, repositories, gitAuthorization, onU
           {!hideHostPaths && workspaceMode === "local" && (
             <div className="space-y-1.5 rounded-md border border-border p-2">
               <div className="flex items-center gap-2">
-                <input
-                  className="w-full rounded border border-border bg-transparent px-2 py-1 text-xs font-mono outline-none"
+                <Input
+                  className="h-7 px-2 font-mono text-xs"
                   value={workspaceCwd}
                   onChange={(e) => setWorkspaceCwd(e.target.value)}
                   placeholder="/absolute/path/to/workspace"
@@ -739,8 +741,8 @@ export function ProjectProperties({ project, repositories, gitAuthorization, onU
                         </label>
                       </div>
                       {onUpdate || onFieldUpdate ? (
-                        <select
-                          className="w-full rounded border border-border bg-transparent px-2 py-1 text-xs outline-none"
+                        <NativeSelect
+                          className="h-7 text-xs"
                           aria-label="Shared workspace concurrency"
                           value={executionWorkspaceSharedConcurrency}
                           onChange={(e) =>
@@ -756,7 +758,7 @@ export function ProjectProperties({ project, repositories, gitAuthorization, onU
                               {option.label}
                             </option>
                           ))}
-                        </select>
+                        </NativeSelect>
                       ) : (
                         <div className="text-xs">
                           {SHARED_WORKSPACE_CONCURRENCY_OPTIONS.find(
@@ -796,8 +798,8 @@ export function ProjectProperties({ project, repositories, gitAuthorization, onU
                                 <SaveIndicator state={fieldState("execution_workspace_environment")} />
                               </label>
                             </div>
-                            <select
-                              className="w-full rounded border border-border bg-transparent px-2 py-1 text-xs outline-none"
+                            <NativeSelect
+                              className="h-7 text-xs"
                               value={executionWorkspaceEnvironmentId}
                               onChange={(e) =>
                                 commitField(
@@ -813,7 +815,7 @@ export function ProjectProperties({ project, repositories, gitAuthorization, onU
                                   {environmentDisplayLabel(environment)}
                                 </option>
                               ))}
-                            </select>
+                            </NativeSelect>
                           </div>
                         ) : null}
                         <div>
