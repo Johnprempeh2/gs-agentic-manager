@@ -42,8 +42,28 @@ Every minute, a sweep finds website enquiries that arrived in the last 6 hours (
 
 ## Assistant playbook
 
-On every direct-chat turn, Everest and the executives get a short playbook (`server/src/services/assistant-playbook.ts`). It covers watches for "tell me when", delegation with report-back, keeping promises, trip copilot, meeting briefs, the money radar, charts for numbers, a decision journal (save the decision and the reasoning, then ask 30 days later how it turned out), and the case against before a big yes.
+On every direct-chat turn, Everest and the executives get a short playbook (`server/src/services/assistant-playbook.ts`). It covers watches for "tell me when", delegation with report-back, keeping promises, trip copilot, meeting briefs, the money radar, charts for numbers, the decision journal, a calendar offer, and the case against before a big yes.
 
 ## Charts in chat
 
 `POST /api/agents/me/charts` takes `{ kind: "bar" | "line", title, subtitle?, labels, series: [{ name, values }], unit?, unitPosition? }` and returns a 1200 by 750 PNG. The agent attaches the PNG to its reply, and the image then arrives in Messages and on the phone. Code: `server/src/services/agent-charts.ts`.
+
+For leads, wins, the open pipeline or AI spend, `GET /api/agents/me/numbers?metric=new_leads|deals_won|pipeline_by_stage|ai_spend&months=6` returns a one-line answer, notes and a `chart` object that can be posted to the charts route as it is. Code: `server/src/services/company-numbers.ts`.
+
+## What lands
+
+`GET /api/agents/me/messages/insights` tells Everest how each person responds to its messages over the last 60 days: how often they reply within 12 hours, how fast they reply, how many approvals they decide, and which time of day, length and priority get answers. It ends with plain advice. The night shift reads it before writing the morning message. Code: `server/src/services/outreach-insights.ts`.
+
+## Decision journal
+
+When a person makes a real decision, Everest logs it with MCP `decision_log` (title, their reasoning, what they expect, confidence, category). After 30 days the server sends one message: "A month ago you decided X. Your reason: Y. How did it turn out? Reply good, mixed or bad." It asks again at 90 days unless the answer was a clear "good". Everest records the answer with `decision_review`. `decision_lessons` (`GET /api/agents/me/decisions/lessons`) turns the answers into judgement: hit rate, whether confident calls hold up, which kinds of decision go well or badly, and the notes from the ones that did not. The Sunday memo reads it. The board sees a "Decision journal" card on the agent's Overview once one is logged. Code: `server/src/services/agent-decisions.ts`, table `agent_decisions`.
+
+## Self-healing org
+
+`GET /api/agents/me/org-health` lists agents in an error state, agents failing two or more runs in a day, paused agents holding open work, tasks in progress with no update for 3 days, tasks blocked for 2 days and todo tasks nobody owns. Each finding comes with the fix to try first. The night shift works it from the top and counts what it fixed. Code: `server/src/services/org-health.ts`.
+
+## Meeting autopilot
+
+A person sends Everest their calendar's private iCal link (Google: Settings, the calendar, "Secret address in iCal format"; Outlook: publish the calendar as ICS; any `webcal://` link). Everest connects it with MCP `calendar_connect`. The server reads it on connect (a wrong link fails straight away) and then every 15 minutes, with a small built-in iCalendar reader that understands time zones, Windows zone names, repeats (daily, weekly by day, monthly by date or nth weekday, yearly), exceptions and moved occurrences. Only real meetings count: something with other guests or a meeting link, not all-day entries, cancelled ones or solo holds.
+
+About 15 minutes before each meeting (`leadMinutes`, 0 to 120), the agent gets a task to send a brief of at most four lines: who, last touch, what they want, your ask. Five minutes after it ends, the agent gets a task to ask how it went and offer the follow-up email, CRM update and tasks. Each moment starts once. `calendar_upcoming` (`GET /api/agents/me/calendars/upcoming`) lists the next meetings, and the night shift uses it to prepare the day. The link is a secret: the API only ever shows its host, and the briefs never include it. Code: `server/src/services/meeting-autopilot.ts`, `server/src/services/ics.ts`, table `person_calendars`.
