@@ -6,14 +6,15 @@
 //   pnpm metrics:collect [--database-url URL] [--company ID] [--window-days 7] [--now ISO]
 //
 // The database URL defaults to $GSAM_METRICS_DATABASE_URL, then the embedded
-// local instance. Only loopback hosts are accepted: this never reads a shared
-// or production database.
+// local instance under $GSAM_HOME (README, "Which database"). Only loopback
+// hosts are accepted: this never reads a shared or production database. The
+// report's `source` names the database read, and stdout prints it (GRE-8206).
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { RECOVERY_FALLBACK_DAYS, computeAll, computeParkedTreeWeek, computeRunFailures, formatParkedTrees, formatRecoveryWindow, needsRecoveryFallback, pickPriorReport, withRecoveryWindow } from "./compute.mjs";
-import { defaultDatabaseUrl } from "./default-database-url.mjs";
+import { formatSource, isLoginFailure, loginFailureMessage, resolveMetricsDatabase } from "./default-database-url.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const argv = process.argv.slice(2);
@@ -21,13 +22,13 @@ const flag = (name, fallback = null) => {
   const index = argv.indexOf(`--${name}`);
   return index >= 0 ? argv[index + 1] : fallback;
 };
-const databaseUrl = flag("database-url", process.env.GSAM_METRICS_DATABASE_URL ?? defaultDatabaseUrl());
+const { url: databaseUrl, source: databaseSource } = resolveMetricsDatabase({ flagUrl: flag("database-url") });
 const companyId = flag("company");
 const windowDays = Number(flag("window-days", "7"));
 const now = new Date(flag("now", new Date().toISOString()));
 const outFlag = flag("out");
 
-const host = new URL(databaseUrl).hostname;
+const host = databaseSource.host;
 if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(host)) {
   throw new Error(`Refusing non-loopback database host ${host}; metrics run against local or test instances only.`);
 }
@@ -36,6 +37,15 @@ const postgres = createRequire(join(root, "packages/db/package.json"))("postgres
 const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
 const since = new Date(now.getTime() - windowDays * 86_400_000);
 const priorSince = new Date(since.getTime() - windowDays * 86_400_000);
+console.log(formatSource(databaseSource));
+try {
+  await sql`select 1`;
+} catch (error) {
+  if (!isLoginFailure(error)) throw error;
+  console.error(loginFailureMessage(databaseSource, error));
+  await sql.end({ timeout: 1 });
+  process.exit(1);
+}
 const scope = (column) => (companyId ? sql`and ${sql(column)} = ${companyId}` : sql``);
 
 const snapshot = await sql.begin("read only", async (tx) => {
@@ -188,7 +198,7 @@ const report = {
   measuredAt: new Date().toISOString(),
   windowEnd: now.toISOString(),
   windowDays,
-  source: { host, database: new URL(databaseUrl).pathname.slice(1), companyId: companyId ?? "all" },
+  source: { ...databaseSource, companyId: companyId ?? "all" },
   commit: git("rev-parse", "HEAD"),
   ...metrics,
 };
@@ -199,6 +209,8 @@ const markdown = [
   "# Tracked numbers — R1, R2, S1",
   "",
   `Window: ${windowDays} days ending ${report.windowEnd} · source ${host} (${report.source.companyId}) · commit \`${report.commit.slice(0, 9)}\``,
+  "",
+  formatSource(report.source),
   "",
   "| # | Number | Value | Sample |",
   "|---|---|---:|---|",
