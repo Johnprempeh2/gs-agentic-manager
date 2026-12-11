@@ -289,6 +289,11 @@ describeEmbeddedPostgres("missions", () => {
     expect(await svc.wakeDueCheckIns(heartbeat as never)).toEqual({ due: 0, woken: 0 });
     const [summary] = await svc.list(companyId, { userId: john, includeClosed: true });
     expect(summary!.status).toBe("done");
+    await ctx.db.update(issues).set({ completedAt: new Date("2026-12-14T08:00:00Z") }).where(eq(issues.id, missionId));
+    // A finished mission stays on the open list for a few days, then drops off.
+    expect((await svc.list(companyId, { userId: john })).map((m) => [m.status, m.doneAt])).toEqual([["done", "2026-12-14T08:00:00.000Z"]]);
+    clock = new Date("2026-12-18T09:00:00Z");
+    expect(await svc.list(companyId, { userId: john })).toEqual([]);
   });
 
   it("pauses until a date (no check-ins), restarts by itself on that day, changes cadence, and cancels with its open steps", async () => {

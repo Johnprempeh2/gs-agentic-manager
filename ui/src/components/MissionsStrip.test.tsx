@@ -35,6 +35,7 @@ function mission(extra: Partial<MissionSummary> = {}): MissionSummary {
     checkIn: "every_2_days",
     nextCheckInAt: null,
     pausedUntil: null,
+    doneAt: null,
     stepsDone: 1,
     stepsTotal: 4,
     nextStep: { key: "appointment", title: "Attend the appointment", owner: "person", dueDate: "2027-02-10", issueId: "s2", identifier: "GRE-9003", status: "todo" },
@@ -51,6 +52,7 @@ describe("missionNextLine", () => {
     expect(missionNextLine(mission({ nextStep: null }))).toBe("Wrapping up");
     expect(missionNextLine(mission({ status: "paused", pausedUntil: "2027-01-05" }))).toBe("Paused until 5 Jan");
     expect(missionNextLine(mission({ status: "paused" }))).toBe("Paused until you say");
+    expect(missionNextLine(mission({ status: "done", doneAt: "2027-03-02T10:00:00.000Z" }))).toBe("Done on 2 Mar");
   });
 });
 
@@ -73,16 +75,18 @@ describe("MissionsStrip", () => {
     list.mockResolvedValue([
       mission(),
       mission({ approvalId: "a2", status: "proposed", title: "Move to a new flat", missionIssueId: null, missionIdentifier: null, stepsDone: 0, stepsTotal: 6 }),
-      mission({ approvalId: "a3", status: "done", title: "Finished one" }),
+      mission({ approvalId: "a3", status: "done", title: "Finished one", doneAt: "2026-12-12T10:00:00.000Z" }),
+      mission({ approvalId: "a4", status: "cancelled", title: "Dropped one" }),
     ]);
     const { container, cleanup } = await render();
     const cards = container.querySelectorAll("[data-testid='mission-card']");
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(3);
     expect(cards[0]!.getAttribute("href")).toBe("/issues/GRE-9001");
     expect(cards[0]!.textContent).toContain("1/4");
     expect(cards[0]!.textContent).toContain("by 6 Mar");
     expect(cards[1]!.getAttribute("href")).toBe("/approvals/a2");
-    expect(container.textContent).not.toContain("Finished one");
+    expect(cards[2]!.textContent).toContain("Done on 12 Dec");
+    expect(container.textContent).not.toContain("Dropped one");
     cleanup();
   });
 

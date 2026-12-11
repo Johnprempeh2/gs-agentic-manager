@@ -192,6 +192,8 @@ export interface MissionSummary {
   nextCheckInAt: string | null;
   /** Set while paused; null when paused until resumed. */
   pausedUntil: string | null;
+  /** When the mission finished; done missions stay on the strip for a few days. */
+  doneAt: string | null;
   stepsDone: number;
   stepsTotal: number;
   /** The first open step, by plan order. */
