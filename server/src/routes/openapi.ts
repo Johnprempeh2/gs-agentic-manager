@@ -1683,6 +1683,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/agents/me/team-chats",
   "POST /api/agents/me/team-chats",
   "GET /api/team-chats/{id}/polls",
+  "GET /api/team-chats/{id}/open-items",
   "POST /api/team-chats/{id}/polls",
   "PUT /api/team-chats/{id}/polls/{commentId}/vote",
   "DELETE /api/team-chats/{id}/members/{type}/{principalId}",
@@ -16465,6 +16466,14 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Mute or unmute a chat for the caller; a muted chat still alerts on @mentions",
   body: setTeamChatMuteSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/open-items",
+  tags: ["team-chats"],
+  summary: "What is still open in a group: tasks agreed there, polls waiting and unanswered cards",
   responses: teamChatResponses,
 });
 

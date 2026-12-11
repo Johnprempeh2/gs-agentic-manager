@@ -8,6 +8,7 @@ import {
   issueComments,
   issueParticipants,
   issueReadStates,
+  issueThreadInteractions,
   issues,
   teamChatPollVotes,
   type Db,
@@ -28,6 +29,7 @@ import {
   teamChatSnippet,
   type CreateTeamChatPoll,
   type IssueCommentMetadata,
+  type TeamChatOpenItems,
   type TeamChatPoll,
   type TeamChatAlertReason,
   type IssueCommentPresentation,
@@ -799,6 +801,64 @@ export function teamChatService(
           completedAt: poll.completedAt ?? null,
         }];
       });
+    },
+
+    /**
+     * What is still open in a group, at a glance: tasks agreed here (from
+     * accepted task cards, or any task whose description links to the chat),
+     * polls still waiting, and cards nobody has answered.
+     */
+    async openItems(chat: { id: string; companyId: string }): Promise<TeamChatOpenItems> {
+      const cards = await db
+        .select({ kind: issueThreadInteractions.kind, status: issueThreadInteractions.status, result: issueThreadInteractions.result })
+        .from(issueThreadInteractions)
+        .where(eq(issueThreadInteractions.issueId, chat.id));
+      const fromCards = cards.flatMap((card) => {
+        const created = (card.result as { createdTasks?: Array<{ issueId?: string }> } | null)?.createdTasks ?? [];
+        return created.map((task) => task.issueId).filter((id): id is string => typeof id === "string");
+      });
+      const linkPattern = `%/messages/${chat.id}%`;
+      const taskRows = await db
+        .select({
+          id: issues.id,
+          identifier: issues.identifier,
+          title: issues.title,
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+          assigneeUserId: issues.assigneeUserId,
+          dueDate: issues.dueDate,
+        })
+        .from(issues)
+        .where(and(
+          eq(issues.companyId, chat.companyId),
+          isNull(issues.hiddenAt),
+          sql`${issues.id} <> ${chat.id}`,
+          fromCards.length
+            ? sql`(${issues.id} in (${sql.join(fromCards.map((id) => sql`${id}::uuid`), sql`, `)}) or ${issues.description} like ${linkPattern})`
+            : sql`${issues.description} like ${linkPattern}`,
+        ))
+        .orderBy(desc(issues.createdAt))
+        .limit(50);
+      const nameOf = await names(taskRows.flatMap((row) =>
+        row.assigneeAgentId ? [{ type: "agent", id: row.assigneeAgentId }] : row.assigneeUserId ? [{ type: "user", id: row.assigneeUserId }] : []));
+      const closed = new Set(["done", "cancelled"]);
+      const open = taskRows.filter((row) => !closed.has(row.status));
+      const statusRank: Record<string, number> = { blocked: 0, in_review: 1, in_progress: 2, todo: 3, backlog: 4 };
+      open.sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
+      const polls = (await this.polls(chat, { type: "user", id: "" })).filter((poll) => !poll.completedAt);
+      return {
+        tasks: open.map((row) => ({
+          id: row.id,
+          identifier: row.identifier,
+          title: row.title,
+          status: row.status,
+          assigneeName: row.assigneeAgentId ? nameOf("agent", row.assigneeAgentId) : row.assigneeUserId ? nameOf("user", row.assigneeUserId) : null,
+          dueDate: row.dueDate ?? null,
+        })),
+        doneTasks: taskRows.filter((row) => row.status === "done").length,
+        openPolls: polls.map((poll) => ({ commentId: poll.commentId, question: poll.question, voted: poll.voted, people: poll.people })),
+        pendingCards: cards.filter((card) => card.status === "pending").length,
+      };
     },
 
     /** The last messages as quoted context for a woken agent. */

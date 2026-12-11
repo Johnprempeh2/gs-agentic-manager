@@ -385,6 +385,18 @@ describeEmbeddedPostgres("team chats", () => {
     expect(venue.description).toContain(`/messages/${chat.id}`);
     expect(rows.find((row) => row.title === "Draft the launch deck")?.assigneeUserId).toBe(alice.userId);
 
+    // The chat's open items list what it agreed, with owners.
+    await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, venue.id));
+    await request(app(alice.actor)).post(`/api/team-chats/${chat.id}/polls`).send({ question: "Launch day?", options: ["Fri", "Mon"] });
+    const open = await request(app(alice.actor)).get(`/api/team-chats/${chat.id}/open-items`);
+    expect(open.status).toBe(200);
+    expect(open.body).toMatchObject({
+      tasks: [{ title: "Draft the launch deck", status: "todo", assigneeName: alice.userId }],
+      doneTasks: 1,
+      openPolls: [{ question: "Launch day?", voted: 0, people: 2 }],
+      pendingCards: 0,
+    });
+
     // People outside the chat still cannot see or touch its cards.
     const { bob } = await (async () => ({ bob: await addPerson(companyId, "bob2") }))();
     expect((await request(app(bob.actor)).get(`/api/issues/${chat.id}/interactions`)).status).toBe(404);

@@ -234,3 +234,19 @@ export function parseTeamChatPollCommand(text: string): CreateTeamChatPoll | nul
 export function teamChatPollBody(poll: { question: string; options: ReadonlyArray<{ label: string }> }): string {
   return `**Poll:** ${poll.question}\n\n${poll.options.map((option) => `- ${option.label}`).join("\n")}`;
 }
+
+/** What is still open in a group: tasks it agreed on, polls waiting, cards waiting. */
+export interface TeamChatOpenItems {
+  tasks: Array<{
+    id: string;
+    identifier: string | null;
+    title: string;
+    status: string;
+    assigneeName: string | null;
+    dueDate: string | null;
+  }>;
+  /** Tasks agreed here that are done (shown as a count). */
+  doneTasks: number;
+  openPolls: Array<{ commentId: string; question: string; voted: number; people: number }>;
+  pendingCards: number;
+}

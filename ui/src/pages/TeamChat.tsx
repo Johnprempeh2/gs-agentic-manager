@@ -14,6 +14,7 @@ import { ConversationHeaderActions } from "@/components/MessagesPane";
 import { NewTeamChatDialog, type NewTeamChatInput } from "@/components/NewTeamChatDialog";
 import { desktopAlertsPermission } from "@/components/team-chat/TeamChatAlerts";
 import { NewPollDialog } from "@/components/team-chat/NewPollDialog";
+import { TeamChatOpenItems } from "@/components/team-chat/TeamChatOpenItems";
 import { TeamChatPollCard } from "@/components/team-chat/TeamChatPollCard";
 import { scrollTeamChatToLatest, TeamChatThread } from "@/components/team-chat/TeamChatThread";
 import { Button } from "@/components/ui/button";
@@ -99,6 +100,13 @@ export function TeamChat() {
     refetchInterval: visible && hasPolls ? 10_000 : false,
   });
   const pollById = useMemo(() => new Map((polls.data ?? []).map((poll) => [poll.commentId, poll])), [polls.data]);
+  // What the group agreed and is still open (tasks, polls, cards), refreshed with the messages.
+  const openItems = useQuery({
+    queryKey: [...queryKeys.issues.comments(chatId), "team-chat-open-items"] as const,
+    queryFn: () => teamChatsApi.openItems(chatId),
+    enabled: !!chat.data && chat.data.kind === "group",
+    refetchInterval: visible ? 30_000 : false,
+  });
   const agents = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId ?? ""),
     queryFn: () => agentsApi.list(selectedCompanyId!),
@@ -292,6 +300,7 @@ export function TeamChat() {
           <FeatureTour tour={TEAM_CHAT_TOUR} onClose={scrollTeamChatToLatest} />
         </div>
         {group && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
+        {group && openItems.data ? <TeamChatOpenItems items={openItems.data} /> : null}
         {offerCatchUp && (
           <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Sparkles aria-hidden="true" className="size-3.5 shrink-0 text-primary" />

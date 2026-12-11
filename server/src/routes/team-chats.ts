@@ -63,6 +63,12 @@ export function teamChatRoutes(db: Db, opts: { service?: TeamChatService } = {})
     return { chat, actor: { type: "agent" as const, id: agentId } };
   }
 
+  // What is still open in the chat: agreed tasks, waiting polls and cards.
+  router.get("/team-chats/:id/open-items", async (req, res) => {
+    const { chat } = await loadChatForMember(req);
+    res.json(await chats.openItems(chat));
+  });
+
   router.get("/team-chats/:id/polls", async (req, res) => {
     const { chat, actor } = await loadChatForMember(req);
     res.json(await chats.polls(chat, actor));
