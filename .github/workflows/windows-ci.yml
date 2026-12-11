@@ -232,6 +232,21 @@ jobs:
           path: packaging/windows/dist/
           retention-days: 7
 
+      # GRE-8311: this step's time swung 12-33 min across runs with no code
+      # change. Windows Defender's real-time scan runs on every file the
+      # installer, the sandbox hub and the standard-user install write, and
+      # that scan time is not reproducible between runners. Excluding the
+      # paths this step writes to (not the checkout as a whole, so built
+      # sources are still scanned by anything that reads them later) removes
+      # that variance; it does not change what the test proves, since the
+      # test is the installer's own behaviour, not antivirus interaction.
+      - name: Exclude installer-smoke paths from Windows Defender
+        shell: powershell
+        run: |
+          foreach ($p in @("$env:TEMP\gsam-installer-smoke", "$env:LOCALAPPDATA\GSAM", "$env:USERPROFILE\GSAM-data", "$env:RUNNER_TEMP")) {
+            Add-MpPreference -ExclusionPath $p
+          }
+
       - name: Install, check and uninstall as a standard user
         shell: powershell
         run: |
