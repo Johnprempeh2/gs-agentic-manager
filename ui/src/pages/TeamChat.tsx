@@ -92,13 +92,18 @@ export function TeamChat() {
   });
   // Polls: the tallies change as people vote, so they refresh with the messages.
   const pollsKey = [...queryKeys.issues.comments(chatId), "team-chat-polls"] as const;
-  const hasPolls = (comments.data ?? []).some((comment) => comment.metadata?.poll);
+  // The comment list leaves out metadata, so a group always asks for its polls.
   const polls = useQuery({
     queryKey: pollsKey,
     queryFn: () => teamChatsApi.polls(chatId),
-    enabled: !!chat.data && hasPolls,
-    refetchInterval: visible && hasPolls ? 10_000 : false,
+    enabled: !!chat.data && chat.data.kind === "group",
   });
+  const hasPolls = (polls.data?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasPolls || !visible) return;
+    const timer = setInterval(() => void polls.refetch(), 10_000);
+    return () => clearInterval(timer);
+  }, [hasPolls, visible, polls.refetch]);
   const pollById = useMemo(() => new Map((polls.data ?? []).map((poll) => [poll.commentId, poll])), [polls.data]);
   // What the group agreed and is still open (tasks, polls, cards), refreshed with the messages.
   const openItems = useQuery({
@@ -299,7 +304,8 @@ export function TeamChat() {
           </ul>
           <FeatureTour tour={TEAM_CHAT_TOUR} onClose={scrollTeamChatToLatest} />
         </div>
-        {group && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
+        {/* Phones keep the sticky header short: the sparkle on an agent says who joins in. */}
+        {group && !isMobile && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
         {group && openItems.data ? <TeamChatOpenItems items={openItems.data} /> : null}
         {offerCatchUp && (
           <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -370,7 +376,7 @@ export function TeamChat() {
             />
           )}
           renderMessageBody={(message, own) => {
-            const poll = message.metadata?.poll ? pollById.get(message.id) : undefined;
+            const poll = pollById.get(message.id);
             if (!poll) return null;
             return (
               <TeamChatPollCard
