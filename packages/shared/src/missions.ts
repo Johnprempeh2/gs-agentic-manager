@@ -107,6 +107,8 @@ export type ProposeMission = z.infer<typeof proposeMissionSchema>;
 export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "chatId"> {
   /** Read by the generic approval card as its subject. */
   summary: string;
+  /** The plan as plain text for a phone (iMessage/WhatsApp), where the card cannot show. */
+  phoneText?: string;
   proposedByAgentId: string;
   /** Set once the mission is set up. */
   missionIssueId?: string;

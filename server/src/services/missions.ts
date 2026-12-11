@@ -116,6 +116,17 @@ export function nextCheckInAt(from: Date, hours: number): Date {
   return target;
 }
 
+/** The plan as a short text for a phone, where the card cannot show: steps, who, when. */
+export function missionPhoneText(plan: Pick<ProposeMission, "title" | "targetDate" | "steps">): string {
+  const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const lines = plan.steps.slice(0, 8).map((step, index) => {
+    const who = step.owner === "person" ? "you" : "me";
+    return `${index + 1}. ${step.title} (${who}${step.dueDate ? `, by ${day(step.dueDate)}` : ""})`;
+  });
+  if (plan.steps.length > 8) lines.push(`and ${plan.steps.length - 8} more in GSAM`);
+  return [`The plan for ${plan.title}${plan.targetDate ? `, done by ${day(plan.targetDate)}` : ""}:`, ...lines].join("\n");
+}
+
 export function missionService(
   db: Db,
   options: {
@@ -164,7 +175,7 @@ export function missionService(
     const strangers = [...new Set(input.steps.map((step) => step.userId).filter((id): id is string => Boolean(id) && !names.has(id!)))];
     if (strangers.length) throw unprocessable(`No active person you may message with id ${strangers.join(", ")}. Leave userId out for the person the mission is for.`);
     const { message, chatId, ...plan } = input;
-    const payload: MissionPlanPayload = { ...plan, summary: plan.outcome, proposedByAgentId: agentId };
+    const payload: MissionPlanPayload = { ...plan, summary: plan.outcome, phoneText: missionPhoneText(plan), proposedByAgentId: agentId };
     const approval = await approvalsSvc.create(companyId, {
       type: MISSION_APPROVAL_TYPE,
       requestedByAgentId: agentId,

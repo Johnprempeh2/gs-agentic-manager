@@ -20,7 +20,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { missionRoutes } from "../routes/missions.js";
 import { agentMessageService } from "../services/agent-messages.js";
-import { defaultMissionMessage, isClearYes, missionService, nextCheckInAt } from "../services/missions.js";
+import { defaultMissionMessage, isClearYes, missionPhoneText, missionService, nextCheckInAt } from "../services/missions.js";
 import {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -50,6 +50,20 @@ describe("isClearYes", () => {
     for (const not of ["no", "yes but change step 2", "yesterday was busy", "ok?", "wait", "not yet", "yes, later", "hmm", "Go to the bank instead", "x".repeat(200)]) {
       expect(isClearYes(not), not).toBe(false);
     }
+  });
+});
+
+describe("missionPhoneText", () => {
+  it("lists the steps with who does each and by when, for a phone that cannot show the card", () => {
+    const text = missionPhoneText({
+      title: "Schengen visa",
+      targetDate: "2027-03-06",
+      steps: [
+        { key: "a", title: "Confirm the document list", owner: "agent", after: [] },
+        { key: "b", title: "Download bank statements", owner: "person", dueDate: "2027-01-20", after: [] },
+      ] as ProposeMission["steps"],
+    });
+    expect(text).toBe("The plan for Schengen visa, done by 6 Mar:\n1. Confirm the document list (me)\n2. Download bank statements (you, by 20 Jan)");
   });
 });
 
