@@ -2160,9 +2160,14 @@ async function startServerWithDatabaseTeardown(
           }));
 
         if (heartbeatSchedulerStopped) return;
-        // Missions (John, 11 Dec 2026): wake the owning agent for each due check-in.
-        trackHeartbeatSchedulerWork(missionService(db as any)
-          .wakeDueCheckIns(heartbeat)
+        // Missions (John, 11 Dec 2026): tell people as steps finish, and wake
+        // the owning agent for each due check-in.
+        trackHeartbeatSchedulerWork((async () => {
+          const missions = missionService(db as any);
+          const progress = await missions.notifyStepProgress();
+          if (progress.sent > 0) logger.info({ ...progress }, "sent mission progress messages");
+          return missions.wakeDueCheckIns(heartbeat);
+        })()
           .then((result) => {
             if (result.woken > 0) logger.info({ ...result }, "woke agents for mission check-ins");
           })

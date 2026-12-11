@@ -378,13 +378,72 @@ export function missionService(
     return { due: due.length, woken };
   }
 
+  /**
+   * Progress texts (no model call): when steps of an open mission finish, the
+   * owning agent tells the person at once what is done and what comes next.
+   * The last step is left to the agent, which wraps the mission up itself.
+   */
+  async function notifyStepProgress(): Promise<{ missions: number; sent: number }> {
+    const open = await db
+      .select({ approval: approvals, missionStatus: issues.status, assigneeAgentId: issues.assigneeAgentId })
+      .from(approvals)
+      .innerJoin(issues, sql`${issues.id}::text = ${approvals.payload} ->> 'missionIssueId'`)
+      .where(and(
+        eq(approvals.type, MISSION_APPROVAL_TYPE),
+        eq(approvals.status, "approved"),
+        sql`${issues.status} not in ('done', 'cancelled')`,
+        sql`${issues.hiddenAt} is null`,
+      ))
+      .limit(200);
+    if (!open.length) return { missions: 0, sent: 0 };
+    const stepIds = open.flatMap((row) => Object.values((row.approval.payload as unknown as MissionPlanPayload).stepIssueIds ?? {}));
+    const statuses = stepIds.length
+      ? await db.select({ id: issues.id, status: issues.status }).from(issues).where(inArray(issues.id, stepIds))
+      : [];
+    const statusById = new Map(statuses.map((row) => [row.id, row.status]));
+    let sent = 0;
+    for (const row of open) {
+      const plan = row.approval.payload as unknown as MissionPlanPayload;
+      const ids = plan.stepIssueIds ?? {};
+      const done = plan.steps.filter((step) => statusById.get(ids[step.key] ?? "") === "done").map((step) => step.key);
+      const told = new Set(plan.notifiedDoneKeys ?? []);
+      const fresh = done.filter((key) => !told.has(key));
+      if (!fresh.length) continue;
+      await setPayload(row.approval, { notifiedDoneKeys: [...told, ...fresh] });
+      if (done.length >= plan.steps.length) continue;
+      const agentId = row.assigneeAgentId ?? plan.proposedByAgentId;
+      if (!agentId) continue;
+      const titles = plan.steps.filter((step) => fresh.includes(step.key)).map((step) => step.title);
+      const next = plan.steps.find((step) => !done.includes(step.key) && statusById.get(ids[step.key] ?? "") !== "cancelled");
+      const lines = [
+        `${plan.title}: ${done.length} of ${plan.steps.length} done.`,
+        ...titles.map((title) => `Done: ${title}`),
+      ];
+      if (next) {
+        const due = next.dueDate ? `, by ${formatDay(next.dueDate)}` : "";
+        lines.push(next.owner === "person" ? `Next, for you: ${next.title}${due}.` : `Next, I am on: ${next.title}${due}.`);
+      }
+      try {
+        await messages.send(row.approval.companyId, agentId, {
+          userId: plan.userId,
+          body: lines.join("\n"),
+          priority: "fyi",
+        });
+        sent += 1;
+      } catch (err) {
+        logger.warn({ err, approvalId: row.approval.id }, "mission progress message failed");
+      }
+    }
+    return { missions: open.length, sent };
+  }
+
   async function getForAgent(companyId: string, agentId: string, approvalId: string) {
     const summary = (await list(companyId, { agentId, includeClosed: true })).find((s) => s.approvalId === approvalId);
     if (!summary) throw notFound("No mission with that id that you run");
     return summary;
   }
 
-  return { propose, applyApproval, list, wakeDueCheckIns, getForAgent };
+  return { propose, applyApproval, list, wakeDueCheckIns, notifyStepProgress, getForAgent };
 }
 
 function pickPlan(p: MissionPlanPayload): ProposeMission {

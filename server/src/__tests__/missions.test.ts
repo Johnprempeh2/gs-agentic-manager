@@ -288,4 +288,33 @@ describeEmbeddedPostgres("missions", () => {
     expect((await request(agentApp(companyId, other.id)).get(`/api/agents/me/missions/${proposed.approvalId}`)).status).toBe(404);
     expect(await ctx.db.select().from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.type, MISSION_APPROVAL_TYPE)))).toHaveLength(1);
   });
+
+  it("texts the person as steps finish, with what is next, once per step, and leaves the last step to the agent", async () => {
+    const { companyId, john, everest } = await seed();
+    const svc = service();
+    const proposed = await svc.propose(companyId, everest.id, visaPlan(john));
+    await ctx.db.update(approvals).set({ status: "approved" }).where(eq(approvals.id, proposed.approvalId));
+    const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    const applied = await svc.applyApproval(row!, john);
+    const ids = (applied.payload as unknown as MissionPlanPayload).stepIssueIds!;
+    const chatComments = async () => (await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, proposed.issueId))).map((c) => c.body);
+    const before = (await chatComments()).length;
+
+    expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
+    await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, ids.requirements!));
+    await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, ids.form!));
+    expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 1 });
+    const bodies = await chatComments();
+    expect(bodies).toHaveLength(before + 1);
+    const last = bodies.find((body) => body.startsWith("Schengen visa for Paris: 2 of 3 done."))!;
+    expect(last).toContain("Done: Confirm the document list");
+    expect(last).toContain("Done: Fill the France-Visas form");
+    expect(last).toContain("Next, for you: Attend the TLScontact appointment, by Wed 10 Feb.");
+    expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
+
+    await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, ids.appointment!));
+    expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
+    const [after] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    expect((after!.payload as unknown as MissionPlanPayload).notifiedDoneKeys).toEqual(["requirements", "form", "appointment"]);
+  });
 });

@@ -26,7 +26,10 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
      on the mission with `approval_approved`;
    - the first check-in is set at 09:00 London after the chosen cadence.
    If any part fails, the card goes back to pending and nothing stays half made.
-4. **Drive.** The scheduler wakes the owning agent with `mission_check_in`
+4. **Drive.** As steps finish, the scheduler tick sends the person one short
+   text from the owning agent: what is done, how many of how many, and what is
+   next (and whether it is theirs). No model call is made. The last step is
+   left to the agent, which closes the mission itself. The scheduler also wakes the owning agent with `mission_check_in`
    when a check-in is due, and moves the next check-in first. The morning
    "Keep people posted" round also names each open mission's next step.
 5. **Finish.** When every step is done, the mission task wakes on its

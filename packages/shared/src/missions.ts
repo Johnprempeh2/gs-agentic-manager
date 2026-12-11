@@ -113,6 +113,8 @@ export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "ch
   startedAt?: string;
   nextCheckInAt?: string;
   lastCheckInAt?: string;
+  /** Step keys whose completion the person has been told about. */
+  notifiedDoneKeys?: string[];
 }
 
 export interface MissionProposalResult {
