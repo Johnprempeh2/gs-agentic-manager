@@ -111,9 +111,21 @@ export function phoneBubbles(text: string): string[] {
     if (startsWithList && paragraphs.length > 0) paragraphs[paragraphs.length - 1] += `\n${block}`;
     else paragraphs.push(block);
   }
-  if (paragraphs.length < 2) return [text];
-  const bubbles = paragraphs.slice(0, MAX_BUBBLES - 1);
-  const rest = paragraphs.slice(MAX_BUBBLES - 1);
+  // A link alone in its text shows as a rich preview card in Messages.
+  const isBareUrl = (line: string) => /^https?:\/\/\S+$/u.test(line.trim());
+  const withLinks: string[] = [];
+  for (const paragraph of paragraphs) {
+    const lines = paragraph.split("\n");
+    const last = lines[lines.length - 1] ?? "";
+    if (lines.length > 1 && isBareUrl(last)) {
+      withLinks.push(lines.slice(0, -1).join("\n"), last.trim());
+    } else {
+      withLinks.push(paragraph);
+    }
+  }
+  if (withLinks.length < 2) return [text];
+  const bubbles = withLinks.slice(0, MAX_BUBBLES - 1);
+  const rest = withLinks.slice(MAX_BUBBLES - 1);
   if (rest.length) bubbles.push(rest.join("\n\n"));
   return bubbles;
 }
@@ -407,6 +419,13 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
     timer.unref();
     this.typing.set(id, timer);
   }
+  private async pauseBeforeBubble(id: string, next: string): Promise<void> {
+    const base = Number(process.env.GSAM_PHOTON_BUBBLE_PAUSE_MS ?? (process.env.VITEST ? 0 : 400));
+    if (!Number.isFinite(base) || base <= 0) return;
+    await this.client.chats.setTyping(this.decodeThreadId(id).chatGuid, true).catch(() => undefined);
+    const ms = Math.min(1800, base + Array.from(next).length * 12);
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
   async endTyping(id: string): Promise<void> {
     if (this.typing.has(id)) clearTimeout(this.typing.get(id));
     this.typing.delete(id);
@@ -481,6 +500,8 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
         options,
       );
       messageIds.push(lastId);
+      // Between texts, show typing for a moment, as a person would (John, 11 Dec 2026).
+      if (index < parts.length - 1) await this.pauseBeforeBubble(id, parts[index + 1]);
     }
     for (let index = 0; index < files.length; index++) {
       const file = files[index];

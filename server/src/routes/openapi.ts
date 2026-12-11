@@ -4127,6 +4127,23 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/agents/me/messages/scheduled",
+  tags: ["agents"],
+  summary: "List the agent's scheduled messages (reminders and follow-ups), soonest first",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/messages/scheduled/{id}",
+  tags: ["agents"],
+  summary: "Cancel a scheduled message that has not been sent",
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/agents/me/messages/insights",
   tags: ["agents"],
   summary: "Per person, how often and how fast they answer the agent's messages (by time of day, length and priority), with advice (Everest and executive agents only)",
