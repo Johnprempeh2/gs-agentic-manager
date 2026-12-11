@@ -33,6 +33,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { AgentSkillsTab } from "./agent-skills/AgentSkillsTab";
 import { AgentWatchesCard } from "../components/AgentWatchesCard";
+import { AgentDecisionsCard } from "../components/AgentDecisionsCard";
 import { AgentConfigForm } from "../components/AgentConfigForm";
 import { AgentPermissionGrantsList } from "../components/AgentPermissionGrantsList";
 import { AgentPipelinesAccessSection } from "../components/AgentPipelinesAccessSection";
@@ -1746,6 +1747,7 @@ export function AgentOverview({
         </section>
 
         <AgentWatchesCard agentId={agent.id} />
+        <AgentDecisionsCard agentId={agent.id} />
 
         <section className="gs-glass-card rounded-xl border p-4" aria-labelledby="agent-capabilities-heading">
           <h3 id="agent-capabilities-heading" className="mb-3 text-sm font-medium">Capabilities</h3>
