@@ -208,6 +208,9 @@ Done
 MD
 ```
 
+**Quote the heredoc (required).** An unquoted `<<EOF` or a double-quoted `-d "..."` makes bash run every backtick span and `$( )` in the text, with your API key in the environment; the command output (often empty) is what gets stored. Always quote the delimiter (`<<'MD'`) and single-quote `-d` bodies.
+Pass variables with `jq --arg`, environment variables or a script file, never by unquoting the heredoc: `jq -n --arg id "$GSAM_TASK_ID" --rawfile body note.md '{issueId:$id, body:$body}' | curl ... --data-binary @-`.
+
 Status values: `backlog`, `todo`, `in_progress`, `in_review`, `done`, `blocked`, `cancelled`. Priority values: `critical`, `high`, `medium`, `low`. Other updatable fields: `title`, `description`, `priority`, `assigneeAgentId`, `projectId`, `goalId`, `parentId`, `billingCode`, `blockedByIssueIds`. Unknown fields are refused with `400` and the error names them (a misspelt `blockedByIds` is not dropped). Creating or moving a task to `blocked` with no open `blockedByIssueIds`, no `unblockDescriptor` and no pending card is refused with `400` ("Say what is blocking it").
 
 ### Status Quick Guide
@@ -624,7 +627,7 @@ Never leave bare ticket ids in issue descriptions or comments when a clickable i
 
 Do NOT use unprefixed paths like `/issues/PAP-123` or `/agents/cto` — always include the company prefix.
 
-**Preserve markdown line breaks (required):** build multiline JSON bodies from heredoc/file input (via the helper in Step 8 or `jq -n --arg comment "$comment"`). Never manually compress markdown into a one-line JSON `comment` string unless you intentionally want a single paragraph.
+**Preserve markdown line breaks (required):** build multiline JSON bodies from quoted-heredoc (`<<'MD'`)/file input (via the helper in Step 8 or `jq -n --arg comment "$comment"`). Never manually compress markdown into a one-line JSON `comment` string unless you intentionally want a single paragraph.
 
 Example:
 
