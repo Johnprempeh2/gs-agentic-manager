@@ -13,7 +13,10 @@
 #     names the newest of them as "Synced to",
 #   - commits named in an `Upstream-Commit: <sha> taken|partial` line in any
 #     commit message in <base>..<main> (default origin/main, else main),
-#   - commits listed in doc/upstream-taken.txt (taken before the trailer rule),
+#   - commits whose subject ends in "(#<PR>)" for a PR named in an
+#     `Upstream-PR: #<PR> taken|partial` line (a port from an open upstream PR:
+#     upstream merges it later as a new squash commit, so the sha would not match),
+#   - commits and PRs listed in doc/upstream-taken.txt,
 #   - commits listed in doc/upstream-skipped.txt,
 #   - commits `git cherry` finds as identical patches on <main>.
 # Security-looking commits are listed first. A `partial` commit leaves the
@@ -80,7 +83,11 @@
 # (skip file, taken file or a `taken` trailer) is stale: every run warns
 # "in adapt and skipped/taken: <sha>" on stderr. A line whose sha a commit
 # subject on <main> names as "upstream <sha>" (a port without the
-# Upstream-Commit line) gets "ported but still listed: <sha>". --check prints only those lines
+# Upstream-Commit line) gets "ported but still listed: <sha>". An
+# Upstream-Commit or Upstream-PR line on <main> with no taken|partial word (bare,
+# or "adapted") does not count: it gets "no taken|partial word: <our commit>
+# <line>", unless a doc/upstream-taken.txt row names <our commit> or the taken
+# or skip files already record its sha. --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
 # --not-live prints one line for the daily note: the merged "Security sync" pull
@@ -123,7 +130,7 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
-    -h|--help) sed -n '2,91p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,98p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -365,22 +372,41 @@ TAKEN="$NL" PARTIAL="$NL" SKIPPED="$NL"
 DECIDED=""
 add() { eval "$1=\"\${$1}$2\$NL\""; }
 has() { case "$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }
+# "taken <PR>" and "partial <PR>" lines for ports from an open upstream PR,
+# matched later against upstream subjects ending in "(#<PR>)".
+PR_KINDS=""
 
-# "Upstream-Commit: <sha> taken|partial" anywhere in a message, so the line
-# still counts after a squash merge folds it into the body.
-while read -r sha kind; do
+# "Upstream-Commit: <sha> taken|partial" and "Upstream-PR: #<PR> taken|partial"
+# anywhere in a message, so the line still counts after a squash merge folds
+# it into the body.
+while read -r what id kind; do
+  if [ "$what" = "PR" ]; then PR_KINDS="$PR_KINDS$kind $id$NL"; continue; fi
+  sha="$id"
   [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
   [ "$CHECK" -eq 0 ] || continue
   full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
   if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
 done < <(git log --format=%B "$BASE..$MAIN" \
-  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/\1 \2/p')
+  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
+      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')
 
-# doc/upstream-taken.txt: "<sha> taken|partial <our commit> <note>".
+# doc/upstream-taken.txt: "<sha> taken|partial <our commit> <note>", or
+# "#<PR> taken|partial <our commit> <note>" for a port from an open upstream PR.
+# TAKEN_OURS holds the <our commit> column, for the bare-line check.
+TAKEN_OURS=""
 if [ -f "$TAKEN_FILE" ]; then
-  while read -r sha kind _; do
+  while read -r sha kind ours _; do
+    if [[ "$sha" =~ ^#[0-9]+$ ]]; then
+      TAKEN_OURS="$TAKEN_OURS$ours$NL"
+      case "$kind" in
+        taken|partial) PR_KINDS="$PR_KINDS$kind ${sha#\#}$NL" ;;
+        *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
+      esac
+      continue
+    fi
     case "$sha" in ''|'#'*) continue ;; esac
+    TAKEN_OURS="$TAKEN_OURS$ours$NL"
     [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
     [ "$CHECK" -eq 0 ] || continue
     full="$(resolve "$sha" "doc/upstream-taken.txt")"
@@ -391,6 +417,22 @@ if [ -f "$TAKEN_FILE" ]; then
       *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
     esac
   done < "$TAKEN_FILE"
+fi
+
+# A port from an open upstream PR names the PR, not a sha: upstream merges it
+# later as a new (squash) commit. Each upstream commit whose subject ends in
+# "(#<PR>)" for a taken or partial PR joins TAKEN or PARTIAL.
+if [ -n "$PR_KINDS" ] && [ "$CHECK" -eq 0 ]; then
+  while read -r kind full; do
+    if [ "$kind" = "taken" ]; then add TAKEN "$full"; DECIDED="$DECIDED$full$NL"; else add PARTIAL "$full"; fi
+  done < <(git log --no-merges --format='%H %s' "$BASE..$UPSTREAM" | awk '
+    NR == FNR { if (NF == 2) kinds[$2] = kinds[$2] " " $1; next }
+    match($0, /\(#[0-9]+\)[[:space:]]*$/) {
+      pr = substr($0, RSTART + 2); sub(/\).*/, "", pr)
+      if (!(pr in kinds)) next
+      n = split(kinds[pr], k, " ")
+      for (i = 1; i <= n; i++) print k[i], $1
+    }' <(printf '%s' "$PR_KINDS") -)
 fi
 
 # doc/upstream-skipped.txt: "<sha> <reason>".
@@ -438,8 +480,23 @@ if [ -f "$ADAPT_FILE" ]; then
     fi
   done < "$ADAPT_FILE"
 fi
+# Upstream-Commit and Upstream-PR lines on $MAIN with no taken|partial word:
+# the script does not count them. A doc/upstream-taken.txt row whose
+# <our commit> is the commit with the line covers it (history is not rewritten),
+# and so does a taken or skip record of the line's sha.
+while read -r ours line; do
+  [ -n "$ours" ] || continue
+  prefix_in "$ours" "$TAKEN_OURS" && continue
+  read -r key named _ <<< "$line"
+  [ "$key" != "Upstream-Commit:" ] || ! prefix_in "$named" "$DECIDED" || continue
+  OVERLAP+=("no taken|partial word: $(git rev-parse --short "$ours") $line")
+done < <(git log --format='%x1e%H%n%B' "$BASE..$MAIN" | awk '
+  /^\036/ { c = substr($0, 2); next }
+  /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
+    sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
+  }')
 if [ "$CHECK" -eq 1 ]; then
-  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped, taken or ported."; exit 0; fi
+  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped, taken or ported; no Upstream line lacks taken|partial."; exit 0; fi
   printf '%s\n' "${OVERLAP[@]}"
   exit 1
 fi
