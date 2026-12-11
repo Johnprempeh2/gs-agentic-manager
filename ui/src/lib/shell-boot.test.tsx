@@ -8,6 +8,7 @@ import {
   PAGE_SETTLE_MAX_WAIT_MS,
   SHELL_LANE_WIDTH,
   SHELL_SETTLE_HARD_FALLBACK_MS,
+  claimShellLaneWork,
   holdShellBoot,
   isShellSettled,
   markShellSettled,
@@ -292,6 +293,46 @@ describe("shell lane (GRE-8220)", () => {
       release();
       await vi.advanceTimersByTimeAsync(SHELL_HEAVY_QUIET_MS);
       await expect(held).resolves.toBe("C");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a page that claims a key starts its waiting work at once and skips the queue after that", async () => {
+    vi.useFakeTimers();
+    try {
+      const started: string[] = [];
+      markShellSettled();
+      const release = holdShellBoot();
+      // The badge's heavy request waits for the hold and then for a quiet lane.
+      const badge = runInShellLane(() => { started.push("needs-me (badge)"); return Promise.resolve("badge"); }, undefined, { heavy: true, key: "needs-me" });
+      const other = runInShellLane(() => { started.push("other heavy"); return Promise.resolve("other"); }, undefined, { heavy: true });
+      await vi.advanceTimersByTimeAsync(SHELL_HEAVY_QUIET_MS * 2);
+      expect(started).toEqual([]);
+
+      // The Desk page mounts: the list is its content, so the request starts now, hold or no hold.
+      const unclaim = claimShellLaneWork("needs-me");
+      expect(started).toEqual(["needs-me (badge)"]);
+      await expect(badge).resolves.toBe("badge");
+      expect(shellLaneWaitingCount()).toBe(1);
+
+      // While the page is up, a refetch under that key does not queue either; unrelated heavy work still waits.
+      // A real query carries a signal: it must not trip the claimed path.
+      const refetch = runInShellLane(() => { started.push("needs-me (refetch)"); return Promise.resolve("again"); }, new AbortController().signal, { heavy: true, key: "needs-me" });
+      expect(started).toEqual(["needs-me (badge)", "needs-me (refetch)"]);
+      await expect(refetch).resolves.toBe("again");
+      expect(started).not.toContain("other heavy");
+
+      // The page leaves: the key is shell work again and waits like any other.
+      unclaim();
+      release();
+      const later = runInShellLane(() => { started.push("needs-me (later)"); return Promise.resolve("later"); }, undefined, { heavy: true, key: "needs-me" });
+      expect(started).not.toContain("needs-me (later)");
+      await vi.advanceTimersByTimeAsync(SHELL_HEAVY_QUIET_MS);
+      expect(started).toContain("other heavy");
+      await other;
+      await vi.advanceTimersByTimeAsync(SHELL_HEAVY_QUIET_MS);
+      await expect(later).resolves.toBe("later");
     } finally {
       vi.useRealTimers();
     }

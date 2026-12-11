@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { NeedsMe } from "@greatstone/shared";
-import { useNeedsMe } from "../hooks/useDecisionsFeed";
+import { useNeedsMeInShell } from "../hooks/useDecisionsFeed";
 import { useCompany } from "../context/CompanyContext";
 import { useOptionalToastActions } from "../context/ToastContext";
 
@@ -27,7 +27,8 @@ export function pushBlocked(): boolean {
  */
 export function NeedsYouAlert() {
   const { selectedCompanyId } = useCompany();
-  const { data } = useNeedsMe(selectedCompanyId);
+  // Shell work, not page content: the alert can wait for a quiet lane (GRE-8220).
+  const { data } = useNeedsMeInShell(selectedCompanyId);
   const toasts = useOptionalToastActions();
   // Decisions already seen in this company: only ones that arrive later alert.
   const seen = useRef<{ companyId: string | null; ids: Set<string> } | null>(null);

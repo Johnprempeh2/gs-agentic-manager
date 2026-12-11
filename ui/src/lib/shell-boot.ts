@@ -76,19 +76,58 @@ export const SHELL_LANE_WIDTH = 3;
  * click in the moments after a page appears meets none of them, and a later
  * click meets at most one.
  */
-export type ShellLaneOptions = { heavy?: boolean };
+export type ShellLaneOptions = {
+  heavy?: boolean;
+  /** Names the data so a page that shows it as content can claim it (see `claimShellLaneWork`). */
+  key?: string;
+};
 
 /** Quiet time (no light request, no hold released, gate not just opened) before heavy work starts. */
 export const SHELL_HEAVY_QUIET_MS = 1_000;
+let heavyQuietMs = SHELL_HEAVY_QUIET_MS;
+
+type LaneEntry = { key?: string; start: (claimed: boolean) => void };
 
 let laneInFlight = 0;
-const laneWaiting: Array<() => void> = [];
-const laneWaitingHeavy: Array<() => void> = [];
+const laneWaiting: LaneEntry[] = [];
+const laneWaitingHeavy: LaneEntry[] = [];
 let laneLastActivityAt = 0;
 let heavyTimer: ReturnType<typeof setTimeout> | null = null;
+// Keys a page is showing as its content right now, with how many pages want each.
+const laneClaims = new Map<string, number>();
 
 function noteLaneActivity(): void {
   laneLastActivityAt = Date.now();
+}
+
+function isClaimed(key: string | undefined): boolean {
+  return key !== undefined && laneClaims.has(key);
+}
+
+/**
+ * Shell data that a page shows as its content is page content while that page
+ * is up: the Desk shows the needs-me list the sidebar badge only counts. A page
+ * claims the key while mounted. Work with a claimed key starts at once, hold or
+ * no hold, heavy or not, and anything already waiting under that key starts
+ * now, so a click on Desk a moment after a cold open does not sit behind the
+ * badge's quiet wait. Returns the release for effect cleanup.
+ */
+export function claimShellLaneWork(key: string): () => void {
+  laneClaims.set(key, (laneClaims.get(key) ?? 0) + 1);
+  for (const queue of [laneWaiting, laneWaitingHeavy]) {
+    for (const entry of queue.filter((candidate) => candidate.key === key)) {
+      queue.splice(queue.indexOf(entry), 1);
+      entry.start(true);
+    }
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (laneClaims.get(key) ?? 1) - 1;
+    if (left <= 0) laneClaims.delete(key);
+    else laneClaims.set(key, left);
+  };
 }
 
 function deliverWhenUnheld(deliver: () => void): void {
@@ -106,22 +145,20 @@ function deliverWhenUnheld(deliver: () => void): void {
 function pumpShellLane(): void {
   if (holds > 0) return;
   while (laneInFlight < SHELL_LANE_WIDTH && laneWaiting.length > 0) {
-    const start = laneWaiting.shift();
-    start?.();
+    laneWaiting.shift()?.start(false);
   }
   if (laneInFlight > 0 || laneWaiting.length > 0 || laneWaitingHeavy.length === 0) return;
   // A heavy request runs alone, once the lane has been quiet long enough.
   const quietFor = Date.now() - laneLastActivityAt;
-  if (quietFor >= SHELL_HEAVY_QUIET_MS) {
-    const start = laneWaitingHeavy.shift();
-    start?.();
+  if (quietFor >= heavyQuietMs) {
+    laneWaitingHeavy.shift()?.start(false);
     return;
   }
   if (heavyTimer === null) {
     heavyTimer = setTimeout(() => {
       heavyTimer = null;
       pumpShellLane();
-    }, SHELL_HEAVY_QUIET_MS - quietFor);
+    }, heavyQuietMs - quietFor);
   }
 }
 
@@ -142,7 +179,7 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
       reject(new DOMException("The operation was aborted.", "AbortError"));
       return;
     }
-    const start = () => {
+    const start = (claimed: boolean) => {
       signal?.removeEventListener("abort", onAbort);
       laneInFlight += 1;
       let result: Promise<T>;
@@ -154,24 +191,32 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
       // A response that lands while a page is painting is delivered once the
       // page has painted, so the shell's re-render does not share those frames.
       // The slot is freed at once; the lane stays closed by the hold anyway.
+      // Claimed work is the page's own content: delivered the moment it lands.
+      const deliver = claimed ? (done: () => void) => done() : deliverWhenUnheld;
       result
         .then(
-          (value) => deliverWhenUnheld(() => resolve(value)),
-          (error) => deliverWhenUnheld(() => reject(error)),
+          (value) => deliver(() => resolve(value)),
+          (error) => deliver(() => reject(error)),
         )
         .finally(() => {
           laneInFlight -= 1;
-          if (!options.heavy) noteLaneActivity();
+          if (!options.heavy || claimed) noteLaneActivity();
           pumpShellLane();
         });
     };
+    const entry: LaneEntry = { key: options.key, start };
     const onAbort = () => {
-      const index = queue.indexOf(start);
+      const index = queue.indexOf(entry);
       if (index !== -1) queue.splice(index, 1);
       reject(new DOMException("The operation was aborted.", "AbortError"));
     };
+    // A page is showing this data: it is the page's own request, so it starts now.
+    if (isClaimed(options.key)) {
+      start(true);
+      return;
+    }
     signal?.addEventListener("abort", onAbort, { once: true });
-    queue.push(start);
+    queue.push(entry);
     pumpShellLane();
   });
 }
@@ -254,6 +299,15 @@ export function scheduleWhenIdle(task: () => void): () => void {
   return () => window.clearTimeout(id);
 }
 
+/**
+ * Tests only: how long heavy shell work waits for a quiet lane. Component tests
+ * that check a badge, not the lane's timing, set it to 0 so the badge's request
+ * runs at once; `shell-boot.test.tsx` covers the wait itself.
+ */
+export function setShellHeavyQuietMsForTests(ms: number): void {
+  heavyQuietMs = ms;
+}
+
 /** Tests only: close the gate again (module state otherwise lives for the document). */
 export function resetShellBootForTests(): void {
   if (hardFallback) {
@@ -268,6 +322,8 @@ export function resetShellBootForTests(): void {
   laneWaiting.length = 0;
   laneWaitingHeavy.length = 0;
   laneLastActivityAt = 0;
+  laneClaims.clear();
+  heavyQuietMs = SHELL_HEAVY_QUIET_MS;
   if (heavyTimer !== null) {
     clearTimeout(heavyTimer);
     heavyTimer = null;
