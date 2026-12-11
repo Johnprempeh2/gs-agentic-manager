@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SpeechClient } from "./speech.js";
+import { execFileSync } from "node:child_process";
 import {
+  ffmpegOpusVoiceNote,
+  isOpusCaf,
   joinPcm,
+  pcmToWav,
   pcmToCaf,
   readWav,
   speechChunks,
@@ -80,11 +84,40 @@ describe("voice notes", () => {
         return { audio: wav([1, 2]), contentType: "audio/wav" };
       },
     };
-    const caf = await synthesizeVoiceNote(speech, `**Morning John.** ${"All good here. ".repeat(80)}`);
+    const caf = await synthesizeVoiceNote(speech, `**Morning John.** ${"All good here. ".repeat(80)}`, undefined, { encode: async () => null });
     expect(spoken.length).toBeGreaterThan(1);
     expect(spoken[0]).toMatch(/^Morning John\./);
     expect(caf.readBigInt64BE(56)).toBe(BigInt(4 + spoken.length * 4));
     await expect(synthesizeVoiceNote(speech, "a".repeat(2001))).rejects.toThrow(/2000/);
+  });
+
+  it("prefers a compressed Opus voice note from the voice service, then FFmpeg", async () => {
+    const opus = Buffer.alloc(40);
+    opus.write("caff", 0, "ascii");
+    opus.write("opus", 28, "ascii");
+    expect(isOpusCaf(opus)).toBe(true);
+    const base: SpeechClient = {
+      provider: "local",
+      health: async () => ({ ok: true }),
+      transcribe: async () => ({ text: "", unsure: [] }),
+      synthesize: async () => ({ audio: wav([1, 2, 3]), contentType: "audio/wav" }),
+    };
+    const fromService = await synthesizeVoiceNote({ ...base, voiceNote: async () => opus }, "Hello.", undefined, { encode: async () => null });
+    expect(fromService).toBe(opus);
+    const encoded: Buffer[] = [];
+    const fromEncoder = await synthesizeVoiceNote({ ...base, voiceNote: async () => null }, "Hello.", undefined, {
+      encode: async (input) => { encoded.push(input); return opus; },
+    });
+    expect(fromEncoder).toBe(opus);
+    expect(readWav(encoded[0]).data).toEqual(readWav(wav([1, 2, 3])).data);
+  });
+
+  const hasFfmpeg = (() => { try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); return true; } catch { return false; } })();
+  it.skipIf(!hasFfmpeg)("encodes Opus in CAF with FFmpeg", async () => {
+    const tone = Array.from({ length: 24000 }, (_, index) => Math.round(8000 * Math.sin(index / 10)));
+    const note = await ffmpegOpusVoiceNote(pcmToWav(readWav(wav(tone))));
+    expect(note && isOpusCaf(note)).toBe(true);
+    expect(await ffmpegOpusVoiceNote(Buffer.from("x"), "/no/such/ffmpeg")).toBeNull();
   });
 
   it("adds a transcript once, under the message it came with", () => {

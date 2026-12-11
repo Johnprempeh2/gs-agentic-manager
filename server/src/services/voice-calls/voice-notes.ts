@@ -8,6 +8,10 @@
  * 16-bit PCM WAV. Messages shows a native voice-note bubble only for CAF, so
  * the WAV is rewrapped as Core Audio Format with the samples unchanged.
  */
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { SpeechClient } from "./speech.js";
 import { speakable } from "./speech.js";
 
@@ -118,8 +122,63 @@ export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
   return chunks;
 }
 
+/** A 16-bit PCM WAV file, to hand to an encoder. */
+export function pcmToWav(pcm: Pcm): Buffer {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + pcm.data.length, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(pcm.channels, 22);
+  header.writeUInt32LE(pcm.sampleRate, 24);
+  header.writeUInt32LE(pcm.sampleRate * pcm.channels * 2, 28);
+  header.writeUInt16LE(pcm.channels * 2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(pcm.data.length, 40);
+  return Buffer.concat([header, pcm.data]);
+}
+
+/** True when the bytes are a CAF file carrying Opus, the format an iPhone records voice notes in. */
+export function isOpusCaf(audio: Buffer): boolean {
+  return audio.length > 32 && audio.toString("ascii", 0, 4) === "caff" && audio.toString("ascii", 28, 32) === "opus";
+}
+
+/**
+ * Opus in CAF with FFmpeg, when it is installed on this machine: about a
+ * fifteenth of the size of plain PCM, and exactly what Messages records.
+ */
+export async function ffmpegOpusVoiceNote(wav: Buffer, ffmpegPath = process.env.GSAM_FFMPEG_PATH?.trim() || "ffmpeg"): Promise<Buffer | null> {
+  const dir = await mkdtemp(path.join(tmpdir(), "gsam-voice-note-"));
+  try {
+    const input = path.join(dir, "in.wav");
+    const output = path.join(dir, "out.caf");
+    await writeFile(input, wav);
+    const ok = await new Promise<boolean>((resolve) => {
+      const child = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", output], { stdio: "ignore" });
+      const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+      child.on("error", () => { clearTimeout(timer); resolve(false); });
+      child.on("close", (code) => { clearTimeout(timer); resolve(code === 0); });
+    });
+    if (!ok) return null;
+    const audio = await readFile(output);
+    return isOpusCaf(audio) ? audio : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /** Speaks the text and returns a CAF voice note. */
-export async function synthesizeVoiceNote(speech: SpeechClient, text: string, signal?: AbortSignal): Promise<Buffer> {
+export async function synthesizeVoiceNote(
+  speech: SpeechClient,
+  text: string,
+  signal?: AbortSignal,
+  options: { encode?: (wav: Buffer) => Promise<Buffer | null> } = {},
+): Promise<Buffer> {
   const spoken = speakable(text);
   if (!spoken) throw new Error("There is nothing to say");
   if (spoken.length > MAX_VOICE_NOTE_CHARS) {
@@ -130,7 +189,14 @@ export async function synthesizeVoiceNote(speech: SpeechClient, text: string, si
     const { audio } = await speech.synthesize(chunk, signal);
     clips.push(readWav(audio));
   }
-  return pcmToCaf(joinPcm(clips));
+  const pcm = joinPcm(clips);
+  // Compressed Opus first: from the voice service, then FFmpeg here; plain PCM if neither can.
+  const wav = pcmToWav(pcm);
+  const fromService = await speech.voiceNote?.(wav, signal).catch(() => null);
+  if (fromService && isOpusCaf(fromService)) return fromService;
+  const fromFfmpeg = await (options.encode ?? ffmpegOpusVoiceNote)(wav);
+  if (fromFfmpeg) return fromFfmpeg;
+  return pcmToCaf(pcm);
 }
 
 /** Marks a phone message's transcript so a retried delivery does not add it twice. */

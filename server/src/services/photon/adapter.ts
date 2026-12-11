@@ -93,6 +93,30 @@ export function splitPhotonText(text: string, maximum = 4000): string[] {
   if (points.length) result.push(points.join(""));
   return result;
 }
+/** The longest reply still sent as separate texts; longer ones read better as one. */
+const BUBBLE_TEXT_LIMIT = 1500;
+const MAX_BUBBLES = 4;
+/**
+ * Splits a short reply into texts the way a person sends them (John, 11 Dec
+ * 2026): one paragraph a bubble, in order, at most four. A list stays with
+ * the line that introduces it, and a long reply stays whole.
+ */
+export function phoneBubbles(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed || Array.from(trimmed).length > BUBBLE_TEXT_LIMIT || trimmed.includes("```")) return [text];
+  const isListLine = (line: string) => /^\s*(?:[-*\u2022]|\d+[.)])\s+/u.test(line);
+  const paragraphs: string[] = [];
+  for (const block of trimmed.split(/\n\s*\n/u).map((part) => part.trim()).filter(Boolean)) {
+    const startsWithList = isListLine(block.split("\n")[0] ?? "");
+    if (startsWithList && paragraphs.length > 0) paragraphs[paragraphs.length - 1] += `\n${block}`;
+    else paragraphs.push(block);
+  }
+  if (paragraphs.length < 2) return [text];
+  const bubbles = paragraphs.slice(0, MAX_BUBBLES - 1);
+  const rest = paragraphs.slice(MAX_BUBBLES - 1);
+  if (rest.length) bubbles.push(rest.join("\n\n"));
+  return bubbles;
+}
 function textOf(
   message: AdapterPostableMessage,
   publicBaseUrl: string | null,
@@ -436,7 +460,9 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
       typeof message !== "string" && "files" in message
         ? (message.files ?? [])
         : [];
-    const parts = splitPhotonText(text);
+    const parts = options.replaceMessageId
+      ? splitPhotonText(text)
+      : phoneBubbles(text).flatMap((bubble) => splitPhotonText(bubble));
     if (options.replaceMessageId && (parts.length !== 1 || files.length))
       throw new Error("Photon cannot edit a multipart publication");
     let lastId: string | undefined;

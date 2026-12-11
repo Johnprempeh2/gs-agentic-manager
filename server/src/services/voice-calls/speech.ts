@@ -25,6 +25,8 @@ export interface SpeechClient {
   health(): Promise<{ ok: boolean; detail?: string }>;
   transcribe(audio: Buffer, contentType: string, opts?: TranscribeOptions): Promise<Transcript>;
   synthesize(text: string, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }>;
+  /** Encodes a WAV as an Opus CAF voice note, where the service can; null where it cannot. */
+  voiceNote?(wav: Buffer, signal?: AbortSignal): Promise<Buffer | null>;
 }
 
 /** The local voice service (scripts/voice-service): free, on this machine or a container next to it. */
@@ -79,6 +81,17 @@ export function createLocalSpeechClient(
         audio: Buffer.from(await response.arrayBuffer()),
         contentType: response.headers.get("content-type") ?? "audio/wav",
       };
+    },
+    async voiceNote(wav, signal) {
+      const response = await fetchImpl(`${root}/voice-note`, {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: new Uint8Array(wav),
+        signal,
+      });
+      // A service started before voice notes answers 404: the caller falls back.
+      if (!response.ok) return null;
+      return Buffer.from(await response.arrayBuffer());
     },
   };
 }
