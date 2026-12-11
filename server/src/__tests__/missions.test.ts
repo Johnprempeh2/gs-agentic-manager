@@ -357,4 +357,43 @@ describeEmbeddedPostgres("missions", () => {
     expect(again.body).toMatchObject({ alreadyStarted: true, missionIssueId: ok.body.missionIssueId });
     expect(await ctx.db.select().from(issues).where(eq(issues.originKind, MISSION_ORIGIN_KIND))).toHaveLength(1);
   });
+
+  it("reminds whoever does a person step the day before it is due, once, in the daytime, and lets steps go to another person", async () => {
+    const { companyId, john, everest } = await seed();
+    const ben = await addPerson(companyId, "Ben");
+    const svc = service();
+    const plan = visaPlan(john, {
+      steps: [
+        { key: "sign", title: "Sign the sponsor letter", owner: "person", userId: ben, dueDate: "2026-12-15", detail: "Print it, sign, scan.", after: [] },
+        { key: "appointment", title: "Attend the appointment", owner: "person", dueDate: "2026-12-20", after: [] },
+      ],
+    });
+    const stranger = await request(agentApp(companyId, everest.id)).post("/api/agents/me/missions").send({ ...plan, steps: [{ ...plan.steps[0], userId: "user-nobody" }] });
+    expect(stranger.status).toBe(422);
+    const proposed = await svc.propose(companyId, everest.id, plan);
+    await ctx.db.update(approvals).set({ status: "approved" }).where(eq(approvals.id, proposed.approvalId));
+    const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    const applied = await svc.applyApproval(row!, john);
+    const ids = (applied.payload as unknown as MissionPlanPayload).stepIssueIds!;
+    const [sign] = await ctx.db.select().from(issues).where(eq(issues.id, ids.sign!));
+    expect(sign!.assigneeUserId).toBe(ben);
+    const [mission] = await ctx.db.select().from(issues).where(eq(issues.id, (applied.payload as unknown as MissionPlanPayload).missionIssueId!));
+    expect(mission!.description).toContain("Sign the sponsor letter (Ben, by Tue 15 Dec)");
+
+    const benChat = async () => {
+      const [chat] = await ctx.db.select().from(issues).where(and(eq(issues.conversationAgentId, everest.id), eq(issues.conversationUserId, ben)));
+      return chat ? (await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, chat.id))).map((c) => c.body) : [];
+    };
+    clock = new Date("2026-12-14T03:00:00Z");
+    await svc.notifyStepProgress();
+    expect(await benChat()).toEqual([]);
+    clock = new Date("2026-12-14T10:00:00Z");
+    await svc.notifyStepProgress();
+    expect(await benChat()).toEqual(["Reminder for Schengen visa for Paris.\nDue tomorrow: Sign the sponsor letter. Print it, sign, scan."]);
+    await svc.notifyStepProgress();
+    expect(await benChat()).toHaveLength(1);
+    const [after] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    expect((after!.payload as unknown as MissionPlanPayload).remindedKeys).toEqual(["sign"]);
+    expect((after!.payload as unknown as MissionPlanPayload).missionIssueId).toBeTruthy();
+  });
 });

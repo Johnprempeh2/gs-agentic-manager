@@ -65,13 +65,13 @@ export function defaultMissionMessage(plan: Pick<ProposeMission, "title" | "outc
 }
 
 /** The mission task's description: the plan, and how the owning agent runs it. */
-export function missionDescription(plan: MissionPlanPayload, personName: string): string {
+export function missionDescription(plan: MissionPlanPayload, personName: string, names: ReadonlyMap<string, string> = new Map()): string {
   const lines: string[] = [`**Outcome:** ${plan.outcome}`];
   if (plan.why) lines.push("", `**Why:** ${plan.why}`);
   if (plan.targetDate) lines.push("", `**Done by:** ${formatDay(plan.targetDate)} (${plan.targetDate})`);
   lines.push("", "**Steps**");
   plan.steps.forEach((step, index) => {
-    const who = step.owner === "person" ? personName : "agent";
+    const who = step.owner === "person" ? (step.userId && step.userId !== plan.userId ? names.get(step.userId) ?? "someone" : personName) : "agent";
     const due = step.dueDate ? `, by ${formatDay(step.dueDate)}` : "";
     const after = step.after.length ? `, after ${step.after.join(", ")}` : "";
     lines.push(`${index + 1}. ${step.title} (${who}${due}${after})`);
@@ -87,9 +87,9 @@ export function missionDescription(plan: MissionPlanPayload, personName: string)
     `**How to run this mission.** ${personName} approved this plan in chat. You own it until the outcome is reached.`,
     `- When it starts: begin your own steps now, and message ${personName} (POST /api/agents/me/messages, subjectKey "mission-${"{"}missionId${"}"}") with the first thing they need to do and by when. Keep it short.`,
     `- On each check-in (${CADENCE_WORDS[plan.checkIn]}): read the step tasks. Move what is stuck, do the next agent step, research anything that changed (rules, fees, slots, prices), and message ${personName} only with what needs them, what moved, or a quicker route you found. Say nothing when nothing changed and nothing is due.`,
-    `- When a person step is due within two days and not done, remind ${personName} with exactly what to do and what to bring.`,
+    "- GSAM texts a reminder the day before a person step is due, and a short progress note as steps finish, so do not repeat those. On check-ins, chase what is overdue with exactly what to do and what to bring.",
     "- If the plan needs to change, say so in chat and propose a new mission instead of quietly changing scope.",
-    `- When every step is done, tell ${personName} it is done, with anything they should keep, then mark this task done.`,
+    `- When every step is done, tell ${personName} it is done, with anything they should keep. Save a short playbook to memory (what it really took, costs, lead times, what to do differently) so the next mission like this is faster. Then mark this task done.`,
   );
   return lines.join("\n");
 }
@@ -139,15 +139,16 @@ export function missionService(
     if (missing.length) throw unprocessable(`No active agent in this company with id ${missing.join(", ")}. Leave agentId out to do the step yourself.`);
   }
 
-  async function personName(companyId: string, agentId: string, userId: string) {
+  async function peopleNames(companyId: string, agentId: string) {
     const people = await messages.listPeople(companyId, agentId);
-    return people.find((person) => person.userId === userId)?.name ?? "the person";
+    return new Map(people.map((person) => [person.userId, person.name] as const));
   }
 
+  /** Merges into the stored payload (not the caller's copy), so two sweeps never drop each other's keys. */
   async function setPayload(approval: ApprovalRow, patch: Partial<MissionPlanPayload>) {
     const [updated] = await db
       .update(approvals)
-      .set({ payload: { ...(approval.payload as object), ...patch }, updatedAt: now() })
+      .set({ payload: sql`${approvals.payload} || ${JSON.stringify(patch)}::jsonb`, updatedAt: now() })
       .where(eq(approvals.id, approval.id))
       .returning();
     return updated ?? approval;
@@ -158,6 +159,9 @@ export function missionService(
     const input = proposeMissionSchema.parse(raw);
     await messages.assertExecutive(companyId, agentId);
     await assertStepAgents(companyId, input.steps);
+    const names = await peopleNames(companyId, agentId);
+    const strangers = [...new Set(input.steps.map((step) => step.userId).filter((id): id is string => Boolean(id) && !names.has(id!)))];
+    if (strangers.length) throw unprocessable(`No active person you may message with id ${strangers.join(", ")}. Leave userId out for the person the mission is for.`);
     const { message, chatId, ...plan } = input;
     const payload: MissionPlanPayload = { ...plan, summary: plan.outcome, proposedByAgentId: agentId };
     const approval = await approvalsSvc.create(companyId, {
@@ -214,7 +218,8 @@ export function missionService(
       const agentId = current.proposedByAgentId ?? approval.requestedByAgentId;
       if (!agentId) throw unprocessable("This mission has no agent to run it.");
       const userId = plan.userId;
-      const name = await personName(approval.companyId, agentId, userId).catch(() => "the person");
+      const names = await peopleNames(approval.companyId, agentId).catch(() => new Map<string, string>());
+      const name = names.get(userId) ?? "the person";
       const startedAt = now();
 
       const created = await db.transaction(async (tx) => {
@@ -222,7 +227,7 @@ export function missionService(
         const issuesSvc = issueService(txDb);
         const mission = await issuesSvc.create(approval.companyId, {
           title: plan.title,
-          description: missionDescription(plan, name),
+          description: missionDescription(plan, name, names),
           status: "todo",
           priority: "medium",
           assigneeAgentId: agentId,
@@ -244,7 +249,7 @@ export function missionService(
             status: blockers.length ? "blocked" : "todo",
             priority: "medium",
             ...(step.owner === "person"
-              ? { assigneeUserId: userId }
+              ? { assigneeUserId: step.userId ?? userId }
               : { assigneeAgentId: step.agentId ?? agentId }),
             createdByAgentId: agentId,
             responsibleUserId: userId,
@@ -260,7 +265,7 @@ export function missionService(
         return { mission, stepIds };
       });
 
-      const description = missionDescription(plan, name).replace("{missionId}", created.mission.id);
+      const description = missionDescription(plan, name, names).replace("{missionId}", created.mission.id);
       await db.update(issues).set({ description, updatedAt: startedAt }).where(eq(issues.id, created.mission.id));
       await issueApprovalService(db).link(created.mission.id, approval.id, { userId: decidedByUserId });
       const updated = await setPayload(approval, {
@@ -433,6 +438,53 @@ export function missionService(
   }
 
   /**
+   * The day before a person step is due (or on the day, if it was set late),
+   * text whoever does it, once, between 08:00 and 20:00 London.
+   */
+  async function remindDueSteps(approval: ApprovalRow, plan: MissionPlanPayload, statusById: Map<string, string>, agentId: string) {
+    const at = now();
+    const hour = Number(at.toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }));
+    if (hour < 8 || hour >= 20) return 0;
+    const today = at.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    const tomorrow = new Date(at.getTime() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    const reminded = new Set(plan.remindedKeys ?? []);
+    const ids = plan.stepIssueIds ?? {};
+    const due = plan.steps.filter((step) => {
+      if (step.owner !== "person" || !step.dueDate || reminded.has(step.key)) return false;
+      const status = statusById.get(ids[step.key] ?? "");
+      if (!status || status === "done" || status === "cancelled") return false;
+      return step.dueDate <= tomorrow && step.dueDate >= today;
+    });
+    if (!due.length) return 0;
+    await setPayload(approval, { remindedKeys: [...reminded, ...due.map((step) => step.key)] });
+    plan.remindedKeys = [...reminded, ...due.map((step) => step.key)];
+    let sent = 0;
+    const byPerson = new Map<string, MissionStep[]>();
+    for (const step of due) {
+      const person = step.userId ?? plan.userId;
+      byPerson.set(person, [...(byPerson.get(person) ?? []), step]);
+    }
+    for (const [userId, steps] of byPerson) {
+      const lines = steps.map((step) => {
+        const when = step.dueDate === today ? "today" : "tomorrow";
+        const first = step.detail?.split("\n").find((line) => line.trim())?.trim();
+        return `Due ${when}: ${step.title}.${first ? ` ${first}` : ""}`;
+      });
+      try {
+        await messages.send(approval.companyId, agentId, {
+          userId,
+          body: [`Reminder for ${plan.title}.`, ...lines].join("\n"),
+          priority: "normal",
+        });
+        sent += 1;
+      } catch (err) {
+        logger.warn({ err, approvalId: approval.id }, "mission reminder failed");
+      }
+    }
+    return sent;
+  }
+
+  /**
    * Progress texts (no model call): when steps of an open mission finish, the
    * owning agent tells the person at once what is done and what comes next.
    * The last step is left to the agent, which wraps the mission up itself.
@@ -460,6 +512,8 @@ export function missionService(
       const plan = row.approval.payload as unknown as MissionPlanPayload;
       const ids = plan.stepIssueIds ?? {};
       const done = plan.steps.filter((step) => statusById.get(ids[step.key] ?? "") === "done").map((step) => step.key);
+      const agentForReminders = row.assigneeAgentId ?? plan.proposedByAgentId;
+      if (agentForReminders) sent += await remindDueSteps(row.approval, plan, statusById, agentForReminders);
       const told = new Set(plan.notifiedDoneKeys ?? []);
       const fresh = done.filter((key) => !told.has(key));
       if (!fresh.length) continue;
@@ -475,7 +529,10 @@ export function missionService(
       ];
       if (next) {
         const due = next.dueDate ? `, by ${formatDay(next.dueDate)}` : "";
-        lines.push(next.owner === "person" ? `Next, for you: ${next.title}${due}.` : `Next, I am on: ${next.title}${due}.`);
+        const forOther = next.owner === "person" && next.userId && next.userId !== plan.userId;
+        lines.push(next.owner !== "person"
+          ? `Next, I am on: ${next.title}${due}.`
+          : forOther ? `Next, waiting on someone else: ${next.title}${due}.` : `Next, for you: ${next.title}${due}.`);
       }
       try {
         await messages.send(row.approval.companyId, agentId, {

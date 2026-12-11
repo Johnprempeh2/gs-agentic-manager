@@ -42,6 +42,8 @@ export const missionStepSchema = z
     owner: z.enum(["agent", "person"]).default("agent"),
     /** The agent who does an agent step; leave out for the proposing agent. */
     agentId: z.string().uuid().optional(),
+    /** The person who does a person step, when it is someone else (such as Ben signing); leave out for the person the mission is for. */
+    userId: z.string().trim().min(1).max(128).optional(),
     /** Keys of earlier steps that must finish first. */
     after: z.array(stepKey).max(10).default([]),
   })
@@ -118,6 +120,8 @@ export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "ch
   cardCommentId?: string;
   /** Step keys whose completion the person has been told about. */
   notifiedDoneKeys?: string[];
+  /** Person steps already reminded about as their due date came near. */
+  remindedKeys?: string[];
 }
 
 /** The person typed yes instead of tapping: the agent passes their message. */
