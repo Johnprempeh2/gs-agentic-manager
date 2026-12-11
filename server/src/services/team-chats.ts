@@ -115,11 +115,15 @@ function authorTypeOf(row: { authorType: string | null; authorAgentId: string | 
   return row.authorUserId ? ("user" as const) : ("system" as const);
 }
 
+/** The message a reply quotes, for Postgres substring(): see teamChatReplyBody. */
+const TEAM_CHAT_REPLY_TARGET_SQL_RE = String.raw`^>\s*↩\s*\[[^]\n]+\]\(#comment-([0-9a-f-]{36})\)`;
+
 export interface ChatStat {
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   lastMessageFromMe: boolean;
   unreadCount: number;
+  unreadForMe: number;
 }
 
 /**
@@ -135,6 +139,18 @@ export async function chatStats(db: Db, issueIds: string[], userId: string): Pro
         where c.created_at > coalesce(r.last_read_at, to_timestamp(0))
           and c.author_user_id is distinct from ${userId}
       )::int as unread,
+      count(*) filter (
+        where c.created_at > coalesce(r.last_read_at, to_timestamp(0))
+          and c.author_user_id is distinct from ${userId}
+          and (
+            strpos(c.body, ${`user://${userId}`}) > 0
+            or exists (
+              select 1 from issue_comments q
+              where q.issue_id = c.issue_id and q.author_user_id = ${userId}
+                and q.id::text = substring(c.body from ${TEAM_CHAT_REPLY_TARGET_SQL_RE})
+            )
+          )
+      )::int as for_me,
       (array_agg(left(c.body, 400) order by c.created_at desc))[1] as last_body,
       (array_agg(coalesce(c.author_user_id = ${userId}, false) order by c.created_at desc))[1] as last_mine
     from issue_comments c
@@ -143,13 +159,14 @@ export async function chatStats(db: Db, issueIds: string[], userId: string): Pro
     group by c.issue_id
   `);
   const rows = (Array.isArray(stats) ? stats : (stats as { rows?: unknown[] }).rows ?? []) as Array<{
-    issue_id: string; last_at: string | Date | null; unread: number; last_body: string | null; last_mine: boolean | null;
+    issue_id: string; last_at: string | Date | null; unread: number; for_me: number; last_body: string | null; last_mine: boolean | null;
   }>;
   return new Map(rows.map((row) => [row.issue_id, {
     lastMessageAt: row.last_at ? new Date(row.last_at).toISOString() : null,
     lastMessagePreview: row.last_body ? teamChatSnippet(row.last_body) : null,
     lastMessageFromMe: row.last_mine === true,
     unreadCount: Number(row.unread ?? 0),
+    unreadForMe: Number(row.for_me ?? 0),
   }]));
 }
 
@@ -340,6 +357,7 @@ export function teamChatService(
           lastMessagePreview: stat?.lastMessagePreview ?? null,
           lastMessageFromMe: stat?.lastMessageFromMe ?? false,
           unreadCount: stat?.unreadCount ?? 0,
+          unreadForMe: stat?.unreadForMe ?? 0,
           muted: memberRows.some((row) => row.issueId === chat.id && row.type === "user" && row.id === userId && row.mutedAt !== null),
         };
       })
@@ -486,7 +504,7 @@ export function teamChatService(
         ))
         .groupBy(issueComments.issueId);
       const polls = new Map(openPolls.map((row) => [row.issueId, Number(row.count)]));
-      return summaries.map(({ unreadCount: _unread, muted: _muted, lastMessageFromMe: _mine, ...chat }) => ({
+      return summaries.map(({ unreadCount: _unread, unreadForMe: _forMe, muted: _muted, lastMessageFromMe: _mine, ...chat }) => ({
         ...chat,
         listening: chat.members.some((member) => member.type === "agent" && member.id === agentId && member.listening),
         openPolls: polls.get(chat.id) ?? 0,

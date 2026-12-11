@@ -25,7 +25,7 @@ const agentChats: AgentChatSummary[] = [
 const teamChats: TeamChatSummary[] = [
   {
     id: "c-ops", identifier: null, kind: "group", title: "Ops room", lastMessageAt: "2026-11-13T10:00:00.000Z",
-    lastMessagePreview: "Standup at ten", unreadCount: 3, muted: false,
+    lastMessagePreview: "Standup at ten", unreadCount: 3, unreadForMe: 1, muted: false,
     members: [{ type: "user", id: "me", name: "Riley" }, { type: "agent", id: "mica", name: "Mica" }],
   },
   {
@@ -55,6 +55,7 @@ describe("Messages conversations", () => {
     expect(keys(rows).sort()).toEqual(["agent:everest", "agent:flint", "agent:mica", "chat:c-dm", "chat:c-ops"]);
     expect(rows.find((row) => row.key === "chat:c-dm")?.name).toBe("Sam Okafor");
     expect(rows.find((row) => row.key === "agent:everest")).toMatchObject({ issueId: null, lastMessageAt: null, unreadCount: 0 });
+    expect(rows.find((row) => row.key === "chat:c-ops")).toMatchObject({ unreadCount: 3, unreadForMe: 1 });
   });
 
   it("orders Everest first, then pins in pin order, then the newest message", () => {

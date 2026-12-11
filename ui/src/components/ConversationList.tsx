@@ -148,6 +148,16 @@ export function ConversationList({
                     )}
                     {row.muted ? <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                     {pinned ? <Pin aria-label="Pinned" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                    {unread && (row.unreadForMe ?? 0) > 0 ? (
+                      <span
+                        className="grid size-5 shrink-0 place-items-center rounded-full border border-primary text-xs font-bold text-primary"
+                        aria-label={`${row.unreadForMe} for you`}
+                        title="Mentions you or replies to you"
+                        data-testid="conversation-for-you"
+                      >
+                        @
+                      </span>
+                    ) : null}
                     {unread ? (
                       <span
                         className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-xs font-bold leading-5 text-primary-foreground"

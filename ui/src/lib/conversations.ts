@@ -22,6 +22,8 @@ export interface Conversation {
   lastMessagePreview: string | null;
   lastMessageFromMe: boolean;
   unreadCount: number;
+  /** Unread messages that @mention the reader or reply to them. */
+  unreadForMe?: number;
   muted: boolean;
   /** Runs the agent has going right now, anywhere. */
   workingOn: number;
@@ -88,6 +90,7 @@ export function buildConversations(sources: ConversationSources): Conversation[]
       lastMessagePreview: chat.lastMessagePreview ?? null,
       lastMessageFromMe: chat.lastMessageFromMe ?? false,
       unreadCount: chat.unreadCount,
+      unreadForMe: chat.unreadForMe ?? 0,
       muted: chat.muted,
       workingOn: 0,
       typing: agents.some((member) => (sources.liveRuns.get(member.id) ?? []).includes(chat.id)),
