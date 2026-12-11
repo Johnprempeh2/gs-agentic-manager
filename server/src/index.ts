@@ -2466,22 +2466,21 @@ async function startServerWithDatabaseTeardown(
   agentMessageRoutineTimer.unref?.();
 
   // Reminders and follow-ups agents scheduled (John, 11 Dec 2026): sent when due.
-  const scheduledAgentMessages = agentMessageService(db as any);
-  let scheduledAgentMessagesBusy = false;
-  const scheduledAgentMessagesTimer = setInterval(() => {
-    if (scheduledAgentMessagesBusy) return;
-    scheduledAgentMessagesBusy = true;
-    void scheduledAgentMessages
-      .sendDueScheduled()
-      .then((sent) => {
-        if (sent > 0) logger.info({ sent }, "sent scheduled agent messages");
-      })
-      .catch((err) => logger.warn({ err }, "could not send scheduled agent messages"))
-      .finally(() => {
-        scheduledAgentMessagesBusy = false;
-      });
-  }, 30_000);
-  scheduledAgentMessagesTimer.unref?.();
+  // A self-scheduling timer, so startup's own intervals are left as they were.
+  let scheduledAgentMessages: ReturnType<typeof agentMessageService> | null = null;
+  const sendScheduledAgentMessages = () => {
+    const timer = setTimeout(() => {
+      void Promise.resolve()
+        .then(() => (scheduledAgentMessages ??= agentMessageService(db as any)).sendDueScheduled())
+        .then((sent) => {
+          if (sent > 0) logger.info({ sent }, "sent scheduled agent messages");
+        })
+        .catch((err) => logger.warn({ err }, "could not send scheduled agent messages"))
+        .finally(sendScheduledAgentMessages);
+    }, 30_000);
+    timer.unref?.();
+  };
+  sendScheduledAgentMessages();
 
   if (config.databaseBackupEnabled) {
     const backupIntervalMs = config.databaseBackupIntervalMinutes * 60 * 1000;
