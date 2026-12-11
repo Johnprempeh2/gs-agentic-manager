@@ -35,7 +35,7 @@ import { INSTANCE_SETTINGS_PATH_PREFIX } from "@/lib/instance-settings";
 import { usePageVisibility } from "@/lib/page-visibility";
 import { queryKeys } from "@/lib/queryKeys";
 import { Link, useParams } from "@/lib/router";
-import { teamChatLabel, teamChatMentionOptions } from "@/lib/team-chats";
+import { teamChatLabel, teamChatMentionOptions, teamChatQuickAsks } from "@/lib/team-chats";
 
 const THREAD_LIMIT = 200;
 const ALERTS_ASKED_KEY = "team-chat-desktop-alerts-asked";
@@ -431,6 +431,7 @@ export function TeamChat() {
           }}
           replyTo={replyTo ? { name: replyTo.name, snippet: teamChatSnippet(replyTo.body, 100) } : null}
           onCancelReply={() => setReplyTo(null)}
+          quickAsks={group && helper ? teamChatQuickAsks(helper.name) : undefined}
           onSend={async (typed) => {
             const body = replyTo ? teamChatReplyBody(replyTo, typed) : typed;
             // "/poll Question | Option | Option" starts a poll instead of sending the text.

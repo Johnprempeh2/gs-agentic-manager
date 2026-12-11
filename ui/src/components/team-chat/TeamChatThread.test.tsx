@@ -209,6 +209,24 @@ describe("TeamChatThread", () => {
     expect(onCancelReply).toHaveBeenCalled();
   });
 
+  it("offers quick asks above an empty box: some send at once, others start the message", async () => {
+    const props = await render({
+      quickAsks: [
+        { label: "Sum it up", text: "Everest, sum up this chat so far.", send: true },
+        { label: "Remind us", text: "Everest, remind us ", send: false },
+      ],
+    });
+    const asks = () => container.querySelector<HTMLElement>("[data-testid=team-chat-quick-asks]");
+    const tap = async (label: string) => act(async () => [...asks()!.querySelectorAll("button")].find((b) => b.textContent === label)!.click());
+    await tap("Sum it up");
+    expect(props.onSend).toHaveBeenCalledWith("Everest, sum up this chat so far.");
+    await tap("Remind us");
+    expect(container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Everest, remind us ");
+    expect(props.onSend).toHaveBeenCalledTimes(1);
+    // Hidden while there is text in the box.
+    expect(asks()).toBeNull();
+  });
+
   it("opens on desktop with the thread in its own scrolling pane, at the newest message", async () => {
     await render({ comments: [message({ user: "u-ama" }, "2026-10-15T09:00:00")] });
     const scroller = container.querySelector<HTMLElement>("[data-team-chat-scroller]");
