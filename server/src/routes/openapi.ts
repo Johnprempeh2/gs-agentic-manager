@@ -565,6 +565,7 @@ import {
   createTeamChatSchema,
   setTeamChatListeningSchema,
   toggleTeamChatReactionSchema,
+  setTeamChatPinSchema,
   createAgentTeamChatSchema,
   createTeamChatPollSchema,
   voteTeamChatPollSchema,
@@ -1695,6 +1696,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/team-chats/{id}/polls",
   "GET /api/team-chats/{id}/reactions",
   "PUT /api/team-chats/{id}/messages/{commentId}/reactions",
+  "PUT /api/team-chats/{id}/messages/{commentId}/pin",
   "GET /api/team-chats/{id}/open-items",
   "POST /api/team-chats/{id}/polls",
   "PUT /api/team-chats/{id}/polls/{commentId}/vote",
@@ -16834,6 +16836,15 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Add, take away or flip a reaction on a message (people and member agents)",
   body: toggleTeamChatReactionSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/messages/{commentId}/pin",
+  tags: ["team-chats"],
+  summary: "Pin a message to the top of the chat, or take the pin off (people and member agents; five pins at most)",
+  body: setTeamChatPinSchema,
   responses: teamChatResponses,
 });
 
