@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findNamedAgents, parseTeamChatPollCommand, teamChatDecisionText, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
+import { findNamedAgents, parseTeamChatPollCommand, teamChatDecisionText, teamChatAlertReason, teamChatCatchUpMessage, teamChatReplyBody, parseTeamChatReply, teamChatSnippet } from "./team-chat.js";
 
 describe("teamChatAlertReason", () => {
   const john = { type: "user" as const, id: "john" };
@@ -95,5 +95,25 @@ describe("teamChatDecisionText", () => {
   it("ignores other messages", () => {
     expect(teamChatDecisionText("We decided nothing yet")).toBeNull();
     expect(teamChatDecisionText("Decided:")).toBeNull();
+  });
+});
+
+describe("team chat replies", () => {
+  const id = "0b371154-1111-4222-8333-444455556666";
+  it("quotes the message in one line and parses it back", () => {
+    const body = teamChatReplyBody({ commentId: id, name: "Ben", body: "Can we **ship** Friday?\nOr Monday?" }, "  Friday works ");
+    expect(body).toBe(`> ↩ [Ben](#comment-${id}): Can we ship Friday? Or Monday?\n\nFriday works`);
+    expect(parseTeamChatReply(body)).toEqual({ commentId: id, name: "Ben", snippet: "Can we ship Friday? Or Monday?", text: "Friday works" });
+  });
+  it("ignores ordinary quotes", () => {
+    expect(parseTeamChatReply("> just a quote\n\nhello")).toBeNull();
+    expect(parseTeamChatReply("hello")).toBeNull();
+  });
+});
+
+describe("teamChatSnippet with a reply", () => {
+  it("previews the reply, not the quote", () => {
+    const id = "0b371154-1111-4222-8333-444455556666";
+    expect(teamChatSnippet(teamChatReplyBody({ commentId: id, name: "Ben", body: "Friday?" }, "Yes, Friday"))).toBe("Yes, Friday");
   });
 });

@@ -191,6 +191,24 @@ describe("TeamChatThread", () => {
     expect(box.value).toBe("");
   });
 
+  it("shows a reply with the quoted message, and the message being replied to above the box", async () => {
+    const quoted = "0b371154-1111-4222-8333-444455556666";
+    const onCancelReply = vi.fn();
+    await render({
+      comments: [message({ user: "u-ama" }, "2026-10-15T09:00:00", `> ↩ [Atlas](#comment-${quoted}): Venue options are in the doc\n\nBook the second one`)],
+      replyTo: { name: "Ama", snippet: "Book the second one" },
+      onCancelReply,
+    });
+    const quote = container.querySelector<HTMLAnchorElement>("[data-testid=team-chat-reply-quote]")!;
+    expect(quote.getAttribute("href")).toBe(`/#comment-${quoted}`);
+    expect(quote.textContent).toBe("AtlasVenue options are in the doc");
+    expect(container.querySelector("[data-testid=team-chat-message]")?.textContent).toContain("Book the second one");
+    const replying = container.querySelector<HTMLElement>("[data-testid=team-chat-replying]")!;
+    expect(replying.textContent).toContain("Replying to Ama");
+    await act(async () => replying.querySelector<HTMLButtonElement>("button[aria-label='Cancel reply']")!.click());
+    expect(onCancelReply).toHaveBeenCalled();
+  });
+
   it("opens on desktop with the thread in its own scrolling pane, at the newest message", async () => {
     await render({ comments: [message({ user: "u-ama" }, "2026-10-15T09:00:00")] });
     const scroller = container.querySelector<HTMLElement>("[data-team-chat-scroller]");

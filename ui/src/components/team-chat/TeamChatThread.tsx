@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import { ArrowDown, Bot, Loader2, PaperclipIcon, SendHorizontal } from "lucide-react";
-import type { Agent, IssueComment, IssueThreadInteraction } from "@greatstone/shared";
+import { ArrowDown, Bot, Loader2, PaperclipIcon, SendHorizontal, X } from "lucide-react";
+import { parseTeamChatReply, type Agent, type IssueComment, type IssueThreadInteraction } from "@greatstone/shared";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { TypingDots } from "@/components/ConversationList";
 import { deriveInitials } from "@/components/Identity";
@@ -92,6 +92,9 @@ export interface TeamChatThreadProps {
   renderMessageBody?: (message: IssueComment, own: boolean) => ReactNode | null;
   /** Under each message (reactions). */
   renderMessageFooter?: (message: IssueComment, own: boolean) => ReactNode | null;
+  /** The message the next send answers; shown above the message box. */
+  replyTo?: { name: string; snippet: string } | null;
+  onCancelReply?: () => void;
 }
 
 /**
@@ -115,6 +118,8 @@ export function TeamChatThread({
   renderInteraction,
   renderMessageBody,
   renderMessageFooter,
+  replyTo = null,
+  onCancelReply,
 }: TeamChatThreadProps) {
   const rows = useMemo(
     () => buildTeamChatRows(comments, currentUserId, renderInteraction ? interactions : []),
@@ -268,6 +273,8 @@ export function TeamChatThread({
             draftKey={draftKey}
             imageUploadHandler={imageUploadHandler}
             onSend={onSend}
+            replyTo={replyTo}
+            onCancelReply={onCancelReply}
           />
         )}
       </div>
@@ -414,9 +421,7 @@ function MessageBubble({
       ) : richBody ? (
         richBody
       ) : (
-        <MarkdownBody className={cn("text-sm", own && "paperclip-markdown-on-accent")} softBreaks linkIssueReferences>
-          {message.body}
-        </MarkdownBody>
+        <ReplyAwareBody body={message.body} own={own} />
       )}
       {companyId && !deleted ? (
         <PluginSlotOutlet
@@ -445,16 +450,47 @@ function MessageBubble({
   );
 }
 
+/** A reply shows the message it answers as a small quote that jumps to it. */
+function ReplyAwareBody({ body, own }: { body: string; own: boolean }) {
+  const reply = parseTeamChatReply(body);
+  const text = (
+    <MarkdownBody className={cn("text-sm", own && "paperclip-markdown-on-accent")} softBreaks linkIssueReferences>
+      {reply ? reply.text : body}
+    </MarkdownBody>
+  );
+  if (!reply) return text;
+  return (
+    <>
+      <Link
+        to={{ hash: `comment-${reply.commentId}` }}
+        data-testid="team-chat-reply-quote"
+        className={cn(
+          "mb-1 block rounded-lg border-l-2 px-2 py-1 text-xs no-underline",
+          own ? "border-current/60 bg-black/10 text-current" : "border-primary bg-background/60 text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <span className="font-medium">{reply.name}</span>
+        {reply.snippet ? <span className="line-clamp-2">{reply.snippet}</span> : null}
+      </Link>
+      {text}
+    </>
+  );
+}
+
 function TeamChatComposer({
   mentions,
   draftKey,
   imageUploadHandler,
   onSend,
+  replyTo = null,
+  onCancelReply,
 }: {
   mentions?: MentionOption[];
   draftKey?: string;
   imageUploadHandler?: (file: File) => Promise<string>;
   onSend: (body: string) => Promise<void>;
+  replyTo?: { name: string; snippet: string } | null;
+  onCancelReply?: () => void;
 }) {
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
@@ -507,8 +543,24 @@ function TeamChatComposer({
     }
   }
 
+  useEffect(() => {
+    if (replyTo) editorRef.current?.focus();
+  }, [replyTo]);
+
   return (
-    // One card, like the agent chat composer: attach, the message and send share a frame.
+    <div>
+    {replyTo ? (
+      <div className="mb-1.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-muted px-2.5 py-1.5 text-xs" data-testid="team-chat-replying">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">Replying to {replyTo.name}</div>
+          {replyTo.snippet ? <div className="truncate text-muted-foreground">{replyTo.snippet}</div> : null}
+        </div>
+        <Button type="button" variant="ghost" size="icon" className="size-6 shrink-0 rounded-full" aria-label="Cancel reply" onClick={onCancelReply}>
+          <X className="size-3.5" />
+        </Button>
+      </div>
+    ) : null}
+    {/* One card, like the agent chat composer: attach, the message and send share a frame. */}
     <div className="flex items-end gap-1 rounded-2xl border border-border bg-card p-1.5 shadow-sm focus-within:border-ring">
       {imageUploadHandler ? (
         <>
@@ -555,6 +607,7 @@ function TeamChatComposer({
       >
         {sending ? <Loader2 className="size-4 animate-spin" /> : <SendHorizontal className="size-4" />}
       </Button>
+    </div>
     </div>
   );
 }

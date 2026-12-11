@@ -137,7 +137,8 @@ function decodeEntities(text: string): string {
 }
 
 export function teamChatSnippet(markdown: string, limit = 140): string {
-  const text = decodeEntities(markdown)
+  // A reply previews as the reply, not the quote it starts with.
+  const text = decodeEntities(parseTeamChatReply(markdown)?.text || markdown)
     .replace(/\[([^\]]*)]\([^)]*\)/g, "$1")
     .replace(/[*_`>#~]/g, "")
     .replace(/\s+/g, " ")
@@ -278,4 +279,32 @@ export type ToggleTeamChatReaction = z.infer<typeof toggleTeamChatReactionSchema
 export interface TeamChatReactionSummary {
   commentId: string;
   reactions: Array<{ emoji: string; by: Array<{ type: "user" | "agent"; id: string; name: string }>; mine: boolean }>;
+}
+
+/**
+ * A reply to one message carries a one-line quote first:
+ * `> ↩ [Ben](#comment-<id>): what Ben said` then a blank line and the reply.
+ * Plain markdown, so it reads well anywhere (agents, phones, exports).
+ */
+const TEAM_CHAT_REPLY_RE = /^>\s*↩\s*\[([^\]\n]+)]\(#comment-([0-9a-f-]{36})\):?[ \t]*([^\n]*)(?:\n\s*\n?)?([\s\S]*)$/i;
+
+export function teamChatReplyBody(to: { commentId: string; name: string; body: string }, reply: string): string {
+  const name = to.name.replace(/[[\]\n]/g, " ").trim() || "message";
+  const snippet = teamChatSnippet(to.body, 100);
+  return `> ↩ [${name}](#comment-${to.commentId})${snippet ? `: ${snippet}` : ""}\n\n${reply.trim()}`;
+}
+
+export interface TeamChatReply {
+  commentId: string;
+  name: string;
+  snippet: string;
+  /** The reply itself, without the quote. */
+  text: string;
+}
+
+/** The message a reply answers, or null when the message is not a reply. */
+export function parseTeamChatReply(body: string): TeamChatReply | null {
+  const match = TEAM_CHAT_REPLY_RE.exec(body ?? "");
+  if (!match) return null;
+  return { name: match[1]!.trim(), commentId: match[2]!.toLowerCase(), snippet: match[3]!.trim(), text: match[4]!.trim() };
 }

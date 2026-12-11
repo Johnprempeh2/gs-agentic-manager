@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SmilePlus } from "lucide-react";
+import { Reply, SmilePlus } from "lucide-react";
 import { TEAM_CHAT_REACTIONS, type TeamChatReactionSummary } from "@greatstone/shared";
 import { cn } from "@/lib/utils";
 
@@ -9,12 +9,15 @@ export function TeamChatReactions({
   own = false,
   alwaysShowPicker = false,
   onToggle,
+  onReply,
 }: {
   reactions?: TeamChatReactionSummary["reactions"];
   own?: boolean;
   /** Phones have no hover, so the add button stays visible there. */
   alwaysShowPicker?: boolean;
   onToggle: (emoji: string) => void;
+  /** Reply to this message (quotes it in the message box). */
+  onReply?: () => void;
 }) {
   const [picking, setPicking] = useState(false);
   return (
@@ -67,6 +70,20 @@ export function TeamChatReactions({
           <SmilePlus aria-hidden="true" className="size-3.5" />
         </button>
       )}
+      {onReply ? (
+        <button
+          type="button"
+          aria-label="Reply"
+          title="Reply"
+          onClick={onReply}
+          className={cn(
+            "rounded-full p-0.5 text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            !alwaysShowPicker && "opacity-0 group-hover/row:opacity-100",
+          )}
+        >
+          <Reply aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 }

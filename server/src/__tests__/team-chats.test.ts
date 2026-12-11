@@ -14,7 +14,7 @@ import {
   issueReadStates,
   issues,
 } from "@greatstone/db";
-import { TEAM_CHAT_ORIGIN_KIND, type TeamChatSummary } from "@greatstone/shared";
+import { TEAM_CHAT_ORIGIN_KIND, teamChatReplyBody, type TeamChatSummary } from "@greatstone/shared";
 import { beforeEach, expect, it, vi } from "vitest";
 
 // Wakes are recorded instead of run: the comment route queues them after it answers.
@@ -261,6 +261,26 @@ describeEmbeddedPostgres("team chats", () => {
     const runA = await runFor(companyId, a.id, chat.id);
     const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
     expect((await fromA("Beacon might know")).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+  });
+
+  it("wakes the agent whose message a person replies to, and nobody for a reply to a person", async () => {
+    const { companyId, alice, carol, a, chat } = await seed();
+    const runA = await runFor(companyId, a.id, chat.id);
+    const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
+    const atlasSaid = await fromA("Venue options are in the doc");
+    expect(atlasSaid.status).toBe(201);
+    await settle();
+    wakes.length = 0;
+
+    const reply = teamChatReplyBody({ commentId: atlasSaid.body.id, name: "Atlas", body: "Venue options are in the doc" }, "Book the second one");
+    expect((await say(alice.actor, chat.id, reply)).status).toBe(201);
+    await vi.waitFor(() => expect(wakes).toEqual([{ agentId: a.id, reason: "issue_comment_mentioned" }]));
+
+    wakes.length = 0;
+    const carolSaid = await say(carol.actor, chat.id, "Who has the keys?");
+    expect((await say(alice.actor, chat.id, teamChatReplyBody({ commentId: carolSaid.body.id, name: "Carol", body: "Who has the keys?" }, "Me"))).status).toBe(201);
     await settle();
     expect(wakes).toEqual([]);
   });

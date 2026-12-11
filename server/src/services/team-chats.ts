@@ -23,6 +23,7 @@ import {
   directMessageOriginId,
   extractAgentMentionIds,
   findNamedAgents,
+  parseTeamChatReply,
   extractUserMentionIds,
   teamChatAgentHops,
   teamChatAlertReason,
@@ -53,7 +54,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript).
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript). When you answer one message among several, reply to it: start your message with the line "> ↩ [Their name](#comment-{message id}): a few words of what they said", then a blank line, then your answer. A reply to your own message is addressed to you.
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -609,6 +610,16 @@ export function teamChatService(
       if (author.type === "user" && memberAgentIds.length) {
         const nameOf = await names(memberAgentIds.map((id) => ({ type: "agent", id })));
         named = findNamedAgents(body, memberAgentIds.map((id) => ({ id, name: nameOf("agent", id) })));
+        // Replying to an agent's message asks that agent, like a mention.
+        const reply = parseTeamChatReply(body);
+        if (reply) {
+          const [quoted] = await db
+            .select({ authorAgentId: issueComments.authorAgentId })
+            .from(issueComments)
+            .where(and(eq(issueComments.id, reply.commentId), eq(issueComments.issueId, chat.id)))
+            .limit(1);
+          if (quoted?.authorAgentId && memberAgentIds.includes(quoted.authorAgentId)) named.push(quoted.authorAgentId);
+        }
       }
       const mentioned = [...new Set([...linked, ...named])].filter((id) => !(author.type === "agent" && author.id === id));
       if (!mentioned.length) return [];

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Bot, Sparkles, User, UserPlus, Vote, X } from "lucide-react";
-import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, parseTeamChatPollCommand, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
+import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, parseTeamChatPollCommand, parseTeamChatReply, teamChatReplyBody, teamChatSnippet, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
@@ -63,6 +63,8 @@ export function TeamChat() {
   const { pushToast } = useToastActions();
   const [adding, setAdding] = useState(false);
   const [polling, setPolling] = useState(false);
+  const [replyTo, setReplyTo] = useState<{ commentId: string; name: string; body: string } | null>(null);
+  useEffect(() => setReplyTo(null), [chatId]);
   // What the reader missed, as it stood when they opened the chat (reading it clears the count).
   const [missed, setMissed] = useState<{ chatId: string; count: number } | null>(null);
   const [catchingUp, setCatchingUp] = useState(false);
@@ -409,6 +411,7 @@ export function TeamChat() {
                 reactions={reactionsById.get(message.id)}
                 own={own}
                 alwaysShowPicker={isMobile}
+                onReply={() => setReplyTo({ commentId: message.id, name: senderName(message), body: parseTeamChatReply(message.body)?.text ?? message.body })}
                 onToggle={(emoji) => {
                   void teamChatsApi.react(summary.id, message.id, emoji)
                     .then((next) => client.setQueryData(reactionsKey, next))
@@ -417,15 +420,19 @@ export function TeamChat() {
               />
             );
           }}
-          onSend={async (body) => {
+          replyTo={replyTo ? { name: replyTo.name, snippet: teamChatSnippet(replyTo.body, 100) } : null}
+          onCancelReply={() => setReplyTo(null)}
+          onSend={async (typed) => {
+            const body = replyTo ? teamChatReplyBody(replyTo, typed) : typed;
             // "/poll Question | Option | Option" starts a poll instead of sending the text.
-            const poll = group ? parseTeamChatPollCommand(body) : null;
+            const poll = group ? parseTeamChatPollCommand(typed) : null;
             if (poll) {
               await teamChatsApi.createPoll(summary.id, poll);
               await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
               return;
             }
             await issuesApi.addComment(summary.id, body);
+            setReplyTo(null);
             await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
           }}
         />
