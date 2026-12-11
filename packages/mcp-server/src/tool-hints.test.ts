@@ -20,6 +20,7 @@ const WRITES = [
   "deep_dive_propose_record",
   "messaging_send",
   "missions_propose",
+  "missions_start_from_reply",
   "standing_orders_create",
   "standing_orders_stop",
   "paperclipControlIssueWorkspaceServices",

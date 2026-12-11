@@ -20,7 +20,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { missionRoutes } from "../routes/missions.js";
 import { agentMessageService } from "../services/agent-messages.js";
-import { defaultMissionMessage, missionService, nextCheckInAt } from "../services/missions.js";
+import { defaultMissionMessage, isClearYes, missionService, nextCheckInAt } from "../services/missions.js";
 import {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -39,6 +39,17 @@ describe("nextCheckInAt", () => {
   it("never returns a time before the start", () => {
     const from = new Date("2026-12-11T10:00:00Z");
     expect(nextCheckInAt(from, 0).getTime()).toBeGreaterThan(from.getTime());
+  });
+});
+
+describe("isClearYes", () => {
+  it("accepts a short plain yes and refuses anything that hedges, asks or changes the plan", () => {
+    for (const yes of ["yes", "Yes!", "yeah go ahead", "Do it", "set it up please", "ok", "\u{1F44D}", "\u{1F44D}\u{1F3FD}", "Sounds good, thanks", "Let's do it"]) {
+      expect(isClearYes(yes), yes).toBe(true);
+    }
+    for (const not of ["no", "yes but change step 2", "yesterday was busy", "ok?", "wait", "not yet", "yes, later", "hmm", "Go to the bank instead", "x".repeat(200)]) {
+      expect(isClearYes(not), not).toBe(false);
+    }
   });
 });
 
@@ -316,5 +327,34 @@ describeEmbeddedPostgres("missions", () => {
     expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
     const [after] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
     expect((after!.payload as unknown as MissionPlanPayload).notifiedDoneKeys).toEqual(["requirements", "form", "appointment"]);
+  });
+
+  it("starts a mission from the person's own typed yes in the card's chat, and refuses anything else", async () => {
+    const { companyId, john, everest } = await seed();
+    const svc = service();
+    const proposed = await svc.propose(companyId, everest.id, visaPlan(john));
+    const app = agentApp(companyId, everest.id);
+    const say = async (body: string, author: { userId?: string; agentId?: string }) => {
+      clock = new Date(clock.getTime() + 60_000);
+      const [comment] = await ctx.db.insert(issueComments).values({
+        companyId, issueId: proposed.issueId, body, createdAt: clock, updatedAt: clock,
+        authorUserId: author.userId ?? null, authorAgentId: author.agentId ?? null, authorType: author.agentId ? "agent" : "user",
+      }).returning();
+      return comment!.id;
+    };
+    const start = (commentId: string) => request(app).post(`/api/agents/me/missions/${proposed.approvalId}/start`).send({ commentId });
+
+    expect((await start(await say("yes but change step 2", { userId: john }))).status).toBe(422);
+    expect((await start(await say("yes", { agentId: everest.id }))).status).toBe(422);
+    const ok = await start(await say("Yes, go ahead", { userId: john }));
+    expect(ok.status).toBe(200);
+    expect(ok.body.missionIssueId).toBeTruthy();
+    const [approval] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    expect(approval!.status).toBe("approved");
+    expect(approval!.decidedByUserId).toBe(john);
+    expect(approval!.decisionNote).toContain("Yes, go ahead");
+    const again = await start(await say("yes", { userId: john }));
+    expect(again.body).toMatchObject({ alreadyStarted: true, missionIssueId: ok.body.missionIssueId });
+    expect(await ctx.db.select().from(issues).where(eq(issues.originKind, MISSION_ORIGIN_KIND))).toHaveLength(1);
   });
 });

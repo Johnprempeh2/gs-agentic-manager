@@ -113,9 +113,18 @@ export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "ch
   startedAt?: string;
   nextCheckInAt?: string;
   lastCheckInAt?: string;
+  /** The chat and message that carry the card, so a typed "yes" there can start it. */
+  chatIssueId?: string;
+  cardCommentId?: string;
   /** Step keys whose completion the person has been told about. */
   notifiedDoneKeys?: string[];
 }
+
+/** The person typed yes instead of tapping: the agent passes their message. */
+export const startMissionFromReplySchema = z
+  .object({ commentId: z.string().uuid() })
+  .strict();
+export type StartMissionFromReply = z.infer<typeof startMissionFromReplySchema>;
 
 export interface MissionProposalResult {
   approvalId: string;

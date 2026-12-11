@@ -58,6 +58,13 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
       async (input) => client.requestJson("POST", "/agents/me/missions", { body: input }),
     ),
     makeTool(
+      "missions_start_from_reply",
+      "When the person answers a mission plan card in words with a clear yes (\"yes\", \"go ahead\", \"do it\", a thumbs up), for example by text, start it from their message: pass the plan's approvalId and their message's commentId. A reply that asks, hedges or changes the plan is refused; answer it and propose again if needed.",
+      mcpToolHints("write"),
+      z.object({ approvalId: z.string().uuid(), commentId: z.string().uuid() }),
+      async ({ approvalId, commentId }) => client.requestJson("POST", `/agents/me/missions/${encodeURIComponent(approvalId)}/start`, { body: { commentId } }),
+    ),
+    makeTool(
       "missions_list",
       "List the missions you run or proposed (open ones; all: true includes closed), with each step's task and status. Check it before proposing so you never send a duplicate.",
       mcpToolHints("read"),

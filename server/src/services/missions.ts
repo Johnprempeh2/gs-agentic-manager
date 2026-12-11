@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { agents, approvals, issues, type Db } from "@greatstone/db";
+import { agents, approvals, issueComments, issues, type Db } from "@greatstone/db";
 import {
   MISSION_APPROVAL_TYPE,
   MISSION_CHECK_IN_HOURS,
@@ -190,6 +190,7 @@ export function missionService(
     }
     // Not linked to the chat: on approval the owning agent is woken on the
     // mission task (the approval's linked issue), never on the conversation.
+    await setPayload(approval, { chatIssueId: sent.issueId, cardCommentId: sent.commentId });
     await logActivity(db, {
       companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
       action: "mission.proposed", entityType: "approval", entityId: approval.id,
@@ -301,6 +302,59 @@ export function missionService(
         .where(and(eq(approvals.id, approval.id), eq(approvals.status, "approved")));
       throw error;
     }
+  }
+
+  /**
+   * The person answered the card in words ("yes, do it") instead of tapping,
+   * for example by text from their phone. Their own message is their
+   * approval: it must be theirs, in the chat that carries the card, after the
+   * card, short and a clear yes. Anything else is refused and the card stays.
+   */
+  async function startFromReply(companyId: string, agentId: string, approvalId: string, commentId: string, meta: { runId?: string | null } = {}) {
+    const [approval] = await db
+      .select()
+      .from(approvals)
+      .where(and(eq(approvals.id, approvalId), eq(approvals.companyId, companyId), eq(approvals.type, MISSION_APPROVAL_TYPE)));
+    const plan = approval?.payload as unknown as MissionPlanPayload | undefined;
+    if (!approval || !plan || (plan.proposedByAgentId ?? approval.requestedByAgentId) !== agentId) {
+      throw notFound("No mission plan with that id that you proposed");
+    }
+    if (approval.status === "approved" && plan.missionIssueId) {
+      return { approvalId, missionIssueId: plan.missionIssueId, alreadyStarted: true };
+    }
+    if (approval.status !== "pending" && approval.status !== "revision_requested") {
+      throw unprocessable(`That plan is ${approval.status}. Propose a fresh one if they still want it.`);
+    }
+    if (!plan.chatIssueId || !plan.cardCommentId) {
+      throw unprocessable("This plan has no chat card to answer. Ask them to tap Set it up.");
+    }
+    const rows = await db
+      .select({ id: issueComments.id, issueId: issueComments.issueId, authorUserId: issueComments.authorUserId, authorAgentId: issueComments.authorAgentId, body: issueComments.body, createdAt: issueComments.createdAt, deletedAt: issueComments.deletedAt })
+      .from(issueComments)
+      .where(inArray(issueComments.id, [commentId, plan.cardCommentId]));
+    const reply = rows.find((row) => row.id === commentId);
+    const card = rows.find((row) => row.id === plan.cardCommentId);
+    if (!reply || reply.deletedAt || reply.issueId !== plan.chatIssueId) {
+      throw unprocessable("That message is not in the chat that carries this plan.");
+    }
+    if (reply.authorAgentId || reply.authorUserId !== plan.userId) {
+      throw unprocessable("Only the person the plan is for can say yes to it.");
+    }
+    if (card && reply.createdAt.getTime() < card.createdAt.getTime()) {
+      throw unprocessable("That message came before the plan. Ask them again.");
+    }
+    if (!isClearYes(reply.body)) {
+      throw unprocessable("That reply is not a clear yes. Ask a short question, or ask them to tap Set it up.");
+    }
+    const resolved = await approvalsSvc.approve(approvalId, plan.userId, `Approved by reply in chat: "${reply.body.trim().slice(0, 120)}"`);
+    const started = resolved.applied ? await applyApproval(resolved.approval, plan.userId) : resolved.approval;
+    await logActivity(db, {
+      companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+      action: "mission.approved_by_reply", entityType: "approval", entityId: approvalId,
+      details: { commentId, forUserId: plan.userId },
+    });
+    const missionIssueId = (started.payload as unknown as MissionPlanPayload).missionIssueId ?? null;
+    return { approvalId, missionIssueId, alreadyStarted: false };
   }
 
   /** Missions for one person (or everyone), newest first, with step progress. */
@@ -443,7 +497,17 @@ export function missionService(
     return summary;
   }
 
-  return { propose, applyApproval, list, wakeDueCheckIns, notifyStepProgress, getForAgent };
+  return { propose, applyApproval, startFromReply, list, wakeDueCheckIns, notifyStepProgress, getForAgent };
+}
+
+const YES_START = /^\s*(yes|yeah|yep|yup|ya|sure|ok|okay|k|go|go ahead|go for it|do it|set it up|please do|sounds good|let'?s do it|let'?s go|approve|approved|perfect|great|lovely|brilliant|absolutely|definitely|100%|\u{1F44D})(?=$|[\s,.!:;)\u{1F44D}\u{1F3FB}-\u{1F3FF}])/iu;
+const NOT_YES = /\b(no|not|don'?t|do not|wait|later|hold|stop|change|instead|but|cancel|unless)\b|\?/i;
+
+/** A short, plain yes; anything that hedges, asks or changes the plan is not one. */
+export function isClearYes(body: string): boolean {
+  const text = body.trim();
+  if (!text || text.length > 120) return false;
+  return YES_START.test(text) && !NOT_YES.test(text);
 }
 
 function pickPlan(p: MissionPlanPayload): ProposeMission {
@@ -515,7 +579,7 @@ export const MISSION_CHAT_NOTE = [
   "",
   "Missions (you are this person's chief of staff):",
   "Listen for goals and errands that take real steps over days or weeks: a visa or passport, a move, a trip, a hire, a launch, a filing or tax return, a purchase, an event, a client deliverable. When you spot one, do not stop at an answer. Research what it really takes from official sources (requirements, fees, lead times, appointment slots, documents), then propose a mission: POST /api/agents/me/missions (MCP: missions_propose) with userId, title, outcome, targetDate, 3 to 12 steps (each with owner \"agent\" for what you or your team can do, such as research, drafting, filling forms, finding slots, or \"person\" for what only they can do, such as signing, paying, attending; dueDate working back from the deadline; after for order), a checklist of documents and things to gather, notes with sources, costs and risks, and checkIn (daily, every_2_days, twice_weekly or weekly). Write message in your own voice: what you will handle and the first thing you need from them.",
-  "They get one card (or an APPROVE code by text). Their yes sets up the tasks and check-ins at once; you are then woken to start. Propose only when it is real and worth it; if the deadline or a key fact is unknown, ask one short question first. Check GET /api/agents/me/missions before proposing so you never send a duplicate, and answer questions about a mission from it.",
+  "They get one card (or an APPROVE code by text). Their yes sets up the tasks and check-ins at once; you are then woken to start. If they answer the card in words with a clear yes instead (\"yes\", \"go ahead\", a thumbs up), start it yourself: POST /api/agents/me/missions/{approvalId}/start with their message's commentId (MCP: missions_start_from_reply), then carry on. Propose only when it is real and worth it; if the deadline or a key fact is unknown, ask one short question first. Check GET /api/agents/me/missions before proposing so you never send a duplicate, and answer questions about a mission from it.",
   "Standing orders: when they ask for something on a schedule (\"every Friday send me the new leads\", \"each morning check for a visa slot and tell me when one opens\"), set it up at once with POST /api/agents/me/standing-orders (MCP: standing_orders_create): title, full instructions, kind report or watch, a five-field cron in their time zone and a scheduleLabel as they would say it. List them with GET /api/agents/me/standing-orders and stop one with DELETE /api/agents/me/standing-orders/{routineId} when they ask.",
   "Also anticipate: when you notice something they will need next (a deadline coming up, a document expiring, a quicker or cheaper route, a risk), say it in one line and offer to handle it.",
 ].join("\n");

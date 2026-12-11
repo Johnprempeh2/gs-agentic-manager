@@ -441,6 +441,7 @@ import {
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
   proposeMissionSchema,
+  startMissionFromReplySchema,
   createStandingOrderSchema,
 } from "@greatstone/shared";
 import {
@@ -4094,6 +4095,15 @@ registry.registerPath({
   summary: "Propose a mission to a person: a plan card in their chat; their yes sets up the mission task, step tasks and check-ins (executive agents only)",
   request: { body: { content: { "application/json": { schema: proposeMissionSchema } } } },
   responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/missions/{approvalId}/start",
+  tags: ["agents"],
+  summary: "Start a proposed mission because the person said a clear yes in the chat that carries its card (their message id is the approval)",
+  request: { params: z.object({ approvalId: z.string().uuid() }), body: { content: { "application/json": { schema: startMissionFromReplySchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
 });
 
 registry.registerPath({

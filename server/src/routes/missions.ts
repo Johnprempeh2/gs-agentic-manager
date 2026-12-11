@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import type { Db } from "@greatstone/db";
-import { proposeMissionSchema } from "@greatstone/shared";
+import { proposeMissionSchema, startMissionFromReplySchema } from "@greatstone/shared";
 import { unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { missionService, type MissionService } from "../services/missions.js";
@@ -24,6 +24,12 @@ export function missionRoutes(db: Db, opts: { service?: MissionService } = {}) {
   router.post("/agents/me/missions", validate(proposeMissionSchema), async (req, res) => {
     const { agentId, companyId, runId } = agentActor(req);
     res.status(201).json(await missions.propose(companyId, agentId, req.body, { runId }));
+  });
+
+  /** The person said yes in words (for example by text): start the mission from their message. */
+  router.post("/agents/me/missions/:approvalId/start", validate(startMissionFromReplySchema), async (req, res) => {
+    const { agentId, companyId, runId } = agentActor(req);
+    res.json(await missions.startFromReply(companyId, agentId, req.params.approvalId as string, req.body.commentId, { runId }));
   });
 
   /** The missions this agent runs or has proposed; ?all=true includes closed ones. */

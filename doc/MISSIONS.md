@@ -14,7 +14,12 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
    `missions_propose`). The server stores the plan on a `mission_plan`
    approval that is routed to the person, and sends one message with the plan
    card in their chat. On a mirrored phone chat the card arrives as an
-   `APPROVE <code>` text.
+   `APPROVE <code>` text. If the person answers in words with a clear yes
+   ("yes", "go ahead", a thumbs up), the agent calls
+   `POST /api/agents/me/missions/{approvalId}/start` with their message id
+   (MCP `missions_start_from_reply`). The server checks that the message is
+   theirs, in the chat that carries the card, after it, short and a plain yes
+   (`isClearYes`); then it approves in their name.
 3. **Set up.** When the person taps **Set it up** (or texts the code), the
    approve route calls `missionService.applyApproval`:
    - one mission task (`origin_kind = mission`), owned by the agent, for the
