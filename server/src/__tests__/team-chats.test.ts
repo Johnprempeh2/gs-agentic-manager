@@ -395,7 +395,11 @@ describeEmbeddedPostgres("team chats", () => {
       doneTasks: 1,
       openPolls: [{ question: "Launch day?", voted: 0, people: 2 }],
       pendingCards: 0,
+      decisions: [],
     });
+    await say(alice.actor, chat.id, "**Decided:** we launch on Friday in Leeds");
+    const withDecision = await request(app(alice.actor)).get(`/api/team-chats/${chat.id}/open-items`);
+    expect(withDecision.body.decisions).toEqual([expect.objectContaining({ text: "we launch on Friday in Leeds", by: alice.userId })]);
 
     // People outside the chat still cannot see or touch its cards.
     const { bob } = await (async () => ({ bob: await addPerson(companyId, "bob2") }))();

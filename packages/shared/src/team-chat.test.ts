@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findNamedAgents, parseTeamChatPollCommand, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
+import { findNamedAgents, parseTeamChatPollCommand, teamChatDecisionText, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
 
 describe("teamChatAlertReason", () => {
   const john = { type: "user" as const, id: "john" };
@@ -84,5 +84,16 @@ describe("parseTeamChatPollCommand", () => {
     expect(parseTeamChatPollCommand("/poll Lunch? | Pizza")).toBeNull();
     expect(parseTeamChatPollCommand("/poll Lunch? | Pizza | pizza")).toBeNull();
     expect(parseTeamChatPollCommand("poll Lunch? | a | b")).toBeNull();
+  });
+});
+
+describe("teamChatDecisionText", () => {
+  it("reads a decision message, plain or bold", () => {
+    expect(teamChatDecisionText("Decided: we present in person in Leeds on Friday.")).toBe("we present in person in Leeds on Friday.");
+    expect(teamChatDecisionText("**Decided:** Naa owns pricing")).toBe("Naa owns pricing");
+  });
+  it("ignores other messages", () => {
+    expect(teamChatDecisionText("We decided nothing yet")).toBeNull();
+    expect(teamChatDecisionText("Decided:")).toBeNull();
   });
 });

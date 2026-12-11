@@ -25,6 +25,7 @@ import {
   extractUserMentionIds,
   teamChatAgentHops,
   teamChatAlertReason,
+  teamChatDecisionText,
   teamChatPollBody,
   teamChatSnippet,
   type CreateTeamChatPoll,
@@ -50,7 +51,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision, also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -64,7 +65,7 @@ export const TEAM_CHAT_LISTEN_DIRECTIVE = `You listen in this team chat as the t
 Post one short message only when it clearly helps right now, for example:
 - a question in the chat nobody has answered that you can answer with facts (look them up in GSAM: tasks, projects, clients, calendar, memory);
 - work the people agreed on that nobody has captured: post a suggested tasks card (POST /api/issues/{this chat's id}/interactions, kind "suggest_tasks", continuationPolicy "none") with an assignee for each and the owner and date in its description, so one tap creates them;
-- a decision they just made that is worth confirming in one line, so nobody remembers it differently (also save it to GSAM Memory if you have memory tools);
+- a decision they just made that is worth confirming in one line, so nobody remembers it differently: start that message with "Decided:" so the chat lists it (also save it to GSAM Memory if you have memory tools);
 - a date, number or fact that conflicts with what you know;
 - a quicker or better route to what they are trying to do that they have not thought of.
 - people going back and forth between a few options: start a poll (POST /api/team-chats/{this chat's id}/polls with {"question", "options", "multiple": false}) instead of a message.
@@ -846,6 +847,20 @@ export function teamChatService(
       const statusRank: Record<string, number> = { blocked: 0, in_review: 1, in_progress: 2, todo: 3, backlog: 4 };
       open.sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
       const polls = (await this.polls(chat, { type: "user", id: "" })).filter((poll) => !poll.completedAt);
+      const decisionRows = await db
+        .select({ id: issueComments.id, body: issueComments.body, createdAt: issueComments.createdAt, authorAgentId: issueComments.authorAgentId, authorUserId: issueComments.authorUserId })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.body} ~* '^\\s*(\\*\\*)?decided'`))
+        .orderBy(desc(issueComments.createdAt))
+        .limit(10);
+      const decisionAuthor = await names(decisionRows.flatMap((row) =>
+        row.authorAgentId ? [{ type: "agent", id: row.authorAgentId }] : row.authorUserId ? [{ type: "user", id: row.authorUserId }] : []));
+      const decisions = decisionRows.flatMap((row) => {
+        const text = teamChatDecisionText(row.body);
+        if (!text) return [];
+        const by = row.authorAgentId ? decisionAuthor("agent", row.authorAgentId) : row.authorUserId ? decisionAuthor("user", row.authorUserId) : "System";
+        return [{ commentId: row.id, text, at: row.createdAt.toISOString(), by }];
+      });
       return {
         tasks: open.map((row) => ({
           id: row.id,
@@ -858,6 +873,7 @@ export function teamChatService(
         doneTasks: taskRows.filter((row) => row.status === "done").length,
         openPolls: polls.map((poll) => ({ commentId: poll.commentId, question: poll.question, voted: poll.voted, people: poll.people })),
         pendingCards: cards.filter((card) => card.status === "pending").length,
+        decisions,
       };
     },
 

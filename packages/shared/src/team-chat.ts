@@ -249,4 +249,16 @@ export interface TeamChatOpenItems {
   doneTasks: number;
   openPolls: Array<{ commentId: string; question: string; voted: number; people: number }>;
   pendingCards: number;
+  /** Decisions the chat made (messages that start "Decided:"), newest first. */
+  decisions: Array<{ commentId: string; text: string; at: string; by: string }>;
+}
+
+/** A message that records a decision starts with this word, so the chat can list them. */
+export const TEAM_CHAT_DECISION_PREFIX_RE = /^\s*(?:\*\*)?decided:?(?:\*\*)?:?\s*/i;
+
+/** The decision itself, or null when the message is not one. */
+export function teamChatDecisionText(body: string): string | null {
+  if (!TEAM_CHAT_DECISION_PREFIX_RE.test(body)) return null;
+  const text = teamChatSnippet(body.replace(TEAM_CHAT_DECISION_PREFIX_RE, ""), 200);
+  return text || null;
 }

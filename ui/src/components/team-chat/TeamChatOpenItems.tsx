@@ -30,6 +30,7 @@ export function TeamChatOpenItems({ items }: { items: OpenItems }) {
     items.tasks.length ? `${items.tasks.length} open task${items.tasks.length === 1 ? "" : "s"}` : null,
     items.openPolls.length ? `${items.openPolls.length} poll${items.openPolls.length === 1 ? "" : "s"} waiting` : null,
     items.pendingCards ? `${items.pendingCards} card${items.pendingCards === 1 ? "" : "s"} to answer` : null,
+    items.decisions?.length ? `${items.decisions.length} decision${items.decisions.length === 1 ? "" : "s"}` : null,
   ].filter(Boolean);
   if (!parts.length) return null;
   const late = items.tasks.some((task) => dueLabel(task.dueDate)?.late);
@@ -62,6 +63,14 @@ export function TeamChatOpenItems({ items }: { items: OpenItems }) {
               </li>
             );
           })}
+          {(items.decisions ?? []).map((decision) => (
+            <li key={decision.commentId} className="flex min-w-0 items-center gap-2">
+              <a href={`#comment-${decision.commentId}`} className="min-w-0 flex-1 truncate text-foreground hover:underline">
+                Decided: {decision.text}
+              </a>
+              <span className="shrink-0 text-muted-foreground">{decision.by}</span>
+            </li>
+          ))}
           {items.openPolls.map((poll) => (
             <li key={poll.commentId} className="flex min-w-0 items-center gap-2">
               <a href={`#comment-${poll.commentId}`} className="min-w-0 flex-1 truncate text-foreground hover:underline">Poll: {poll.question}</a>
