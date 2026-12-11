@@ -4109,6 +4109,21 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/agents/me/numbers",
+  tags: ["agents"],
+  summary: "Company numbers by month (new leads, deals won, open pipeline by stage, AI spend) with a one-line answer and a chart ready for /agents/me/charts (Everest and executive agents only)",
+  request: {
+    query: z.object({
+      metric: z.enum(["new_leads", "deals_won", "pipeline_by_stage", "ai_spend"]),
+      months: z.coerce.number().int().min(1).max(12).optional(),
+      pipelineKey: z.string().optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/agents/me/org-health",
   tags: ["agents"],
   summary: "List failing agents and stuck, blocked or unowned work across the team, each with the fix to try first (Everest and executive agents only)",

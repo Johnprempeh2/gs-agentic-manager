@@ -1,11 +1,12 @@
 import { Router, type Request } from "express";
 import type { Db } from "@greatstone/db";
 import { sendAgentMessageSchema } from "@greatstone/shared";
-import { unauthorized, unprocessable } from "../errors.js";
+import { badRequest, unauthorized, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { agentMessageService, type AgentMessageService } from "../services/agent-messages.js";
 import { moneyRadarService } from "../services/money-radar.js";
 import { orgHealthService } from "../services/org-health.js";
+import { COMPANY_NUMBER_METRICS, companyNumbersService, type CompanyNumberMetric } from "../services/company-numbers.js";
 import { outreachInsightsService } from "../services/outreach-insights.js";
 
 // Agent messages (John, 6 Dec 2026): Everest and the executive agents message
@@ -54,6 +55,22 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
    * Money radar: leads, deals and packs going cold, ranked by value at stake,
    * each with the next step to draft. Same people as messaging may read it.
    */
+  // Ask the company, get a chart (ideas lab): numbers shaped for /agents/me/charts.
+  router.get("/agents/me/numbers", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    await messages.assertExecutive(companyId, agentId);
+    const metric = String(req.query.metric ?? "");
+    if (!(COMPANY_NUMBER_METRICS as readonly string[]).includes(metric)) {
+      throw badRequest(`metric must be one of ${COMPANY_NUMBER_METRICS.join(", ")}`);
+    }
+    const months = typeof req.query.months === "string" ? Number(req.query.months) : undefined;
+    const pipelineKey = typeof req.query.pipelineKey === "string" && req.query.pipelineKey.trim() ? req.query.pipelineKey.trim() : undefined;
+    res.json(await companyNumbersService(db).get(companyId, metric as CompanyNumberMetric, {
+      months: months !== undefined && Number.isFinite(months) ? months : undefined,
+      pipelineKey,
+    }));
+  });
+
   // Self-healing org (ideas lab): failing agents and stuck work, each with the fix to try first.
   router.get("/agents/me/org-health", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
