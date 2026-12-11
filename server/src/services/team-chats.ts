@@ -267,16 +267,17 @@ export function teamChatService(
     }
   }
 
-  async function createChat(companyId: string, actorUserId: string, input: { title: string; originId: string | null }) {
+  async function createChat(companyId: string, actorOrUserId: string | TeamChatActor, input: { title: string; originId: string | null }) {
+    const actor: TeamChatActor = typeof actorOrUserId === "string" ? { type: "user", id: actorOrUserId } : actorOrUserId;
     const issue = await issuesSvc.create(companyId, {
       title: input.title,
       status: "backlog",
       originKind: TEAM_CHAT_ORIGIN_KIND,
       originId: input.originId,
-      createdByUserId: actorUserId,
+      ...(actor.type === "user" ? { createdByUserId: actor.id } : { createdByAgentId: actor.id }),
     });
     await logActivity(db, {
-      companyId, actorType: "user", actorId: actorUserId,
+      companyId, actorType: actor.type, actorId: actor.id,
       action: "issue.team_chat_opened", entityType: "issue", entityId: issue.id,
       details: { kind: input.originId ? "direct" : "group" },
     });
@@ -353,16 +354,17 @@ export function teamChatService(
    * was added on their phone, so nobody is added without knowing. The actor is
    * never alerted about their own action.
    */
-  async function announceAdded(chat: ChatIssue, actorUserId: string, added: TeamChatActor[], opts: { created?: boolean } = {}) {
-    const others = added.filter((member) => !(member.type === "user" && member.id === actorUserId));
+  async function announceAdded(chat: ChatIssue, actorOrUserId: string | TeamChatActor, added: TeamChatActor[], opts: { created?: boolean } = {}) {
+    const by: TeamChatActor = typeof actorOrUserId === "string" ? { type: "user", id: actorOrUserId } : actorOrUserId;
+    const others = added.filter((member) => !(member.type === by.type && member.id === by.id));
     if (!others.length) return;
     try {
-      const nameOf = await names([{ type: "user", id: actorUserId }, ...others]);
-      const actor = nameOf("user", actorUserId);
+      const nameOf = await names([by, ...others]);
+      const actor = nameOf(by.type, by.id);
       const list = joinNames(others.map((member) => nameOf(member.type, member.id)));
       await postNotice(chat, opts.created ? `${actor} started this group with ${list}` : `${actor} added ${list}`);
       // The person who did it has seen it: it is not unread news for them.
-      await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+      if (by.type === "user") await issuesSvc.markRead(chat.companyId, chat.id, by.id, new Date());
       const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, chat.companyId));
       const url = `/${company?.prefix ?? ""}/messages/${chat.id}`;
       for (const member of others) {
@@ -422,6 +424,66 @@ export function teamChatService(
       await listenIfLead(chat, added);
       await announceAdded(chat, actorUserId, added, { created: true });
       return chat;
+    },
+
+    /**
+     * An agent (Everest, an executive) starts a group with people when a
+     * subject needs several of them together. The agent is a member and the
+     * people are told on their phones, as when a person starts a group.
+     */
+    async createGroupByAgent(companyId: string, agentId: string, input: { title: string; userIds: string[]; agentIds: string[] }) {
+      const userIds = [...new Set(input.userIds)];
+      const agentIds = [...new Set(input.agentIds)].filter((id) => id !== agentId);
+      if (!userIds.length) throw unprocessable("Add at least one person to the group");
+      await assertMembersValid(companyId, userIds, [agentId, ...agentIds]);
+      const issue = await createChat(companyId, { type: "agent", id: agentId }, { title: input.title, originId: null });
+      const added = await addParticipants(companyId, issue.id, agentId, [
+        { type: "agent", id: agentId },
+        ...userIds.map((id) => ({ type: "user" as const, id })),
+        ...agentIds.map((id) => ({ type: "agent" as const, id })),
+      ]);
+      const chat = (await getChat(issue.id))!;
+      await listenIfLead(chat, added);
+      await announceAdded(chat, { type: "agent", id: agentId }, added, { created: true });
+      return chat;
+    },
+
+    /** The groups an agent is in, newest activity first, for its own round-ups. */
+    async listForAgent(companyId: string, agentId: string) {
+      const chats = await db
+        .select({
+          id: issues.id,
+          companyId: issues.companyId,
+          identifier: issues.identifier,
+          title: issues.title,
+          originKind: issues.originKind,
+          originId: issues.originId,
+        })
+        .from(issues)
+        .innerJoin(issueParticipants, and(
+          eq(issueParticipants.issueId, issues.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, agentId),
+        ))
+        .where(and(eq(issues.companyId, companyId), eq(issues.originKind, TEAM_CHAT_ORIGIN_KIND), isNull(issues.hiddenAt)));
+      if (!chats.length) return [];
+      const summaries = await summarise(chats, `agent:${agentId}`);
+      const openPolls = await db
+        .select({ issueId: issueComments.issueId, count: sql<number>`count(*)::int` })
+        .from(issueComments)
+        .where(and(
+          inArray(issueComments.issueId, chats.map((chat) => chat.id)),
+          isNull(issueComments.deletedAt),
+          sql`${issueComments.metadata} -> 'poll' is not null`,
+          sql`(${issueComments.metadata} -> 'poll' ->> 'completedAt') is null`,
+        ))
+        .groupBy(issueComments.issueId);
+      const polls = new Map(openPolls.map((row) => [row.issueId, Number(row.count)]));
+      return summaries.map(({ unreadCount: _unread, muted: _muted, lastMessageFromMe: _mine, ...chat }) => ({
+        ...chat,
+        listening: chat.members.some((member) => member.type === "agent" && member.id === agentId && member.listening),
+        openPolls: polls.get(chat.id) ?? 0,
+      }));
     },
 
     /** The one direct message between two people; reused, never duplicated. */

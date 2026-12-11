@@ -171,6 +171,33 @@ describeEmbeddedPostgres("agent messages", () => {
     expect(unknown.status).toBe(422);
   });
 
+  it("lets Everest start a group with people, then lists it with its open polls", async () => {
+    const { companyId, john, ben, everest, sales, rep } = await seed();
+    const res = await request(agentApp(companyId, everest.id))
+      .post("/api/agents/me/team-chats")
+      .send({ title: "Hult deck", userIds: [john, ben], agentIds: [sales.id], body: "John and Ben, the Hult deck is due Friday. Ben owns pricing, John the story." });
+    expect(res.status).toBe(201);
+    const chatId = res.body.id as string;
+    const members = await ctx.db.select().from(issueParticipants).where(eq(issueParticipants.issueId, chatId));
+    expect(members.map((m) => `${m.principalType}:${m.principalId}`).sort()).toEqual([`agent:${everest.id}`, `agent:${sales.id}`, `user:${ben}`, `user:${john}`].sort());
+    // Everest is the lead, so it listens in the group it started.
+    expect(members.find((m) => m.principalId === everest.id)?.listeningAt).not.toBeNull();
+    const thread = await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, chatId));
+    expect(thread.map((c) => c.body)).toEqual(expect.arrayContaining([
+      "Everest started this group with John, Ben and Sales Lead",
+      expect.stringContaining("Hult deck is due Friday"),
+    ]));
+    expect(thread.find((c) => c.body.includes("due Friday"))?.authorAgentId).toBe(everest.id);
+
+    const listed = await request(agentApp(companyId, everest.id)).get("/api/agents/me/team-chats");
+    expect(listed.status).toBe(200);
+    expect(listed.body).toEqual([expect.objectContaining({ id: chatId, title: "Hult deck", listening: true, openPolls: 0 })]);
+
+    // Agents below the executives cannot start groups, and nobody can add an outsider.
+    expect((await request(agentApp(companyId, rep.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: [john] })).status).toBe(403);
+    expect((await request(agentApp(companyId, everest.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: ["user-stranger"] })).status).toBe(403);
+  });
+
   it("refuses agents below the executives and names who to report to", async () => {
     const { companyId, john, rep } = await seed();
     const res = await request(agentApp(companyId, rep.id))

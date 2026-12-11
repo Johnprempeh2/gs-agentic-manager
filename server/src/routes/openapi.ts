@@ -555,6 +555,7 @@ import {
   createDirectMessageSchema,
   createTeamChatSchema,
   setTeamChatListeningSchema,
+  createAgentTeamChatSchema,
   createTeamChatPollSchema,
   voteTeamChatPollSchema,
   setTeamChatMuteSchema,
@@ -1679,6 +1680,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/team-chats/{id}/members",
   "PUT /api/team-chats/{id}/mute",
   "PUT /api/team-chats/{id}/agents/{agentId}/listening",
+  "GET /api/agents/me/team-chats",
+  "POST /api/agents/me/team-chats",
   "GET /api/team-chats/{id}/polls",
   "POST /api/team-chats/{id}/polls",
   "PUT /api/team-chats/{id}/polls/{commentId}/vote",
@@ -3906,6 +3909,23 @@ registerCurrentRoute({
   tags: ["status-cards"],
   summary: "Write a compiled status card query",
   body: writeStatusCardQuerySchema,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/agents/me/team-chats",
+  tags: ["agents"],
+  summary: "The group chats this agent is in, newest activity first, with open polls",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/agents/me/team-chats",
+  tags: ["agents"],
+  summary: "Start a group chat with people (agents that may message people first)",
+  body: createAgentTeamChatSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
 });
 
 registerCurrentRoute({

@@ -4,9 +4,12 @@ import { activityLog, agents, routineTriggers, routines } from "@greatstone/db";
 import {
   AGENT_MESSAGE_ROUTINE_ORIGIN_KIND,
   AGENT_MESSAGE_ROUTINE_TEMPLATE,
+  TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND,
+  TEAM_CHAT_MORNING_ROUTINE_TEMPLATE,
   ensureAgentMessageRoutine,
   ensureAgentMessageRoutines,
 } from "../services/agent-message-routine.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
 import {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -23,6 +26,16 @@ describe("Keep people posted routine template", () => {
     expect(text).toContain("send nothing to anyone who does not");
     expect(text).toContain("ONE idea per person");
     expect(text).toContain("Shall I set it up?");
+  });
+});
+
+describe("Group mornings routine template", () => {
+  it("runs on weekday mornings and posts only where something is open", () => {
+    expect(TEAM_CHAT_MORNING_ROUTINE_TEMPLATE.cronExpression).toBe("45 8 * * 1-5");
+    const text = TEAM_CHAT_MORNING_ROUTINE_TEMPLATE.description;
+    expect(text).toContain("GET /api/agents/me/team-chats");
+    expect(text).toContain("Skip a group with nothing open");
+    expect(text).toContain("POST /api/agents/me/team-chats");
   });
 });
 
@@ -71,8 +84,24 @@ describeEmbeddedPostgres("Keep people posted routine", () => {
     const first = await ensureAgentMessageRoutine(ctx.db, companyId);
     await ctx.db.update(routines).set({ status: "archived" }).where(eq(routines.id, (first as { routineId: string }).routineId));
 
-    expect(await ensureAgentMessageRoutines(ctx.db)).toBe(0);
+    // Only Group mornings is new; the archived routine stays archived.
+    expect(await ensureAgentMessageRoutines(ctx.db)).toBe(1);
     expect(await ensureAgentMessageRoutine(ctx.db, empty)).toEqual({ status: "skipped", reason: "no_lead_agent" });
-    expect(await ctx.db.select().from(routines)).toHaveLength(1);
+    const rows = await ctx.db.select().from(routines);
+    expect(rows.map((row) => [row.originKind, row.status]).sort()).toEqual([
+      [AGENT_MESSAGE_ROUTINE_ORIGIN_KIND, "archived"],
+      [TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND, "active"],
+    ]);
+  });
+
+  it("adds Group mornings for the lead where group chats are on, once", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Groups");
+    const everest = await addAgent(companyId, "Everest", { role: "ceo" });
+    await instanceSettingsService(ctx.db).updateExperimental({ enableTeamChat: true });
+    expect(await ensureAgentMessageRoutines(ctx.db)).toBe(2);
+    expect(await ensureAgentMessageRoutines(ctx.db)).toBe(0);
+    const [morning] = await ctx.db.select().from(routines).where(eq(routines.originKind, TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND));
+    expect(morning?.assigneeAgentId).toBe(everest.id);
+    expect(morning?.description).toContain(`/api/companies/${companyId}/issues?q=`);
   });
 });
