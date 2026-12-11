@@ -1,5 +1,6 @@
 import type { PartnerBranding, ServerInfoSnapshot } from "@greatstone/shared";
 import { tenantSessionRecovery } from "@/lib/tenant-session-recovery";
+import { takeEarlyResponse } from "@/lib/early-fetch";
 
 export type DevServerHealthStatus = {
   enabled: true;
@@ -77,10 +78,11 @@ export function healthPollInterval(health: HealthStatus | undefined): number | f
 
 export const healthApi = {
   get: async (): Promise<HealthStatus> => {
-    const res = await fetch("/api/health", {
+    // The page may have started this request before the app's code arrived (lib/early-fetch).
+    const res = await (takeEarlyResponse("/api/health") ?? fetch("/api/health", {
       credentials: "include",
       headers: { Accept: "application/json" },
-    });
+    }));
     if (!res.ok) {
       const payload = await res.json().catch(() => null) as { error?: string } | null;
       const recovery = tenantSessionRecovery.recoverIfNeeded(res.status, payload);
