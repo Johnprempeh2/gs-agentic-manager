@@ -1727,9 +1727,20 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const outbound = vi.fn<typeof fetch>(async () => Response.json({ messageId: `WA_OUT_${++sent}` }));
     const wakeup = vi.fn(async () => ({ accepted: true }));
     const decideApprovalAsPerson = vi.fn(async () => undefined);
+    const spoken = new Map<string, Buffer>();
+    const speakVoiceReply = vi.fn(async (_text: string) => Buffer.from("caff spoken reply"));
     const service = chatChannelService(db, {
       fetch: outbound, runtime: createChatSdkRuntime(), heartbeat: { wakeup: receiptBackedWakeup(wakeup) },
       decideApprovalAsPerson,
+      speakVoiceReply,
+      storage: {
+        provider: "local_disk",
+        putFile: async (input: { namespace: string; body: Buffer; contentType: string; originalFilename: string }) => {
+          const objectKey = `${input.namespace}/${randomUUID()}`;
+          spoken.set(objectKey, input.body);
+          return { provider: "local_disk", objectKey, contentType: input.contentType, byteSize: input.body.length, sha256: "0".repeat(64), originalFilename: input.originalFilename };
+        },
+      } as never,
     });
     fixtureServices.add(service);
     const issuesSvc = issueService(db);
@@ -1833,6 +1844,22 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const voicePublications = await db.select({ payload: chatPublications.payload }).from(chatPublications)
       .where(eq(chatPublications.commentId, voiced.commentId));
     expect(voicePublications.map((row) => (row.payload as { text?: string; attachmentIds?: string[] }).attachmentIds?.length ?? 0).sort()).toEqual([0, 1]);
+
+    // A reply to a voice note is spoken too: the phone gets the text, then a
+    // voice note of the same words without the link (John, 11 Dec 2026).
+    await issuesSvc.addComment(chat.id, 'Voice note, transcribed: "Where are we with Acme?"', { userId: "owner-user" }, { authorType: "user" });
+    const reply = await issuesSvc.addComment(chat.id, "Acme signed this morning. The contract is here: https://example.com/acme", { agentId: fixture.assignedAgentId }, { authorType: "agent" });
+    await service.processPendingPublications();
+    expect(speakVoiceReply).toHaveBeenCalledExactlyOnceWith("Acme signed this morning. The contract is here:");
+    const replyPublications = await db.select({ payload: chatPublications.payload }).from(chatPublications)
+      .where(eq(chatPublications.commentId, reply.id));
+    expect(replyPublications.map((row) => (row.payload as { attachmentIds?: string[] }).attachmentIds?.length ?? 0).sort()).toEqual([0, 1]);
+    // A reply to a typed message stays text only.
+    await issuesSvc.addComment(chat.id, "Thanks. And Northwind?", { userId: "owner-user" }, { authorType: "user" });
+    const typedReply = await issuesSvc.addComment(chat.id, "And Northwind is next.", { agentId: fixture.assignedAgentId }, { authorType: "agent" });
+    await service.processPendingPublications();
+    expect(speakVoiceReply).toHaveBeenCalledTimes(1);
+    expect(await db.select({ id: chatPublications.id }).from(chatPublications).where(eq(chatPublications.commentId, typedReply.id))).toHaveLength(1);
 
     // A DM that began before mirroring stays on its own task; the next text
     // moves it to the person's Messages chat.

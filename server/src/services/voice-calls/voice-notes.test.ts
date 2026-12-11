@@ -128,3 +128,14 @@ describe("voice notes", () => {
     expect(withVoiceNoteTranscript("See this", ["hello"])).toBe(`See this\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
   });
 });
+
+describe("spokenReplyText", () => {
+  it("drops links and markdown, and keeps long or code replies as text only", async () => {
+    const { spokenReplyText, SPOKEN_REPLY_MAX_CHARS } = await import("./voice-notes.js");
+    expect(spokenReplyText("**Done.** See [the deck](https://example.com/deck) or https://example.com/x")).toBe("Done. See the deck or");
+    expect(spokenReplyText("- one\n- two")).toBe("one\ntwo");
+    expect(spokenReplyText("https://example.com")).toBeNull();
+    expect(spokenReplyText("```ts\nconst a = 1;\n```")).toBeNull();
+    expect(spokenReplyText("a".repeat(SPOKEN_REPLY_MAX_CHARS + 1))).toBeNull();
+  });
+});

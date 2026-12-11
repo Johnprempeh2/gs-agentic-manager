@@ -92,6 +92,7 @@ import { intelligenceRoutes } from "./routes/intelligence.js";
 import { voiceCallRoutes } from "./routes/voice-calls.js";
 import { instanceSettingsService } from "./services/instance-settings.js";
 import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-calls/calls.js";
+import { synthesizeVoiceNote } from "./services/voice-calls/voice-notes.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
@@ -738,6 +739,13 @@ export async function createApp(
       if (!speech) return null;
       const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
       return transcript.text || null;
+    },
+    // A reply to a voice note goes back as one too (John, 11 Dec 2026).
+    speakVoiceReply: async (text) => {
+      const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
+      const speech = speechClientFor(settings);
+      if (!speech || !(await speech.health()).ok) return null;
+      return synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
     },
   });
   if (opts.connectivityWatch) {

@@ -232,7 +232,7 @@ import { logger } from "../middleware/logger.js";
 import { providerSetupJson } from "./provider-setup-errors.js";
 import { redactSensitiveText } from "../redaction.js";
 import type { StorageService } from "../storage/types.js";
-import { withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
+import { spokenReplyText, VOICE_NOTE_TRANSCRIPT_PREFIX, withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
 import {
   createChatSdkRuntime,
   DiscordAdapterCompatibilityError,
@@ -1520,6 +1520,11 @@ export interface ChatChannelServiceOptions {
    * read what they said. Returns null when speech is not set up.
    */
   transcribeVoiceNote?: (audio: Buffer, contentType: string) => Promise<string | null>;
+  /**
+   * Speaks an agent's reply as a voice note (audio/x-caf), for a person who
+   * texted a voice note. Returns null when speech is not set up.
+   */
+  speakVoiceReply?: (text: string) => Promise<Buffer | null>;
   /**
    * Provider webhooks await only the durable ingress write, then finish task
    * processing outside the provider response budget. Tests may leave this off
@@ -14436,13 +14441,19 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     const rows = await db.execute<{
       comment_id: string; company_id: string; issue_id: string; body: string;
       author_type: string; approval_id: string | null; approval_title: string | null;
-      approval_phone_text: string | null; endpoint_id: string; conversation_id: string; created_at: Date | string;
+      approval_phone_text: string | null; voice_reply: boolean | null; endpoint_id: string; conversation_id: string; created_at: Date | string;
     }>(sql`
       select c.id as comment_id, c.company_id, c.issue_id, c.body, c.author_type, c.metadata->'outreach'->>'approvalId' as approval_id,
         (select coalesce(nullif(a.payload->>'title', ''), nullif(a.payload->>'summary', ''), nullif(a.payload->>'name', ''), replace(a.type, '_', ' '))
           from approvals a where a.id::text = c.metadata->'outreach'->>'approvalId' and a.company_id = c.company_id) as approval_title,
         (select nullif(a.payload->>'phoneText', '')
           from approvals a where a.id::text = c.metadata->'outreach'->>'approvalId' and a.company_id = c.company_id) as approval_phone_text,
+        (c.author_type = 'agent' and coalesce((select position(${VOICE_NOTE_TRANSCRIPT_PREFIX} in prev.body) > 0
+            and c.created_at < prev.created_at + interval '30 minutes'
+          from issue_comments prev where prev.issue_id = c.issue_id and prev.company_id = c.company_id
+            and prev.author_type = 'user' and prev.author_user_id = i.conversation_user_id
+            and prev.deleted_at is null and prev.created_at < c.created_at
+          order by prev.created_at desc limit 1), false)) as voice_reply,
         conv.endpoint_id, conv.id as conversation_id, c.created_at
       from chat_conversations conv
       join chat_endpoints e on e.id = conv.endpoint_id and e.company_id = conv.company_id
@@ -14501,6 +14512,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         .returning({ id: chatPublications.id });
       if (!publication) continue;
       inserted += 1;
+      if (row.voice_reply) await attachSpokenReply(row);
       // Files on the comment follow it, one message each, as Slack mirroring does.
       const files = await db
         .select({ id: issueAttachments.id, name: assets.originalFilename })
@@ -14536,6 +14548,54 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       }
     }
     return inserted;
+  }
+
+  /**
+   * A person who sends a voice note hears the answer too (John, 11 Dec 2026):
+   * the agent's reply (within 30 minutes) is spoken and attached to its comment,
+   * so the phone gets the text and then a voice note. Replies the agent already sent audio with,
+   * long replies and code stay text only. GSAM_PHONE_VOICE_REPLIES=off turns it off.
+   */
+  async function attachSpokenReply(row: { company_id: string; issue_id: string; comment_id: string; body: string }) {
+    const speak = options.speakVoiceReply;
+    const storage = options.storage;
+    if (!speak || !storage || process.env.GSAM_PHONE_VOICE_REPLIES === "off") return;
+    const words = spokenReplyText(row.body);
+    if (!words) return;
+    try {
+      const [hasAudio] = await db
+        .select({ id: issueAttachments.id })
+        .from(issueAttachments)
+        .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(
+          eq(issueAttachments.companyId, row.company_id),
+          eq(issueAttachments.issueCommentId, row.comment_id),
+          like(assets.contentType, "audio/%"),
+        ))
+        .limit(1);
+      if (hasAudio) return;
+      const audio = await speak(words);
+      if (!audio) return;
+      const stored = await storage.putFile({
+        companyId: row.company_id,
+        namespace: `issues/${row.issue_id}`,
+        originalFilename: "voice-note.caf",
+        contentType: "audio/x-caf",
+        body: audio,
+      });
+      await issueService(db).createAttachment({
+        issueId: row.issue_id,
+        issueCommentId: row.comment_id,
+        provider: stored.provider,
+        objectKey: stored.objectKey,
+        contentType: stored.contentType,
+        byteSize: stored.byteSize,
+        sha256: stored.sha256,
+        originalFilename: stored.originalFilename,
+      });
+    } catch (error) {
+      logger.warn({ commentId: row.comment_id, error: redactError(error) }, "spoken reply could not be made; sent as text only");
+    }
   }
 
   async function enqueueInboundWakeupPublications(limit = 50): Promise<number> {
