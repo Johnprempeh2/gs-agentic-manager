@@ -98,6 +98,8 @@ import { agentWatchRoutes } from "./routes/agent-watches.js";
 import { agentDecisionRoutes } from "./routes/agent-decisions.js";
 import { personCalendarRoutes } from "./routes/person-calendars.js";
 import { agentChartRoutes } from "./routes/agent-charts.js";
+import { missionRoutes } from "./routes/missions.js";
+import { standingOrderRoutes } from "./routes/standing-orders.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
 import { agentRoutes } from "./routes/agents.js";
 import type { SetupTokenSessionService } from "./services/setup-token-session.js";
@@ -872,6 +874,8 @@ export async function createApp(
   api.use(agentDecisionRoutes(db));
   api.use(personCalendarRoutes(db));
   api.use(agentChartRoutes());
+  api.use(missionRoutes(db));
+  api.use(standingOrderRoutes(db));
   api.use(teamsCatalogRoutes(db));
   // The setup-token login session service. The router builds it and hands it
   // back through the callback below, so the shutdown hook can cancel every live

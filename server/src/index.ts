@@ -146,6 +146,7 @@ import { morningSummaryService } from "./services/morning-summary.js";
 import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
+import { missionService } from "./services/missions.js";
 import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
 import { agentWatchService } from "./services/agent-watches.js";
 import { agentDecisionService } from "./services/agent-decisions.js";
@@ -2161,6 +2162,22 @@ async function startServerWithDatabaseTeardown(
           })
           .catch((err) => {
             logger.error({ err }, "routine scheduler tick failed");
+          }));
+
+        if (heartbeatSchedulerStopped) return;
+        // Missions (John, 11 Dec 2026): tell people as steps finish, and wake
+        // the owning agent for each due check-in.
+        trackHeartbeatSchedulerWork((async () => {
+          const missions = missionService(db as any);
+          const progress = await missions.notifyStepProgress(heartbeat);
+          if (progress.sent > 0) logger.info({ ...progress }, "sent mission progress messages");
+          return missions.wakeDueCheckIns(heartbeat);
+        })()
+          .then((result) => {
+            if (result.woken > 0) logger.info({ ...result }, "woke agents for mission check-ins");
+          })
+          .catch((err) => {
+            logger.error({ err }, "mission check-in sweep failed");
           }));
 
         if (heartbeatSchedulerStopped) return;

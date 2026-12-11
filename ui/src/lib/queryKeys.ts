@@ -778,6 +778,10 @@ export const queryKeys = {
     activityCounts: (companyId: string, filters: Record<string, string | undefined>) =>
       ["memory-graph", companyId, "activity-counts", filters] as const,
   },
+  missions: {
+    list: (companyId: string) => ["missions", companyId] as const,
+    standingOrders: (companyId: string) => ["missions", companyId, "standing-orders"] as const,
+  },
   approvals: {
     list: (companyId: string, status?: string) =>
       ["approvals", companyId, status] as const,

@@ -1,7 +1,7 @@
-import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck, KeyRound, Globe, ReceiptText } from "lucide-react";
+import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck, KeyRound, Globe, ReceiptText, Target } from "lucide-react";
 import { MarkdownBody } from "./MarkdownBody";
 import { Link } from "@/lib/router";
-import { formatCents } from "../lib/utils";
+import { formatCents, formatShortDate } from "../lib/utils";
 import { getAdapterDisplay } from "../adapters/adapter-display-registry";
 import type { PermissionKey } from "@greatstone/shared";
 
@@ -16,6 +16,7 @@ export const typeLabel: Record<string, string> = {
   commerce_publish_request: "Catalogue publish request",
   website_access_change: "Access change request",
   commerce_change_request: "Commerce change request",
+  mission_plan: "Mission plan",
 };
 
 /**
@@ -30,6 +31,7 @@ export function approvalActionLabels(type: string) {
   if (type === "commerce_publish_request") return { approve: "Approve and publish", approving: "Publishing...", reject: "Reject", rejecting: "Rejecting..." };
   if (type === "website_access_change") return { approve: "Approve and change", approving: "Changing...", reject: "Reject", rejecting: "Rejecting..." };
   if (type === "commerce_change_request") return { approve: "Approve and change", approving: "Changing...", reject: "Reject", rejecting: "Rejecting..." };
+  if (type === "mission_plan") return { approve: "Set it up", approving: "Setting up...", reject: "Not now", rejecting: "Declining..." };
   return { approve: "Approve", approving: "Approving...", reject: "Reject", rejecting: "Rejecting..." };
 }
 
@@ -72,6 +74,7 @@ export const typeIcon: Record<string, typeof UserPlus> = {
   commerce_publish_request: Globe,
   website_access_change: KeyRound,
   commerce_change_request: ReceiptText,
+  mission_plan: Target,
 };
 
 export const defaultTypeIcon = ShieldCheck;
@@ -494,6 +497,80 @@ function CommerceChangeRequestPayload({ payload }: { payload: Record<string, unk
   );
 }
 
+const MISSION_CHECK_IN_WORDS: Record<string, string> = {
+  daily: "Check-ins every morning",
+  every_2_days: "Check-ins every other morning",
+  twice_weekly: "Check-ins twice a week",
+  weekly: "Check-ins once a week",
+};
+
+function missionDay(value: unknown): string | null {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatShortDate(`${value}T12:00:00Z`) : null;
+}
+
+/** Missions (John, 11 Dec 2026): the plan an agent proposes for a goal or errand, approved with one tap. */
+export function MissionPlanPayload({ payload }: { payload: Record<string, unknown> }) {
+  const steps = Array.isArray(payload.steps) ? (payload.steps as Array<Record<string, unknown>>) : [];
+  const checklist = Array.isArray(payload.checklist) ? (payload.checklist as Array<Record<string, unknown>>) : [];
+  const doneBy = missionDay(payload.targetDate);
+  const started = typeof payload.missionIssueId === "string";
+  return (
+    <div className="mt-3 space-y-3 text-sm" data-testid="mission-plan-payload">
+      <p className="leading-6">{String(payload.outcome ?? "")}</p>
+      {doneBy || payload.checkIn ? (
+        <p className="text-xs text-muted-foreground">
+          {[doneBy ? `Done by ${doneBy}` : null, MISSION_CHECK_IN_WORDS[String(payload.checkIn)] ?? null].filter(Boolean).join(" · ")}
+        </p>
+      ) : null}
+      {steps.length ? (
+        <ol className="space-y-1.5">
+          {steps.map((step, index) => {
+            const due = missionDay(step.dueDate);
+            const yours = step.owner === "person";
+            return (
+              <li key={String(step.key ?? index)} className="flex items-start gap-2">
+                <span className="mt-0.5 w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{index + 1}.</span>
+                <span className="min-w-0 flex-1">
+                  <span>{String(step.title ?? "")}</span>
+                  <span className="ml-1.5 text-xs text-muted-foreground">
+                    {[yours ? "You" : "Agent", due ? `by ${due}` : null].filter(Boolean).join(", ")}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      {checklist.length ? (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer">{checklist.length === 1 ? "1 thing to gather" : `${checklist.length} things to gather`}</summary>
+          <ul className="mt-1 space-y-1 pl-1">
+            {checklist.map((item, index) => (
+              <li key={index}>
+                {String(item.label ?? "")}
+                {item.note ? <span className="text-xs">: {String(item.note)}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {typeof payload.notes === "string" && payload.notes.trim() ? (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer">Research and notes</summary>
+          <div className="mt-1"><MarkdownBody>{payload.notes}</MarkdownBody></div>
+        </details>
+      ) : null}
+      {started ? (
+        <p className="text-xs text-muted-foreground">
+          Set up{typeof payload.missionIdentifier === "string" && payload.missionIdentifier ? ` as ${payload.missionIdentifier}` : ""}. The agent is on it and will check in.
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">Set it up and the agent creates the tasks, starts its steps and checks in until it is done.</p>
+      )}
+    </div>
+  );
+}
+
 export function ApprovalPayloadRenderer({
   type,
   payload,
@@ -511,6 +588,7 @@ export function ApprovalPayloadRenderer({
   if (type === "commerce_publish_request") return <CommercePublishRequestPayload payload={payload} />;
   if (type === "website_access_change") return <WebsiteAccessChangePayload payload={payload} />;
   if (type === "commerce_change_request") return <CommerceChangeRequestPayload payload={payload} />;
+  if (type === "mission_plan") return <MissionPlanPayload payload={payload} />;
   if (type === "request_board_approval") {
     return <BoardApprovalPayload payload={payload} hideTitle={hidePrimaryTitle} />;
   }
