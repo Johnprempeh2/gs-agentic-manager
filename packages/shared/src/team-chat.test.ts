@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findNamedAgents, teamChatAlertReason } from "./team-chat.js";
+import { findNamedAgents, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
 
 describe("teamChatAlertReason", () => {
   const john = { type: "user" as const, id: "john" };
@@ -63,5 +63,12 @@ describe("findNamedAgents", () => {
     expect(findNamedAgents("see [Everest](agent://everest)", members)).toEqual([]);
     expect(findNamedAgents("run `everest --help`", members)).toEqual([]);
     expect(findNamedAgents("> Everest said this\nok", members)).toEqual([]);
+  });
+});
+
+describe("teamChatCatchUpMessage", () => {
+  it("mentions the agent and says how much was missed", () => {
+    expect(teamChatCatchUpMessage({ id: "a1", name: "Everest" }, 14)).toBe("[@Everest](agent://a1) catch me up on the 14 messages I missed");
+    expect(teamChatCatchUpMessage({ id: "a1", name: "Everest" }, 1)).toBe("[@Everest](agent://a1) catch me up on the 1 message I missed");
   });
 });

@@ -473,6 +473,9 @@ describeEmbeddedPostgres("team chats", () => {
     const transcript = await teamChatService(ctx.db).transcript(chat.id);
     expect(transcript).toContain("what is the launch date?");
     expect(transcript).toContain(`agent://${a.id}`);
+    // Who has read what, so an agent can catch someone up on what they missed.
+    expect(transcript).toMatch(/alice-\w+ \(person, last read the chat \d{4}-/);
+    expect(transcript).toMatch(/carol-\w+ \(person, has not opened the chat yet\)/);
     const markdown = buildPaperclipTaskMarkdown({
       issue: { id: chat.id, identifier: chat.identifier, title: chat.title },
       teamChatContext: transcript,

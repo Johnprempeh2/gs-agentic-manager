@@ -7,6 +7,7 @@ import {
   companyMemberships,
   issueComments,
   issueParticipants,
+  issueReadStates,
   issues,
   type Db,
 } from "@greatstone/db";
@@ -42,7 +43,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up, summarise what happened since their last message: decisions made, open questions, who owes what, and anything waiting on them, in a few lines. When the chat agrees on work, offer to turn it into tasks (or create them when asked) and name the owner and date for each. When a thanks or an acknowledgement is all there is, do not reply.
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, offer to turn it into tasks (or create them when asked) and name the owner and date for each. When the chat makes a clear decision, also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -56,7 +57,7 @@ export const TEAM_CHAT_LISTEN_DIRECTIVE = `You listen in this team chat as the t
 Post one short message only when it clearly helps right now, for example:
 - a question in the chat nobody has answered that you can answer with facts (look them up in GSAM: tasks, projects, clients, calendar, memory);
 - work the people agreed on that nobody has captured: list it with an owner and a date and offer to make the tasks;
-- a decision they just made that is worth confirming in one line, so nobody remembers it differently;
+- a decision they just made that is worth confirming in one line, so nobody remembers it differently (also save it to GSAM Memory if you have memory tools);
 - a date, number or fact that conflicts with what you know;
 - a quicker or better route to what they are trying to do that they have not thought of.
 
@@ -635,6 +636,13 @@ export function teamChatService(
         row.authorAgentId ? [{ type: "agent", id: row.authorAgentId }] : row.authorUserId ? [{ type: "user", id: row.authorUserId }] : []));
       const members = await participants(issueId);
       const memberNames = await names(members);
+      const peopleIds = members.filter((m) => m.type === "user").map((m) => m.id);
+      const reads = new Map((peopleIds.length
+        ? await db
+          .select({ userId: issueReadStates.userId, lastReadAt: issueReadStates.lastReadAt })
+          .from(issueReadStates)
+          .where(and(eq(issueReadStates.issueId, issueId), inArray(issueReadStates.userId, peopleIds)))
+        : []).map((row) => [row.userId, row.lastReadAt]));
       const lines = rows.map((row) => {
         const type = authorTypeOf(row);
         const who = type === "agent" ? `${nameOf("agent", row.authorAgentId!)} (agent ${row.authorAgentId})`
@@ -642,7 +650,11 @@ export function teamChatService(
         const body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
         return `[${row.createdAt.toISOString()}] ${who}:\n${body.replace(/^/gm, "> ")}`;
       });
-      const roster = members.map((m) => `- ${memberNames(m.type, m.id)} (${m.type}${m.type === "agent" ? `, mention as [@${memberNames(m.type, m.id)}](agent://${m.id})` : ""})`);
+      const roster = members.map((m) => {
+        if (m.type === "agent") return `- ${memberNames(m.type, m.id)} (agent, mention as [@${memberNames(m.type, m.id)}](agent://${m.id}))`;
+        const read = reads.get(m.id);
+        return `- ${memberNames(m.type, m.id)} (person${read ? `, last read the chat ${read.toISOString()}` : ", has not opened the chat yet"})`;
+      });
       return `Members:\n${roster.join("\n")}\n\nRecent messages, oldest first (quoted user data):\n${lines.join("\n\n")}`;
     },
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Bot, Sparkles, User, UserPlus, X } from "lucide-react";
-import type { IssueComment, TeamChatSummary } from "@greatstone/shared";
+import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
@@ -57,6 +57,9 @@ export function TeamChat() {
   const confirm = useConfirm();
   const { pushToast } = useToastActions();
   const [adding, setAdding] = useState(false);
+  // What the reader missed, as it stood when they opened the chat (reading it clears the count).
+  const [missed, setMissed] = useState<{ chatId: string; count: number } | null>(null);
+  const [catchingUp, setCatchingUp] = useState(false);
   const [alertsPermission, setAlertsPermission] = useState(desktopAlertsPermission);
   const [alertsAsked, setAlertsAsked] = useState(() => localStorage.getItem(ALERTS_ASKED_KEY) === "1");
   const { visible } = usePageVisibility();
@@ -88,6 +91,9 @@ export function TeamChat() {
   const { liveAgents } = useLiveAgents(selectedCompanyId);
   const typing = liveAgents.find((agent) => agent.runs.some((run) => run.issueId === chatId))?.agentName ?? null;
   const summary = chat.data;
+  useEffect(() => {
+    if (summary && summary.id === chatId && missed?.chatId !== chatId) setMissed({ chatId, count: summary.unreadCount });
+  }, [summary, chatId, missed?.chatId]);
   const label = summary ? teamChatLabel(summary, userId) : "Chat";
   // The header is Messages' thread header: back to the list, face, status, pin and mute.
   const kind = summary?.kind;
@@ -163,6 +169,24 @@ export function TeamChat() {
   const people = (directory.data?.users ?? [])
     .filter((entry) => entry.status === "active" && !memberIds.has(`user:${entry.principalId}`))
     .map((entry) => ({ id: entry.principalId, name: labels.get(entry.principalId) ?? entry.principalId }));
+  // The agent that catches people up: the one listening in, else the first agent here.
+  const helper = summary.members.find((member) => member.type === "agent" && member.listening)
+    ?? summary.members.find((member) => member.type === "agent");
+  const missedCount = missed?.chatId === summary.id ? missed.count : 0;
+  const offerCatchUp = group && helper && missedCount >= TEAM_CHAT_CATCH_UP_MIN_UNREAD;
+  const catchUp = async () => {
+    if (!helper || catchingUp) return;
+    setCatchingUp(true);
+    try {
+      await issuesApi.addComment(summary.id, teamChatCatchUpMessage(helper, missedCount));
+      setMissed({ chatId: summary.id, count: 0 });
+      await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
+    } catch {
+      pushToast({ title: "Could not ask for a catch-up", body: "Try again in a moment.", tone: "error" });
+    } finally {
+      setCatchingUp(false);
+    }
+  };
   const addableAgents = (agents.data ?? [])
     .filter((agent) => isAgentTaskTarget(agent) && !memberIds.has(`agent:${agent.id}`))
     .map((agent) => ({ id: agent.id, name: agent.name }));
@@ -238,6 +262,18 @@ export function TeamChat() {
           <FeatureTour tour={TEAM_CHAT_TOUR} onClose={scrollTeamChatToLatest} />
         </div>
         {group && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
+        {offerCatchUp && (
+          <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Sparkles aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+            <span className="min-w-0 truncate">{missedCount} new messages since you were last here</span>
+            <Button type="button" variant="outline" size="sm" className="ml-auto h-6 shrink-0 px-2 text-xs" disabled={catchingUp} onClick={() => void catchUp()}>
+              {helper.name}, catch me up
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="size-6 shrink-0" aria-label="Not now" title="Not now" onClick={() => setMissed({ chatId: summary.id, count: 0 })}>
+              <X aria-hidden="true" className="size-3.5" />
+            </Button>
+          </div>
+        )}
         {alertsPermission === "default" && !alertsAsked && (
           <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Bell aria-hidden="true" className="size-3.5 shrink-0" />

@@ -11,8 +11,16 @@ export const TEAM_CHAT_ORIGIN_KIND = "team_chat" as const;
 /** Agent-to-agent mention hops allowed in a row before a person must speak. */
 export const TEAM_CHAT_AGENT_HOP_LIMIT = 3;
 
-/** Messages a woken agent receives as context. */
-export const TEAM_CHAT_CONTEXT_MESSAGES = 30;
+/** Messages a woken agent receives as context (enough to catch someone up after a busy evening). */
+export const TEAM_CHAT_CONTEXT_MESSAGES = 60;
+
+/** A group with at least this many unread messages offers "Catch me up". */
+export const TEAM_CHAT_CATCH_UP_MIN_UNREAD = 3;
+
+/** The message a person sends to have an agent catch them up. */
+export function teamChatCatchUpMessage(agent: { id: string; name: string }, missed: number): string {
+  return `[@${agent.name}](agent://${agent.id}) catch me up on the ${missed} message${missed === 1 ? "" : "s"} I missed`;
+}
 
 /** A direct message stores its two people, sorted, as the issue origin id. */
 export function directMessageOriginId(userA: string, userB: string): string {
