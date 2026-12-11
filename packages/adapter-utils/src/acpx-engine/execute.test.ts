@@ -677,6 +677,44 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(promptMetrics?.runtimeNoteChars).toBeGreaterThan(0);
   });
 
+  // GRE-8280: inline code that looks like shell (backticks, `$(...)`) must reach
+  // the ACP turn byte for byte. The prompt is built by string joins and handed
+  // to the runtime as text; no shell sits on this path to expand it.
+  it("passes inline code and shell-like task text to the ACP turn byte for byte", async () => {
+    const description =
+      "Search the register with `curl -G x` and never run `$(id)`.\n" +
+      "Nested: ``a `b` c`` and \"$HOME\" and 'single' stay literal.";
+    const { meta, turnInputs } = await runExecutor(
+      { agent: "custom", agentCommand: "node ./fake-acp.js" },
+      {
+        context: {
+          taskId: "issue-1",
+          wakeReason: "issue_assigned",
+          paperclipWake: {
+            reason: "issue_assigned",
+            issue: { id: "issue-1", identifier: "TEST-1", title: "Inline code", description, status: "todo" },
+            executionContinuation: {
+              version: 1, companyId: "company-1", issueId: "issue-1",
+              trigger: { reason: "issue_assigned", interactionId: null, sourceRunId: null },
+              originCommentIds: [], objective: description, messages: [],
+              interactionOutcomes: [], unresolvedInteractionIds: [], completedWork: null, completedActions: [],
+              coverage: { kind: "full_task_history", throughCommentId: null, summaryThroughCommentId: null },
+            },
+          },
+        },
+      },
+    );
+
+    const prompt = String(turnInputs[0]?.text ?? "");
+    // Fenced "Issue description" copy: the fence must outrun the `` run inside.
+    expect(prompt).toContain(`\`\`\`text\n${description}\n\`\`\``);
+    // Objective copy inside the continuation JSON.
+    expect(prompt).toContain(`"objective":${JSON.stringify(description)}`);
+    expect(prompt).toContain("`curl -G x`");
+    expect(prompt).toContain("`$(id)`");
+    expect(String(meta[0]?.prompt ?? "")).toBe(prompt);
+  });
+
   it("keeps large continuation history in ACP turns and preserves resume deltas", async () => {
     const root = await makeTempRoot();
     const config = {
