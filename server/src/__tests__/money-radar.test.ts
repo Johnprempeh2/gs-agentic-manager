@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { classifyMoneyRadar, moneyRadarService, type MoneyRadarCase } from "../services/money-radar.js";
 import {
   describeEmbeddedPostgres,
@@ -69,6 +69,18 @@ describe("money radar", () => {
   });
 });
 
+describe("relationship radar", () => {
+  it("brings up clients nobody has touched in 45 days", () => {
+    const radar = classifyMoneyRadar([], NOW, [
+      { id: "o1", name: "Aura Bank", lastActivityAt: daysAgo(50) },
+      { id: "o2", name: "Busy Ltd", lastActivityAt: daysAgo(10) },
+    ]);
+    expect(radar.findings).toHaveLength(1);
+    expect(radar.findings[0]).toMatchObject({ kind: "client_gone_quiet", caseId: null, organisationId: "o1", quietDays: 50 });
+    expect(radar.counts.client_gone_quiet).toBe(1);
+  });
+});
+
 describeEmbeddedPostgres("money radar scan", () => {
   const ctx = useEmbeddedPostgres("gsam-money-radar-", {
     resetEach: async (db) => {
@@ -76,6 +88,7 @@ describeEmbeddedPostgres("money radar scan", () => {
       await db.delete(pipelineCases);
       await db.delete(pipelineStages);
       await db.delete(pipelines);
+      await db.delete(organisations);
       await resetCompanyIssueFixtures(db);
     },
   });
@@ -95,8 +108,12 @@ describeEmbeddedPostgres("money radar scan", () => {
     ]).returning();
     await ctx.db.insert(pipelineCaseEvents).values({ companyId, caseId: recent!.id, type: "updated", actorType: "user", createdAt: new Date() });
 
+    const [client] = await ctx.db.insert(organisations).values({ companyId, name: "Aura Bank", status: "client", updatedAt: new Date(Date.now() - 60 * 86_400_000) }).returning();
+    await ctx.db.insert(organisations).values({ companyId, name: "Fresh Client", status: "client" });
+
     const radar = await moneyRadarService(ctx.db).scan(companyId);
-    expect(radar.findings.map((f) => f.caseId)).toEqual([quiet!.id]);
+    expect(radar.findings.filter((f) => f.caseId).map((f) => f.caseId)).toEqual([quiet!.id]);
+    expect(radar.findings.filter((f) => !f.caseId).map((f) => f.organisationId)).toEqual([client!.id]);
     expect(radar.atStake).toEqual([{ currency: "GBP", value: 5000 }]);
   });
 });

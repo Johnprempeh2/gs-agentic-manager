@@ -440,6 +440,11 @@ import {
   linkDeepDiveFileSchema,
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
+  createAgentWatchSchema,
+  logAgentDecisionSchema,
+  connectPersonCalendarSchema,
+  reviewAgentDecisionSchema,
+  agentChartSchema,
   proposeMissionSchema,
   startMissionFromReplySchema,
   updateMissionSchema,
@@ -4122,11 +4127,226 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/agents/me/messages/insights",
+  tags: ["agents"],
+  summary: "Per person, how often and how fast they answer the agent's messages (by time of day, length and priority), with advice (Everest and executive agents only)",
+  request: { query: z.object({ days: z.coerce.number().int().min(1).max(120).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/agents/me/money-radar",
   tags: ["agents"],
   summary: "List leads, deals and packs going cold, ranked by money at stake, each with the next step to draft (Everest and executive agents only)",
   request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/numbers",
+  tags: ["agents"],
+  summary: "Company numbers by month (new leads, deals won, open pipeline by stage, AI spend) with a one-line answer and a chart ready for /agents/me/charts (Everest and executive agents only)",
+  request: {
+    query: z.object({
+      metric: z.enum(["new_leads", "deals_won", "pipeline_by_stage", "ai_spend"]),
+      months: z.coerce.number().int().min(1).max(12).optional(),
+      pipelineKey: z.string().optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/org-health",
+  tags: ["agents"],
+  summary: "List failing agents and stuck, blocked or unowned work across the team, each with the fix to try first (Everest and executive agents only)",
+  request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/watches",
+  tags: ["agents"],
+  summary: "List the watches the current agent has running (all=true includes finished ones)",
+  request: { query: z.object({ all: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/watches",
+  tags: ["agents"],
+  summary: "Keep an eye on a page, task or deal; the server checks it cheaply and wakes the agent, or messages the person, only when it changes",
+  request: { body: { content: { "application/json": { schema: createAgentWatchSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable, 429: r.tooManyRequests },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/watches/{watchId}",
+  tags: ["agents"],
+  summary: "Stop one of the current agent's watches",
+  request: { params: z.object({ watchId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/watches",
+  tags: ["agents"],
+  summary: "List what an agent is keeping an eye on (all=true includes finished ones)",
+  request: { params: z.object({ agentId: z.string().uuid() }), query: z.object({ all: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/{agentId}/watches/{watchId}/cancel",
+  tags: ["agents"],
+  summary: "Stop one of an agent's watches from the board",
+  request: { params: z.object({ agentId: z.string().uuid(), watchId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/decisions",
+  tags: ["agents"],
+  summary: "List the decisions in the current agent's journal (awaiting=true: asked how it went and not yet answered)",
+  request: { query: z.object({ userId: z.string().optional(), awaiting: z.enum(["true"]).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/decisions",
+  tags: ["agents"],
+  summary: "Log a person's decision with their reasoning; the server asks how it turned out at 30 and 90 days",
+  request: { body: { content: { "application/json": { schema: logAgentDecisionSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/decisions/{decisionId}/review",
+  tags: ["agents"],
+  summary: "Record how a logged decision turned out (good, mixed or bad, with a note)",
+  request: { params: z.object({ decisionId: z.string().uuid() }), body: { content: { "application/json": { schema: reviewAgentDecisionSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/decisions/lessons",
+  tags: ["agents"],
+  summary: "What reviewed decisions say about a person's judgement: hit rate, calibration, categories, lessons and advice",
+  request: { query: z.object({ userId: z.string().optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/decisions",
+  tags: ["agents"],
+  summary: "An agent's decision journal and the lessons from it, for the board",
+  request: { params: z.object({ agentId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/calendars",
+  tags: ["agents"],
+  summary: "List the calendars the current agent reads for people (the secret link is never returned)",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/calendars",
+  tags: ["agents"],
+  summary: "Read a person's private iCal link so the agent briefs them before each meeting and offers the follow-up after it",
+  request: { body: { content: { "application/json": { schema: connectPersonCalendarSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable, 429: r.tooManyRequests },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/calendars/upcoming",
+  tags: ["agents"],
+  summary: "Meetings in the next hours for the people this agent briefs, from the last calendar read (Everest and executive agents only)",
+  request: { query: z.object({ userId: z.string().optional(), hours: z.coerce.number().int().min(1).max(36).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/calendars/{calendarId}",
+  tags: ["agents"],
+  summary: "Stop reading a person's calendar",
+  request: { params: z.object({ calendarId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/calendars",
+  tags: ["agents"],
+  summary: "List the calendars an agent reads, for the board (no secret links)",
+  request: { params: z.object({ agentId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/{agentId}/calendars/{calendarId}/disconnect",
+  tags: ["agents"],
+  summary: "Stop an agent reading a calendar, from the board",
+  request: { params: z.object({ agentId: z.string().uuid(), calendarId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "The signed-in person's linked calendar for meeting briefs (host only, never the secret link)",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "Link the signed-in person's calendar by its private iCal link, so the lead agent briefs them before meetings and offers the follow-up after",
+  request: {
+    params: z.object({ companyId: z.string().uuid() }),
+    body: { content: { "application/json": { schema: connectPersonCalendarSchema.omit({ userId: true }) } } },
+  },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "Unlink the signed-in person's calendar",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/charts",
+  tags: ["agents"],
+  summary: "Draw a bar or line chart as a PNG for the agent to attach to a chat reply",
+  request: { body: { content: { "application/json": { schema: agentChartSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 422: r.unprocessable },
 });
 
 registry.registerPath({

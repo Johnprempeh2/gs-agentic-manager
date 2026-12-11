@@ -72,6 +72,10 @@ export {
 } from "./strategy-board.js";
 export * from "./team-chat.js";
 export * from "./agent-messages.js";
+export * from "./agent-watches.js";
+export * from "./agent-decisions.js";
+export * from "./person-calendars.js";
+export * from "./agent-charts.js";
 export * from "./missions.js";
 export * from "./standing-orders.js";
 export * from "./unblock-waiting.js";

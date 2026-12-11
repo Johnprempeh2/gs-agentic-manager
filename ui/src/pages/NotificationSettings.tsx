@@ -9,6 +9,7 @@ import { usePushNotifications } from "../hooks/usePushNotifications";
 import { useIsPhone } from "../hooks/useIsPhone";
 import { EmptyState } from "../components/EmptyState";
 import { PauseNotifications } from "../components/PauseNotifications";
+import { MeetingBriefsCard } from "../components/MeetingBriefsCard";
 import { RecentNotifications } from "../components/RecentNotifications";
 import { ErrorState } from "../components/ErrorState";
 import { PageSkeleton } from "../components/PageSkeleton";
@@ -202,6 +203,8 @@ export function NotificationSettings() {
       <ThisDevice companyId={selectedCompanyId} />
 
       <PauseNotifications companyId={selectedCompanyId} />
+
+      <MeetingBriefsCard companyId={selectedCompanyId} />
 
       <Section title="Tell me when">
         <div className="divide-y divide-border">
