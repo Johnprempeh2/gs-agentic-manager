@@ -254,6 +254,8 @@ export interface TeamChatOpenItems {
   pendingCards: number;
   /** Decisions the chat made (messages that start "Decided:"), newest first. */
   decisions: Array<{ commentId: string; text: string; at: string; by: string }>;
+  /** Messages pinned to the top of the chat, newest pin first. */
+  pinned?: Array<{ commentId: string; text: string; author: string; pinnedBy: string; pinnedAt: string }>;
 }
 
 /** A message that records a decision starts with this word, so the chat can list them. */
@@ -276,6 +278,13 @@ export const toggleTeamChatReactionSchema = z.object({
   on: z.boolean().optional(),
 });
 export type ToggleTeamChatReaction = z.infer<typeof toggleTeamChatReactionSchema>;
+
+/** Pin a message to the top of the chat (people and member agents), or take the pin off. */
+export const setTeamChatPinSchema = z.object({ pinned: z.boolean() });
+export type SetTeamChatPin = z.infer<typeof setTeamChatPinSchema>;
+
+/** A chat shows at most this many pins; pinning one more takes the oldest pin off. */
+export const TEAM_CHAT_MAX_PINS = 5;
 
 /** Reactions on one message: each emoji with who reacted, in the order first used. */
 export interface TeamChatReactionSummary {

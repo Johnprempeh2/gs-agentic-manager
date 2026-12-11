@@ -15,6 +15,7 @@ import { NewTeamChatDialog, type NewTeamChatInput } from "@/components/NewTeamCh
 import { desktopAlertsPermission } from "@/components/team-chat/TeamChatAlerts";
 import { NewPollDialog } from "@/components/team-chat/NewPollDialog";
 import { TeamChatOpenItems } from "@/components/team-chat/TeamChatOpenItems";
+import { TeamChatPinned } from "@/components/team-chat/TeamChatPinned";
 import { TeamChatPollCard } from "@/components/team-chat/TeamChatPollCard";
 import { TeamChatReactions } from "@/components/team-chat/TeamChatReactions";
 import { scrollTeamChatToLatest, TeamChatThread } from "@/components/team-chat/TeamChatThread";
@@ -119,6 +120,16 @@ export function TeamChat() {
     enabled: !!chat.data && chat.data.kind === "group",
     refetchInterval: visible ? 30_000 : false,
   });
+  const openItemsKey = [...queryKeys.issues.comments(chatId), "team-chat-open-items"] as const;
+  const pinnedIds = useMemo(() => new Set((openItems.data?.pinned ?? []).map((pin) => pin.commentId)), [openItems.data]);
+  const setPinned = (commentId: string, pinned: boolean) => {
+    void teamChatsApi.pin(chatId, commentId, pinned)
+      .then(async (next) => {
+        client.setQueryData(openItemsKey, next);
+        if (pinned) await client.invalidateQueries({ queryKey: queryKeys.issues.comments(chatId) });
+      })
+      .catch(() => pushToast({ title: pinned ? "That message did not pin" : "The pin did not come off", body: "Try again in a moment.", tone: "error" }));
+  };
   const reactionsKey = [...queryKeys.issues.comments(chatId), "team-chat-reactions"] as const;
   const reactions = useQuery({
     queryKey: reactionsKey,
@@ -331,6 +342,7 @@ export function TeamChat() {
         </div>
         {/* Phones keep the sticky header short: the sparkle on an agent says who joins in. */}
         {group && !isMobile && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
+        {group && openItems.data?.pinned?.length ? <TeamChatPinned pinned={openItems.data.pinned} onUnpin={(id) => setPinned(id, false)} /> : null}
         {group && openItems.data ? <TeamChatOpenItems items={openItems.data} /> : null}
         {offerCatchUp && (
           <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -437,6 +449,7 @@ export function TeamChat() {
                     navigate(leadChatHref(helperAgent));
                   },
                 } : undefined}
+                pin={group ? { pinned: pinnedIds.has(message.id), onToggle: () => setPinned(message.id, !pinnedIds.has(message.id)) } : undefined}
                 onReply={() => setReplyTo({ commentId: message.id, name: senderName(message), body: parseTeamChatReply(message.body)?.text ?? message.body })}
                 onToggle={(emoji) => {
                   void teamChatsApi.react(summary.id, message.id, emoji)

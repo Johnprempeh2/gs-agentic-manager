@@ -1214,6 +1214,8 @@ export interface IssueCommentMetadata {
   outreach?: { priority: "urgent" | "normal" | "fyi"; subjectKey?: string | null; approvalId?: string | null };
   /** Server-set on a team chat poll (team chats); votes live in team_chat_poll_votes. */
   poll?: { question: string; options: Array<{ id: string; label: string }>; multiple: boolean; completedAt?: string | null };
+  /** Server-set when a team chat member pins the message to the top of the chat. */
+  pinned?: { byType: "user" | "agent"; byId: string; at: string };
   /** Display snapshot only. Retry authority comes from the current recovery action. */
   recovery?: {
     kind: "disposition_repair_escalated";

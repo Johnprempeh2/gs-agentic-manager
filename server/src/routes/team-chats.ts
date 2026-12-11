@@ -8,6 +8,7 @@ import {
   setTeamChatListeningSchema,
   setTeamChatMuteSchema,
   toggleTeamChatReactionSchema,
+  setTeamChatPinSchema,
   voteTeamChatPollSchema,
 } from "@greatstone/shared";
 import { forbidden, notFound, unprocessable } from "../errors.js";
@@ -81,6 +82,14 @@ export function teamChatRoutes(db: Db, opts: { service?: TeamChatService } = {})
     if (!UUID_RE.test(req.params.commentId as string)) throw notFound("Message not found");
     await chats.react(chat, actor, req.params.commentId as string, req.body.emoji, req.body.on);
     res.json(await chats.reactions(chat, actor));
+  });
+
+  // Pin a message to the top of the chat (people and member agents). Answers with the open items, which list the pins.
+  router.put("/team-chats/:id/messages/:commentId/pin", validate(setTeamChatPinSchema), async (req, res) => {
+    const { chat, actor } = await loadChatForMember(req);
+    if (!UUID_RE.test(req.params.commentId as string)) throw notFound("Message not found");
+    await chats.pin(chat, actor, req.params.commentId as string, req.body.pinned);
+    res.json(await chats.openItems(chat));
   });
 
   router.get("/team-chats/:id/polls", async (req, res) => {
