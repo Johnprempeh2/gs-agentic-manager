@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Reply, SmilePlus } from "lucide-react";
+import { MessageCircleQuestion, Reply, SmilePlus } from "lucide-react";
 import { TEAM_CHAT_REACTIONS, type TeamChatReactionSummary } from "@greatstone/shared";
 import { cn } from "@/lib/utils";
 
@@ -10,6 +10,7 @@ export function TeamChatReactions({
   alwaysShowPicker = false,
   onToggle,
   onReply,
+  askPrivately,
 }: {
   reactions?: TeamChatReactionSummary["reactions"];
   own?: boolean;
@@ -18,6 +19,8 @@ export function TeamChatReactions({
   onToggle: (emoji: string) => void;
   /** Reply to this message (quotes it in the message box). */
   onReply?: () => void;
+  /** Ask the helper agent about this message in your own chat with it. */
+  askPrivately?: { agentName: string; onAsk: () => void };
 }) {
   const [picking, setPicking] = useState(false);
   return (
@@ -82,6 +85,20 @@ export function TeamChatReactions({
           )}
         >
           <Reply aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : null}
+      {askPrivately ? (
+        <button
+          type="button"
+          aria-label={`Ask ${askPrivately.agentName} about this, just you`}
+          title={`Ask ${askPrivately.agentName} about this, just you`}
+          onClick={askPrivately.onAsk}
+          className={cn(
+            "rounded-full p-0.5 text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            !alwaysShowPicker && "opacity-0 group-hover/row:opacity-100",
+          )}
+        >
+          <MessageCircleQuestion aria-hidden="true" className="size-3.5" />
         </button>
       ) : null}
     </div>

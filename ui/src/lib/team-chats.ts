@@ -87,3 +87,9 @@ export function teamChatQuickAsks(agentName: string): Array<{ label: string; tex
     { label: "What's late?", text: `${agentName}, what from this chat is late or blocked, and who is it waiting on?`, send: true },
   ];
 }
+
+/** The start of a private question to the helper agent about one group message. */
+export function teamChatAskPrivatelyDraft(input: { name: string; chatTitle: string; href: string; body: string }): string {
+  const snippet = teamChatSnippet(input.body, 200);
+  return `About this from ${input.name} in [${input.chatTitle.replace(/[[\]]/g, "")}](${input.href}):\n> ${snippet}\n\n`;
+}

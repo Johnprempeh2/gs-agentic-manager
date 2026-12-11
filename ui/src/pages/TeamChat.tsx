@@ -34,8 +34,10 @@ import { TEAM_CHAT_TOUR } from "@/lib/feature-tours";
 import { INSTANCE_SETTINGS_PATH_PREFIX } from "@/lib/instance-settings";
 import { usePageVisibility } from "@/lib/page-visibility";
 import { queryKeys } from "@/lib/queryKeys";
-import { Link, useParams } from "@/lib/router";
-import { teamChatLabel, teamChatMentionOptions, teamChatQuickAsks } from "@/lib/team-chats";
+import { Link, useLocation, useNavigate, useParams } from "@/lib/router";
+import { saveDraft } from "@/lib/composer-draft";
+import { leadChatHref } from "@/components/MobileEverestButton";
+import { teamChatAskPrivatelyDraft, teamChatLabel, teamChatMentionOptions, teamChatQuickAsks } from "@/lib/team-chats";
 
 const THREAD_LIMIT = 200;
 const ALERTS_ASKED_KEY = "team-chat-desktop-alerts-asked";
@@ -54,6 +56,8 @@ export function listeningHint(summary: Pick<TeamChatSummary, "members">): string
 /** One direct message or group chat (enableTeamChat). Messages are the chat issue's comments. */
 export function TeamChat() {
   const { chatId = "" } = useParams<{ chatId: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { selectedCompanyId } = useCompany();
   const { enabled, loaded } = useTeamChatEnabled();
   const { setBreadcrumbs } = useBreadcrumbs();
@@ -233,6 +237,7 @@ export function TeamChat() {
       setCatchingUp(false);
     }
   };
+  const helperAgent = helper ? agentMap.get(helper.id) ?? null : null;
   const addableAgents = (agents.data ?? [])
     .filter((agent) => isAgentTaskTarget(agent) && !memberIds.has(`agent:${agent.id}`))
     .map((agent) => ({ id: agent.id, name: agent.name }));
@@ -420,6 +425,18 @@ export function TeamChat() {
                 reactions={reactionsById.get(message.id)}
                 own={own}
                 alwaysShowPicker={isMobile}
+                askPrivately={group && helperAgent && !(message.authorAgentId === helperAgent.id && !message.authorUserId) ? {
+                  agentName: helperAgent.name,
+                  onAsk: () => {
+                    if (!selectedCompanyId || !userId) return;
+                    const quoted = parseTeamChatReply(message.body)?.text ?? message.body;
+                    saveDraft(
+                      `paperclip:agent-chat-draft:${selectedCompanyId}:${userId}:${helperAgent.id}`,
+                      teamChatAskPrivatelyDraft({ name: senderName(message), chatTitle: summary.title, href: `${location.pathname}#comment-${message.id}`, body: quoted }),
+                    );
+                    navigate(leadChatHref(helperAgent));
+                  },
+                } : undefined}
                 onReply={() => setReplyTo({ commentId: message.id, name: senderName(message), body: parseTeamChatReply(message.body)?.text ?? message.body })}
                 onToggle={(emoji) => {
                   void teamChatsApi.react(summary.id, message.id, emoji)
