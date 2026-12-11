@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onboardingApi, type QuestState } from "@/api/onboarding";
 import { useCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
+import { shellLaneQueryFn } from "@/lib/shell-boot";
 
 /**
  * The signed-in person's Getting started quest. While it runs it is read again
@@ -14,7 +15,8 @@ export function useOnboardingQuest() {
   const key = queryKeys.onboarding(selectedCompanyId ?? "none");
   const query = useQuery({
     queryKey: key,
-    queryFn: () => onboardingApi.get(selectedCompanyId!),
+    // Shell data (the quest): through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn<QuestState>(() => onboardingApi.get(selectedCompanyId!)),
     enabled: Boolean(selectedCompanyId),
     retry: false,
     staleTime: 10_000,

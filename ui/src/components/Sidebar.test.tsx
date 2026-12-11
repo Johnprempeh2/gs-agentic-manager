@@ -10,7 +10,7 @@ import { Sidebar } from "./Sidebar";
 import { findTourTarget } from "./FeatureTour";
 import { WELCOME_TOUR } from "@/lib/welcome-tour";
 import { openSidebarCustomise } from "@/lib/sidebar-layout";
-import { markShellSettled } from "@/lib/shell-boot";
+import { markShellSettled, setShellHeavyQuietMsForTests } from "@/lib/shell-boot";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const mockHeartbeatsApi = vi.hoisted(() => ({
@@ -250,6 +250,9 @@ describe("Sidebar", () => {
     document.body.appendChild(container);
     // The badge queries wait for the first page to settle (GRE-8197); here there is no page.
     markShellSettled();
+    // needs-me is heavy lane work and waits for a quiet second (GRE-8220); these tests
+    // check the badge, not the lane's timing (shell-boot.test.tsx does), so no wait.
+    setShellHeavyQuietMsForTests(0);
     mockMemoryGraphApi.settings.mockResolvedValue(memorySettings(false));
     mockAgentsApi.list.mockResolvedValue([]);
     mockHeartbeatsApi.liveRunsForCompany.mockResolvedValue([]);

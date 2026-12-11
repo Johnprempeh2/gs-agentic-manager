@@ -6,14 +6,20 @@ import { MemoryRouter } from "react-router-dom";
 import type { Issue } from "@greatstone/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IssueLinkQuicklook, QUICKLOOK_CONTENT_CLASS, quicklookAlignOffset } from "./IssueLinkQuicklook";
+import { IssueLinkQuicklook, QUICKLOOK_CONTENT_CLASS, isPlainNavigationClick, quicklookAlignOffset } from "./IssueLinkQuicklook";
 
 const mockIssuesApiGet = vi.hoisted(() => vi.fn());
+const mockExpectIssueDetailContentPaint = vi.hoisted(() => vi.fn());
 
 vi.mock("@/api/issues", () => ({
   issuesApi: {
     get: mockIssuesApiGet,
   },
+}));
+
+vi.mock("@/lib/issue-detail-performance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/issue-detail-performance")>()),
+  expectIssueDetailContentPaint: mockExpectIssueDetailContentPaint,
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -134,6 +140,33 @@ describe("IssueLinkQuicklook", () => {
     });
 
     expect(document.body.textContent).not.toContain("Quicklook title");
+  });
+
+  // GRE-8220: a plain click says a thread paint is coming before the route
+  // commits, so the shell's badge requests make way for the task at once.
+  it("a plain click announces the coming thread paint; a new-tab click does not", () => {
+    const trigger = renderQuicklook();
+
+    act(() => {
+      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true }));
+    });
+    expect(mockExpectIssueDetailContentPaint).not.toHaveBeenCalled();
+
+    act(() => {
+      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(mockExpectIssueDetailContentPaint).toHaveBeenCalledTimes(1);
+  });
+
+  it("isPlainNavigationClick: main button, no modifier, no other target", () => {
+    const plain = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false };
+    expect(isPlainNavigationClick(plain)).toBe(true);
+    expect(isPlainNavigationClick(plain, "_self")).toBe(true);
+    expect(isPlainNavigationClick(plain, "_blank")).toBe(false);
+    expect(isPlainNavigationClick({ ...plain, button: 1 })).toBe(false);
+    expect(isPlainNavigationClick({ ...plain, metaKey: true })).toBe(false);
+    expect(isPlainNavigationClick({ ...plain, shiftKey: true })).toBe(false);
+    expect(isPlainNavigationClick({ ...plain, defaultPrevented: true })).toBe(false);
   });
 
   // Regression: the quicklook could only be closed by a `mouseleave` on the

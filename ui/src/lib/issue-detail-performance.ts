@@ -61,10 +61,13 @@ export function isIssueDetailContentPainted(): boolean {
 }
 
 /**
- * A cold task URL: say at boot that a thread paint is coming, so the shell's
- * badge requests wait for it even though the task's own requests (started by
- * the page before the app's code ran) may already be answered when the shell
- * mounts. The page's navigation effect takes over from here.
+ * Say that a thread paint is coming, so the shell's badge requests wait for it.
+ * Called at boot for a cold task URL (the task's own requests, started by the
+ * page before the app's code ran, may already be answered when the shell
+ * mounts) and on a plain click on a task link (the route commits only once the
+ * router's transition renders, GRE-8220). The page's navigation effect takes
+ * over from here; a navigation that never arrives lets go after
+ * CONTENT_PAINT_FALLBACK_MS.
  */
 export function expectIssueDetailContentPaint(): void {
   setContentPainted(false);
