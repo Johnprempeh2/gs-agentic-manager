@@ -73,3 +73,17 @@ export function buildTeamChatAlert(chat: TeamChatSummary, comment: IssueComment,
     : direct ? name : `${name} in ${chat.title}`;
   return { reason, title, body: teamChatSnippet(comment.body) };
 }
+
+/**
+ * One-tap asks for the group's helper agent (the one listening in). They use
+ * its plain name, which wakes it like a mention, so they read naturally in the chat.
+ */
+export function teamChatQuickAsks(agentName: string): Array<{ label: string; text: string; send: boolean }> {
+  return [
+    { label: "Sum it up", text: `${agentName}, sum up this chat so far: what we decided, who owes what, and what is still open.`, send: true },
+    { label: "Make tasks", text: `${agentName}, turn what we agreed here into tasks with owners and dates.`, send: true },
+    { label: "Run a poll", text: `${agentName}, start a poll on `, send: false },
+    { label: "Remind us", text: `${agentName}, remind us `, send: false },
+    { label: "What's late?", text: `${agentName}, what from this chat is late or blocked, and who is it waiting on?`, send: true },
+  ];
+}

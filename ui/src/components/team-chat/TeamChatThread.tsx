@@ -95,6 +95,15 @@ export interface TeamChatThreadProps {
   /** The message the next send answers; shown above the message box. */
   replyTo?: { name: string; snippet: string } | null;
   onCancelReply?: () => void;
+  /** One-tap asks above an empty message box: send now, or start the message for the person to finish. */
+  quickAsks?: TeamChatQuickAsk[];
+}
+
+export interface TeamChatQuickAsk {
+  label: string;
+  text: string;
+  /** false puts the text in the box to finish (such as "Everest, remind us "). */
+  send: boolean;
 }
 
 /**
@@ -120,6 +129,7 @@ export function TeamChatThread({
   renderMessageFooter,
   replyTo = null,
   onCancelReply,
+  quickAsks,
 }: TeamChatThreadProps) {
   const rows = useMemo(
     () => buildTeamChatRows(comments, currentUserId, renderInteraction ? interactions : []),
@@ -275,6 +285,7 @@ export function TeamChatThread({
             onSend={onSend}
             replyTo={replyTo}
             onCancelReply={onCancelReply}
+            quickAsks={quickAsks}
           />
         )}
       </div>
@@ -484,6 +495,7 @@ function TeamChatComposer({
   onSend,
   replyTo = null,
   onCancelReply,
+  quickAsks = [],
 }: {
   mentions?: MentionOption[];
   draftKey?: string;
@@ -491,6 +503,7 @@ function TeamChatComposer({
   onSend: (body: string) => Promise<void>;
   replyTo?: { name: string; snippet: string } | null;
   onCancelReply?: () => void;
+  quickAsks?: TeamChatQuickAsk[];
 }) {
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
@@ -512,8 +525,8 @@ function TeamChatComposer({
     };
   }, [body, draftKey]);
 
-  async function send() {
-    const trimmed = body.trim();
+  async function send(text = body) {
+    const trimmed = text.trim();
     if (!trimmed || sending) return;
     setSending(true);
     setBody("");
@@ -549,6 +562,28 @@ function TeamChatComposer({
 
   return (
     <div>
+    {quickAsks.length && !replyTo && !body.trim() ? (
+      <div role="group" aria-label="Quick asks" data-testid="team-chat-quick-asks" className="mb-1.5 flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
+        {quickAsks.map((ask) => (
+          <button
+            key={ask.label}
+            type="button"
+            disabled={sending}
+            className="shrink-0 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            onClick={() => {
+              if (ask.send) {
+                void send(ask.text);
+                return;
+              }
+              setBody(ask.text);
+              editorRef.current?.focus();
+            }}
+          >
+            {ask.label}
+          </button>
+        ))}
+      </div>
+    ) : null}
     {replyTo ? (
       <div className="mb-1.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-muted px-2.5 py-1.5 text-xs" data-testid="team-chat-replying">
         <div className="min-w-0 flex-1">
