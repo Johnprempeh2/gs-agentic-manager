@@ -64,6 +64,11 @@ under `spec/capability/` and need no external repository.
 # Rewrite every generated file. Requires the external GS Agentic Manager Evals corpus.
 pnpm --filter @greatstone/paperclip-runner generate:capability-inventory
 
+# After an edit that moves headings in skills/paperclip, refresh only the skill
+# rows in spec/capability, docs/capability-contract.md, and generated/capability.
+# Keeps the committed eval and MCP inventories. Offline; no external eval repo.
+pnpm --filter @greatstone/paperclip-runner shift:capability-lines
+
 # Validate counts, uniqueness, normative dispositions, one-to-one MCP folds,
 # required fields, and generated-file drift. Offline; no external eval repo.
 pnpm --filter @greatstone/paperclip-runner check:capability-inventory
