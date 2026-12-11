@@ -520,6 +520,16 @@ describeEmbeddedPostgres("team chats", () => {
     await request(app(alice.actor)).post(`/api/issues/${chat.id}/read`).send({});
     const after = await request(app(alice.actor)).get(`/api/companies/${companyId}/team-chats`);
     expect(after.body.find((c: TeamChatSummary) => c.id === chat.id).unreadCount).toBe(0);
+
+    // What is for Alice: an @mention of her, and a reply to her own message. A reply to Carol is not.
+    const aliceSaid = await say(alice.actor, chat.id, "Who owns the venue?");
+    const carolSaid = await say(carol.actor, chat.id, "I can ask around");
+    await request(app(alice.actor)).post(`/api/issues/${chat.id}/read`).send({});
+    await say(carol.actor, chat.id, `[@Alice](user://${alice.userId}) can you check the date?`);
+    await say(carol.actor, chat.id, teamChatReplyBody({ commentId: aliceSaid.body.id, name: "Alice", body: "Who owns the venue?" }, "Me"));
+    await say(carol.actor, chat.id, teamChatReplyBody({ commentId: carolSaid.body.id, name: "Carol", body: "I can ask around" }, "Nobody knew"));
+    const forMe = (await request(app(alice.actor)).get(`/api/companies/${companyId}/team-chats`)).body.find((c: TeamChatSummary) => c.id === chat.id);
+    expect(forMe).toMatchObject({ unreadCount: 3, unreadForMe: 2 });
   });
 
   it("lists the reader's agent chats and team chats with a one-line preview of the newest message", async () => {

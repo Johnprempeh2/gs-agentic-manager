@@ -52,6 +52,8 @@ export interface TeamChatSummary {
   /** The reader wrote the newest message (the list shows "You: "). */
   lastMessageFromMe?: boolean;
   unreadCount: number;
+  /** Unread messages that @mention the reader or reply to one of theirs. */
+  unreadForMe?: number;
   /** The reader muted this chat: no alerts except when @mentioned. */
   muted: boolean;
 }
