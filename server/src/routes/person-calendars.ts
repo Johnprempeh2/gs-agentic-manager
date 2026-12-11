@@ -4,7 +4,7 @@ import { connectPersonCalendarSchema } from "@greatstone/shared";
 import { eq } from "drizzle-orm";
 import { agents } from "@greatstone/db";
 import { notFound, unauthorized } from "../errors.js";
-import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getActorInfo, hasCompanyAccess } from "./authz.js";
 import { validate } from "../middleware/validate.js";
 import { meetingAutopilotService, type MeetingAutopilotService } from "../services/meeting-autopilot.js";
 import { agentMessageService } from "../services/agent-messages.js";
@@ -53,7 +53,8 @@ export function personCalendarRoutes(db: Db, opts: { service?: MeetingAutopilotS
   async function agentFor(req: Request) {
     const agentId = req.params.agentId as string;
     const [agent] = await db.select({ id: agents.id, companyId: agents.companyId }).from(agents).where(eq(agents.id, agentId)).limit(1);
-    if (!agent) throw notFound("Agent not found");
+    // Same 404 for "no such agent" and "another company's agent": no existence oracle.
+    if (!agent || !hasCompanyAccess(req, agent.companyId)) throw notFound("Agent not found");
     assertCompanyAccess(req, agent.companyId);
     return agent;
   }

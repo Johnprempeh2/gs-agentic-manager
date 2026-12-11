@@ -4,7 +4,7 @@ import { logAgentDecisionSchema, reviewAgentDecisionSchema } from "@greatstone/s
 import { eq } from "drizzle-orm";
 import { agents } from "@greatstone/db";
 import { notFound, unauthorized } from "../errors.js";
-import { assertCompanyAccess } from "./authz.js";
+import { assertCompanyAccess, hasCompanyAccess } from "./authz.js";
 import { validate } from "../middleware/validate.js";
 import { agentDecisionService, type AgentDecisionService } from "../services/agent-decisions.js";
 import { agentMessageService } from "../services/agent-messages.js";
@@ -57,7 +57,8 @@ export function agentDecisionRoutes(db: Db, opts: { service?: AgentDecisionServi
   router.get("/agents/:agentId/decisions", async (req, res) => {
     const agentId = req.params.agentId as string;
     const [agent] = await db.select({ id: agents.id, companyId: agents.companyId }).from(agents).where(eq(agents.id, agentId)).limit(1);
-    if (!agent) throw notFound("Agent not found");
+    // Same 404 for "no such agent" and "another company's agent": no existence oracle.
+    if (!agent || !hasCompanyAccess(req, agent.companyId)) throw notFound("Agent not found");
     assertCompanyAccess(req, agent.companyId);
     const [list, lessons] = await Promise.all([decisions.list(agent.companyId, agent.id, { limit: 100 }), decisions.lessons(agent.companyId, agent.id)]);
     res.json({ decisions: list, lessons });
