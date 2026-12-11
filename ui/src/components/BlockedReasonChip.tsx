@@ -8,6 +8,7 @@ import {
   type BlockedReasonVariant,
 } from "../lib/blockedInbox";
 import type { IssueBlockedInboxReason } from "@greatstone/shared";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 interface BlockedReasonChipProps {
   reason: IssueBlockedInboxReason;
@@ -55,11 +56,11 @@ export function BlockedReasonChip({
   const Icon = VARIANT_ICONS[variant];
   const dotClass = SEVERITY_DOT[severity];
   return (
-    <span
+    <LabelledMark
       data-testid="blocked-reason-chip"
       data-variant={variant}
       data-severity={severity}
-      aria-label={`Reason: ${label}, severity ${severity}`}
+      label={`Reason: ${label}, severity ${severity}`}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-(length:--text-nano) font-medium leading-tight sm:text-(length:--text-micro)",
         VARIANT_STYLES[variant],
@@ -74,6 +75,6 @@ export function BlockedReasonChip({
       ) : null}
       {compact ? null : <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="truncate">{label}</span>
-    </span>
+    </LabelledMark>
   );
 }

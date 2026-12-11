@@ -126,7 +126,7 @@ describe("BreadcrumbBar", () => {
       useEffect(() => {
         setBreadcrumbs([{
           label: "CodexCoder",
-          leading: <span aria-label="Agent avatar">CC</span>,
+          leading: <span role="img" aria-label="Agent avatar">CC</span>,
           leadingKey: "codex-avatar",
           trailing: <button aria-label="Configure CodexCoder" onClick={configure}>Settings</button>,
           trailingKey: "codex-settings",

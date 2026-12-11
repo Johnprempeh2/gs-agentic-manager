@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { errorStateMessage } from "../ErrorState";
 import { PcStagingDeploy } from "./PcStagingDeploy";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 // Deploy and Roll back of greatstoneint.com (John, 11 Nov 2026). Staging is checked and shown first; Deploy puts
 // exactly that commit and content release live through the website repo's production workflow. Only John sees
@@ -114,7 +115,7 @@ function SideCard({ side, title, commit, release, changedAt, url, unread, onRetr
 function StepIcon({ status, conclusion }: { status: string; conclusion: string | null }) {
   if (status !== "completed") return <Loader2 className="size-3.5 animate-spin" aria-label="In progress" />;
   if (conclusion === "success") return <Check className="size-3.5 text-status-success" aria-label="Done" />;
-  if (conclusion === "skipped") return <span className="size-3.5" aria-label="Skipped" />;
+  if (conclusion === "skipped") return <LabelledMark className="size-3.5" label="Skipped" />;
   if (conclusion === "warning") return <AlertTriangle className="size-3.5 text-status-warning" aria-label="Warning" />;
   return <X className="size-3.5 text-status-danger" aria-label="Failed" />;
 }

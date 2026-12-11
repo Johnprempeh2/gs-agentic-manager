@@ -32,6 +32,7 @@ import {
 import { cn, formatDateTime } from "../lib/utils";
 import type { FeedbackVoteValue } from "@greatstone/shared";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 /**
  * Board Concierge Chat — a chat interface powered by the board-member skill.
@@ -76,11 +77,11 @@ function TypingBubble() {
           "bg-card border border-border text-foreground [border-radius:14px_14px_14px_4px]",
         )}
       >
-        <span className="typing-dots" aria-label="typing">
+        <LabelledMark className="typing-dots" label="typing" live>
           <span />
           <span />
           <span />
-        </span>
+        </LabelledMark>
       </div>
     </div>
   );

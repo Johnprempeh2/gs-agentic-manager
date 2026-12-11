@@ -176,6 +176,7 @@ import {
 import { GithubIcon } from "../components/icons/github-icon";
 import type { FolderListItem, FolderListResult } from "@greatstone/shared";
 import { noContactAutofill } from "@/lib/no-contact-autofill";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 type SkillTreeNode = {
   name: string;
@@ -3320,12 +3321,12 @@ export function SkillDetailPage({
                       where the skill was installed from (PAP-10907). */}
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <span
+                      <LabelledMark
                         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={`Installed from ${source.label}`}
+                        label={`Installed from ${source.label}`}
                       >
                         <SourceIcon className="h-4 w-4" />
-                      </span>
+                      </LabelledMark>
                     </TooltipTrigger>
                     <TooltipContent>Installed from {source.label}</TooltipContent>
                   </Tooltip>

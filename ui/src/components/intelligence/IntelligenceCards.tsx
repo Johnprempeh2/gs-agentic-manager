@@ -4,6 +4,7 @@ import type { IntelligenceBoardMovement } from "@greatstone/shared";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 /** External source link: every intelligence item carries one. */
 export function SourceLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
@@ -42,25 +43,25 @@ export function MovementChip({ movement }: { movement: IntelligenceBoardMovement
   if (movement.isNew) {
     return <span className="rounded-full bg-status-info-soft px-1.5 py-0.5 text-xs font-medium text-status-info-foreground">New</span>;
   }
-  if (movement.rankDelta === null) return <span className="text-xs text-muted-foreground" aria-label="No earlier snapshot">·</span>;
+  if (movement.rankDelta === null) return <LabelledMark className="text-xs text-muted-foreground" label="No earlier snapshot">·</LabelledMark>;
   if (movement.rankDelta === 0) {
     return (
-      <span className="inline-flex items-center text-xs text-muted-foreground" aria-label="No change">
+      <LabelledMark className="inline-flex items-center text-xs text-muted-foreground" label="No change">
         <Minus className="h-3.5 w-3.5" aria-hidden="true" />
-      </span>
+      </LabelledMark>
     );
   }
   const up = movement.rankDelta > 0;
   const Icon = up ? ArrowUp : ArrowDown;
   const places = Math.abs(movement.rankDelta);
   return (
-    <span
+    <LabelledMark
       className={cn("inline-flex items-center gap-0.5 text-xs font-medium", up ? "text-status-success" : "text-status-danger")}
-      aria-label={`${up ? "Up" : "Down"} ${places} ${places === 1 ? "place" : "places"}`}
+      label={`${up ? "Up" : "Down"} ${places} ${places === 1 ? "place" : "places"}`}
     >
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
       {places}
-    </span>
+    </LabelledMark>
   );
 }
 

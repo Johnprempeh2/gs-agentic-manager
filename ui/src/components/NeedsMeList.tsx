@@ -5,6 +5,7 @@ import { Link } from "@/lib/router";
 import { inboxDismissalsApi } from "../api/inboxDismissals";
 import { StatusIcon } from "./StatusIcon";
 import { formatShortDate, issueUrl } from "../lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 interface NeedsMeListProps {
   needsMe: NeedsMe;
@@ -71,9 +72,9 @@ export function NeedsMeList({ needsMe, includeAssigned = true, title }: NeedsMeL
       <h2 className="flex items-baseline gap-2 text-sm font-semibold text-foreground">
         {heading}
         {showCount ? (
-          <span className="tabular-nums text-muted-foreground" aria-label={`${shown} items`}>
+          <LabelledMark className="tabular-nums text-muted-foreground" label={`${shown} items`} live>
             {shown}
-          </span>
+          </LabelledMark>
         ) : null}
         {expiredCards.length > 1 ? (
           <button

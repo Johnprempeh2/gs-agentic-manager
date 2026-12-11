@@ -29,6 +29,7 @@ import {
   type SearchableSelectOption,
 } from "@/components/SearchableSelect";
 import { cn } from "@/lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 const LATEST_VALUE = "__latest__";
 
@@ -340,9 +341,9 @@ function AgentRow({
 
       <div className="flex shrink-0 flex-col items-end gap-0.5">
         {!hasVersions ? (
-          <span className="text-sm text-muted-foreground" aria-label={`${agent.name} version`}>
+          <LabelledMark className="text-sm text-muted-foreground" label={`${agent.name} version`}>
             None
-          </span>
+          </LabelledMark>
         ) : canManage ? (
           <select
             aria-label={`${agent.name} skill version`}

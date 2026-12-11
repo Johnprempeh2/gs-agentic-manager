@@ -3,6 +3,7 @@ import { FileCode2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WorkspaceFileRef } from "@greatstone/shared";
 import { useFileViewer } from "@/context/FileViewerContext";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export interface ArtifactFileChipProps {
   workspaceFileRef: WorkspaceFileRef;
@@ -75,15 +76,15 @@ export function ArtifactFileChip({
 
   if (!canOpen) {
     return (
-      <span
+      <LabelledMark
         data-artifact-file-chip="true"
         data-workspace-file-path={workspaceFileRef.relativePath}
-        aria-label={ariaLabel}
+        label={ariaLabel}
         title={tooltip}
         className={classNames}
       >
         {content}
-      </span>
+      </LabelledMark>
     );
   }
 

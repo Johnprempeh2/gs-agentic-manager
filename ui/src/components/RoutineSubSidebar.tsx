@@ -26,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 type NavItem = {
   key: RoutineSectionKey;
@@ -151,8 +152,8 @@ export function RoutineSubSidebar({
                 {showLiveDot ? (
                   <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500 motion-safe:animate-pulse" />
                 ) : dirty ? (
-                  <span
-                    aria-label="Unsaved changes"
+                  <LabelledMark
+                    label="Unsaved changes"
                     className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-background"
                   />
                 ) : null}

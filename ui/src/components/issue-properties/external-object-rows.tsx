@@ -16,6 +16,7 @@ import { cn } from "../../lib/utils";
 import { ExternalObjectStatusIcon } from "../ExternalObjectStatusIcon";
 import { PropertyRow } from "./primitives";
 import { ExpandRelationListButton } from "./relation-controls";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 const EXTERNAL_OBJECT_PROPERTY_PREVIEW_COUNT = 5;
 
@@ -143,16 +144,16 @@ function ExternalObjectPropertyValue({ group }: { group: IssueExternalObjectGrou
   }
 
   return (
-    <span
+    <LabelledMark
       data-mention-kind="external-object"
       data-external-status={pill.statusCategory}
       data-external-liveness={pill.liveness}
       className={className}
       title={externalObjectPropertyTitle(group)}
-      aria-label={`${providerLabel} ${typeLabel} - ${statusLabel}: ${pill.displayTitle ?? value}`}
+      label={`${providerLabel} ${typeLabel} - ${statusLabel}: ${pill.displayTitle ?? value}`}
     >
       {content}
-    </span>
+    </LabelledMark>
   );
 }
 

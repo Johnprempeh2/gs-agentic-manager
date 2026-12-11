@@ -52,6 +52,7 @@ import type {
   WorkspaceFileContent,
   WorkspaceFileSelector,
 } from "@greatstone/shared";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 const FILE_VIEWER_LABELLED_BY_ID = "paperclip-file-viewer-title";
 const FILE_VIEWER_DESCRIBED_BY_ID = "paperclip-file-viewer-description";
@@ -224,7 +225,7 @@ export function FileViewerMetadataRow({
           ) : null}
         </>
       ) : state ? (
-        <span className="h-3 w-28 rounded bg-muted animate-pulse" aria-label="Loading file details" />
+        <LabelledMark className="h-3 w-28 rounded bg-muted animate-pulse" label="Loading file details" live />
       ) : null}
     </div>
   );
