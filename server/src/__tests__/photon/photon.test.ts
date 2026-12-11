@@ -12,6 +12,7 @@ import { PhotonReceiver } from "../../services/photon/receiver.js";
 import {
   PhotonChatAdapter,
   splitPhotonText,
+  phoneBubbles,
 } from "../../services/photon/adapter.js";
 import { PhotonState } from "../../services/photon/state.js";
 import {
@@ -162,6 +163,29 @@ describe("Photon Cloud and fixed line identity", () => {
     await expect(other.authentication.token()).rejects.toMatchObject({
       code: "line_unavailable",
     });
+  });
+});
+
+describe("Photon phone bubbles", () => {
+  it("sends a short reply one paragraph a text, keeping lists with their lead line", () => {
+    expect(phoneBubbles("Done.\n\nThe deck is in your chat.\n\nShall I send it to Ben?")).toEqual([
+      "Done.",
+      "The deck is in your chat.",
+      "Shall I send it to Ben?",
+    ]);
+    expect(phoneBubbles("Three things today:\n\n- Call Ben\n- Sign the NDA\n\nWant reminders?")).toEqual([
+      "Three things today:\n- Call Ben\n- Sign the NDA",
+      "Want reminders?",
+    ]);
+    expect(phoneBubbles("a\n\nb\n\nc\n\nd\n\ne")).toEqual(["a", "b", "c", "d\n\ne"]);
+  });
+
+  it("keeps one-paragraph, long and code replies whole", () => {
+    expect(phoneBubbles("Just one line.")).toEqual(["Just one line."]);
+    const long = `${"word ".repeat(200)}\n\n${"more ".repeat(200)}`;
+    expect(phoneBubbles(long)).toEqual([long]);
+    const code = "Run this:\n\n```\npnpm test\n```";
+    expect(phoneBubbles(code)).toEqual([code]);
   });
 });
 

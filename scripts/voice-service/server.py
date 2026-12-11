@@ -5,6 +5,7 @@
               (the company's own words, so "Strata Freight" is not heard as "strata freak").
               "unsure" lists the words the model was least sure it heard.
   POST /tts   body: {"text": "...", "voice"?: "..."} -> audio/wav
+  POST /voice-note  body: audio/wav -> audio/x-caf (Opus, as an iPhone records voice notes)
   GET  /health                                      -> {"ok": true, ...}
 
 Speech to text: faster-whisper (large-v3-turbo by default) on the GPU.
@@ -118,6 +119,39 @@ def synthesize(text: str, voice: str) -> bytes:
     return buffer.getvalue()
 
 
+def voice_note(wav: bytes) -> bytes:
+    """WAV to Opus in CAF, the format Messages records voice notes in (PyAV ships FFmpeg with libopus)."""
+    import av  # faster-whisper already depends on PyAV
+
+    source = av.open(io.BytesIO(wav))
+    buffer = io.BytesIO()
+    out = av.open(buffer, mode="w", format="caf")
+    stream = out.add_stream("libopus", rate=48000, layout="mono")
+    stream.bit_rate = 32000
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=48000)
+    fifo = av.AudioFifo()
+
+    def drain(final: bool = False) -> None:
+        size = stream.codec_context.frame_size or 960
+        while fifo.samples >= size or (final and fifo.samples > 0):
+            frame = fifo.read(size) if fifo.samples >= size else fifo.read()
+            for packet in stream.encode(frame):
+                out.mux(packet)
+
+    for frame in source.decode(audio=0):
+        for resampled in resampler.resample(frame):
+            fifo.write(resampled)
+        drain()
+    for resampled in resampler.resample(None):
+        fifo.write(resampled)
+    drain(final=True)
+    for packet in stream.encode(None):
+        out.mux(packet)
+    out.close()
+    source.close()
+    return buffer.getvalue()
+
+
 # Warm both models so the first call is as quick as the rest.
 started = time.time()
 transcribe(synthesize("Ready.", VOICE))
@@ -175,6 +209,13 @@ class Handler(BaseHTTPRequestHandler):
                 prompt = (parse_qs(url.query).get("prompt") or [""])[0]
                 text, unsure = transcribe(body, prompt)
                 self._json(200, {"text": text, "unsure": unsure, "ms": round((time.time() - started_at) * 1000)})
+            elif url.path == "/voice-note":
+                audio = voice_note(body)
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/x-caf")
+                self.send_header("Content-Length", str(len(audio)))
+                self.end_headers()
+                self.wfile.write(audio)
             elif url.path == "/tts":
                 payload = json.loads(body)
                 text = str(payload.get("text", "")).strip()[:1000]
