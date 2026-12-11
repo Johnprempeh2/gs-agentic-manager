@@ -146,7 +146,7 @@ describe("SidebarNavItem", () => {
         to="/agents/codexcoder"
         label="CodexCoder"
         icon={Inbox}
-        trailing={<span aria-label="Invalid reporting chain" />}
+        trailing={<span role="img" aria-label="Invalid reporting chain" />}
         trailingLabel="Invalid reporting chain"
       />,
     );

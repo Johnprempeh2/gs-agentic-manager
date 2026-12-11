@@ -1,6 +1,7 @@
 import type { ActivityEvent } from "@greatstone/shared";
 import { Plus, Minus } from "lucide-react";
 import { IssueReferencePill } from "./IssueReferencePill";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 type ActivityIssueReference = {
   id: string;
@@ -28,13 +29,12 @@ function Section({
   if (items.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span
-        aria-label={label}
+      <LabelledMark
+        label={label}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground"
       >
         {icon}
-        <span className="sr-only">{label}</span>
-      </span>
+      </LabelledMark>
       {items.map((issue) => (
         <IssueReferencePill
           key={`${label}:${issue.id}`}

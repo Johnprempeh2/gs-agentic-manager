@@ -44,6 +44,7 @@ import { DocumentFrameHeader, type DocumentFrameHeaderRevisionActor } from "./Do
 import { SourceTrustBadge } from "./SourceTrustBadge";
 import { Badge } from "@/components/ui/badge";
 import { noContactAutofill } from "@/lib/no-contact-autofill";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 type DraftState = {
   key: string;
@@ -1127,9 +1128,9 @@ export function IssueDocumentsSection({
                       {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
                     </Button>
                     ) : isLocked ? (
-                      <span title="Locked document" aria-label="Locked document" className="inline-flex h-6 w-6 items-center justify-center text-amber-700 dark:text-amber-300">
+                      <LabelledMark title="Locked document" label="Locked document" className="inline-flex h-6 w-6 items-center justify-center text-amber-700 dark:text-amber-300">
                         <Lock className="h-3.5 w-3.5" />
-                      </span>
+                      </LabelledMark>
                     ) : null}
                     <Button
                       variant="ghost"

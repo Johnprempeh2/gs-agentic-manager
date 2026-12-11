@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export interface SourceResolvedFoldBadgeProps {
   className?: string;
@@ -14,7 +15,7 @@ export function SourceResolvedFoldBadge({
   showIcon = true,
 }: SourceResolvedFoldBadgeProps) {
   return (
-    <span
+    <LabelledMark
       className={cn(
         "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-(length:--text-micro) font-medium",
         "border-emerald-300/60 bg-emerald-50/80 text-emerald-900",
@@ -22,11 +23,11 @@ export function SourceResolvedFoldBadge({
         className,
       )}
       title={title}
-      aria-label="Source-resolved watchdog fold"
+      label="Source-resolved watchdog fold"
     >
       {showIcon ? <Sparkles className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden /> : null}
       Source-resolved
-    </span>
+    </LabelledMark>
   );
 }
 

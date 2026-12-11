@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { formatConversationTime, matchesConversation, type Conversation } from "@/lib/conversations";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 /** Three bouncing dots: someone is replying. Still under reduced motion. */
 export function TypingDots({ className }: { className?: string }) {
@@ -149,22 +150,24 @@ export function ConversationList({
                     {row.muted ? <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                     {pinned ? <Pin aria-label="Pinned" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                     {unread && (row.unreadForMe ?? 0) > 0 ? (
-                      <span
+                      <LabelledMark
                         className="grid size-5 shrink-0 place-items-center rounded-full border border-primary text-xs font-bold text-primary"
-                        aria-label={`${row.unreadForMe} for you`}
+                        label={`${row.unreadForMe} for you`}
+                        live
                         title="Mentions you or replies to you"
                         data-testid="conversation-for-you"
                       >
                         @
-                      </span>
+                      </LabelledMark>
                     ) : null}
                     {unread ? (
-                      <span
+                      <LabelledMark
                         className="min-w-5 shrink-0 rounded-full bg-primary px-1.5 text-center text-xs font-bold leading-5 text-primary-foreground"
-                        aria-label={`${row.unreadCount} unread`}
+                        label={`${row.unreadCount} unread`}
+                        live
                       >
                         {row.unreadCount > 99 ? "99+" : row.unreadCount}
-                      </span>
+                      </LabelledMark>
                     ) : null}
                   </span>
                 </span>

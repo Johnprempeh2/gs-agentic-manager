@@ -5,6 +5,7 @@ import { Link } from "@/lib/router";
 import { cn } from "../lib/utils";
 import { badgeVariants } from "./ui/badge";
 import { StatusIcon } from "./StatusIcon";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export function IssueReferencePill({
   issue,
@@ -71,14 +72,14 @@ export function IssueReferencePill({
 
   if (!issue.identifier && variant === "mention") {
     return (
-      <span
+      <LabelledMark
         data-mention-kind="issue"
         className={classNames}
         title={issue.title}
-        aria-label={`Task: ${issue.title}`}
+        label={`Task: ${issue.title}`}
       >
         {content}
-      </span>
+      </LabelledMark>
     );
   }
 

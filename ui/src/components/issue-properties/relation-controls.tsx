@@ -20,6 +20,7 @@ import {
 import { ArrowUpRight, X } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { StatusIcon } from "../StatusIcon";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export function RemovableIssueReferencePill({
   issue,
@@ -109,14 +110,14 @@ export function RemovableIssueReferencePill({
                 {content}
               </Link>
             ) : (
-              <span
+              <LabelledMark
                 data-mention-kind="issue"
                 className={chipClassName}
                 title={issue.title}
-                aria-label={`Task: ${issue.title}`}
+                label={`Task: ${issue.title}`}
               >
                 {content}
-              </span>
+              </LabelledMark>
             )}
           </>
         )}

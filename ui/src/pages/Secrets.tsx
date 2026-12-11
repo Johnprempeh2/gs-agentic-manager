@@ -134,6 +134,7 @@ import type { MyUserSecretEntry } from "../api/secrets";
 import { noContactAutofill } from "@/lib/no-contact-autofill";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfirm } from "@/context/ConfirmContext";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 type CreateMode = "managed" | "external";
 // "value" writes a new secret value (for external references: through to the
@@ -429,12 +430,12 @@ function SecretProviderIndicator({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span
-          aria-label={label}
+        <LabelledMark
+          label={label}
           className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 text-muted-foreground"
         >
           <Icon className="h-3 w-3" />
-        </span>
+        </LabelledMark>
       </TooltipTrigger>
       <TooltipContent className="max-w-80 whitespace-pre-wrap break-words">{label}</TooltipContent>
     </Tooltip>
@@ -451,12 +452,12 @@ function UpdatedWithTooltip({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span
-          aria-label={tooltip}
+        <LabelledMark
+          label={tooltip}
           className="inline-flex cursor-help border-b border-dotted border-muted-foreground/60 text-xs text-muted-foreground"
         >
           {formatRelative(updatedAt)}
-        </span>
+        </LabelledMark>
       </TooltipTrigger>
       <TooltipContent className="max-w-72 whitespace-pre-wrap">{tooltip}</TooltipContent>
     </Tooltip>
@@ -2083,12 +2084,12 @@ export function Secrets() {
                               ) : (
                                 <Tooltip>
                                   <TooltipTrigger asChild>
-                                    <span
-                                      aria-label="Each user provides and owns their own value"
+                                    <LabelledMark
+                                      label="Each user provides and owns their own value"
                                       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-violet-500/30 bg-violet-500/5 text-violet-700 dark:text-violet-200"
                                     >
                                       <UserRound className="h-3 w-3" />
-                                    </span>
+                                    </LabelledMark>
                                   </TooltipTrigger>
                                   <TooltipContent>Each user provides and owns their own value</TooltipContent>
                                 </Tooltip>

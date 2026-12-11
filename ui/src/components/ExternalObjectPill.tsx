@@ -18,6 +18,7 @@ import {
   externalObjectTypeLabel,
 } from "../lib/external-objects";
 import { cn } from "../lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export interface ExternalObjectPillData {
   providerKey: string | null;
@@ -186,15 +187,15 @@ export function ExternalObjectPill({
   }
 
   return (
-    <span
+    <LabelledMark
       data-mention-kind="external-object"
       data-external-status={object.statusCategory}
       data-external-liveness={object.liveness}
       className={classNames}
       title={titleAttr}
-      aria-label={ariaLabel}
+      label={ariaLabel}
     >
       {innerContent}
-    </span>
+    </LabelledMark>
   );
 }

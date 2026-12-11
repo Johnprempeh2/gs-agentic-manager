@@ -115,6 +115,7 @@ import {
   XOctagon,
 } from "lucide-react";
 import { GithubIcon } from "../components/icons/github-icon";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 // Matches design §11 breakpoints. Module-level so stories and the page agree.
 const DESKTOP_MIN = 1024;
@@ -2162,12 +2163,12 @@ export function TeamRow({
         {outOfDate && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span
-                aria-label="Update available"
+              <LabelledMark
+                label="Update available"
                 className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
               >
                 <ChevronUp className="h-3 w-3" />
-              </span>
+              </LabelledMark>
             </TooltipTrigger>
             <TooltipContent>Update available: installed team is out of date</TooltipContent>
           </Tooltip>

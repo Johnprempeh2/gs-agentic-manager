@@ -37,6 +37,7 @@ import { cn } from "../lib/utils";
 import { ErrorState } from "../components/ErrorState";
 import { AtDeskGroup, splitAtDeskCards } from "../components/decisions-feed/AtDeskGroup";
 import { useIsPhone } from "../hooks/useIsPhone";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 /** Curtain rows never expand; module-level so memoized rows see one identity. */
 const noopToggleExpand = () => {};
@@ -203,9 +204,9 @@ export function WhatNeedsMe() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <BrandPageTitle
           trailing={
-            <span className="text-base font-semibold tabular-nums text-muted-foreground" aria-label={`${count} waiting`}>
+            <LabelledMark className="text-base font-semibold tabular-nums text-muted-foreground" label={`${count} waiting`} live>
               {count}
-            </span>
+            </LabelledMark>
           }
         >
           Decisions

@@ -6,6 +6,7 @@ import { decisionQueuesApi } from "../api/decisionQueues";
 import { useDecisionsFeed } from "../hooks/useDecisionsFeed";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 const RECENT_ACTIVITY_MS = 24 * 60 * 60 * 1000;
 
@@ -107,7 +108,7 @@ function Chip({
       aria-current={active ? "page" : undefined}
     >
       {recent && (
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="Recent activity" />
+        <LabelledMark className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" label="Recent activity" />
       )}
       <span className="truncate">{label}</span>
       {count != null && count > 0 && (

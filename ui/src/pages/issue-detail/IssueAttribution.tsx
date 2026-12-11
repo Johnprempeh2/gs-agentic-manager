@@ -5,6 +5,7 @@ import { Identity } from "../../components/Identity";
 import { Avatar, AvatarImage, AvatarFallback, AvatarGroup } from "@/components/ui/avatar";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { type ActivityEvent, type Agent, type Issue, deriveOriginatingActor } from "@greatstone/shared";
+import { LabelledMark } from "@/components/ui/labelled-mark";
 
 export function ActorIdentity({
   evt,
@@ -69,14 +70,14 @@ function AttributionAvatar({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span aria-label={accessibleLabel} data-testid={`issue-${testIdLabel}-avatar`}>
+        <LabelledMark label={accessibleLabel} data-testid={`issue-${testIdLabel}-avatar`}>
           {actor.kind === "agent" ? <AgentAvatar agent={actor} size={20} /> : (
             <Avatar size="xs" className="ring-2 ring-background">
               {actor.avatarUrl ? <AvatarImage src={actor.avatarUrl} alt="" /> : null}
               <AvatarFallback>{attributionInitials(actor.name)}</AvatarFallback>
             </Avatar>
           )}
-        </span>
+        </LabelledMark>
       </TooltipTrigger>
       <TooltipContent side="top" sideOffset={6} className="px-2 py-1.5">
         <div
