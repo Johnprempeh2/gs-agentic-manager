@@ -90,7 +90,7 @@ describe("SecretBindingPicker", () => {
     expect(container.textContent).toContain("DAYTONA_API_KEY (Other Team)");
     expect(container.textContent).toContain("Owned by the Other Team organisation");
     expect(container.textContent).not.toContain("Missing secret");
-    expect(container.querySelector("select")?.className).not.toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(false);
   });
 
   it("reports a deleted hinted secret as deleted", async () => {
@@ -98,7 +98,7 @@ describe("SecretBindingPicker", () => {
 
     expect(container.textContent).toContain("DAYTONA_API_KEY (Other Team)");
     expect(container.textContent).toContain("was deleted");
-    expect(container.querySelector("select")?.className).toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(true);
   });
 
   it("does not present a disabled cross-company secret as working", async () => {
@@ -107,7 +107,7 @@ describe("SecretBindingPicker", () => {
     expect(container.textContent).toContain("DAYTONA_API_KEY (Other Team)");
     expect(container.textContent).toContain("This secret is disabled");
     expect(container.textContent).not.toContain("keeps working");
-    expect(container.querySelector("select")?.className).toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(true);
   });
 
   it("stays neutral while descriptors are loading", async () => {
@@ -115,7 +115,8 @@ describe("SecretBindingPicker", () => {
 
     expect(container.textContent).toContain("Checking this secret reference");
     expect(container.textContent).not.toContain("Missing secret");
-    expect(container.querySelector("select")?.className).not.toContain("border-destructive");
+    // classList, not a substring: the shared NativeSelect carries aria-invalid:border-destructive.
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(false);
   });
 
   it("stays neutral when the descriptor lookup failed", async () => {
@@ -123,7 +124,7 @@ describe("SecretBindingPicker", () => {
 
     expect(container.textContent).toContain("Could not load this secret reference");
     expect(container.textContent).not.toContain("Missing secret");
-    expect(container.querySelector("select")?.className).not.toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(false);
   });
 
   it("treats an unknown id as missing once descriptors are ready", async () => {
@@ -131,7 +132,7 @@ describe("SecretBindingPicker", () => {
 
     expect(container.textContent).toContain("Missing secret");
     expect(container.textContent).toContain("no longer available");
-    expect(container.querySelector("select")?.className).toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(true);
   });
 
   it("keeps the generic missing-secret treatment when no hint context exists", async () => {
@@ -139,6 +140,6 @@ describe("SecretBindingPicker", () => {
 
     expect(container.textContent).toContain("Missing secret");
     expect(container.textContent).toContain("no longer available");
-    expect(container.querySelector("select")?.className).toContain("border-destructive");
+    expect(container.querySelector("select")?.classList.contains("border-destructive")).toBe(true);
   });
 });

@@ -1,3 +1,4 @@
+import { Input } from "../../components/ui/input";
 import { NativeSelect } from "../../components/ui/native-select";
 import { configFieldsForSection } from "../config-sections";
 import type { AdapterConfigFieldsProps } from "../types";
@@ -210,9 +211,9 @@ export function ClaudeLocalAdvancedFields({
             hint="Defaults to 0, which closes the ACP process after each run while retaining persistent session state."
           >
             {isCreate ? (
-              <input
+              <Input
                 type="number"
-                className={inputClass}
+                className="font-mono"
                 value={values!.claudeAcpWarmHandleIdleMs ?? 0}
                 onChange={(e) => set!({ claudeAcpWarmHandleIdleMs: Number(e.target.value) })}
               />
@@ -265,9 +266,9 @@ export function ClaudeLocalAdvancedFields({
       />
       <Field label="Max turns per run" hint={help.maxTurnsPerRun}>
         {isCreate ? (
-          <input
+          <Input
             type="number"
-            className={inputClass}
+            className="font-mono"
             value={values!.maxTurnsPerRun}
             onChange={(e) => set!({ maxTurnsPerRun: Number(e.target.value) })}
           />

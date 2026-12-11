@@ -22,6 +22,8 @@ import { queryKeys } from "../lib/queryKeys";
 import { getAgentOrderStorageKey, writeAgentOrder } from "../lib/agent-order";
 import { MarkdownBody } from "../components/MarkdownBody";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { EmptyState } from "../components/EmptyState";
 import { AgentConfigForm } from "../components/AgentConfigForm";
 import { cn } from "../lib/utils";
@@ -1922,8 +1924,7 @@ export function CompanyImport() {
             label="GitHub URL"
             hint="Repo tree path or blob URL to COMPANY.md (e.g. github.com/owner/repo/tree/main/company)."
           >
-            <input
-              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+            <Input
               type="text"
               value={importUrl}
               placeholder="https://github.com/owner/repo/tree/main/company"
@@ -1937,8 +1938,7 @@ export function CompanyImport() {
         )}
 
         <Field label="Target" hint="Import into this organisation or create a new one.">
-          <select
-            className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+          <NativeSelect
             value={targetMode}
             disabled={importMutation.isPending}
             onChange={(e) => {
@@ -1950,7 +1950,7 @@ export function CompanyImport() {
             <option value="existing">
               Existing company: {selectedCompany?.name}
             </option>
-          </select>
+          </NativeSelect>
         </Field>
 
         {targetMode === "new" && (
@@ -1958,8 +1958,7 @@ export function CompanyImport() {
             label="New organisation name"
             hint="Optional override. Leave blank to use the package name."
           >
-            <input
-              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+            <Input
               type="text"
               value={newCompanyName}
               onChange={(e) => {
@@ -1975,8 +1974,7 @@ export function CompanyImport() {
           label="If something already exists"
           hint="Choose what happens when the import has an agent, project or task with the same name as one you already have."
         >
-          <select
-            className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+          <NativeSelect
             value={collisionStrategy}
             disabled={importMutation.isPending}
             onChange={(e) => {
@@ -1987,7 +1985,7 @@ export function CompanyImport() {
             <option value="rename">Keep both (rename the new one)</option>
             <option value="skip">Skip the new one</option>
             <option value="replace">Replace what is there</option>
-          </select>
+          </NativeSelect>
         </Field>
 
         <div className="flex flex-wrap items-center gap-2">

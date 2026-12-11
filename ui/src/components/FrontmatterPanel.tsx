@@ -656,7 +656,7 @@ function ChipInput({
   };
 
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-md border border-border px-2 py-1.5">
+    <div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-md border border-border px-2 py-1.5 focus-within:border-ring focus-within:ring-field-halo focus-within:shadow-(--gs-field-glow) focus-within:ring-(length:--rad-3)">
       {values.map((value, index) => (
         <Badge key={`${value}-${index}`} variant="secondary" className="gap-1">
           {value}

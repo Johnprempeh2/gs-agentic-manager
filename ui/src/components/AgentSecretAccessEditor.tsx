@@ -8,6 +8,7 @@ import type {
 } from "@greatstone/shared";
 import { cn } from "../lib/utils";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { SecretPicker } from "./environment-variables-editor/SecretPicker";
 import { CreateSecretPopover } from "./environment-variables-editor/CreateSecretPopover";
@@ -440,8 +441,8 @@ export function AgentSecretAccessEditor({
                           ) : null}
                         </PopoverContent>
                       </Popover>
-                      <select
-                        className="h-9 shrink-0 rounded-md border border-border bg-background px-2 text-xs outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                      <NativeSelect
+                        className="w-auto shrink-0 text-xs"
                         value={row.version === undefined ? "latest" : String(row.version)}
                         onChange={(event) => {
                           const raw = event.target.value;
@@ -464,7 +465,7 @@ export function AgentSecretAccessEditor({
                               );
                             })
                           : null}
-                      </select>
+                      </NativeSelect>
                     </div>
                     <button
                       type="button"

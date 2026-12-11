@@ -608,7 +608,7 @@ function TreeBranch({
             <FolderSwatch color={folder.color} />
           )}
           {renamingId === folder.id ? (
-            <input
+            <Input
               value={renameDraft}
               onChange={(event) => onRenameDraftChange(event.target.value)}
               onClick={(event) => event.stopPropagation()}
@@ -617,7 +617,7 @@ function TreeBranch({
                 if (event.key === "Escape") onRenameCancel();
               }}
               onBlur={() => onRenameCommit(folder)}
-              className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 text-sm outline-none"
+              className="h-6 w-auto flex-1 rounded-sm px-1 py-0"
               autoFocus
             />
           ) : (
@@ -946,7 +946,7 @@ export function MoveToFolderDialog({
           {subtitle ? <DialogDescription>{subtitle}</DialogDescription> : null}
         </DialogHeader>
 
-        <div className="flex items-center gap-2 rounded-md border border-border px-2.5">
+        <div className="flex items-center gap-2 rounded-md border border-border px-2.5 focus-within:border-ring focus-within:ring-field-halo focus-within:shadow-(--gs-field-glow) focus-within:ring-(length:--rad-3)">
           <Search className="h-3.5 w-3.5 text-muted-foreground" />
           <input
             value={query}

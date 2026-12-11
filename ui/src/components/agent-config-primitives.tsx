@@ -14,6 +14,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { HelpCircle, ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
 import { AGENT_ROLE_LABELS } from "@greatstone/shared";
@@ -184,9 +185,9 @@ export function ToggleWithNumber({
       {showNumber && (
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {numberPrefix && <span>{numberPrefix}</span>}
-          <input
+          <Input
             type="number"
-            className="w-16 rounded-md border border-border px-2 py-0.5 bg-transparent outline-none text-xs font-mono text-center"
+            className="h-6 w-16 px-2 py-0 text-center font-mono text-xs"
             value={number}
             onChange={(e) => onNumberChange(Number(e.target.value))}
           />
@@ -289,9 +290,11 @@ export function DraftInput({
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
 
+  // The shared Input supplies the keyboard focus ring; h-auto keeps the
+  // caller's padding in charge of the height so existing forms do not move.
   return (
-    <input
-      className={className}
+    <Input
+      className={cn("h-auto", className)}
       value={draft}
       onChange={(e) => {
         setDraft(e.target.value);
@@ -375,9 +378,9 @@ export function DraftNumberInput({
   useEffect(() => setDraft(String(value)), [value]);
 
   return (
-    <input
+    <Input
       type="number"
-      className={className}
+      className={cn("h-auto", className)}
       value={draft}
       onChange={(e) => {
         setDraft(e.target.value);

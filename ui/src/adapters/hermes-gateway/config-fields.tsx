@@ -1,3 +1,4 @@
+import { NativeSelect } from "../../components/ui/native-select";
 import { configFieldsForSection } from "../config-sections";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
@@ -180,16 +181,16 @@ export function HermesGatewayConfigFields({
         label="Session key strategy"
         hint="Controls X-Hermes-Session-Key. Issue scoped prevents cross-task memory bleed by default."
       >
-        <select
+        <NativeSelect
           value={sessionKeyStrategy}
           onChange={(event) => writeValue("sessionKeyStrategy", event.target.value)}
-          className={inputClass}
+          className="font-mono"
         >
           <option value="issue">Issue scoped</option>
           <option value="agent">Agent scoped</option>
           <option value="run">Run scoped</option>
           <option value="none">None</option>
-        </select>
+        </NativeSelect>
       </Field>
 
       <Field configSection="runPolicy" label="Timeout seconds">

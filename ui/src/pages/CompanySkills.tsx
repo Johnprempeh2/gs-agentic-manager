@@ -1247,7 +1247,7 @@ export function DiscoveryGrid({
             <h1 className="text-lg font-semibold text-foreground">{viewTitle}</h1>
             <p className="text-xs text-muted-foreground">{viewDescription}</p>
           </div>
-          <div className="flex h-9 min-w-(--sz-12rem) flex-1 items-center gap-2 rounded-md border border-border px-2.5" data-tour="skills-search">
+          <div className="flex h-9 min-w-(--sz-12rem) flex-1 items-center gap-2 rounded-md border border-border px-2.5 focus-within:border-ring focus-within:ring-field-halo focus-within:shadow-(--gs-field-glow) focus-within:ring-(length:--rad-3)" data-tour="skills-search">
             <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               value={search}

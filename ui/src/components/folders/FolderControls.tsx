@@ -311,7 +311,7 @@ export function FolderRailItem({
       >
         <FolderSwatch color={folder.color} />
         {renaming ? (
-          <input
+          <Input
             value={renameDraft}
             onChange={(event) => onRenameDraftChange(event.target.value)}
             onClick={(event) => event.stopPropagation()}
@@ -320,7 +320,7 @@ export function FolderRailItem({
               if (event.key === "Escape") onRenameCancel();
             }}
             onBlur={onRenameCommit}
-            className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 text-sm outline-none"
+            className="h-6 w-auto flex-1 rounded-sm px-1 py-0"
             autoFocus
           />
         ) : (

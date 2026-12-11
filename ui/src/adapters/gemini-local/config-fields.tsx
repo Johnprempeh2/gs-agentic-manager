@@ -1,3 +1,4 @@
+import { Input } from "../../components/ui/input";
 import { NativeSelect } from "../../components/ui/native-select";
 import { configFieldsForSection } from "../config-sections";
 import type { AdapterConfigFieldsProps } from "../types";
@@ -150,9 +151,9 @@ export function GeminiLocalConfigFields({
             hint="Defaults to 0, which closes the ACP process after each run while retaining persistent session state."
           >
             {isCreate ? (
-              <input
+              <Input
                 type="number"
-                className={inputClass}
+                className="font-mono"
                 value={values!.geminiAcpWarmHandleIdleMs ?? 0}
                 onChange={(e) => set!({ geminiAcpWarmHandleIdleMs: Number(e.target.value) })}
               />

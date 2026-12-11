@@ -7,6 +7,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { useCompany } from "../context/CompanyContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "../lib/utils";
@@ -177,9 +178,9 @@ export function SecretBindingPicker({
       <div className="flex items-center gap-1.5">
         <div className="relative flex-1">
           <KeyRound className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <select
+          <NativeSelect
             className={cn(
-              "h-9 w-full rounded-md border border-border bg-background pl-7 pr-2 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-60",
+              "pl-7",
               selectedMissing && !calmMissing && "border-destructive text-destructive",
             )}
             value={value?.secretId ?? ""}
@@ -208,11 +209,11 @@ export function SecretBindingPicker({
                 {secret.name} ({describeSecret(secret)})
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         {allowVersionSelector ? (
-          <select
-            className="h-9 rounded-md border border-border bg-background px-2 text-xs outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          <NativeSelect
+            className="w-auto text-xs"
             value={value?.version === undefined ? VERSION_LATEST : String(value.version)}
             onChange={(event) => {
               if (!value) return;
@@ -235,7 +236,7 @@ export function SecretBindingPicker({
                   );
                 })
               : null}
-          </select>
+          </NativeSelect>
         ) : null}
         <Button
           type="button"

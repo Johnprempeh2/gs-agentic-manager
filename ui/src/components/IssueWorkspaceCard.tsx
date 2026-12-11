@@ -19,6 +19,7 @@ import {
 import { orderReusableExecutionWorkspaces } from "../lib/reusable-execution-workspaces";
 import { cn, projectWorkspaceUrl } from "../lib/utils";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Check, Copy, FileSearch, FolderOpen, FolderSearch, GitBranch, Pencil, X } from "lucide-react";
 import { ReusableExecutionWorkspaceSelect } from "./ReusableExecutionWorkspaceSelect";
 import { Badge } from "@/components/ui/badge";
@@ -462,8 +463,8 @@ export function IssueWorkspaceCard({
       {/* Editing controls */}
       {editing && workspaceIsolationControlsVisible && (
         <div className="space-y-2 pt-1">
-          <select
-            className="w-full rounded border border-border bg-transparent px-2 py-1.5 text-xs outline-none"
+          <NativeSelect
+            className="h-8 text-xs"
             value={draftSelection}
             onChange={(e) => {
               const nextMode = e.target.value as typeof draftSelection;
@@ -482,7 +483,7 @@ export function IssueWorkspaceCard({
                   : option.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
 
           {draftSelection === "reuse_existing" && (
             <ReusableExecutionWorkspaceSelect
