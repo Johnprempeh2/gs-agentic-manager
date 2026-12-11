@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import {
   activityLog,
   agents,
+  authUsers,
   heartbeatRuns,
   memoryConflicts,
   memoryExtractedFacts,
@@ -75,6 +76,7 @@ describeEmbeddedPostgres("organization memory review workflow (GRE-886)", () => 
       await db.delete(heartbeatRuns);
       await db.delete(projects);
       await db.delete(agents);
+      await db.delete(authUsers);
       await resetCompanyIssueFixtures(db);
     },
   });
@@ -364,6 +366,20 @@ describeEmbeddedPostgres("organization memory review workflow (GRE-886)", () => 
     expect(differs.possibleConflicts).toEqual([
       expect.objectContaining({ otherRecordId: handover, sharedTerms: ["voice calls", "5 days vs 2 days"] }),
     ]);
+  });
+
+  it("does not open a conflict on a member's name, such as John (GRE-8255)", async () => {
+    const { board, asAgent, base, org, companyId, userId } = await setup("MemberName");
+    await ctx.db.insert(authUsers).values({ id: userId, name: "John Prempeh", email: `${userId}@example.com`, createdAt: new Date(), updatedAt: new Date() });
+    const mason = await seedAgent(companyId, "Mason");
+    await grant(companyId, mason.id, "memory:contribute");
+    const agent = asAgent(mason.id);
+    const approved = await contribute(agent, base, { scopeId: org.id, content: "Mica owns mobile layout at 390 px.", entities: ["John", "Mica"], topics: ["roadmap", "mobile"] });
+    expect((await request(board).post(`${base}/records/${approved.record.id}/review`).send({ action: "approve", reason: "Known" })).status).toBe(200);
+
+    // One shared topic plus "John" was two shared tags; John is on too many records to count.
+    const direction = await contribute(agent, base, { scopeId: org.id, content: "Everest on iMessage should send voice notes.", entities: ["John", "Everest"], topics: ["roadmap"] });
+    expect(direction.possibleConflicts).toEqual([]);
   });
 
   it("shows a dispute on recall, ranked after approved knowledge", async () => {

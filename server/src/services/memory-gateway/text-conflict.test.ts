@@ -111,3 +111,49 @@ describe("textConflictTerms: plain words and dates are not a conflict (GRE-7509)
     );
   });
 });
+
+// GRE-8255: shapes of the false flags cleared by hand on 11 Dec 2026. Two
+// numbers of the same kind are compared only when they measure the same thing.
+describe("textConflictTerms: unrelated numbers are not a conflict (GRE-8255)", () => {
+  const speed = entry(
+    "Early click after W4 (GRE-8220, Dec 2026): the early click on a task was 35% slower because the shell's badge requests moved to the settle. " +
+      "Fix: a shell lane for users, 3 at a time; one node process spawns the server and the browser; the chunk size is 58 KB.",
+  );
+  const disk = entry(
+    "As of 6 Dec 2026 on Greatstone-Deck: the backup to C:\\Users\\johnp grows by about 1 GB per day and its size is checked weekly. " +
+      "Windows C: is 98% full with about 53 GB free. The WSL Tailscale node key expires 2027-03-31.",
+  );
+
+  it("does not compare a speed change with how full a disk is (35% vs 98%)", () => {
+    const slower = entry("After W4 the early click was 35% slower; the fix runs one node process under WSL for the harness.");
+    const full = entry("On the PC the backup drive is 98% full; the WSL node key expires 2027-03-31.");
+    expect(textConflictTerms(slower, full, common)).toEqual([]);
+    expect(textConflictTerms(speed, disk, common)).toEqual([]);
+  });
+
+  it("does not compare percentages from unrelated sentences (16% vs 98%, 35% vs 38%)", () => {
+    const coldOpen = entry(
+      "Cold task open on the W4 harness (11 Dec 2026, Linux WSL2 host): issue detail p95 875 to 732 ms (-16%; median 817 to 603, -26%). " +
+        "The boot bundle size is 1.8 MB; the WSL node runs the harness.",
+    );
+    expect(textConflictTerms(coldOpen, disk, common)).toEqual([]);
+    const watchlist = entry(
+      "Market log (Dec 2026): 13 of 34 watchlist rows (38%) still carry stale data. The routine paused on 5 Oct and the shell lane kept the fix open.",
+    );
+    expect(textConflictTerms(speed, watchlist, common)).toEqual([]);
+  });
+
+  it("does not compare a time cap with how long a step takes (10 min vs 1 min)", () => {
+    const cap = entry("Background Bash calls in the worktree cap at 10 min under WSL.");
+    const init = entry("Worktree init under WSL takes about 1 min.");
+    expect(textConflictTerms(cap, init, common)).toEqual([]);
+  });
+
+  it("still flags two numbers that measure the same thing", () => {
+    expect(textConflictTerms(entry("Greatstone-Deck disk: Windows C: is 90% full."), entry("Greatstone-Deck disk: Windows C: is 98% full."), common)).toContain(
+      "90% vs 98%",
+    );
+    expect(textConflictTerms(entry("Kestrel discount is 15% on renewal."), entry("Kestrel discount is 10% on renewal."), common)).toContain("15% vs 10%");
+    expect(textConflictTerms(entry("Kestrel invoices are due in 14 days."), entry("Kestrel invoices are due in 30 days."), common)).toContain("14 days vs 30 days");
+  });
+});
