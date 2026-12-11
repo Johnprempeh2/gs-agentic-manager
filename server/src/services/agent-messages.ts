@@ -1,5 +1,6 @@
-import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import {
+  agentScheduledMessages,
   agents,
   approvals,
   authUsers,
@@ -20,6 +21,8 @@ import {
   type AgentMessageChat,
   type AgentMessagePerson,
   type AgentMessageResult,
+  type AgentMessageScheduledResult,
+  type AgentScheduledMessage,
   type IssueCommentMetadata,
   type SendAgentMessage,
 } from "@greatstone/shared";
@@ -28,6 +31,11 @@ import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { issueService } from "./issues.js";
 import { pushNotificationService } from "./push-notifications.js";
+import { getStorageService } from "../storage/index.js";
+import type { StorageService } from "../storage/types.js";
+import { instanceSettingsService } from "./instance-settings.js";
+import { resolveVoiceCallSettings, speechClientFor } from "./voice-calls/calls.js";
+import { synthesizeVoiceNote } from "./voice-calls/voice-notes.js";
 import { teamChatService } from "./team-chats.js";
 
 /**
@@ -92,9 +100,19 @@ export function agentMessageService(
     push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">;
     chats?: Pick<ReturnType<typeof teamChatService>, "notifyPeople">;
     now?: () => Date;
+    /** Speaks a message as a voice note (CAF); the default uses the voice call speech settings. */
+    voiceNote?: (text: string) => Promise<Buffer>;
+    storage?: StorageService;
   } = {},
 ) {
   const issuesSvc = issueService(db);
+  const voiceNote = options.voiceNote ?? (async (text: string) => {
+    const speech = speechClientFor(resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls));
+    if (!speech) throw new Error("speech is not set up (Settings > Organisation > Voice calls)");
+    const health = await speech.health();
+    if (!health.ok) throw new Error(health.detail ?? "the voice service is not running");
+    return synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
+  });
   const push = options.push ?? pushNotificationService(db);
   const chats = options.chats ?? teamChatService(db);
   const now = options.now ?? (() => new Date());
@@ -293,6 +311,7 @@ export function agentMessageService(
       // Same subject inside the hour: update the earlier message instead of adding another.
       let updated = false;
       let commentId: string;
+      let voiceStatus: string | undefined;
       const earlier = input.subjectKey
         ? (await db
           .select({ id: issueComments.id, metadata: issueComments.metadata })
@@ -314,9 +333,49 @@ export function agentMessageService(
         commentId = earlier.id;
         updated = true;
       } else {
-        const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" });
-        await markOutreach(comment.id, comment.metadata);
-        commentId = comment.id;
+        // A voice note (John, 11 Dec 2026): spoken first, then the comment and
+        // its audio are saved together, so the phone never gets one without the other.
+        let audio: Buffer | null = null;
+        if (input.voice) {
+          try {
+            audio = await voiceNote(input.body);
+          } catch (err) {
+            voiceStatus = `not sent: ${err instanceof Error ? err.message : "speech failed"}`;
+            logger.warn({ err, agentId }, "agent message voice note failed; sending text only");
+          }
+        }
+        if (audio) {
+          const stored = await (options.storage ?? getStorageService()).putFile({
+            companyId,
+            namespace: `issues/${chat.id}`,
+            originalFilename: "voice-note.caf",
+            contentType: "audio/x-caf",
+            body: audio,
+          });
+          commentId = await db.transaction(async (tx) => {
+            const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" }, tx);
+            await tx
+              .update(issueComments)
+              .set({ metadata: { ...(comment.metadata ?? { version: 1 as const, sections: [] }), outreach } })
+              .where(eq(issueComments.id, comment.id));
+            await issueService(tx as unknown as Db).createAttachment({
+              issueId: chat.id,
+              issueCommentId: comment.id,
+              provider: stored.provider,
+              objectKey: stored.objectKey,
+              contentType: stored.contentType,
+              byteSize: stored.byteSize,
+              sha256: stored.sha256,
+              originalFilename: stored.originalFilename,
+            });
+            return comment.id;
+          });
+          voiceStatus = "attached";
+        } else {
+          const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" });
+          await markOutreach(comment.id, comment.metadata);
+          commentId = comment.id;
+        }
       }
 
       await logActivity(db, {
@@ -347,8 +406,174 @@ export function agentMessageService(
         logger.warn({ err, issueId: chat.id }, "agent message push failed");
       }
 
-      return { issueId: chat.id, commentId, chat: { kind: chat.kind, title: chat.title }, updated };
+      if (input.voice && !voiceStatus) voiceStatus = "not sent: an update to an earlier message on the same subject is text only";
+      return { issueId: chat.id, commentId, chat: { kind: chat.kind, title: chat.title }, updated, ...(voiceStatus ? { voiceNote: voiceStatus } : {}) };
     },
+
+    /**
+     * Sends now, or keeps the message for sendAt when that is more than a
+     * minute away (John, 11 Dec 2026: "remind me at 5" from the phone).
+     */
+    async sendOrSchedule(
+      companyId: string,
+      agentId: string,
+      input: SendAgentMessage,
+      meta: { runId?: string | null } = {},
+    ): Promise<AgentMessageResult | AgentMessageScheduledResult> {
+      const sendAt = input.sendAt ? new Date(input.sendAt) : null;
+      const at = now();
+      if (!sendAt || sendAt.getTime() <= at.getTime() + SCHEDULE_MIN_AHEAD_MS) {
+        const { sendAt: _ignored, ...rest } = input;
+        return this.send(companyId, agentId, rest, meta);
+      }
+      if (sendAt.getTime() > at.getTime() + SCHEDULE_MAX_AHEAD_MS) {
+        throw unprocessable("A scheduled message can be at most a year ahead.");
+      }
+      if (input.approvalId) throw unprocessable("Send an approval request now, not later: leave sendAt out.");
+      await assertExecutive(companyId, agentId);
+      await assertMayMessage(companyId, agentId, input.userId);
+      if (input.chatId) {
+        const group = (await sharedGroups(companyId, agentId, input.userId)).find((row) => row.id === input.chatId);
+        if (!group) throw unprocessable("That chat does not have both you and this person in it. Leave chatId out to use your direct chat.");
+      }
+      const [{ pending }] = await db
+        .select({ pending: sql<number>`count(*)::int` })
+        .from(agentScheduledMessages)
+        .where(and(eq(agentScheduledMessages.companyId, companyId), eq(agentScheduledMessages.agentId, agentId), eq(agentScheduledMessages.status, "pending")));
+      if (pending >= SCHEDULED_PENDING_LIMIT) {
+        throw tooManyRequests(`You already have ${pending} messages waiting to send. Cancel some first (GET /api/agents/me/messages/scheduled).`);
+      }
+      const [row] = await db
+        .insert(agentScheduledMessages)
+        .values({
+          companyId,
+          agentId,
+          userId: input.userId,
+          chatId: input.chatId ?? null,
+          body: input.body,
+          priority: input.priority,
+          subjectKey: input.subjectKey ?? null,
+          voice: input.voice ?? false,
+          sendAt,
+          createdByRunId: meta.runId ?? null,
+        })
+        .returning();
+      await logActivity(db, {
+        companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+        action: "agent.message_scheduled", entityType: "agent", entityId: agentId,
+        details: { scheduledMessageId: row.id, toUserId: input.userId, sendAt: sendAt.toISOString() },
+      });
+      return { scheduled: true, message: scheduledView(row) };
+    },
+
+    /** This agent's scheduled messages, soonest first; pending only unless all is asked for. */
+    async listScheduled(companyId: string, agentId: string, filter: { userId?: string; all?: boolean } = {}): Promise<AgentScheduledMessage[]> {
+      const rows = await db
+        .select()
+        .from(agentScheduledMessages)
+        .where(and(
+          eq(agentScheduledMessages.companyId, companyId),
+          eq(agentScheduledMessages.agentId, agentId),
+          filter.userId ? eq(agentScheduledMessages.userId, filter.userId) : undefined,
+          filter.all ? undefined : eq(agentScheduledMessages.status, "pending"),
+        ))
+        .orderBy(agentScheduledMessages.sendAt)
+        .limit(200);
+      return rows.map(scheduledView);
+    },
+
+    async cancelScheduled(companyId: string, agentId: string, id: string, meta: { runId?: string | null } = {}): Promise<AgentScheduledMessage> {
+      const [row] = await db
+        .update(agentScheduledMessages)
+        .set({ status: "cancelled", updatedAt: now() })
+        .where(and(
+          eq(agentScheduledMessages.id, id),
+          eq(agentScheduledMessages.companyId, companyId),
+          eq(agentScheduledMessages.agentId, agentId),
+          eq(agentScheduledMessages.status, "pending"),
+        ))
+        .returning();
+      if (!row) throw notFound("No pending scheduled message with that id");
+      await logActivity(db, {
+        companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+        action: "agent.message_schedule_cancelled", entityType: "agent", entityId: agentId,
+        details: { scheduledMessageId: id },
+      });
+      return scheduledView(row);
+    },
+
+    /** Sends every scheduled message that is due. Called every half minute. */
+    async sendDueScheduled(limit = 20): Promise<number> {
+      const at = now();
+      // A send that died mid-way (restart) is tried again after ten minutes.
+      await db
+        .update(agentScheduledMessages)
+        .set({ status: "pending", updatedAt: at })
+        .where(and(
+          eq(agentScheduledMessages.status, "sending"),
+          lt(agentScheduledMessages.updatedAt, new Date(at.getTime() - 10 * 60_000)),
+        ));
+      const claimed = await db.execute<{ id: string }>(sql`
+        update agent_scheduled_messages set status = 'sending', updated_at = ${at.toISOString()}::timestamptz
+        where id in (
+          select id from agent_scheduled_messages
+          where status = 'pending' and send_at <= ${at.toISOString()}::timestamptz
+          order by send_at
+          limit ${limit}
+          for update skip locked
+        )
+        returning id
+      `);
+      let sent = 0;
+      for (const { id } of claimed) {
+        const [row] = await db.select().from(agentScheduledMessages).where(eq(agentScheduledMessages.id, id));
+        if (!row) continue;
+        try {
+          const result = await this.send(row.companyId, row.agentId, {
+            userId: row.userId,
+            body: row.body,
+            priority: row.priority as SendAgentMessage["priority"],
+            ...(row.subjectKey ? { subjectKey: row.subjectKey } : {}),
+            ...(row.chatId ? { chatId: row.chatId } : {}),
+            ...(row.voice ? { voice: true } : {}),
+          });
+          await db
+            .update(agentScheduledMessages)
+            .set({ status: "sent", sentAt: now(), commentId: result.commentId, lastError: null, updatedAt: now() })
+            .where(eq(agentScheduledMessages.id, id));
+          sent += 1;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          await db
+            .update(agentScheduledMessages)
+            .set({ status: "failed", lastError: message.slice(0, 500), updatedAt: now() })
+            .where(eq(agentScheduledMessages.id, id));
+          logger.warn({ err, scheduledMessageId: id }, "scheduled agent message could not be sent");
+        }
+      }
+      return sent;
+    },
+  };
+}
+
+const SCHEDULE_MIN_AHEAD_MS = 60_000;
+const SCHEDULE_MAX_AHEAD_MS = 366 * 24 * 60 * 60_000;
+const SCHEDULED_PENDING_LIMIT = 200;
+
+function scheduledView(row: typeof agentScheduledMessages.$inferSelect): AgentScheduledMessage {
+  return {
+    id: row.id,
+    userId: row.userId,
+    chatId: row.chatId,
+    body: row.body,
+    priority: row.priority as AgentScheduledMessage["priority"],
+    subjectKey: row.subjectKey,
+    voice: row.voice,
+    sendAt: row.sendAt.toISOString(),
+    status: row.status as AgentScheduledMessage["status"],
+    lastError: row.lastError,
+    sentAt: row.sentAt ? row.sentAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 

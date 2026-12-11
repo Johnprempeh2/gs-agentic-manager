@@ -37,10 +37,23 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
     res.json(await messages.listChats(companyId, agentId, userId));
   });
 
-  /** Message a person first. */
+  /** Message a person first, now or at sendAt (a reminder or follow-up). */
   router.post("/agents/me/messages", validate(sendAgentMessageSchema), async (req, res) => {
     const { agentId, companyId, runId } = agentActor(req);
-    res.status(201).json(await messages.send(companyId, agentId, req.body, { runId }));
+    res.status(201).json(await messages.sendOrSchedule(companyId, agentId, req.body, { runId }));
+  });
+
+  /** Messages this agent has scheduled; pending only unless ?all=true. */
+  router.get("/agents/me/messages/scheduled", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    const userId = typeof req.query.userId === "string" && req.query.userId.trim() ? req.query.userId.trim() : undefined;
+    res.json(await messages.listScheduled(companyId, agentId, { userId, all: req.query.all === "true" }));
+  });
+
+  /** Cancel a scheduled message that has not gone out yet. */
+  router.delete("/agents/me/messages/scheduled/:id", async (req, res) => {
+    const { agentId, companyId, runId } = agentActor(req);
+    res.json(await messages.cancelScheduled(companyId, agentId, req.params.id as string, { runId }));
   });
 
   /** What lands: per person, how often and how fast they answer this agent's messages, and advice. */

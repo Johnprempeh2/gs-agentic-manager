@@ -146,6 +146,7 @@ import { morningSummaryService } from "./services/morning-summary.js";
 import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
+import { agentMessageService } from "./services/agent-messages.js";
 import { missionService } from "./services/missions.js";
 import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
 import { agentWatchService } from "./services/agent-watches.js";
@@ -2491,6 +2492,23 @@ async function startServerWithDatabaseTeardown(
       .catch((err) => logger.warn({ err }, "could not create Night shift routines"));
   }, 90_000);
   agentMessageRoutineTimer.unref?.();
+
+  // Reminders and follow-ups agents scheduled (John, 11 Dec 2026): sent when due.
+  // A self-scheduling timer, so startup's own intervals are left as they were.
+  let scheduledAgentMessages: ReturnType<typeof agentMessageService> | null = null;
+  const sendScheduledAgentMessages = () => {
+    const timer = setTimeout(() => {
+      void Promise.resolve()
+        .then(() => (scheduledAgentMessages ??= agentMessageService(db as any)).sendDueScheduled())
+        .then((sent) => {
+          if (sent > 0) logger.info({ sent }, "sent scheduled agent messages");
+        })
+        .catch((err) => logger.warn({ err }, "could not send scheduled agent messages"))
+        .finally(sendScheduledAgentMessages);
+    }, 30_000);
+    timer.unref?.();
+  };
+  sendScheduledAgentMessages();
 
   // Watches (ideas lab, 11 Dec 2026): cheap checks agents set ("tell me when
   // Ben replies"); an agent is woken, or a person messaged, only on a change.

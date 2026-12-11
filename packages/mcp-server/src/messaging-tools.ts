@@ -17,6 +17,8 @@ const MESSAGE_PERSON_DESCRIPTION = [
   "chatId: post in a group chat you and the person are both in (messaging_list_chats) when the subject belongs to that room; leave it out for your direct chat with them.",
   "approvalId: when the message asks the person to approve something, pass the pending approval's id (GET /companies/{companyId}/approvals?status=pending) and they get Approve and Reject buttons right in the chat.",
   "Before messaging, check memory for what this person has said they want to hear about, and save any new preference they state in conversation (for example 'always tell me about new leads').",
+  "sendAt: send it later, as an ISO 8601 time with offset (in the person's time zone, London unless you know otherwise). Use it whenever you promise to come back: 'remind me at 5', 'check in Friday morning', 'chase Ben if no reply by Tuesday'. Write the body as it should read when it arrives, with what to do next. Confirm the time back to them in your reply.",
+  "voice: also send it as a spoken voice note (the text stays as its transcript); use it for the morning update, a quick personal check-in, or whenever the person prefers voice notes. The result says whether the voice note went.",
 ].join(" ");
 
 // Missions (John, 11 Dec 2026): a goal or errand someone mentions becomes a plan card; their yes sets it up.
@@ -49,6 +51,26 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
       mcpToolHints("write"),
       sendAgentMessageSchema,
       async (input) => client.requestJson("POST", "/agents/me/messages", { body: input }),
+    ),
+    makeTool(
+      "messaging_list_scheduled",
+      "List the reminders and follow-up messages you have scheduled (pending only unless all is true), soonest first. Check before scheduling another on the same subject.",
+      mcpToolHints("read"),
+      z.object({ userId: z.string().trim().min(1).max(128).optional(), all: z.boolean().optional() }),
+      async ({ userId, all }) => {
+        const query = new URLSearchParams();
+        if (userId) query.set("userId", userId);
+        if (all) query.set("all", "true");
+        const suffix = query.toString() ? `?${query}` : "";
+        return client.requestJson("GET", `/agents/me/messages/scheduled${suffix}`);
+      },
+    ),
+    makeTool(
+      "messaging_cancel_scheduled",
+      "Cancel a scheduled message that has not gone out, for example when the person says the reminder is no longer needed.",
+      mcpToolHints("write"),
+      z.object({ id: z.string().uuid() }),
+      async ({ id }) => client.requestJson("DELETE", `/agents/me/messages/scheduled/${encodeURIComponent(id)}`),
     ),
     makeTool(
       "missions_propose",

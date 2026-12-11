@@ -209,3 +209,25 @@ export function withVoiceNoteTranscript(body: string, transcripts: string[]): st
   const note = `${VOICE_NOTE_TRANSCRIPT_PREFIX} "${said.join(" ")}"`;
   return body.trim() ? `${body.trim()}\n\n${note}` : note;
 }
+
+/** Longest reply, in characters, that is also sent as a voice note; longer ones stay text only. */
+export const SPOKEN_REPLY_MAX_CHARS = 1200;
+
+/**
+ * The words of a text reply as they should be spoken: no links, code or
+ * markdown marks. Null when nothing is left to say or the reply is too long
+ * to listen to comfortably.
+ */
+export function spokenReplyText(text: string): string | null {
+  if (text.includes("```")) return null;
+  const spoken = text
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/)[^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[*_`#>|]+/g, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+  if (!spoken || !/[A-Za-z0-9]/.test(spoken) || spoken.length > SPOKEN_REPLY_MAX_CHARS) return null;
+  return spoken;
+}

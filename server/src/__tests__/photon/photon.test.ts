@@ -178,6 +178,7 @@ describe("Photon phone bubbles", () => {
       "Want reminders?",
     ]);
     expect(phoneBubbles("a\n\nb\n\nc\n\nd\n\ne")).toEqual(["a", "b", "c", "d\n\ne"]);
+    expect(phoneBubbles("Here is the deck:\nhttps://example.com/deck")).toEqual(["Here is the deck:", "https://example.com/deck"]);
   });
 
   it("keeps one-paragraph, long and code replies whole", () => {
