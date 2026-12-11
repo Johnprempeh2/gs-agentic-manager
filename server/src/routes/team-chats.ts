@@ -7,6 +7,7 @@ import {
   createTeamChatSchema,
   setTeamChatListeningSchema,
   setTeamChatMuteSchema,
+  toggleTeamChatReactionSchema,
   voteTeamChatPollSchema,
 } from "@greatstone/shared";
 import { forbidden, notFound, unprocessable } from "../errors.js";
@@ -67,6 +68,19 @@ export function teamChatRoutes(db: Db, opts: { service?: TeamChatService } = {})
   router.get("/team-chats/:id/open-items", async (req, res) => {
     const { chat } = await loadChatForMember(req);
     res.json(await chats.openItems(chat));
+  });
+
+  // Quick reactions on messages, by people and member agents.
+  router.get("/team-chats/:id/reactions", async (req, res) => {
+    const { chat, actor } = await loadChatForMember(req);
+    res.json(await chats.reactions(chat, actor));
+  });
+
+  router.put("/team-chats/:id/messages/:commentId/reactions", validate(toggleTeamChatReactionSchema), async (req, res) => {
+    const { chat, actor } = await loadChatForMember(req);
+    if (!UUID_RE.test(req.params.commentId as string)) throw notFound("Message not found");
+    await chats.react(chat, actor, req.params.commentId as string, req.body.emoji, req.body.on);
+    res.json(await chats.reactions(chat, actor));
   });
 
   router.get("/team-chats/:id/polls", async (req, res) => {

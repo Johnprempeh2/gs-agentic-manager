@@ -90,6 +90,8 @@ export interface TeamChatThreadProps {
   renderInteraction?: (interaction: IssueThreadInteraction) => ReactNode;
   /** A richer body for some messages (a poll); null keeps the text. */
   renderMessageBody?: (message: IssueComment, own: boolean) => ReactNode | null;
+  /** Under each message (reactions). */
+  renderMessageFooter?: (message: IssueComment, own: boolean) => ReactNode | null;
 }
 
 /**
@@ -112,6 +114,7 @@ export function TeamChatThread({
   interactions,
   renderInteraction,
   renderMessageBody,
+  renderMessageFooter,
 }: TeamChatThreadProps) {
   const rows = useMemo(
     () => buildTeamChatRows(comments, currentUserId, renderInteraction ? interactions : []),
@@ -205,6 +208,7 @@ export function TeamChatThread({
               companyId={companyId}
               highlightId={highlightId}
               renderMessageBody={renderMessageBody}
+              renderMessageFooter={renderMessageFooter}
             />
           ),
         )}
@@ -298,6 +302,7 @@ function MessageGroup({
   companyId,
   highlightId,
   renderMessageBody,
+  renderMessageFooter,
 }: {
   sender: TeamChatSender;
   messages: IssueComment[];
@@ -306,6 +311,7 @@ function MessageGroup({
   companyId?: string | null;
   highlightId: string | null;
   renderMessageBody?: TeamChatThreadProps["renderMessageBody"];
+  renderMessageFooter?: TeamChatThreadProps["renderMessageFooter"];
 }) {
   if (sender.kind === "system") {
     return (
@@ -353,17 +359,22 @@ function MessageGroup({
             ) : null}
           </div>
         ) : null}
-        {messages.map((message, index) => (
-          <MessageBubble
-            key={message.id}
-            message={message}
-            own={own}
-            first={index === 0}
-            companyId={companyId}
-            highlighted={highlightId === message.id}
-            richBody={renderMessageBody?.(message, own) ?? null}
-          />
-        ))}
+        {messages.map((message, index) => {
+          const footer = message.deletedAt ? null : renderMessageFooter?.(message, own) ?? null;
+          return (
+            <div key={message.id} className={cn("group/row flex max-w-full flex-col gap-0.5", own ? "items-end" : "items-start")}>
+              <MessageBubble
+                message={message}
+                own={own}
+                first={index === 0}
+                companyId={companyId}
+                highlighted={highlightId === message.id}
+                richBody={renderMessageBody?.(message, own) ?? null}
+              />
+              {footer}
+            </div>
+          );
+        })}
       </div>
     </li>
   );

@@ -3060,6 +3060,13 @@
       "when": 1796961551153,
       "tag": "0438_team_chat_polls",
       "breakpoints": true
+    },
+    {
+      "idx": 439,
+      "version": "7",
+      "when": 1796963127951,
+      "tag": "0439_team_chat_reactions",
+      "breakpoints": true
     }
   ]
 }

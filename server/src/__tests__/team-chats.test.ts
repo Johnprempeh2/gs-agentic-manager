@@ -450,6 +450,38 @@ describeEmbeddedPostgres("team chats", () => {
     expect(notes.filter((n) => n.body.includes("Everyone voted on")).map((n) => n.body)).toEqual(['Everyone voted on "Launch day?": Friday wins (Friday 2, Monday 0)']);
   });
 
+  it("lets people and member agents react to messages, and shows reactions to agents", async () => {
+    const { companyId, alice, carol, bob, a, chat } = await seed();
+    const posted = await say(carol.actor, chat.id, "thanks all, great work");
+    const messageId = posted.body.id as string;
+    const react = (actor: BoardActor, emoji: string, on?: boolean) =>
+      request(app(actor)).put(`/api/team-chats/${chat.id}/messages/${messageId}/reactions`).send({ emoji, ...(on === undefined ? {} : { on }) });
+    expect((await react(alice.actor, "👍")).status).toBe(200);
+    expect((await react(alice.actor, "🍕")).status).toBe(400);
+    expect((await react(bob.actor, "👍")).status).toBe(404);
+
+    const runA = await runFor(companyId, a.id, chat.id);
+    const server = express();
+    server.use(express.json());
+    server.use((req, _res, next) => {
+      (req as any).actor = { type: "agent", agentId: a.id, companyId, runId: runA.id, source: "agent_jwt" };
+      next();
+    });
+    server.use("/api", teamChatRoutes(ctx.db));
+    server.use(errorHandler);
+    const fromAgent = await request(server).put(`/api/team-chats/${chat.id}/messages/${messageId}/reactions`).send({ emoji: "👍" });
+    expect(fromAgent.status).toBe(200);
+    expect(fromAgent.body).toEqual([{
+      commentId: messageId,
+      reactions: [{ emoji: "👍", by: [expect.objectContaining({ id: alice.userId }), expect.objectContaining({ id: a.id, name: "Atlas" })], mine: true }],
+    }]);
+    expect(await teamChatService(ctx.db).transcript(chat.id)).toContain(`(message ${messageId}, reactions: 👍 ${alice.userId}, Atlas)`);
+
+    // A second tap takes it back.
+    const off = await react(alice.actor, "👍");
+    expect(off.body[0].reactions[0].by.map((who: { id: string }) => who.id)).toEqual([a.id]);
+  });
+
   it("keeps team chats out of task lists and inbox counts, and counts unread per chat", async () => {
     const { companyId, alice, carol, chat } = await seed();
     await say(carol.actor, chat.id, "news for Alice");

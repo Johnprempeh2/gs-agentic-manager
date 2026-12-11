@@ -262,3 +262,20 @@ export function teamChatDecisionText(body: string): string | null {
   const text = teamChatSnippet(body.replace(TEAM_CHAT_DECISION_PREFIX_RE, ""), 200);
   return text || null;
 }
+
+/** The quick reactions a group offers (people and agents). */
+export const TEAM_CHAT_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
+export type TeamChatReactionEmoji = (typeof TEAM_CHAT_REACTIONS)[number];
+
+export const toggleTeamChatReactionSchema = z.object({
+  emoji: z.enum(TEAM_CHAT_REACTIONS),
+  /** Add (true) or take away (false); leave out to flip. */
+  on: z.boolean().optional(),
+});
+export type ToggleTeamChatReaction = z.infer<typeof toggleTeamChatReactionSchema>;
+
+/** Reactions on one message: each emoji with who reacted, in the order first used. */
+export interface TeamChatReactionSummary {
+  commentId: string;
+  reactions: Array<{ emoji: string; by: Array<{ type: "user" | "agent"; id: string; name: string }>; mine: boolean }>;
+}

@@ -16,6 +16,7 @@ import { desktopAlertsPermission } from "@/components/team-chat/TeamChatAlerts";
 import { NewPollDialog } from "@/components/team-chat/NewPollDialog";
 import { TeamChatOpenItems } from "@/components/team-chat/TeamChatOpenItems";
 import { TeamChatPollCard } from "@/components/team-chat/TeamChatPollCard";
+import { TeamChatReactions } from "@/components/team-chat/TeamChatReactions";
 import { scrollTeamChatToLatest, TeamChatThread } from "@/components/team-chat/TeamChatThread";
 import { Button } from "@/components/ui/button";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
@@ -112,6 +113,14 @@ export function TeamChat() {
     enabled: !!chat.data && chat.data.kind === "group",
     refetchInterval: visible ? 30_000 : false,
   });
+  const reactionsKey = [...queryKeys.issues.comments(chatId), "team-chat-reactions"] as const;
+  const reactions = useQuery({
+    queryKey: reactionsKey,
+    queryFn: () => teamChatsApi.reactions(chatId),
+    enabled: !!chat.data,
+    refetchInterval: visible ? 20_000 : false,
+  });
+  const reactionsById = useMemo(() => new Map((reactions.data ?? []).map((entry) => [entry.commentId, entry.reactions])), [reactions.data]);
   const agents = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId ?? ""),
     queryFn: () => agentsApi.list(selectedCompanyId!),
@@ -389,6 +398,21 @@ export function TeamChat() {
                   } catch {
                     pushToast({ title: "Your vote did not go through", body: "Try again in a moment.", tone: "error" });
                   }
+                }}
+              />
+            );
+          }}
+          renderMessageFooter={(message, own) => {
+            if (message.authorType === "system" && !message.authorUserId && !message.authorAgentId) return null;
+            return (
+              <TeamChatReactions
+                reactions={reactionsById.get(message.id)}
+                own={own}
+                alwaysShowPicker={isMobile}
+                onToggle={(emoji) => {
+                  void teamChatsApi.react(summary.id, message.id, emoji)
+                    .then((next) => client.setQueryData(reactionsKey, next))
+                    .catch(() => pushToast({ title: "Your reaction did not go through", body: "Try again in a moment.", tone: "error" }));
                 }}
               />
             );

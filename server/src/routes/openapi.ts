@@ -555,6 +555,7 @@ import {
   createDirectMessageSchema,
   createTeamChatSchema,
   setTeamChatListeningSchema,
+  toggleTeamChatReactionSchema,
   createAgentTeamChatSchema,
   createTeamChatPollSchema,
   voteTeamChatPollSchema,
@@ -1683,6 +1684,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/agents/me/team-chats",
   "POST /api/agents/me/team-chats",
   "GET /api/team-chats/{id}/polls",
+  "GET /api/team-chats/{id}/reactions",
+  "PUT /api/team-chats/{id}/messages/{commentId}/reactions",
   "GET /api/team-chats/{id}/open-items",
   "POST /api/team-chats/{id}/polls",
   "PUT /api/team-chats/{id}/polls/{commentId}/vote",
@@ -16474,6 +16477,23 @@ registerCurrentRoute({
   path: "/api/team-chats/{id}/open-items",
   tags: ["team-chats"],
   summary: "What is still open in a group: tasks agreed there, polls waiting and unanswered cards",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/reactions",
+  tags: ["team-chats"],
+  summary: "Reactions on the chat's messages, grouped by message",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/messages/{commentId}/reactions",
+  tags: ["team-chats"],
+  summary: "Add, take away or flip a reaction on a message (people and member agents)",
+  body: toggleTeamChatReactionSchema,
   responses: teamChatResponses,
 });
 

@@ -11,6 +11,7 @@ import {
   issueThreadInteractions,
   issues,
   teamChatPollVotes,
+  teamChatReactions,
   type Db,
 } from "@greatstone/db";
 import {
@@ -31,6 +32,7 @@ import {
   type CreateTeamChatPoll,
   type IssueCommentMetadata,
   type TeamChatOpenItems,
+  type TeamChatReactionSummary,
   type TeamChatPoll,
   type TeamChatAlertReason,
   type IssueCommentPresentation,
@@ -51,7 +53,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript).
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -70,7 +72,7 @@ Post one short message only when it clearly helps right now, for example:
 - a quicker or better route to what they are trying to do that they have not thought of.
 - people going back and forth between a few options: start a poll (POST /api/team-chats/{this chat's id}/polls with {"question", "options", "multiple": false}) instead of a message.
 
-If none of these applies, or people are just chatting, joking or saying thanks, post nothing at all and finish. Never post that you have nothing to add. Never repeat what someone already said, and never answer a question that was put to another person by name. Do not mention other agents from here.`;
+If none of these applies, or people are just chatting, joking or saying thanks, post nothing at all and finish (a reaction is fine: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"}). Never post that you have nothing to add. Never repeat what someone already said, and never answer a question that was put to another person by name. Do not mention other agents from here.`;
 
 const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
 const PUSH_WINDOW_MS = 2 * 60_000;
@@ -877,6 +879,55 @@ export function teamChatService(
       };
     },
 
+    /** Add, take away or flip one member's reaction on a message in this chat. */
+    async react(chat: { id: string; companyId: string }, reactor: TeamChatActor, commentId: string, emoji: string, on?: boolean) {
+      const [message] = await db
+        .select({ id: issueComments.id })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, commentId), eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt)));
+      if (!message) throw notFound("Message not found");
+      const mine = and(
+        eq(teamChatReactions.commentId, commentId),
+        eq(teamChatReactions.reactorType, reactor.type),
+        eq(teamChatReactions.reactorId, reactor.id),
+        eq(teamChatReactions.emoji, emoji),
+      );
+      const [existing] = await db.select({ id: teamChatReactions.id }).from(teamChatReactions).where(mine);
+      const want = on ?? !existing;
+      if (want && !existing) {
+        await db
+          .insert(teamChatReactions)
+          .values({ companyId: chat.companyId, issueId: chat.id, commentId, reactorType: reactor.type, reactorId: reactor.id, emoji })
+          .onConflictDoNothing();
+      } else if (!want && existing) {
+        await db.delete(teamChatReactions).where(mine);
+      }
+    },
+
+    /** Every reaction in a chat, grouped by message, for one reader. */
+    async reactions(chat: { id: string }, reader: TeamChatActor): Promise<TeamChatReactionSummary[]> {
+      const rows = await db
+        .select({ commentId: teamChatReactions.commentId, type: teamChatReactions.reactorType, id: teamChatReactions.reactorId, emoji: teamChatReactions.emoji })
+        .from(teamChatReactions)
+        .where(eq(teamChatReactions.issueId, chat.id))
+        .orderBy(teamChatReactions.createdAt);
+      if (!rows.length) return [];
+      const nameOf = await names(rows);
+      const byComment = new Map<string, TeamChatReactionSummary>();
+      for (const row of rows) {
+        const summary = byComment.get(row.commentId) ?? { commentId: row.commentId, reactions: [] };
+        byComment.set(row.commentId, summary);
+        let entry = summary.reactions.find((reaction) => reaction.emoji === row.emoji);
+        if (!entry) {
+          entry = { emoji: row.emoji, by: [], mine: false };
+          summary.reactions.push(entry);
+        }
+        entry.by.push({ type: row.type, id: row.id, name: nameOf(row.type, row.id) });
+        if (row.type === reader.type && row.id === reader.id) entry.mine = true;
+      }
+      return [...byComment.values()];
+    },
+
     /** The last messages as quoted context for a woken agent. */
     async transcript(issueId: string, limit = TEAM_CHAT_CONTEXT_MESSAGES) {
       const rows = await db
@@ -921,6 +972,10 @@ export function teamChatService(
           }).join("; "));
         }
       }
+      const reactionLines = new Map((await this.reactions({ id: issueId }, { type: "agent", id: "" })).map((summary) => [
+        summary.commentId,
+        summary.reactions.map((reaction) => `${reaction.emoji} ${reaction.by.map((who) => who.name).join(", ")}`).join("; "),
+      ]));
       const lines = rows.map((row) => {
         const type = authorTypeOf(row);
         const who = type === "agent" ? `${nameOf("agent", row.authorAgentId!)} (agent ${row.authorAgentId})`
@@ -928,7 +983,8 @@ export function teamChatService(
         let body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
         const poll = pollTallies.get(row.id);
         if (poll) body += `\n\n(Poll ${row.id}, votes so far: ${poll})`;
-        return `[${row.createdAt.toISOString()}] ${who}:\n${body.replace(/^/gm, "> ")}`;
+        const reacted = reactionLines.get(row.id);
+        return `[${row.createdAt.toISOString()}] ${who} (message ${row.id}${reacted ? `, reactions: ${reacted}` : ""}):\n${body.replace(/^/gm, "> ")}`;
       });
       const roster = members.map((m) => {
         if (m.type === "agent") return `- ${memberNames(m.type, m.id)} (agent, mention as [@${memberNames(m.type, m.id)}](agent://${m.id}))`;
