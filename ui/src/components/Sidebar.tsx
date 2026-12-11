@@ -92,6 +92,7 @@ import { issuesApi } from "../api/issues";
 import { SidebarActiveProvider, sidebarActiveCandidates } from "../lib/sidebar-active";
 import { useDecisionsCount } from "../hooks/useDecisionsFeed";
 import { useInboxBadge } from "../hooks/useInboxBadge";
+import { useShellSettled } from "../lib/shell-boot";
 import { useLiveAgents } from "../hooks/useLiveAgents";
 import { useMemoryEnabled } from "../hooks/useMemoryEnabled";
 import { useCommerceSite } from "../hooks/useCommerceSite";
@@ -487,6 +488,9 @@ export function Sidebar({ children }: { children?: ReactNode }) {
   const inboxBadge = useInboxBadge(selectedCompanyId);
   // Client instances only (GRE-1370): the link shows when the instance has a billing account.
   const hasBillingAccount = useHasBillingAccount();
+  // The lists that fetch on mount (starred projects, following, recent tasks,
+  // chats) wait for the first page to paint, like the badges (GRE-8208).
+  const shellSettled = useShellSettled();
   // Organisation memory is per company: the link shows only once it is switched on.
   const { enabled: memoryEnabled } = useMemoryEnabled(selectedCompanyId);
   const { data: experimentalSettings } = useQuery({
@@ -563,7 +567,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
       label: "Chats",
       icon: MessageCircle,
       // Everest and pinned chats; everything else is in Messages (All messages).
-      node: showTeamChats || showAgentChats ? <SidebarChats /> : null,
+      node: (showTeamChats || showAgentChats) && shellSettled ? <SidebarChats /> : null,
     },
     calendar: link("/calendar", "Calendar", CalendarDays),
     // GRE-1477: CRM organisations, part of the pipelines module.
@@ -598,7 +602,7 @@ export function Sidebar({ children }: { children?: ReactNode }) {
       node: (
         <>
           <SidebarNavItem to="/projects" label="Projects" icon={FolderOpen} activeKey="item:projects" />
-          <SidebarStarredProjects />
+          {shellSettled ? <SidebarStarredProjects /> : null}
         </>
       ),
     },
@@ -935,8 +939,12 @@ export function Sidebar({ children }: { children?: ReactNode }) {
 
         {children}
 
-        <SidebarFollowing companyId={selectedCompanyId} />
-        <SidebarRecentTasks companyId={selectedCompanyId} liveIssueIds={liveIssueIds} />
+        {shellSettled ? (
+          <>
+            <SidebarFollowing companyId={selectedCompanyId} />
+            <SidebarRecentTasks companyId={selectedCompanyId} liveIssueIds={liveIssueIds} />
+          </>
+        ) : null}
 
         <PluginSlotOutlet
           slotTypes={["sidebarPanel"]}

@@ -1,12 +1,9 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Link } from "@/lib/router";
 
-/** Window event any screen can fire to open the shortcuts sheet. */
-export const OPEN_SHORTCUTS_EVENT = "gsam:open-shortcuts";
-
-export function openShortcutsSheet() {
-  window.dispatchEvent(new CustomEvent(OPEN_SHORTCUTS_EVENT));
-}
+// The open event and its helper live in lib/shortcuts-sheet, so callers need
+// not load this sheet to ask for it.
+export { OPEN_SHORTCUTS_EVENT, openShortcutsSheet } from "../lib/shortcuts-sheet";
 
 function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);

@@ -10,6 +10,7 @@ import {
   type UpdateCurrentUserProfile,
 } from "@greatstone/shared";
 import { redactUrlSecrets } from "@/lib/redact-url-secrets";
+import { takeEarlyResponse } from "@/lib/early-fetch";
 import { tenantSessionRecovery } from "@/lib/tenant-session-recovery";
 
 export type SignedInDevice = {
@@ -181,10 +182,11 @@ async function authPatch<T>(path: string, body: Record<string, unknown>, parse: 
 
 export const authApi = {
   getSession: async (): Promise<AuthSession | null> => {
-    const res = await fetch("/api/auth/get-session", {
+    // The page may have started this request before the app's code arrived (lib/early-fetch).
+    const res = await (takeEarlyResponse("/api/auth/get-session") ?? fetch("/api/auth/get-session", {
       credentials: "include",
       headers: { Accept: "application/json" },
-    });
+    }));
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
       const recovery = tenantSessionRecovery.recoverIfNeeded(res.status, payload);

@@ -2,7 +2,11 @@ import { useCallback, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authApi } from "@/api/auth";
 import { tourDismissalsApi, type TourDismissal } from "@/api/tourDismissals";
-import { ALL_TOURS, type TourDefinition } from "@/lib/feature-tours";
+import type { TourDefinition } from "@/lib/feature-tours";
+
+// The tour list is read only for the one-off migration and "show all again",
+// so it loads then, not with the shell (GRE-8208).
+const loadAllTours = () => import("@/lib/feature-tours").then((module) => module.ALL_TOURS);
 import { queryKeys } from "@/lib/queryKeys";
 
 type TourRef = Pick<TourDefinition, "id" | "version">;
@@ -59,9 +63,13 @@ export function useTourSeen() {
   useEffect(() => {
     if (!query.isSuccess || migrated) return;
     const rows = query.data;
-    const missing = ALL_TOURS.filter((tour) => readFlag(tourSeenKey(tour, userId)) === true && !rows.some(matches(tour)));
     let cancelled = false;
-    Promise.all(missing.map((tour) => tourDismissalsApi.markSeen(tour.id, tour.version)))
+    let missing: TourRef[] = [];
+    loadAllTours()
+      .then((allTours) => {
+        missing = allTours.filter((tour) => readFlag(tourSeenKey(tour, userId)) === true && !rows.some(matches(tour)));
+        return Promise.all(missing.map((tour) => tourDismissalsApi.markSeen(tour.id, tour.version)));
+      })
       .then(() => {
         if (cancelled) return;
         queryClient.setQueryData<TourDismissal[]>(key, (old = []) => [
@@ -93,7 +101,7 @@ export function useTourSeen() {
   /** "Show all tutorials again": clears the server records and this browser's flags. */
   const resetAll = useCallback(async () => {
     await tourDismissalsApi.reset();
-    for (const tour of ALL_TOURS) writeFlag(tourSeenKey(tour, userId), false);
+    for (const tour of await loadAllTours()) writeFlag(tourSeenKey(tour, userId), false);
     queryClient.setQueryData<TourDismissal[]>(key, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient, userId]);

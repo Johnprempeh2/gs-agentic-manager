@@ -1,6 +1,12 @@
 import { cn } from "../../lib/utils";
-import { IssueProperties, type IssuePropertiesDocumentDeepLink } from "../../components/IssueProperties";
-import { TaskSidePanel } from "../../components/task-side-panel";
+import type { IssuePropertiesDocumentDeepLink } from "../../components/IssueProperties";
+import { Suspense } from "react";
+import { lazyPage } from "../../lib/lazy-page";
+import { SidePanelSkeleton } from "./AfterThreadPaint";
+
+// The same download as the desktop side panel; fetched when the sheet opens (GRE-8208).
+const TaskSidePanel = lazyPage(() => import("../../components/task-side-panel"), "TaskSidePanel");
+const IssueProperties = lazyPage(() => import("../../components/IssueProperties"), "IssueProperties");
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Issue } from "@greatstone/shared";
@@ -82,6 +88,7 @@ export function IssueDetailMobilePropertiesSheet({
               : undefined
         }
       >
+        <Suspense fallback={<SidePanelSkeleton />}>
         {taskChatShellEnabled ? (
           <>
             <SheetHeader className="sr-only">
@@ -196,6 +203,7 @@ export function IssueDetailMobilePropertiesSheet({
             </ScrollArea>
           </>
         )}
+        </Suspense>
       </SheetContent>
     </Sheet>
   );

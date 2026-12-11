@@ -5,6 +5,7 @@ import { BrowserRouter } from "@/lib/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { restoreSnapshots } from "./lib/offline-snapshot";
 import { prefetchColdIssueDetail } from "./lib/issueDetailCache";
+import { expectIssueDetailContentPaint } from "./lib/issue-detail-performance";
 import { preloadColdIssuesPage } from "./lib/issues-page";
 import { prefetchAccountAndCompanies } from "./api/companies-query";
 import { shouldRetryQuery } from "./lib/query-retry";
@@ -61,7 +62,7 @@ const queryClient = new QueryClient({
 });
 // Open with the lists saved on this device, so there is something to read with no signal.
 restoreSnapshots(queryClient);
-prefetchColdIssueDetail(queryClient, window.location);
+if (prefetchColdIssueDetail(queryClient, window.location)) expectIssueDetailContentPaint();
 preloadColdIssuesPage(window.location);
 void prefetchAccountAndCompanies(queryClient);
 

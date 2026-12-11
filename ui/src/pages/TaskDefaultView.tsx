@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { IssueTree } from "@greatstone/shared";
 import { Navigate, useLocation, useParams } from "@/lib/router";
 import { issuesApi } from "../api/issues";
+import { expectIssueDetailContentPaint } from "../lib/issue-detail-performance";
 import { queryKeys } from "../lib/queryKeys";
 import { PageSkeleton } from "../components/PageSkeleton";
 
@@ -36,6 +37,12 @@ export function TaskDefaultView({
 }) {
   const { issueId = "" } = useParams<{ issueId: string }>();
   const location = useLocation();
+  // A task is about to paint: the shell's badge requests wait for it, even if
+  // the list this came from settles while the page's code is still arriving
+  // (an early click, GRE-8208). The page's own navigation effect takes over.
+  useLayoutEffect(() => {
+    expectIssueDetailContentPaint();
+  }, [issueId]);
   // Once a task page is showing, it stays: adding a sub-task, or the page
   // swapping a UUID for the task's key, must not throw the reader into the tree.
   const shownAsTask = useRef(new Set<string>());

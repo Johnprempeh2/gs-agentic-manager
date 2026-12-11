@@ -8,8 +8,10 @@ import { serviceWorkerBuildIdPlugin } from "./src/lib/vite-sw-build-id";
 import { buildInfoPlugin, readBrowserBuildCommit } from "./src/lib/vite-build-commit";
 import { precompressAssetsPlugin } from "./src/lib/vite-precompress";
 import { routePreloadPlugin } from "./src/lib/vite-route-preload";
+import { earlyFetchPlugin } from "./src/lib/vite-early-fetch";
 import { ISSUE_DETAIL_PATH } from "./src/lib/issue-detail-path";
 import { ISSUES_LIST_PATH } from "./src/lib/issues-list-path";
+import { ISSUE_COMMENT_PAGE_SIZE } from "./src/lib/optimistic-issue-comments";
 import { isLoopbackHost, resolveDevServerHost } from "./src/lib/dev-server-host.mjs";
 
 // GSAM_UI_API_TARGET points the dev UI at another server (for example the
@@ -28,6 +30,24 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(), tailwindcss(), serviceWorkerBuildIdPlugin(), buildInfoPlugin(buildCommit), precompressAssetsPlugin(),
+    // The first requests every page makes, and a task URL's own, start as the
+    // HTML is parsed rather than after the app's code has run (GRE-8208). The
+    // URLs match what lib/issueDetailCache and api/companies-query ask for.
+    earlyFetchPlugin(
+      ["/api/auth/get-session", "/api/health", "/api/companies?scope=accessible"],
+      [
+        {
+          path: ISSUE_DETAIL_PATH,
+          fetches: [
+            "/api/issues/$1",
+            `/api/issues/$1/comments?order=desc&limit=${ISSUE_COMMENT_PAGE_SIZE}`,
+            "/api/issues/$1/interactions",
+            "/api/issues/$1/attachments",
+          ],
+          plainOnly: ["/api/issues/$1/tree"],
+        },
+      ],
+    ),
     routePreloadPlugin([
       { page: "/src/pages/IssueDetail.tsx", path: ISSUE_DETAIL_PATH },
       // The Tasks board is the other S2 screen: start its page code at t=0 too (GRE-8192).
@@ -49,6 +69,17 @@ export default defineConfig(({ mode }) => ({
               test: /node_modules[\\/]lucide-react[\\/]/,
               entriesAware: true,
               entriesAwareMergeThreshold: 30_000,
+            },
+            {
+              // Everything the app imports at boot, in one file instead of about
+              // 60: a cold open fetched them six at a time before anything could
+              // run (GRE-8208). Taken first (priority), so a helper the boot shares
+              // with a page stays here and the page's own files stay small. A
+              // group over the pages' shared helpers was tried and dropped: it
+              // folded other pages' code into the board and the Agents page.
+              name: "boot",
+              tags: ["$initial"],
+              priority: 10,
             },
           ],
         },

@@ -15,6 +15,7 @@ import { keepPreviousDataForSameQueryTail } from "../../lib/query-placeholder-da
 import { readIssueDetailBreadcrumb } from "../../lib/issueDetailBreadcrumb";
 import { taskPollInterval, shouldTrackIssueActiveRun } from "../../lib/issueActiveRun";
 import { usePageVisibility } from "../../lib/page-visibility";
+import { useIssueDetailContentPainted } from "../../lib/issue-detail-performance";
 import { useProjectOrder } from "../../hooks/useProjectOrder";
 import { useRecordIssueOpened } from "../../hooks/useIssueFollows";
 import { usePluginSlots } from "@/plugins/slots";
@@ -120,6 +121,8 @@ export function useIssueDetailQueries({
     [issueId, location.state, location.search],
   );
 
+  // Lists nobody reads before the thread is on screen wait for its paint (GRE-8208).
+  const threadPainted = useIssueDetailContentPainted();
   const {
     data: rawChildIssuesData,
     isLoading: childIssuesLoading,
@@ -150,7 +153,8 @@ export function useIssueDetailQueries({
       createdFromIssueId: issue!.id,
       includeRoutineExecutions: true,
     }),
-    enabled: streamlinedTaskDetailEnabled && !!resolvedCompanyId && !!issue?.id && !issue.id.startsWith("chat:") && !tasksTab,
+    // Feeds the side panel's Tasks tab: after the thread has painted (GRE-8208).
+    enabled: threadPainted && streamlinedTaskDetailEnabled && !!resolvedCompanyId && !!issue?.id && !issue.id.startsWith("chat:") && !tasksTab,
   });
 
   const {
@@ -209,7 +213,8 @@ export function useIssueDetailQueries({
     enabled: !!selectedCompanyId,
   });
   // Bounded pool of recently-updated issues to back the `@task` reference picker.
-  // The picker filters this list client-side by identifier/title.
+  // The picker filters this list client-side by identifier/title. Nobody can
+  // type a mention before the thread is on screen, so it waits for that paint.
   const { data: mentionIssues = [] } = useQuery({
     queryKey: resolvedCompanyId
       ? queryKeys.issues.mentionPool(resolvedCompanyId)
@@ -220,7 +225,7 @@ export function useIssueDetailQueries({
         sortField: "updated",
         sortDir: "desc",
       }),
-    enabled: !!resolvedCompanyId,
+    enabled: threadPainted && !!resolvedCompanyId,
     staleTime: 60_000,
     placeholderData: keepPreviousDataForSameQueryTail<Issue[]>(
       resolvedCompanyId ?? "pending",

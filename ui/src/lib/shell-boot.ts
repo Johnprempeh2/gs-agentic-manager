@@ -25,6 +25,41 @@ let settled = false;
 let hardFallback: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 
+// Pages that paint after their queries settle (the task page paints its thread
+// two frames after the data is in) hold the gate until that paint, so the
+// badge requests and their responses do not land in those frames (GRE-8208).
+let holds = 0;
+const holdListeners = new Set<() => void>();
+
+/** Keep the gate closed until the returned function is called. Harmless once the gate is open. */
+export function holdShellBoot(): () => void {
+  holds += 1;
+  for (const listener of holdListeners) listener();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds -= 1;
+    for (const listener of holdListeners) listener();
+  };
+}
+
+export function hasShellBootHolds(): boolean {
+  return holds > 0;
+}
+
+export function subscribeShellBootHolds(listener: () => void): () => void {
+  holdListeners.add(listener);
+  return () => {
+    holdListeners.delete(listener);
+  };
+}
+
+/** True while a page is holding the gate for its first paint. */
+export function useShellBootHeld(): boolean {
+  return useSyncExternalStore(subscribeShellBootHolds, hasShellBootHolds, hasShellBootHolds);
+}
+
 export function isShellSettled(): boolean {
   return settled;
 }
@@ -82,4 +117,6 @@ export function resetShellBootForTests(): void {
   }
   settled = false;
   listeners.clear();
+  holds = 0;
+  holdListeners.clear();
 }

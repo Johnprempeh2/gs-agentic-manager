@@ -1,3 +1,4 @@
+import { takeEarlyResponse } from "@/lib/early-fetch";
 import { getPageVisibility, getVisibilityHeaderValue } from "@/lib/page-visibility";
 import { tenantSessionRecovery } from "@/lib/tenant-session-recovery";
 
@@ -75,12 +76,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   let res: Response;
   try {
+    // A GET the page started before this code arrived is taken over, not repeated (lib/early-fetch).
+    const early = (init?.method ?? "GET").toUpperCase() === "GET" && !body ? takeEarlyResponse(`${BASE}${path}`) : null;
     // init first: its own headers are already merged into `headers` above.
-    res = await fetch(`${BASE}${path}`, {
+    res = await (early ?? fetch(`${BASE}${path}`, {
       ...init,
       headers,
       credentials: "include",
-    });
+    }));
   } catch (error) {
     // The browser's own wording ("Failed to fetch", "Load failed") reaches
     // dialogs as it is, so say what happened instead. Still a TypeError, so

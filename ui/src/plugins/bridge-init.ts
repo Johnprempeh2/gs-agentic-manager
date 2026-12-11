@@ -21,7 +21,17 @@ import {
   usePluginStream,
   usePluginToast,
 } from "./bridge.js";
-import { Component, createElement, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  createElement,
+  lazy,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import * as ReactJsxRuntimeModule from "react/jsx-runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { User } from "lucide-react";
@@ -31,9 +41,7 @@ import {
 } from "@/components/FileTree";
 import { AgentIcon } from "@/components/AgentIconPicker";
 import { InlineEntitySelector, type InlineEntityOption } from "@/components/InlineEntitySelector";
-import { IssuesList as HostIssuesList } from "@/components/IssuesList";
 import { ManagedRoutinesList as HostManagedRoutinesList } from "@/components/ManagedRoutinesList";
-import { MarkdownBody } from "@/components/MarkdownBody";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
@@ -60,6 +68,30 @@ import {
 } from "@/lib/recent-assignees";
 import { getRecentProjectIds, trackRecentProject } from "@/lib/recent-projects";
 import { copyTextToClipboard } from "@/lib/clipboard";
+
+// ---------------------------------------------------------------------------
+// Host components lent to plugins
+// ---------------------------------------------------------------------------
+
+/**
+ * A host component fetched the first time a plugin renders it. The bridge is
+ * set up at boot on every page, and the task list (with its board and filters)
+ * and the Markdown renderer (with its parser) were about 500 KB of the boot
+ * bundle that most pages never used (GRE-8208). The small host components
+ * (file tree, pickers) stay in the bundle so they still render synchronously.
+ */
+function lazyHostComponent<M, K extends keyof M>(load: () => Promise<M>, name: K) {
+  const Loaded = lazy(() =>
+    load().then((module) => ({ default: module[name] as unknown as ComponentType<Record<string, unknown>> })),
+  );
+  type Props = M[K] extends ComponentType<infer P> ? P : never;
+  return function HostComponent(props: Props) {
+    return createElement(Suspense, { fallback: null }, createElement(Loaded, props as Record<string, unknown>));
+  };
+}
+
+const HostIssuesList = lazyHostComponent(() => import("@/components/IssuesList"), "IssuesList");
+const MarkdownBody = lazyHostComponent(() => import("@/components/MarkdownBody"), "MarkdownBody");
 
 // ---------------------------------------------------------------------------
 // Global bridge registry

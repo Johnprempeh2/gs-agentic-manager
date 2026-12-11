@@ -15,13 +15,18 @@ import { RoutineContextualSidebar } from "./RoutineContextualSidebar";
 import { SkillsContextualSidebar } from "./SkillsContextualSidebar";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { PropertiesPanel } from "./PropertiesPanel";
-import { CommandPalette } from "./CommandPalette";
 import { FocusTitleTip } from "./FocusTitleTip";
-import { AskEverestPanel } from "./AskEverestPanel";
+import {
+  OnDemandAskEverestPanel,
+  OnDemandCommandPalette,
+  OnDemandKeyboardShortcutsCheatsheet,
+} from "./OnDemandShellOverlays";
 import { EverestOrb } from "./EverestOrb";
 import { OnboardingQuestHost } from "./OnboardingQuestHost";
 import { OnDemandCreateDialogs } from "./OnDemandDialogs";
-import { KeyboardShortcutsCheatsheet, OPEN_SHORTCUTS_EVENT } from "./KeyboardShortcutsCheatsheet";
+import { OPEN_SHORTCUTS_EVENT } from "../lib/shortcuts-sheet";
+import { lazyPage } from "../lib/lazy-page";
+import { useShellSettled } from "../lib/shell-boot";
 import { hasBlockingShortcutDialog, isKeyboardShortcutTextInputTarget } from "../lib/keyboardShortcuts";
 import { ToastViewport } from "./ToastViewport";
 import { TeamChatAlerts } from "./team-chat/TeamChatAlerts";
@@ -47,7 +52,6 @@ import { StandaloneBrowserControls } from "./StandaloneBrowserControls";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { SidebarShell } from "./SidebarShell";
 import { SecondarySidebar } from "./SecondarySidebar";
-import { MessagesPane } from "./MessagesPane";
 import { ContextualSidebarFrame } from "./ContextualSidebarFrame";
 import { SidebarAccountMenu } from "./SidebarAccountMenu";
 import { useDialogActions } from "../context/DialogContext";
@@ -80,6 +84,9 @@ import { routeSectionKey, useRouteEnterMotion } from "../hooks/useRouteEnterMoti
 import { NotFoundPage } from "../pages/NotFound";
 import { PluginSlotMount, resolveRouteSidebarSlot, usePluginSlots } from "../plugins/slots";
 import { getAppDetailConnectionId } from "../lib/app-detail-route";
+
+// The conversation list beside a Messages thread: only that route needs it (GRE-8208).
+const MessagesPane = lazyPage(() => import("./MessagesPane"), "MessagesPane");
 
 /** How long the pointer rests on the collapsed rail before it opens. */
 const PEEK_INTENT_MS = 180;
@@ -266,6 +273,9 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
     refetchIntervalInBackground: false,
   });
   const keyboardShortcutsEnabled = useUserPreferences().data?.keyboardShortcuts === true;
+  // Extras that fetch on mount (needs-me, the lead agent, the quest, the
+  // announcement) wait for the first page to paint, like the badges (GRE-8208).
+  const shellSettled = useShellSettled();
 
   useEffect(() => {
     const previous = previousShellRoute.current;
@@ -738,7 +748,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
       <DevRestartBanner devServer={health?.devServer} />
       <AppUpdateNotice />
       <ConnectionNotice />
-      <NeedsYouAlert />
+      {shellSettled ? <NeedsYouAlert /> : null}
       <OfflineSnapshotSaver />
       <div className={cn("min-h-0 flex-1 print:block print:overflow-visible", isMobile ? "w-full" : "flex overflow-clip")}>
         {isMobile && sidebarOpen && (
@@ -821,7 +831,9 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
         >
         {!isMobile && isMessagesRoute ? (
           <div className="gs-hub-list h-full w-80 shrink-0 flex-col py-2 pr-1 print:hidden" data-testid="messages-list-pane">
-            <MessagesPane className="gs-sidebar-glass" />
+            <Suspense fallback={null}>
+              <MessagesPane className="gs-sidebar-glass" />
+            </Suspense>
           </div>
         ) : null}
 
@@ -925,17 +937,17 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
       </div>
       {isMobile && <MobileBottomNav visible={showMobileNav} />}
       <PullToRefresh enabled={isMobile && !sidebarOpen} />
-      <CommandPalette />
+      <OnDemandCommandPalette />
       <FocusTitleTip />
-      <AskEverestPanel />
-      <EverestOrb />
-      <OnboardingQuestHost />
+      <OnDemandAskEverestPanel />
+      {shellSettled ? <EverestOrb /> : null}
+      {shellSettled ? <OnboardingQuestHost /> : null}
       <OnDemandCreateDialogs />
-      <KeyboardShortcutsCheatsheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} singleKeysEnabled={keyboardShortcutsEnabled} />
+      <OnDemandKeyboardShortcutsCheatsheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} singleKeysEnabled={keyboardShortcutsEnabled} />
       <ToastViewport />
       <TeamChatAlerts />
       <BlockedDependentsDialogHost />
-      <AnnouncementWell health={health} />
+      {shellSettled ? <AnnouncementWell health={health} /> : null}
       <PluginAppShellOverlays localTrusted={health?.deploymentMode === "local_trusted"} />
       </div>
     </GeneralSettingsProvider>

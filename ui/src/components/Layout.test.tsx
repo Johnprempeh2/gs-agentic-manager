@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "./Layout";
+import { markShellSettled, resetShellBootForTests } from "@/lib/shell-boot";
 
 const mockHealthApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -303,6 +304,8 @@ describe("Layout", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    // The extras that fetch on mount render once the first page has painted (GRE-8208).
+    markShellSettled();
     container = document.createElement("div");
     document.body.appendChild(container);
     currentPathname = "/PAP/dashboard";
@@ -342,6 +345,7 @@ describe("Layout", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.clearAllMocks();
+    resetShellBootForTests();
   });
 
   it("does not render the deployment explainer in the shared layout", async () => {

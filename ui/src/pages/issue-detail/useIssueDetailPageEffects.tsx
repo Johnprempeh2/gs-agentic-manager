@@ -18,10 +18,14 @@ import {
 } from "../../lib/keyboardShortcuts";
 import { isImageAttachment, isVideoAttachment } from "../../lib/issue-attachments";
 import { getIssueOutputs, isImageLikeOutput, isVideoLikeOutput } from "../../lib/issue-output";
-import { IssueProperties, type IssuePropertiesDocumentDeepLink } from "../../components/IssueProperties";
-import { TaskSidePanel } from "../../components/task-side-panel";
+import type { IssuePropertiesDocumentDeepLink } from "../../components/IssueProperties";
 import { SidePanelToggleButton } from "../../components/side-panel";
 import { IssuePanelContexts } from "./IssuePanelContexts";
+import { lazyPage } from "../../lib/lazy-page";
+
+// The side panel is its own download, rendered once the thread has painted (GRE-8208).
+const TaskSidePanel = lazyPage(() => import("../../components/task-side-panel"), "TaskSidePanel");
+const IssueProperties = lazyPage(() => import("../../components/IssueProperties"), "IssueProperties");
 import { useAttachmentPreview } from "../../components/AttachmentPreviewPanel";
 import type { GalleryMediaItem } from "../../components/ImageGalleryModal";
 import { Button } from "@/components/ui/button";

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Navigate, Outlet, useLocation } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessApi } from "@/api/access";
@@ -7,7 +8,11 @@ import { healthApi } from "@/api/health";
 import { queryKeys } from "@/lib/queryKeys";
 import { BootstrapPendingPage } from "@/components/BootstrapPendingPage";
 import { AppShellSkeleton } from "@/components/AppShellSkeleton";
-import { TwoStepSignInSection } from "@/components/TwoStepSignInSection";
+import { lazyPage } from "@/lib/lazy-page";
+
+// Shown only to a person who still has to turn on two-step sign-in; it brings
+// the QR code library, which the boot bundle need not (GRE-8208).
+const TwoStepSignInSection = lazyPage(() => import("@/components/TwoStepSignInSection"), "TwoStepSignInSection");
 import { useSignOut } from "@/hooks/useSignOut";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -54,7 +59,9 @@ function TwoStepRequiredPage() {
             minute with an authenticator app on your phone.
           </p>
         </div>
-        <TwoStepSignInSection />
+        <Suspense fallback={null}>
+          <TwoStepSignInSection />
+        </Suspense>
         <Button type="button" variant="outline" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </Button>
