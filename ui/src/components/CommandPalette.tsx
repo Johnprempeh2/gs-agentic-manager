@@ -61,7 +61,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Identity } from "./Identity";
-import { openShortcutsSheet } from "./KeyboardShortcutsCheatsheet";
+import { openShortcutsSheet } from "../lib/shortcuts-sheet";
 import { useOptionalBreadcrumbs } from "../context/BreadcrumbContext";
 import { toCompanyRelativePath } from "../lib/company-routes";
 import {

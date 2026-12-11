@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { FeatureTour } from "@/components/FeatureTour";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { lazyPage } from "@/lib/lazy-page";
+
+// The tour engine is needed only when a step asks for its spotlight (GRE-8208).
+const FeatureTour = lazyPage(() => import("@/components/FeatureTour"), "FeatureTour");
 import { useToastActions } from "@/context/ToastContext";
 import { useOnboardingQuest } from "@/hooks/useOnboardingQuest";
 import { useTourSeen } from "@/hooks/useTourSeen";
@@ -73,6 +76,10 @@ export function OnboardingQuestHost() {
   }, [asked, pathname]);
   const step = hint && hint.pathname === pathname && state ? findStepInState(state, hint.key) : undefined;
   return step
-    ? <FeatureTour key={step.key} tour={questHintTour(step)} className="hidden" onClose={() => setHint(null)} />
+    ? (
+      <Suspense fallback={null}>
+        <FeatureTour key={step.key} tour={questHintTour(step)} className="hidden" onClose={() => setHint(null)} />
+      </Suspense>
+    )
     : null;
 }

@@ -1,4 +1,5 @@
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { AGENT_FILTER_TABS, type AgentFilterTab } from "../lib/agent-filter-tabs";
 import { useAgentChatEnabled } from "../hooks/useAgentChatEnabled";
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { Link, useNavigate, useLocation } from "@/lib/router";
@@ -59,8 +60,9 @@ const ConfigureBuiltInAgentModal = lazy(() =>
   })),
 );
 
-export const AGENT_FILTER_TABS = ["all", "active", "paused", "error", "builtin"] as const;
-type FilterTab = (typeof AGENT_FILTER_TABS)[number];
+// The tabs live in lib/agent-filter-tabs so the router need not load this page; re-exported for callers.
+export { AGENT_FILTER_TABS };
+type FilterTab = AgentFilterTab;
 
 const AGENT_FILTER_TAB_ITEMS: { value: FilterTab; label: string }[] = [
   { value: "all", label: "All" },

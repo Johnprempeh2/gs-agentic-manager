@@ -5,6 +5,7 @@ import { companySkillsApi } from "../api/companySkills";
 import { routinesApi } from "../api/routines";
 import { useCompany } from "./CompanyContext";
 import { queryKeys } from "../lib/queryKeys";
+import { useShellSettled } from "../lib/shell-boot";
 
 export interface SkillCommandOption {
   id: string;
@@ -51,19 +52,22 @@ const EditorAutocompleteContext = createContext<EditorAutocompleteContextValue>(
 
 export function EditorAutocompleteProvider({ children }: { children: ReactNode }) {
   const { selectedCompanyId } = useCompany();
+  // Slash commands are typed into an editor, never before the first page has
+  // painted; the skills list alone takes the server half a second (GRE-8208).
+  const shellSettled = useShellSettled();
   const { data: companySkills = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.companySkills.list(selectedCompanyId)
       : ["company-skills", "__none__"],
     queryFn: () => companySkillsApi.list(selectedCompanyId!),
-    enabled: Boolean(selectedCompanyId),
+    enabled: shellSettled && Boolean(selectedCompanyId),
   });
   const { data: routines = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.routines.list(selectedCompanyId)
       : ["routines", "__none__", "__all-projects__"],
     queryFn: () => routinesApi.list(selectedCompanyId!),
-    enabled: Boolean(selectedCompanyId),
+    enabled: shellSettled && Boolean(selectedCompanyId),
   });
 
   const value = useMemo<EditorAutocompleteContextValue>(() => ({

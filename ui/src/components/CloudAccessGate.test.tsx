@@ -121,7 +121,8 @@ describe("CloudAccessGate when two-step sign-in is required", () => {
     auth.getTwoStepStatus.mockResolvedValue({ enabled: false, available: true, required: true });
     await render();
     await vi.waitFor(() => expect(container.textContent).toContain("Turn on two-step sign-in to continue"));
-    expect(container.textContent).toContain("SETUP");
+    // The setup section is its own download (GRE-8208); it arrives a tick later.
+    await vi.waitFor(() => expect(container.textContent).toContain("SETUP"));
     expect(access.getCurrentBoardAccess).not.toHaveBeenCalled();
   });
 

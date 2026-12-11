@@ -1,6 +1,7 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect } from "react";
 import { useLocation } from "@/lib/router";
 import { useDialog } from "../context/DialogContext";
+import { useOpenedOnce } from "../hooks/useOpenedOnce";
 import { lazyPage } from "../lib/lazy-page";
 import { isOnboardingPath } from "../lib/onboarding-route";
 
@@ -15,18 +16,6 @@ const OnboardingWizardVariant = lazyPage(
   () => import("./OnboardingWizardVariant"),
   "OnboardingWizardVariant",
 );
-
-/**
- * Mounts a dialog the first time it opens and keeps it mounted after, so its
- * code (and the editor it carries) is not part of the first download.
- */
-function useOpenedOnce(open: boolean) {
-  const [opened, setOpened] = useState(open);
-  useEffect(() => {
-    if (open) setOpened(true);
-  }, [open]);
-  return opened || open;
-}
 
 /** The new task, project, goal and agent dialogs, loaded when first opened. */
 export function OnDemandCreateDialogs() {

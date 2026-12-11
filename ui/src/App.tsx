@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
-import type { ToolConnectionCredentialSource } from "@greatstone/shared";
 import { Navigate, Outlet, Route, Routes, useActiveCompanyPrefix, useLocation, useParams } from "@/lib/router";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n";
@@ -20,17 +19,9 @@ import { OnDemandOnboarding } from "./components/OnDemandDialogs";
 import { CloudAccessGate } from "./components/CloudAccessGate";
 import { BrandLoading } from "./components/BrandLoading";
 import { AppShellSkeleton } from "./components/AppShellSkeleton";
-import { AGENT_FILTER_TABS, Agents } from "./pages/Agents";
+import { AGENT_FILTER_TABS } from "./lib/agent-filter-tabs";
 import { StrategyBoardExperimentalGate } from "./components/StrategyBoardExperimentalGate";
 import { ChatConnectorsExperimentalGate } from "./components/ChatConnectorsExperimentalGate";
-import { useChatConnectorsEnabled } from "./hooks/useChatConnectorsEnabled";
-import { canEnterAppsConnect } from "./pages/apps/app-connect-policy";
-import { AuthPage } from "./pages/Auth";
-import { BoardClaimPage } from "./pages/BoardClaim";
-import { CliAuthPage } from "./pages/CliAuth";
-import { InviteLandingPage } from "./pages/InviteLanding";
-import { ClientAcceptancePage } from "./pages/ClientAcceptance";
-import { ClientDeliverablePage } from "./pages/ClientDeliverable";
 import { NotFoundPage } from "./pages/NotFound";
 import { useCompany } from "./context/CompanyContext";
 import { useDialogActions, useDialogState } from "./context/DialogContext";
@@ -52,6 +43,17 @@ import { cloudStackCreateUrl } from "./lib/cloudLinks";
 import { navigateTopLevel } from "@/lib/browserNavigation";
 import { TaskDefaultView } from "./pages/TaskDefaultView";
 
+// Sign-in, invitation and client pages, and the Agents page (with its org chart
+// and spreadsheet export), are each their own download: a cold task or board
+// URL never needs them (GRE-8208).
+const AuthPage = lazyPage(() => import("./pages/Auth"), "AuthPage");
+const BoardClaimPage = lazyPage(() => import("./pages/BoardClaim"), "BoardClaimPage");
+const CliAuthPage = lazyPage(() => import("./pages/CliAuth"), "CliAuthPage");
+const InviteLandingPage = lazyPage(() => import("./pages/InviteLanding"), "InviteLandingPage");
+const ClientAcceptancePage = lazyPage(() => import("./pages/ClientAcceptance"), "ClientAcceptancePage");
+const ClientDeliverablePage = lazyPage(() => import("./pages/ClientDeliverable"), "ClientDeliverablePage");
+const Agents = lazyPage(() => import("./pages/Agents"), "Agents");
+const AppsConnectEntryRoute = lazyPage(() => import("./pages/apps/AppsConnectEntryRoute"), "AppsConnectEntryRoute");
 const TaskChatLab = lazyPage(() => import("./pages/TaskChatLab"), "TaskChatLab");
 const Cases = lazyPage(() => import("./pages/Cases"), "Cases");
 const CaseDetail = lazyPage(() => import("./pages/CaseDetail"), "CaseDetail");
@@ -535,19 +537,6 @@ function boardRoutes() {
       <Route path="*" element={<NotFoundPage scope="board" />} />
     </>
   );
-}
-
-function AppsConnectEntryRoute({
-  credentialSource = "paperclip_vault",
-}: {
-  credentialSource?: ToolConnectionCredentialSource;
-} = {}) {
-  const location = useLocation();
-  const searchParams = new URLSearchParams(location.search);
-  const { enabled: chatConnectorsEnabled } = useChatConnectorsEnabled();
-  return canEnterAppsConnect(searchParams, { chatConnectorsEnabled })
-    ? <AppsConnect credentialSource={credentialSource} />
-    : <Navigate to="/apps" replace />;
 }
 
 /**

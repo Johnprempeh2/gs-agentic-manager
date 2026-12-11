@@ -14,14 +14,17 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, Suspense, useMemo, type ReactNode } from "react";
 import { PluginSlotOutlet, usePluginSlots } from "@/plugins/slots";
 import { PluginLauncherOutlet, usePluginLaunchers } from "@/plugins/launchers";
 import { cn } from "../lib/utils";
 import { goBackOr, mobileBackFallback } from "../lib/mobile-back";
-import { PageTourButton } from "./PageTourButton";
-import { FeatureTour } from "./FeatureTour";
-import { SEARCH_ASK_TOUR } from "../lib/search-ask-tour";
+import { lazyPage } from "../lib/lazy-page";
+import { useShellSettled } from "../lib/shell-boot";
+
+// The tour button and the search spotlight bring the tour engine and every
+// tour's steps; they arrive once the first page has settled (GRE-8208).
+const PageTours = lazyPage(() => import("./PageTours"), "PageTours");
 import { openCommandPalette } from "../lib/global-search";
 import { IconTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -46,10 +49,14 @@ function GlobalToolbar({
 }) {
   const { slots } = usePluginSlots({ slotTypes: ["globalToolbarButton"], companyId: context.companyId });
   const { launchers } = usePluginLaunchers({ placementZones: ["globalToolbarButton"], companyId: context.companyId, enabled: !!context.companyId });
+  const shellSettled = useShellSettled();
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden">
-      <PageTourButton />
-      <FeatureTour tour={SEARCH_ASK_TOUR} className="hidden" />
+      {shellSettled ? (
+        <Suspense fallback={null}>
+          <PageTours />
+        </Suspense>
+      ) : null}
       {pageToolbar}
       <GlobalSearchButton />
       {slots.length > 0 ? (
