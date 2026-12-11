@@ -13,6 +13,15 @@
 #
 # Triggers: pull requests that touch code the Windows build runs, and manual
 # runs. No secrets, a read-only token, GitHub-hosted runners only.
+#
+# Caches (GRE-8300). A pull request run can only restore caches saved on main
+# (or on its own merge ref), so the `windows` job also runs on main: when a
+# cache input changes, and nightly, because the Rust cache key holds the
+# image's Rust version and an image move empties it with no repo change. Only
+# those runs and manual runs save; pull request runs restore. Before this,
+# every pull request built the runner's dependencies from cold (about 6 of the
+# 8.4 minutes of `cargo build`) and saved a 700 MB pnpm store no other pull
+# request could read. The installer job does not run on main.
 
 name: Windows CI
 
@@ -35,6 +44,18 @@ on:
       - "ui/package.json"
       - "ui/vite.config.ts"
       - "packaging/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-ci.yml"
+      - ".github/actions/fork-setup/**"
+      - "pnpm-lock.yaml"
+      - "packages/paperclip-runner/rust-toolchain.toml"
+      - "packages/paperclip-runner/runner/Cargo.lock"
+      - "packages/paperclip-runner/runner/**/Cargo.toml"
+      - "packages/paperclip-runner/runner/.cargo/**"
+  schedule:
+    - cron: "30 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -62,7 +83,7 @@ jobs:
         uses: ./.github/actions/fork-setup
         with:
           rust: "true"
-          save-pnpm-store: "true"
+          save-pnpm-store: ${{ github.event_name != 'pull_request' }}
 
       # The runner image picks the Node 24 that .nvmrc resolves to, so an image
       # move can change Node and npm with no repo change (GRE-8175). Name them
@@ -77,11 +98,18 @@ jobs:
           echo "$summary"
           printf '### Runner\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
 
+      # rust-cache runs `cargo metadata` from node, not bash, and Windows cannot
+      # start the POSIX workspace wrapper (.cargo/checkout-rustc): the save step
+      # failed, emptied target and saved 1 KB. The empty wrapper turns it off
+      # for the cache's own cargo calls only; the build keeps it.
       - name: Runner Rust build cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER: ""
         with:
           workspaces: packages/paperclip-runner/runner -> target
           shared-key: windows-runner
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       # The same binary `pnpm dev:once` would build on first start, built up
       # front so its errors show here, not inside the smoke test.
@@ -161,6 +189,7 @@ jobs:
 
   installer:
     name: Windows installer (build and install as a standard user)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:
@@ -201,8 +230,11 @@ jobs:
           echo "$summary"
           printf '### Runner\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
 
+      # The same env as the `windows` job's cache step: it is part of the key.
       - name: Runner Rust build cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER: ""
         with:
           workspaces: packages/paperclip-runner/runner -> target
           shared-key: windows-runner
