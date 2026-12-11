@@ -182,3 +182,55 @@ export function teamChatAgentHops(
   }
   return hops;
 }
+
+/** A poll in a group chat: people (and agents, for the people) vote; everyone sees the tally. */
+export const createTeamChatPollSchema = z.object({
+  question: z.string().trim().min(1).max(200),
+  options: z.array(z.string().trim().min(1).max(80)).min(2).max(10)
+    .refine((options) => new Set(options.map((o) => o.toLowerCase())).size === options.length, "Options must differ"),
+  multiple: z.boolean().default(false),
+});
+export type CreateTeamChatPoll = z.infer<typeof createTeamChatPollSchema>;
+
+export const voteTeamChatPollSchema = z.object({ optionIds: z.array(z.string().min(1).max(20)).max(10) });
+export type VoteTeamChatPoll = z.infer<typeof voteTeamChatPollSchema>;
+
+export interface TeamChatPollVoter {
+  type: "user" | "agent";
+  id: string;
+  name: string;
+}
+
+export interface TeamChatPoll {
+  commentId: string;
+  question: string;
+  multiple: boolean;
+  options: Array<{ id: string; label: string; voters: TeamChatPollVoter[] }>;
+  /** Option ids the reader chose. */
+  mine: string[];
+  /** People in the chat who have voted, and how many people are in it. */
+  voted: number;
+  people: number;
+  completedAt: string | null;
+}
+
+/**
+ * "/poll Lunch on Friday? | Pizza | Sushi" from the composer. Returns null for
+ * anything that is not a usable poll (fewer than two options).
+ */
+export function parseTeamChatPollCommand(text: string): CreateTeamChatPoll | null {
+  // The message editor saves markdown, which may escape the bars and the slash.
+  const plain = text.trim().replace(/\\([|/])/g, "$1").replace(/&#x20;|&nbsp;/g, " ");
+  const match = /^\/poll\s+([\s\S]+)$/i.exec(plain);
+  if (!match) return null;
+  const parts = match[1]!.split("|").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 3) return null;
+  const [question, ...options] = parts;
+  const parsed = createTeamChatPollSchema.safeParse({ question, options, multiple: false });
+  return parsed.success ? parsed.data : null;
+}
+
+/** The poll as plain message text, for previews, phones and agents. */
+export function teamChatPollBody(poll: { question: string; options: ReadonlyArray<{ label: string }> }): string {
+  return `**Poll:** ${poll.question}\n\n${poll.options.map((option) => `- ${option.label}`).join("\n")}`;
+}

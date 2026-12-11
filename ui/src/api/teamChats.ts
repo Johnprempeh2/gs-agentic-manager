@@ -1,4 +1,4 @@
-import type { AddTeamChatMembers, CreateTeamChat, TeamChatSummary } from "@greatstone/shared";
+import type { AddTeamChatMembers, CreateTeamChat, CreateTeamChatPoll, IssueComment, TeamChatPoll, TeamChatSummary } from "@greatstone/shared";
 import { api } from "./client";
 
 export const teamChatsApi = {
@@ -13,6 +13,10 @@ export const teamChatsApi = {
   setMuted: (chatId: string, muted: boolean) => api.put<TeamChatSummary>(`/team-chats/${chatId}/mute`, { muted }),
   setListening: (chatId: string, agentId: string, listening: boolean) =>
     api.put<TeamChatSummary>(`/team-chats/${chatId}/agents/${agentId}/listening`, { listening }),
+  polls: (chatId: string) => api.get<TeamChatPoll[]>(`/team-chats/${chatId}/polls`),
+  createPoll: (chatId: string, poll: CreateTeamChatPoll) => api.post<IssueComment>(`/team-chats/${chatId}/polls`, poll),
+  vote: (chatId: string, commentId: string, optionIds: string[]) =>
+    api.put<TeamChatPoll[]>(`/team-chats/${chatId}/polls/${commentId}/vote`, { optionIds }),
   removeMember: (chatId: string, type: "user" | "agent", principalId: string) =>
     api.delete<TeamChatSummary>(`/team-chats/${chatId}/members/${type}/${encodeURIComponent(principalId)}`),
 };

@@ -555,6 +555,8 @@ import {
   createDirectMessageSchema,
   createTeamChatSchema,
   setTeamChatListeningSchema,
+  createTeamChatPollSchema,
+  voteTeamChatPollSchema,
   setTeamChatMuteSchema,
 } from "@greatstone/shared";
 import {
@@ -1677,6 +1679,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/team-chats/{id}/members",
   "PUT /api/team-chats/{id}/mute",
   "PUT /api/team-chats/{id}/agents/{agentId}/listening",
+  "GET /api/team-chats/{id}/polls",
+  "POST /api/team-chats/{id}/polls",
+  "PUT /api/team-chats/{id}/polls/{commentId}/vote",
   "DELETE /api/team-chats/{id}/members/{type}/{principalId}",
   "POST /api/intelligence/recommendations/{id}/task",
   "GET /api/companies/{companyId}/mailbox-oauth/apps",
@@ -16440,6 +16445,32 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Mute or unmute a chat for the caller; a muted chat still alerts on @mentions",
   body: setTeamChatMuteSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/polls",
+  tags: ["team-chats"],
+  summary: "Polls in a group chat with their tallies and the caller's choice",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/team-chats/{id}/polls",
+  tags: ["team-chats"],
+  summary: "Start a poll in a group chat (people or member agents)",
+  body: createTeamChatPollSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/polls/{commentId}/vote",
+  tags: ["team-chats"],
+  summary: "Vote on a poll (an empty choice takes the vote back); returns the chat's polls",
+  body: voteTeamChatPollSchema,
   responses: teamChatResponses,
 });
 

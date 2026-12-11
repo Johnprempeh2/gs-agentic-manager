@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Bot, Sparkles, User, UserPlus, X } from "lucide-react";
-import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
+import { Bell, Bot, Sparkles, User, UserPlus, Vote, X } from "lucide-react";
+import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, parseTeamChatPollCommand, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
@@ -13,6 +13,8 @@ import { TaskChatCompactInteractionCard } from "@/components/task-chat/TaskChatC
 import { ConversationHeaderActions } from "@/components/MessagesPane";
 import { NewTeamChatDialog, type NewTeamChatInput } from "@/components/NewTeamChatDialog";
 import { desktopAlertsPermission } from "@/components/team-chat/TeamChatAlerts";
+import { NewPollDialog } from "@/components/team-chat/NewPollDialog";
+import { TeamChatPollCard } from "@/components/team-chat/TeamChatPollCard";
 import { scrollTeamChatToLatest, TeamChatThread } from "@/components/team-chat/TeamChatThread";
 import { Button } from "@/components/ui/button";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
@@ -58,6 +60,7 @@ export function TeamChat() {
   const confirm = useConfirm();
   const { pushToast } = useToastActions();
   const [adding, setAdding] = useState(false);
+  const [polling, setPolling] = useState(false);
   // What the reader missed, as it stood when they opened the chat (reading it clears the count).
   const [missed, setMissed] = useState<{ chatId: string; count: number } | null>(null);
   const [catchingUp, setCatchingUp] = useState(false);
@@ -86,6 +89,16 @@ export function TeamChat() {
     enabled: !!chat.data,
     refetchInterval: visible ? 15_000 : false,
   });
+  // Polls: the tallies change as people vote, so they refresh with the messages.
+  const pollsKey = [...queryKeys.issues.comments(chatId), "team-chat-polls"] as const;
+  const hasPolls = (comments.data ?? []).some((comment) => comment.metadata?.poll);
+  const polls = useQuery({
+    queryKey: pollsKey,
+    queryFn: () => teamChatsApi.polls(chatId),
+    enabled: !!chat.data && hasPolls,
+    refetchInterval: visible && hasPolls ? 10_000 : false,
+  });
+  const pollById = useMemo(() => new Map((polls.data ?? []).map((poll) => [poll.commentId, poll])), [polls.data]);
   const agents = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId ?? ""),
     queryFn: () => agentsApi.list(selectedCompanyId!),
@@ -267,6 +280,14 @@ export function TeamChat() {
                 </Button>
               </li>
             )}
+            {group && (
+              <li>
+                <Button type="button" variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={() => setPolling(true)}>
+                  <Vote aria-hidden="true" className="size-3" />
+                  Poll
+                </Button>
+              </li>
+            )}
           </ul>
           <FeatureTour tour={TEAM_CHAT_TOUR} onClose={scrollTeamChatToLatest} />
         </div>
@@ -339,12 +360,45 @@ export function TeamChat() {
               }}
             />
           )}
+          renderMessageBody={(message, own) => {
+            const poll = message.metadata?.poll ? pollById.get(message.id) : undefined;
+            if (!poll) return null;
+            return (
+              <TeamChatPollCard
+                poll={poll}
+                own={own}
+                onVote={async (optionIds) => {
+                  try {
+                    client.setQueryData(pollsKey, await teamChatsApi.vote(summary.id, message.id, optionIds));
+                    await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
+                  } catch {
+                    pushToast({ title: "Your vote did not go through", body: "Try again in a moment.", tone: "error" });
+                  }
+                }}
+              />
+            );
+          }}
           onSend={async (body) => {
+            // "/poll Question | Option | Option" starts a poll instead of sending the text.
+            const poll = group ? parseTeamChatPollCommand(body) : null;
+            if (poll) {
+              await teamChatsApi.createPoll(summary.id, poll);
+              await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
+              return;
+            }
             await issuesApi.addComment(summary.id, body);
             await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
           }}
         />
       </div>
+      <NewPollDialog
+        open={polling}
+        onOpenChange={setPolling}
+        onSubmit={async (poll) => {
+          await teamChatsApi.createPoll(summary.id, poll);
+          await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });
+        }}
+      />
       <NewTeamChatDialog
         mode="add"
         open={adding}

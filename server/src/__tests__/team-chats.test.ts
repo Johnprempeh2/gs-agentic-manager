@@ -390,6 +390,50 @@ describeEmbeddedPostgres("team chats", () => {
     expect((await request(app(bob.actor)).get(`/api/issues/${chat.id}/interactions`)).status).toBe(404);
   });
 
+  it("runs a poll: people vote, agents start polls and see the tally, and the chat hears the result", async () => {
+    const { companyId, alice, carol, bob, a, chat } = await seed();
+    const created = await request(app(alice.actor))
+      .post(`/api/team-chats/${chat.id}/polls`)
+      .send({ question: "Launch day?", options: ["Friday", "Monday"] });
+    expect(created.status).toBe(201);
+    expect(created.body.body).toContain("Launch day?");
+    const pollId = created.body.id as string;
+
+    // Only people vote; an option must exist; a single-choice poll takes one.
+    expect((await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o9"] })).status).toBe(422);
+    expect((await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1", "o2"] })).status).toBe(422);
+    expect((await request(app(bob.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] })).status).toBe(404);
+
+    const voted = await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    expect(voted.status).toBe(200);
+    expect(voted.body[0]).toMatchObject({ question: "Launch day?", mine: ["o1"], voted: 1, people: 2, completedAt: null });
+
+    // An agent member sees the tally, in the API and in its transcript, and can start its own poll.
+    const runA = await runFor(companyId, a.id, chat.id);
+    const agentReq = () => {
+      const server = express();
+      server.use(express.json());
+      server.use((req, _res, next) => {
+        (req as any).actor = { type: "agent", agentId: a.id, companyId, runId: runA.id, source: "agent_jwt" };
+        next();
+      });
+      server.use("/api", teamChatRoutes(ctx.db));
+      server.use(errorHandler);
+      return request(server);
+    };
+    const seen = await agentReq().get(`/api/team-chats/${chat.id}/polls`);
+    expect(seen.status).toBe(200);
+    expect(seen.body[0].options[0].voters.map((v: { id: string }) => v.id)).toEqual([alice.userId]);
+    expect((await agentReq().post(`/api/team-chats/${chat.id}/polls`).send({ question: "Venue?", options: ["Soho", "Shoreditch"] })).status).toBe(201);
+    expect(await teamChatService(ctx.db).transcript(chat.id)).toContain(`Friday [o1]: ${alice.userId}`);
+
+    // The last person votes: one notice with the result.
+    await request(app(carol.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    await request(app(carol.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+    expect(notes.filter((n) => n.body.includes("Everyone voted on")).map((n) => n.body)).toEqual(['Everyone voted on "Launch day?": Friday wins (Friday 2, Monday 0)']);
+  });
+
   it("keeps team chats out of task lists and inbox counts, and counts unread per chat", async () => {
     const { companyId, alice, carol, chat } = await seed();
     await say(carol.actor, chat.id, "news for Alice");

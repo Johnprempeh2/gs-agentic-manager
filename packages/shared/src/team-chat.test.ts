@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findNamedAgents, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
+import { findNamedAgents, parseTeamChatPollCommand, teamChatAlertReason, teamChatCatchUpMessage } from "./team-chat.js";
 
 describe("teamChatAlertReason", () => {
   const john = { type: "user" as const, id: "john" };
@@ -70,5 +70,19 @@ describe("teamChatCatchUpMessage", () => {
   it("mentions the agent and says how much was missed", () => {
     expect(teamChatCatchUpMessage({ id: "a1", name: "Everest" }, 14)).toBe("[@Everest](agent://a1) catch me up on the 14 messages I missed");
     expect(teamChatCatchUpMessage({ id: "a1", name: "Everest" }, 1)).toBe("[@Everest](agent://a1) catch me up on the 1 message I missed");
+  });
+});
+
+describe("parseTeamChatPollCommand", () => {
+  it("reads a question and options split by bars", () => {
+    expect(parseTeamChatPollCommand("/poll Lunch on Friday? | Pizza | Sushi ")).toEqual({ question: "Lunch on Friday?", options: ["Pizza", "Sushi"], multiple: false });
+  });
+  it("reads the escaped markdown the editor saves", () => {
+    expect(parseTeamChatPollCommand("\\/poll Where? \\| Soho \\| Shoreditch")?.options).toEqual(["Soho", "Shoreditch"]);
+  });
+  it("needs two different options", () => {
+    expect(parseTeamChatPollCommand("/poll Lunch? | Pizza")).toBeNull();
+    expect(parseTeamChatPollCommand("/poll Lunch? | Pizza | pizza")).toBeNull();
+    expect(parseTeamChatPollCommand("poll Lunch? | a | b")).toBeNull();
   });
 });

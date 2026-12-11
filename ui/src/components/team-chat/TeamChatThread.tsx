@@ -88,6 +88,8 @@ export interface TeamChatThreadProps {
   /** Cards agents put in the chat, shown in time order with the messages. */
   interactions?: IssueThreadInteraction[];
   renderInteraction?: (interaction: IssueThreadInteraction) => ReactNode;
+  /** A richer body for some messages (a poll); null keeps the text. */
+  renderMessageBody?: (message: IssueComment, own: boolean) => ReactNode | null;
 }
 
 /**
@@ -109,6 +111,7 @@ export function TeamChatThread({
   typing = null,
   interactions,
   renderInteraction,
+  renderMessageBody,
 }: TeamChatThreadProps) {
   const rows = useMemo(
     () => buildTeamChatRows(comments, currentUserId, renderInteraction ? interactions : []),
@@ -201,6 +204,7 @@ export function TeamChatThread({
               agent={row.sender.agentId ? agentMap?.get(row.sender.agentId) : undefined}
               companyId={companyId}
               highlightId={highlightId}
+              renderMessageBody={renderMessageBody}
             />
           ),
         )}
@@ -293,6 +297,7 @@ function MessageGroup({
   agent,
   companyId,
   highlightId,
+  renderMessageBody,
 }: {
   sender: TeamChatSender;
   messages: IssueComment[];
@@ -300,6 +305,7 @@ function MessageGroup({
   agent?: Agent;
   companyId?: string | null;
   highlightId: string | null;
+  renderMessageBody?: TeamChatThreadProps["renderMessageBody"];
 }) {
   if (sender.kind === "system") {
     return (
@@ -355,6 +361,7 @@ function MessageGroup({
             first={index === 0}
             companyId={companyId}
             highlighted={highlightId === message.id}
+            richBody={renderMessageBody?.(message, own) ?? null}
           />
         ))}
       </div>
@@ -368,12 +375,14 @@ function MessageBubble({
   first,
   companyId,
   highlighted,
+  richBody = null,
 }: {
   message: IssueComment;
   own: boolean;
   first: boolean;
   companyId?: string | null;
   highlighted: boolean;
+  richBody?: ReactNode | null;
 }) {
   const deleted = Boolean(message.deletedAt);
   const createdAt = new Date(message.createdAt);
@@ -391,6 +400,8 @@ function MessageBubble({
     >
       {deleted ? (
         <span>Message deleted</span>
+      ) : richBody ? (
+        richBody
       ) : (
         <MarkdownBody className={cn("text-sm", own && "paperclip-markdown-on-accent")} softBreaks linkIssueReferences>
           {message.body}

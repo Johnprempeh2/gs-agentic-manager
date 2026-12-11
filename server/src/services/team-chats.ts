@@ -9,6 +9,7 @@ import {
   issueParticipants,
   issueReadStates,
   issues,
+  teamChatPollVotes,
   type Db,
 } from "@greatstone/db";
 import {
@@ -23,7 +24,11 @@ import {
   extractUserMentionIds,
   teamChatAgentHops,
   teamChatAlertReason,
+  teamChatPollBody,
   teamChatSnippet,
+  type CreateTeamChatPoll,
+  type IssueCommentMetadata,
+  type TeamChatPoll,
   type TeamChatAlertReason,
   type IssueCommentPresentation,
   type TeamChatMember,
@@ -43,7 +48,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When the chat makes a clear decision, also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision, also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply.
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -60,6 +65,7 @@ Post one short message only when it clearly helps right now, for example:
 - a decision they just made that is worth confirming in one line, so nobody remembers it differently (also save it to GSAM Memory if you have memory tools);
 - a date, number or fact that conflicts with what you know;
 - a quicker or better route to what they are trying to do that they have not thought of.
+- people going back and forth between a few options: start a poll (POST /api/team-chats/{this chat's id}/polls with {"question", "options", "multiple": false}) instead of a message.
 
 If none of these applies, or people are just chatting, joking or saying thanks, post nothing at all and finish. Never post that you have nothing to add. Never repeat what someone already said, and never answer a question that was put to another person by name. Do not mention other agents from here.`;
 
@@ -617,14 +623,132 @@ export function teamChatService(
       listenTimers.set(chat.id, timer);
     },
 
+    /** Start a poll in a group: a message that people vote on. */
+    async createPoll(chat: ChatIssue, author: TeamChatActor, input: CreateTeamChatPoll) {
+      if (isDirect(chat)) throw unprocessable("Polls are for group chats");
+      const poll = {
+        question: input.question,
+        options: input.options.map((label, index) => ({ id: `o${index + 1}`, label })),
+        multiple: input.multiple,
+        completedAt: null,
+      };
+      const comment = await issuesSvc.addComment(
+        chat.id,
+        teamChatPollBody(poll),
+        author.type === "user" ? { userId: author.id } : { agentId: author.id },
+      );
+      // Set after insert: addComment rebuilds agent comment metadata.
+      const metadata: IssueCommentMetadata = { ...(comment.metadata ?? { version: 1, sections: [] }), poll };
+      await db.update(issueComments).set({ metadata }).where(eq(issueComments.id, comment.id));
+      await logActivity(db, {
+        companyId: chat.companyId, actorType: author.type, actorId: author.id,
+        action: "issue.comment_added", entityType: "issue", entityId: chat.id,
+        details: { commentId: comment.id, teamChat: true, poll: true },
+      });
+      return { ...comment, metadata };
+    },
+
+    /** Record one member's choice (an empty choice takes the vote back). */
+    async vote(chat: ChatIssue, voter: TeamChatActor, commentId: string, optionIds: string[]) {
+      const [row] = await db
+        .select({ metadata: issueComments.metadata })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, commentId), eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt)));
+      const poll = row?.metadata?.poll;
+      if (!poll) throw notFound("Poll not found");
+      const chosen = [...new Set(optionIds)];
+      if (chosen.some((id) => !poll.options.some((option) => option.id === id))) throw unprocessable("Choose one of the poll's options");
+      if (!poll.multiple && chosen.length > 1) throw unprocessable("This poll takes one choice");
+      const voterWhere = and(
+        eq(teamChatPollVotes.commentId, commentId),
+        eq(teamChatPollVotes.voterType, voter.type),
+        eq(teamChatPollVotes.voterId, voter.id),
+      );
+      if (!chosen.length) {
+        await db.delete(teamChatPollVotes).where(voterWhere);
+        return;
+      }
+      await db
+        .insert(teamChatPollVotes)
+        .values({ companyId: chat.companyId, issueId: chat.id, commentId, voterType: voter.type, voterId: voter.id, optionIds: chosen })
+        .onConflictDoUpdate({
+          target: [teamChatPollVotes.commentId, teamChatPollVotes.voterType, teamChatPollVotes.voterId],
+          set: { optionIds: chosen, updatedAt: new Date() },
+        });
+      if (poll.completedAt) return;
+      // Once every person in the chat has voted, say how it came out, once.
+      const people = (await participants(chat.id)).filter((member) => member.type === "user").map((member) => member.id);
+      const votes = await db
+        .select({ voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+        .from(teamChatPollVotes)
+        .where(eq(teamChatPollVotes.commentId, commentId));
+      const votedPeople = new Set(votes.filter((vote) => vote.voterType === "user").map((vote) => vote.voterId));
+      if (people.length < 2 || !people.every((id) => votedPeople.has(id))) return;
+      const completedAt = new Date().toISOString();
+      const [claimed] = await db
+        .update(issueComments)
+        .set({ metadata: { ...row!.metadata!, poll: { ...poll, completedAt } } })
+        .where(and(eq(issueComments.id, commentId), sql`(${issueComments.metadata} -> 'poll' ->> 'completedAt') is null`))
+        .returning({ id: issueComments.id });
+      if (!claimed) return;
+      const tally = poll.options
+        .map((option) => ({ label: option.label, count: votes.filter((vote) => vote.optionIds.includes(option.id)).length }))
+        .sort((a, b) => b.count - a.count);
+      const top = tally[0]!;
+      const tie = tally.filter((entry) => entry.count === top.count).length > 1;
+      const result = tally.map((entry) => `${entry.label} ${entry.count}`).join(", ");
+      await postNotice(chat, tie
+        ? `Everyone voted on "${poll.question}": a tie (${result})`
+        : `Everyone voted on "${poll.question}": ${top.label} wins (${result})`);
+    },
+
+    /** Every poll in a chat with its tally, for one reader. */
+    async polls(chat: { id: string }, reader: TeamChatActor): Promise<TeamChatPoll[]> {
+      const rows = await db
+        .select({ id: issueComments.id, metadata: issueComments.metadata })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.metadata} -> 'poll' is not null`));
+      if (!rows.length) return [];
+      const votes = await db
+        .select({ commentId: teamChatPollVotes.commentId, voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+        .from(teamChatPollVotes)
+        .where(eq(teamChatPollVotes.issueId, chat.id));
+      const members = await participants(chat.id);
+      const nameOf = await names([...members, ...votes.map((vote) => ({ type: vote.voterType, id: vote.voterId }))]);
+      const people = members.filter((member) => member.type === "user").length;
+      return rows.flatMap((row) => {
+        const poll = row.metadata?.poll;
+        if (!poll) return [];
+        const mineVotes = votes.filter((vote) => vote.commentId === row.id);
+        return [{
+          commentId: row.id,
+          question: poll.question,
+          multiple: poll.multiple,
+          options: poll.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            voters: mineVotes
+              .filter((vote) => vote.optionIds.includes(option.id))
+              .map((vote) => ({ type: vote.voterType, id: vote.voterId, name: nameOf(vote.voterType, vote.voterId) })),
+          })),
+          mine: mineVotes.find((vote) => vote.voterType === reader.type && vote.voterId === reader.id)?.optionIds ?? [],
+          voted: new Set(mineVotes.filter((vote) => vote.voterType === "user").map((vote) => vote.voterId)).size,
+          people,
+          completedAt: poll.completedAt ?? null,
+        }];
+      });
+    },
+
     /** The last messages as quoted context for a woken agent. */
     async transcript(issueId: string, limit = TEAM_CHAT_CONTEXT_MESSAGES) {
       const rows = await db
         .select({
+          id: issueComments.id,
           authorType: issueComments.authorType,
           authorAgentId: issueComments.authorAgentId,
           authorUserId: issueComments.authorUserId,
           body: issueComments.body,
+          metadata: issueComments.metadata,
           createdAt: issueComments.createdAt,
         })
         .from(issueComments)
@@ -643,11 +767,29 @@ export function teamChatService(
           .from(issueReadStates)
           .where(and(eq(issueReadStates.issueId, issueId), inArray(issueReadStates.userId, peopleIds)))
         : []).map((row) => [row.userId, row.lastReadAt]));
+      const pollTallies = new Map<string, string>();
+      if (rows.some((row) => row.metadata?.poll)) {
+        const votes = await db
+          .select({ commentId: teamChatPollVotes.commentId, voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+          .from(teamChatPollVotes)
+          .where(eq(teamChatPollVotes.issueId, issueId));
+        const voterName = await names(votes.map((vote) => ({ type: vote.voterType, id: vote.voterId })));
+        for (const row of rows) {
+          const poll = row.metadata?.poll;
+          if (!poll) continue;
+          pollTallies.set(row.id, poll.options.map((option) => {
+            const who = votes.filter((vote) => vote.commentId === row.id && vote.optionIds.includes(option.id)).map((vote) => voterName(vote.voterType, vote.voterId));
+            return `${option.label} [${option.id}]: ${who.length ? who.join(", ") : "nobody"}`;
+          }).join("; "));
+        }
+      }
       const lines = rows.map((row) => {
         const type = authorTypeOf(row);
         const who = type === "agent" ? `${nameOf("agent", row.authorAgentId!)} (agent ${row.authorAgentId})`
           : type === "user" ? `${nameOf("user", row.authorUserId!)} (person)` : "System";
-        const body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
+        let body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
+        const poll = pollTallies.get(row.id);
+        if (poll) body += `\n\n(Poll ${row.id}, votes so far: ${poll})`;
         return `[${row.createdAt.toISOString()}] ${who}:\n${body.replace(/^/gm, "> ")}`;
       });
       const roster = members.map((m) => {

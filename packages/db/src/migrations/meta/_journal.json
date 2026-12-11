@@ -3053,6 +3053,13 @@
       "when": 1796960058437,
       "tag": "0437_team_chat_listening",
       "breakpoints": true
+    },
+    {
+      "idx": 438,
+      "version": "7",
+      "when": 1796961551153,
+      "tag": "0438_team_chat_polls",
+      "breakpoints": true
     }
   ]
 }

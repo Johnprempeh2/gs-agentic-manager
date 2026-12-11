@@ -1212,6 +1212,8 @@ export interface IssueCommentMetadata {
   authorizationReason?: string | null;
   /** Server-set on a message an executive agent sent first (agent messages); never accepted from a request. */
   outreach?: { priority: "urgent" | "normal" | "fyi"; subjectKey?: string | null; approvalId?: string | null };
+  /** Server-set on a team chat poll (team chats); votes live in team_chat_poll_votes. */
+  poll?: { question: string; options: Array<{ id: string; label: string }>; multiple: boolean; completedAt?: string | null };
   /** Display snapshot only. Retry authority comes from the current recovery action. */
   recovery?: {
     kind: "disposition_repair_escalated";
