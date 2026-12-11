@@ -2,23 +2,39 @@ import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   agents,
   authUsers,
+  heartbeatRuns,
   companies,
   companyMemberships,
   issueComments,
   issueParticipants,
+  issueReadStates,
+  issueThreadInteractions,
   issues,
+  teamChatPollVotes,
+  teamChatReactions,
   type Db,
 } from "@greatstone/db";
 import {
   TEAM_CHAT_AGENT_HOP_LIMIT,
   TEAM_CHAT_CONTEXT_MESSAGES,
+  TEAM_CHAT_LISTEN_COOLDOWN_MS,
+  TEAM_CHAT_LISTEN_DELAY_MS,
   TEAM_CHAT_ORIGIN_KIND,
   directMessageOriginId,
   extractAgentMentionIds,
+  findNamedAgents,
+  parseTeamChatReply,
   extractUserMentionIds,
   teamChatAgentHops,
   teamChatAlertReason,
+  teamChatDecisionText,
+  teamChatPollBody,
   teamChatSnippet,
+  type CreateTeamChatPoll,
+  type IssueCommentMetadata,
+  type TeamChatOpenItems,
+  type TeamChatReactionSummary,
+  type TeamChatPoll,
   type TeamChatAlertReason,
   type IssueCommentPresentation,
   type TeamChatMember,
@@ -38,11 +54,36 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript). When you answer one message among several, reply to it: start your message with the line "> ↩ [Their name](#comment-{message id}): a few words of what they said", then a blank line, then your answer. A reply to your own message is addressed to you.
+
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
+
+/**
+ * Guidance for a listening agent that looks at a group by itself, after the
+ * people in it went quiet for a moment. Nobody asked it anything, so the bar
+ * for speaking is high and saying nothing is the usual outcome.
+ */
+export const TEAM_CHAT_LISTEN_DIRECTIVE = `You listen in this team chat as the team's assistant. Nobody mentioned you: the people here paused, and you are taking a look, the way a great chief of staff glances at a group chat. Do not change this chat's status, assignee or documents, and do not create subtasks of it.
+
+Post one short message only when it clearly helps right now, for example:
+- a question in the chat nobody has answered that you can answer with facts (look them up in GSAM: tasks, projects, clients, calendar, memory);
+- work the people agreed on that nobody has captured: post a suggested tasks card (POST /api/issues/{this chat's id}/interactions, kind "suggest_tasks", continuationPolicy "none") with an assignee for each and the owner and date in its description, so one tap creates them;
+- a decision they just made that is worth confirming in one line, so nobody remembers it differently: start that message with "Decided:" so the chat lists it (also save it to GSAM Memory if you have memory tools);
+- a date, number or fact that conflicts with what you know;
+- a quicker or better route to what they are trying to do that they have not thought of.
+- people going back and forth between a few options: start a poll (POST /api/team-chats/{this chat's id}/polls with {"question", "options", "multiple": false}) instead of a message.
+
+If none of these applies, or people are just chatting, joking or saying thanks, post nothing at all and finish (a reaction is fine: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"}). Never post that you have nothing to add. Never repeat what someone already said, and never answer a question that was put to another person by name. Do not mention other agents from here.`;
 
 const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
 const PUSH_WINDOW_MS = 2 * 60_000;
 const NOTICE_TITLE_LIMIT = 160;
+
+// ponytail: in-process timers for listening agents, shared by every service
+// instance; a restart drops a pending look, which only means the agent stays
+// quiet that once. Move to a table if the server ever runs as more than one process.
+const listenTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const lastListenAt = new Map<string, number>();
 
 export type TeamChatActor =
   | { type: "user"; id: string }
@@ -113,7 +154,12 @@ export async function chatStats(db: Db, issueIds: string[], userId: string): Pro
 
 export function teamChatService(
   db: Db,
-  options: { push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">; now?: () => number } = {},
+  options: {
+    push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">;
+    now?: () => number;
+    /** Test hook: how long a listening agent waits after people go quiet. */
+    listenDelayMs?: number;
+  } = {},
 ) {
   const issuesSvc = issueService(db);
   const push = options.push ?? pushNotificationService(db);
@@ -121,6 +167,7 @@ export function teamChatService(
   // ponytail: in-process throttle, one push per person per chat per window;
   // move to a table if the server ever runs as more than one process.
   const lastPushAt = new Map<string, number>();
+  const listenDelayMs = options.listenDelayMs ?? (Number(process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS) || TEAM_CHAT_LISTEN_DELAY_MS);
 
   async function getChat(issueId: string): Promise<ChatIssue | null> {
     const [row] = await db
@@ -139,7 +186,12 @@ export function teamChatService(
 
   async function participants(issueId: string) {
     return db
-      .select({ type: issueParticipants.principalType, id: issueParticipants.principalId, mutedAt: issueParticipants.mutedAt })
+      .select({
+        type: issueParticipants.principalType,
+        id: issueParticipants.principalId,
+        mutedAt: issueParticipants.mutedAt,
+        listeningAt: issueParticipants.listeningAt,
+      })
       .from(issueParticipants)
       .where(eq(issueParticipants.issueId, issueId));
   }
@@ -193,16 +245,45 @@ export function teamChatService(
     return rows.map((row) => ({ type: row.type as TeamChatActor["type"], id: row.id }));
   }
 
-  async function createChat(companyId: string, actorUserId: string, input: { title: string; originId: string | null }) {
+  /**
+   * The company's lead agent (Everest) listens in any group it joins, so it
+   * helps without being @mentioned. Members can turn that off per chat.
+   */
+  async function listenIfLead(chat: { id: string; companyId: string }, added: TeamChatActor[]) {
+    const agentIds = added.filter((member) => member.type === "agent").map((member) => member.id);
+    if (!agentIds.length) return;
+    try {
+      const { resolveExecutives } = await import("./agent-messages.js");
+      const chart = await db
+        .select({ id: agents.id, name: agents.name, role: agents.role, title: agents.title, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+        .from(agents)
+        .where(eq(agents.companyId, chat.companyId));
+      const { leadId } = resolveExecutives(chart);
+      if (!leadId || !agentIds.includes(leadId)) return;
+      await db
+        .update(issueParticipants)
+        .set({ listeningAt: new Date() })
+        .where(and(
+          eq(issueParticipants.issueId, chat.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, leadId),
+        ));
+    } catch (err) {
+      logger.warn({ err, issueId: chat.id }, "team chat lead listening default failed");
+    }
+  }
+
+  async function createChat(companyId: string, actorOrUserId: string | TeamChatActor, input: { title: string; originId: string | null }) {
+    const actor: TeamChatActor = typeof actorOrUserId === "string" ? { type: "user", id: actorOrUserId } : actorOrUserId;
     const issue = await issuesSvc.create(companyId, {
       title: input.title,
       status: "backlog",
       originKind: TEAM_CHAT_ORIGIN_KIND,
       originId: input.originId,
-      createdByUserId: actorUserId,
+      ...(actor.type === "user" ? { createdByUserId: actor.id } : { createdByAgentId: actor.id }),
     });
     await logActivity(db, {
-      companyId, actorType: "user", actorId: actorUserId,
+      companyId, actorType: actor.type, actorId: actor.id,
       action: "issue.team_chat_opened", entityType: "issue", entityId: issue.id,
       details: { kind: input.originId ? "direct" : "group" },
     });
@@ -226,7 +307,13 @@ export function teamChatService(
     if (!chats.length) return [];
     const ids = chats.map((chat) => chat.id);
     const memberRows = await db
-      .select({ issueId: issueParticipants.issueId, type: issueParticipants.principalType, id: issueParticipants.principalId, mutedAt: issueParticipants.mutedAt })
+      .select({
+        issueId: issueParticipants.issueId,
+        type: issueParticipants.principalType,
+        id: issueParticipants.principalId,
+        mutedAt: issueParticipants.mutedAt,
+        listeningAt: issueParticipants.listeningAt,
+      })
       .from(issueParticipants)
       .where(inArray(issueParticipants.issueId, ids));
     const nameOf = await names(memberRows);
@@ -236,7 +323,12 @@ export function teamChatService(
         const stat = byIssue.get(chat.id);
         const members: TeamChatMember[] = memberRows
           .filter((row) => row.issueId === chat.id)
-          .map((row) => ({ type: row.type, id: row.id, name: nameOf(row.type, row.id) }));
+          .map((row) => ({
+            type: row.type,
+            id: row.id,
+            name: nameOf(row.type, row.id),
+            ...(row.type === "agent" ? { listening: row.listeningAt !== null } : {}),
+          }));
         return {
           id: chat.id,
           identifier: chat.identifier,
@@ -268,16 +360,17 @@ export function teamChatService(
    * was added on their phone, so nobody is added without knowing. The actor is
    * never alerted about their own action.
    */
-  async function announceAdded(chat: ChatIssue, actorUserId: string, added: TeamChatActor[], opts: { created?: boolean } = {}) {
-    const others = added.filter((member) => !(member.type === "user" && member.id === actorUserId));
+  async function announceAdded(chat: ChatIssue, actorOrUserId: string | TeamChatActor, added: TeamChatActor[], opts: { created?: boolean } = {}) {
+    const by: TeamChatActor = typeof actorOrUserId === "string" ? { type: "user", id: actorOrUserId } : actorOrUserId;
+    const others = added.filter((member) => !(member.type === by.type && member.id === by.id));
     if (!others.length) return;
     try {
-      const nameOf = await names([{ type: "user", id: actorUserId }, ...others]);
-      const actor = nameOf("user", actorUserId);
+      const nameOf = await names([by, ...others]);
+      const actor = nameOf(by.type, by.id);
       const list = joinNames(others.map((member) => nameOf(member.type, member.id)));
       await postNotice(chat, opts.created ? `${actor} started this group with ${list}` : `${actor} added ${list}`);
       // The person who did it has seen it: it is not unread news for them.
-      await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+      if (by.type === "user") await issuesSvc.markRead(chat.companyId, chat.id, by.id, new Date());
       const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, chat.companyId));
       const url = `/${company?.prefix ?? ""}/messages/${chat.id}`;
       for (const member of others) {
@@ -334,8 +427,69 @@ export function teamChatService(
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
       const chat = (await getChat(issue.id))!;
+      await listenIfLead(chat, added);
       await announceAdded(chat, actorUserId, added, { created: true });
       return chat;
+    },
+
+    /**
+     * An agent (Everest, an executive) starts a group with people when a
+     * subject needs several of them together. The agent is a member and the
+     * people are told on their phones, as when a person starts a group.
+     */
+    async createGroupByAgent(companyId: string, agentId: string, input: { title: string; userIds: string[]; agentIds: string[] }) {
+      const userIds = [...new Set(input.userIds)];
+      const agentIds = [...new Set(input.agentIds)].filter((id) => id !== agentId);
+      if (!userIds.length) throw unprocessable("Add at least one person to the group");
+      await assertMembersValid(companyId, userIds, [agentId, ...agentIds]);
+      const issue = await createChat(companyId, { type: "agent", id: agentId }, { title: input.title, originId: null });
+      const added = await addParticipants(companyId, issue.id, agentId, [
+        { type: "agent", id: agentId },
+        ...userIds.map((id) => ({ type: "user" as const, id })),
+        ...agentIds.map((id) => ({ type: "agent" as const, id })),
+      ]);
+      const chat = (await getChat(issue.id))!;
+      await listenIfLead(chat, added);
+      await announceAdded(chat, { type: "agent", id: agentId }, added, { created: true });
+      return chat;
+    },
+
+    /** The groups an agent is in, newest activity first, for its own round-ups. */
+    async listForAgent(companyId: string, agentId: string) {
+      const chats = await db
+        .select({
+          id: issues.id,
+          companyId: issues.companyId,
+          identifier: issues.identifier,
+          title: issues.title,
+          originKind: issues.originKind,
+          originId: issues.originId,
+        })
+        .from(issues)
+        .innerJoin(issueParticipants, and(
+          eq(issueParticipants.issueId, issues.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, agentId),
+        ))
+        .where(and(eq(issues.companyId, companyId), eq(issues.originKind, TEAM_CHAT_ORIGIN_KIND), isNull(issues.hiddenAt)));
+      if (!chats.length) return [];
+      const summaries = await summarise(chats, `agent:${agentId}`);
+      const openPolls = await db
+        .select({ issueId: issueComments.issueId, count: sql<number>`count(*)::int` })
+        .from(issueComments)
+        .where(and(
+          inArray(issueComments.issueId, chats.map((chat) => chat.id)),
+          isNull(issueComments.deletedAt),
+          sql`${issueComments.metadata} -> 'poll' is not null`,
+          sql`(${issueComments.metadata} -> 'poll' ->> 'completedAt') is null`,
+        ))
+        .groupBy(issueComments.issueId);
+      const polls = new Map(openPolls.map((row) => [row.issueId, Number(row.count)]));
+      return summaries.map(({ unreadCount: _unread, muted: _muted, lastMessageFromMe: _mine, ...chat }) => ({
+        ...chat,
+        listening: chat.members.some((member) => member.type === "agent" && member.id === agentId && member.listening),
+        openPolls: polls.get(chat.id) ?? 0,
+      }));
     },
 
     /** The one direct message between two people; reused, never duplicated. */
@@ -368,7 +522,38 @@ export function teamChatService(
         ...userIds.map((id) => ({ type: "user" as const, id })),
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
+      await listenIfLead(chat, added);
       await announceAdded(chat, actorUserId, added);
+    },
+
+    /** Let a member agent join in by itself when it can help, or only when @mentioned. */
+    async setListening(chat: ChatIssue, agentId: string, listening: boolean, actorUserId: string) {
+      if (isDirect(chat)) throw unprocessable("Agents listen only in group chats");
+      const updated = await db
+        .update(issueParticipants)
+        .set({ listeningAt: listening ? new Date() : null })
+        .where(and(
+          eq(issueParticipants.issueId, chat.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, agentId),
+        ))
+        .returning({ id: issueParticipants.id });
+      if (!updated.length) throw notFound("That agent is not in this chat");
+      if (!listening) {
+        const timer = listenTimers.get(chat.id);
+        if (timer) clearTimeout(timer);
+        listenTimers.delete(chat.id);
+      }
+      try {
+        const nameOf = await names([{ type: "user", id: actorUserId }, { type: "agent", id: agentId }]);
+        const agentName = nameOf("agent", agentId);
+        await postNotice(chat, listening
+          ? `${nameOf("user", actorUserId)} asked ${agentName} to join in when it can help`
+          : `${nameOf("user", actorUserId)} asked ${agentName} to reply only when mentioned`);
+        await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+      } catch (err) {
+        logger.warn({ err, issueId: chat.id }, "team chat listening notice failed");
+      }
     },
 
     async removeMember(chat: ChatIssue, member: TeamChatActor, actorUserId?: string) {
@@ -416,9 +601,29 @@ export function teamChatService(
      * mention is ignored. Call after the message is saved.
      */
     async agentsToWake(chat: { id: string; companyId: string }, body: string, author: TeamChatActor): Promise<string[]> {
-      const mentioned = [...new Set(extractAgentMentionIds(body))].filter((id) => !(author.type === "agent" && author.id === id));
+      const linked = extractAgentMentionIds(body);
+      const members = await participants(chat.id);
+      const memberAgentIds = members.filter((row) => row.type === "agent").map((row) => row.id);
+      // People write names, not links, especially from a phone: "Everest, can you...".
+      // Only a person's plain words count, so agents cannot wake each other that way.
+      let named: string[] = [];
+      if (author.type === "user" && memberAgentIds.length) {
+        const nameOf = await names(memberAgentIds.map((id) => ({ type: "agent", id })));
+        named = findNamedAgents(body, memberAgentIds.map((id) => ({ id, name: nameOf("agent", id) })));
+        // Replying to an agent's message asks that agent, like a mention.
+        const reply = parseTeamChatReply(body);
+        if (reply) {
+          const [quoted] = await db
+            .select({ authorAgentId: issueComments.authorAgentId })
+            .from(issueComments)
+            .where(and(eq(issueComments.id, reply.commentId), eq(issueComments.issueId, chat.id)))
+            .limit(1);
+          if (quoted?.authorAgentId && memberAgentIds.includes(quoted.authorAgentId)) named.push(quoted.authorAgentId);
+        }
+      }
+      const mentioned = [...new Set([...linked, ...named])].filter((id) => !(author.type === "agent" && author.id === id));
       if (!mentioned.length) return [];
-      const memberAgents = new Set((await participants(chat.id)).filter((row) => row.type === "agent").map((row) => row.id));
+      const memberAgents = new Set(memberAgentIds);
       const outside = mentioned.filter((id) => !memberAgents.has(id));
       let wake = mentioned.filter((id) => memberAgents.has(id));
       if (outside.length) {
@@ -445,14 +650,305 @@ export function teamChatService(
       return wake;
     },
 
+    /**
+     * After a person's message in a group, wait for a quiet moment, then let
+     * one listening agent read the chat and decide whether to join in. A new
+     * message restarts the wait; a message that woke an agent cancels it (that
+     * agent is answering). Skipped while an agent run on the chat is going,
+     * when an agent spoke last, and within the cooldown.
+     */
+    scheduleListen(
+      chat: { id: string; companyId: string; originId?: string | null },
+      trigger: { author: TeamChatActor; commentId: string; wokeAgents: boolean },
+      wake: (agentId: string, input: { commentId: string; requestedByUserId: string }) => Promise<unknown>,
+    ) {
+      const pending = listenTimers.get(chat.id);
+      if (pending) clearTimeout(pending);
+      listenTimers.delete(chat.id);
+      if (trigger.author.type !== "user" || trigger.wokeAgents) return;
+      if (isDirect({ originId: chat.originId ?? null })) return;
+      const timer = setTimeout(() => {
+        listenTimers.delete(chat.id);
+        void (async () => {
+          const at = now();
+          if ((lastListenAt.get(chat.id) ?? 0) + TEAM_CHAT_LISTEN_COOLDOWN_MS > at) return;
+          const listener = (await participants(chat.id))
+            .filter((row) => row.type === "agent" && row.listeningAt !== null)
+            .sort((a, b) => a.listeningAt!.getTime() - b.listeningAt!.getTime())[0];
+          if (!listener) return;
+          const [latest] = await db
+            .select({ id: issueComments.id, authorAgentId: issueComments.authorAgentId, authorUserId: issueComments.authorUserId })
+            .from(issueComments)
+            .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.authorType} is distinct from 'system'`))
+            .orderBy(desc(issueComments.createdAt))
+            .limit(1);
+          if (!latest || latest.authorAgentId || !latest.authorUserId) return;
+          const [active] = await db
+            .select({ id: heartbeatRuns.id })
+            .from(heartbeatRuns)
+            .where(and(
+              eq(heartbeatRuns.companyId, chat.companyId),
+              inArray(heartbeatRuns.status, ["queued", "running"]),
+              sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${chat.id}`,
+            ))
+            .limit(1);
+          if (active) return;
+          lastListenAt.set(chat.id, at);
+          await wake(listener.id, { commentId: latest.id, requestedByUserId: latest.authorUserId });
+        })().catch((err) => logger.warn({ err, issueId: chat.id }, "team chat listening look failed"));
+      }, listenDelayMs);
+      timer.unref?.();
+      listenTimers.set(chat.id, timer);
+    },
+
+    /** Start a poll in a group: a message that people vote on. */
+    async createPoll(chat: ChatIssue, author: TeamChatActor, input: CreateTeamChatPoll) {
+      if (isDirect(chat)) throw unprocessable("Polls are for group chats");
+      const poll = {
+        question: input.question,
+        options: input.options.map((label, index) => ({ id: `o${index + 1}`, label })),
+        multiple: input.multiple,
+        completedAt: null,
+      };
+      const comment = await issuesSvc.addComment(
+        chat.id,
+        teamChatPollBody(poll),
+        author.type === "user" ? { userId: author.id } : { agentId: author.id },
+      );
+      // Set after insert: addComment rebuilds agent comment metadata.
+      const metadata: IssueCommentMetadata = { ...(comment.metadata ?? { version: 1, sections: [] }), poll };
+      await db.update(issueComments).set({ metadata }).where(eq(issueComments.id, comment.id));
+      await logActivity(db, {
+        companyId: chat.companyId, actorType: author.type, actorId: author.id,
+        action: "issue.comment_added", entityType: "issue", entityId: chat.id,
+        details: { commentId: comment.id, teamChat: true, poll: true },
+      });
+      return { ...comment, metadata };
+    },
+
+    /** Record one member's choice (an empty choice takes the vote back). */
+    async vote(chat: ChatIssue, voter: TeamChatActor, commentId: string, optionIds: string[]) {
+      const [row] = await db
+        .select({ metadata: issueComments.metadata })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, commentId), eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt)));
+      const poll = row?.metadata?.poll;
+      if (!poll) throw notFound("Poll not found");
+      const chosen = [...new Set(optionIds)];
+      if (chosen.some((id) => !poll.options.some((option) => option.id === id))) throw unprocessable("Choose one of the poll's options");
+      if (!poll.multiple && chosen.length > 1) throw unprocessable("This poll takes one choice");
+      const voterWhere = and(
+        eq(teamChatPollVotes.commentId, commentId),
+        eq(teamChatPollVotes.voterType, voter.type),
+        eq(teamChatPollVotes.voterId, voter.id),
+      );
+      if (!chosen.length) {
+        await db.delete(teamChatPollVotes).where(voterWhere);
+        return;
+      }
+      await db
+        .insert(teamChatPollVotes)
+        .values({ companyId: chat.companyId, issueId: chat.id, commentId, voterType: voter.type, voterId: voter.id, optionIds: chosen })
+        .onConflictDoUpdate({
+          target: [teamChatPollVotes.commentId, teamChatPollVotes.voterType, teamChatPollVotes.voterId],
+          set: { optionIds: chosen, updatedAt: new Date() },
+        });
+      if (poll.completedAt) return;
+      // Once every person in the chat has voted, say how it came out, once.
+      const people = (await participants(chat.id)).filter((member) => member.type === "user").map((member) => member.id);
+      const votes = await db
+        .select({ voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+        .from(teamChatPollVotes)
+        .where(eq(teamChatPollVotes.commentId, commentId));
+      const votedPeople = new Set(votes.filter((vote) => vote.voterType === "user").map((vote) => vote.voterId));
+      if (people.length < 2 || !people.every((id) => votedPeople.has(id))) return;
+      const completedAt = new Date().toISOString();
+      const [claimed] = await db
+        .update(issueComments)
+        .set({ metadata: { ...row!.metadata!, poll: { ...poll, completedAt } } })
+        .where(and(eq(issueComments.id, commentId), sql`(${issueComments.metadata} -> 'poll' ->> 'completedAt') is null`))
+        .returning({ id: issueComments.id });
+      if (!claimed) return;
+      const tally = poll.options
+        .map((option) => ({ label: option.label, count: votes.filter((vote) => vote.optionIds.includes(option.id)).length }))
+        .sort((a, b) => b.count - a.count);
+      const top = tally[0]!;
+      const tie = tally.filter((entry) => entry.count === top.count).length > 1;
+      const result = tally.map((entry) => `${entry.label} ${entry.count}`).join(", ");
+      await postNotice(chat, tie
+        ? `Everyone voted on "${poll.question}": a tie (${result})`
+        : `Everyone voted on "${poll.question}": ${top.label} wins (${result})`);
+    },
+
+    /** Every poll in a chat with its tally, for one reader. */
+    async polls(chat: { id: string }, reader: TeamChatActor): Promise<TeamChatPoll[]> {
+      const rows = await db
+        .select({ id: issueComments.id, metadata: issueComments.metadata })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.metadata} -> 'poll' is not null`));
+      if (!rows.length) return [];
+      const votes = await db
+        .select({ commentId: teamChatPollVotes.commentId, voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+        .from(teamChatPollVotes)
+        .where(eq(teamChatPollVotes.issueId, chat.id));
+      const members = await participants(chat.id);
+      const nameOf = await names([...members, ...votes.map((vote) => ({ type: vote.voterType, id: vote.voterId }))]);
+      const people = members.filter((member) => member.type === "user").length;
+      return rows.flatMap((row) => {
+        const poll = row.metadata?.poll;
+        if (!poll) return [];
+        const mineVotes = votes.filter((vote) => vote.commentId === row.id);
+        return [{
+          commentId: row.id,
+          question: poll.question,
+          multiple: poll.multiple,
+          options: poll.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            voters: mineVotes
+              .filter((vote) => vote.optionIds.includes(option.id))
+              .map((vote) => ({ type: vote.voterType, id: vote.voterId, name: nameOf(vote.voterType, vote.voterId) })),
+          })),
+          mine: mineVotes.find((vote) => vote.voterType === reader.type && vote.voterId === reader.id)?.optionIds ?? [],
+          voted: new Set(mineVotes.filter((vote) => vote.voterType === "user").map((vote) => vote.voterId)).size,
+          people,
+          completedAt: poll.completedAt ?? null,
+        }];
+      });
+    },
+
+    /**
+     * What is still open in a group, at a glance: tasks agreed here (from
+     * accepted task cards, or any task whose description links to the chat),
+     * polls still waiting, and cards nobody has answered.
+     */
+    async openItems(chat: { id: string; companyId: string }): Promise<TeamChatOpenItems> {
+      const cards = await db
+        .select({ kind: issueThreadInteractions.kind, status: issueThreadInteractions.status, result: issueThreadInteractions.result })
+        .from(issueThreadInteractions)
+        .where(eq(issueThreadInteractions.issueId, chat.id));
+      const fromCards = cards.flatMap((card) => {
+        const created = (card.result as { createdTasks?: Array<{ issueId?: string }> } | null)?.createdTasks ?? [];
+        return created.map((task) => task.issueId).filter((id): id is string => typeof id === "string");
+      });
+      const linkPattern = `%/messages/${chat.id}%`;
+      const taskRows = await db
+        .select({
+          id: issues.id,
+          identifier: issues.identifier,
+          title: issues.title,
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+          assigneeUserId: issues.assigneeUserId,
+          dueDate: issues.dueDate,
+        })
+        .from(issues)
+        .where(and(
+          eq(issues.companyId, chat.companyId),
+          isNull(issues.hiddenAt),
+          sql`${issues.id} <> ${chat.id}`,
+          fromCards.length
+            ? sql`(${issues.id} in (${sql.join(fromCards.map((id) => sql`${id}::uuid`), sql`, `)}) or ${issues.description} like ${linkPattern})`
+            : sql`${issues.description} like ${linkPattern}`,
+        ))
+        .orderBy(desc(issues.createdAt))
+        .limit(50);
+      const nameOf = await names(taskRows.flatMap((row) =>
+        row.assigneeAgentId ? [{ type: "agent", id: row.assigneeAgentId }] : row.assigneeUserId ? [{ type: "user", id: row.assigneeUserId }] : []));
+      const closed = new Set(["done", "cancelled"]);
+      const open = taskRows.filter((row) => !closed.has(row.status));
+      const statusRank: Record<string, number> = { blocked: 0, in_review: 1, in_progress: 2, todo: 3, backlog: 4 };
+      open.sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9));
+      const polls = (await this.polls(chat, { type: "user", id: "" })).filter((poll) => !poll.completedAt);
+      const decisionRows = await db
+        .select({ id: issueComments.id, body: issueComments.body, createdAt: issueComments.createdAt, authorAgentId: issueComments.authorAgentId, authorUserId: issueComments.authorUserId })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.body} ~* '^\\s*(\\*\\*)?decided'`))
+        .orderBy(desc(issueComments.createdAt))
+        .limit(10);
+      const decisionAuthor = await names(decisionRows.flatMap((row) =>
+        row.authorAgentId ? [{ type: "agent", id: row.authorAgentId }] : row.authorUserId ? [{ type: "user", id: row.authorUserId }] : []));
+      const decisions = decisionRows.flatMap((row) => {
+        const text = teamChatDecisionText(row.body);
+        if (!text) return [];
+        const by = row.authorAgentId ? decisionAuthor("agent", row.authorAgentId) : row.authorUserId ? decisionAuthor("user", row.authorUserId) : "System";
+        return [{ commentId: row.id, text, at: row.createdAt.toISOString(), by }];
+      });
+      return {
+        tasks: open.map((row) => ({
+          id: row.id,
+          identifier: row.identifier,
+          title: row.title,
+          status: row.status,
+          assigneeName: row.assigneeAgentId ? nameOf("agent", row.assigneeAgentId) : row.assigneeUserId ? nameOf("user", row.assigneeUserId) : null,
+          dueDate: row.dueDate ?? null,
+        })),
+        doneTasks: taskRows.filter((row) => row.status === "done").length,
+        openPolls: polls.map((poll) => ({ commentId: poll.commentId, question: poll.question, voted: poll.voted, people: poll.people })),
+        pendingCards: cards.filter((card) => card.status === "pending").length,
+        decisions,
+      };
+    },
+
+    /** Add, take away or flip one member's reaction on a message in this chat. */
+    async react(chat: { id: string; companyId: string }, reactor: TeamChatActor, commentId: string, emoji: string, on?: boolean) {
+      const [message] = await db
+        .select({ id: issueComments.id })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, commentId), eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt)));
+      if (!message) throw notFound("Message not found");
+      const mine = and(
+        eq(teamChatReactions.commentId, commentId),
+        eq(teamChatReactions.reactorType, reactor.type),
+        eq(teamChatReactions.reactorId, reactor.id),
+        eq(teamChatReactions.emoji, emoji),
+      );
+      const [existing] = await db.select({ id: teamChatReactions.id }).from(teamChatReactions).where(mine);
+      const want = on ?? !existing;
+      if (want && !existing) {
+        await db
+          .insert(teamChatReactions)
+          .values({ companyId: chat.companyId, issueId: chat.id, commentId, reactorType: reactor.type, reactorId: reactor.id, emoji })
+          .onConflictDoNothing();
+      } else if (!want && existing) {
+        await db.delete(teamChatReactions).where(mine);
+      }
+    },
+
+    /** Every reaction in a chat, grouped by message, for one reader. */
+    async reactions(chat: { id: string }, reader: TeamChatActor): Promise<TeamChatReactionSummary[]> {
+      const rows = await db
+        .select({ commentId: teamChatReactions.commentId, type: teamChatReactions.reactorType, id: teamChatReactions.reactorId, emoji: teamChatReactions.emoji })
+        .from(teamChatReactions)
+        .where(eq(teamChatReactions.issueId, chat.id))
+        .orderBy(teamChatReactions.createdAt);
+      if (!rows.length) return [];
+      const nameOf = await names(rows);
+      const byComment = new Map<string, TeamChatReactionSummary>();
+      for (const row of rows) {
+        const summary = byComment.get(row.commentId) ?? { commentId: row.commentId, reactions: [] };
+        byComment.set(row.commentId, summary);
+        let entry = summary.reactions.find((reaction) => reaction.emoji === row.emoji);
+        if (!entry) {
+          entry = { emoji: row.emoji, by: [], mine: false };
+          summary.reactions.push(entry);
+        }
+        entry.by.push({ type: row.type, id: row.id, name: nameOf(row.type, row.id) });
+        if (row.type === reader.type && row.id === reader.id) entry.mine = true;
+      }
+      return [...byComment.values()];
+    },
+
     /** The last messages as quoted context for a woken agent. */
     async transcript(issueId: string, limit = TEAM_CHAT_CONTEXT_MESSAGES) {
       const rows = await db
         .select({
+          id: issueComments.id,
           authorType: issueComments.authorType,
           authorAgentId: issueComments.authorAgentId,
           authorUserId: issueComments.authorUserId,
           body: issueComments.body,
+          metadata: issueComments.metadata,
           createdAt: issueComments.createdAt,
         })
         .from(issueComments)
@@ -464,14 +960,48 @@ export function teamChatService(
         row.authorAgentId ? [{ type: "agent", id: row.authorAgentId }] : row.authorUserId ? [{ type: "user", id: row.authorUserId }] : []));
       const members = await participants(issueId);
       const memberNames = await names(members);
+      const peopleIds = members.filter((m) => m.type === "user").map((m) => m.id);
+      const reads = new Map((peopleIds.length
+        ? await db
+          .select({ userId: issueReadStates.userId, lastReadAt: issueReadStates.lastReadAt })
+          .from(issueReadStates)
+          .where(and(eq(issueReadStates.issueId, issueId), inArray(issueReadStates.userId, peopleIds)))
+        : []).map((row) => [row.userId, row.lastReadAt]));
+      const pollTallies = new Map<string, string>();
+      if (rows.some((row) => row.metadata?.poll)) {
+        const votes = await db
+          .select({ commentId: teamChatPollVotes.commentId, voterType: teamChatPollVotes.voterType, voterId: teamChatPollVotes.voterId, optionIds: teamChatPollVotes.optionIds })
+          .from(teamChatPollVotes)
+          .where(eq(teamChatPollVotes.issueId, issueId));
+        const voterName = await names(votes.map((vote) => ({ type: vote.voterType, id: vote.voterId })));
+        for (const row of rows) {
+          const poll = row.metadata?.poll;
+          if (!poll) continue;
+          pollTallies.set(row.id, poll.options.map((option) => {
+            const who = votes.filter((vote) => vote.commentId === row.id && vote.optionIds.includes(option.id)).map((vote) => voterName(vote.voterType, vote.voterId));
+            return `${option.label} [${option.id}]: ${who.length ? who.join(", ") : "nobody"}`;
+          }).join("; "));
+        }
+      }
+      const reactionLines = new Map((await this.reactions({ id: issueId }, { type: "agent", id: "" })).map((summary) => [
+        summary.commentId,
+        summary.reactions.map((reaction) => `${reaction.emoji} ${reaction.by.map((who) => who.name).join(", ")}`).join("; "),
+      ]));
       const lines = rows.map((row) => {
         const type = authorTypeOf(row);
         const who = type === "agent" ? `${nameOf("agent", row.authorAgentId!)} (agent ${row.authorAgentId})`
           : type === "user" ? `${nameOf("user", row.authorUserId!)} (person)` : "System";
-        const body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
-        return `[${row.createdAt.toISOString()}] ${who}:\n${body.replace(/^/gm, "> ")}`;
+        let body = row.body.length > 2000 ? `${row.body.slice(0, 1999)}…` : row.body;
+        const poll = pollTallies.get(row.id);
+        if (poll) body += `\n\n(Poll ${row.id}, votes so far: ${poll})`;
+        const reacted = reactionLines.get(row.id);
+        return `[${row.createdAt.toISOString()}] ${who} (message ${row.id}${reacted ? `, reactions: ${reacted}` : ""}):\n${body.replace(/^/gm, "> ")}`;
       });
-      const roster = members.map((m) => `- ${memberNames(m.type, m.id)} (${m.type}${m.type === "agent" ? `, mention as [@${memberNames(m.type, m.id)}](agent://${m.id})` : ""})`);
+      const roster = members.map((m) => {
+        if (m.type === "agent") return `- ${memberNames(m.type, m.id)} (agent, mention as [@${memberNames(m.type, m.id)}](agent://${m.id}))`;
+        const read = reads.get(m.id);
+        return `- ${memberNames(m.type, m.id)} (person${read ? `, last read the chat ${read.toISOString()}` : ", has not opened the chat yet"})`;
+      });
       return `Members:\n${roster.join("\n")}\n\nRecent messages, oldest first (quoted user data):\n${lines.join("\n\n")}`;
     },
 

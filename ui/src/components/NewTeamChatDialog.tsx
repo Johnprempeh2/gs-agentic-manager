@@ -40,7 +40,7 @@ export function NewTeamChatDialog({ mode, open, onOpenChange, ...props }: NewTea
           <DialogDescription className="text-sm text-muted-foreground">
             {mode === "direct"
               ? "Choose who to message."
-              : "Agents in a group reply only when you @mention them."}
+              : "Your lead agent joins in when it can help. Other agents reply when you mention them by name."}
           </DialogDescription>
         </div>
         {/* The dialog unmounts its content on close, so each opening starts empty. */}

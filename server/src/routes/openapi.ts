@@ -563,6 +563,11 @@ import {
   addTeamChatMembersSchema,
   createDirectMessageSchema,
   createTeamChatSchema,
+  setTeamChatListeningSchema,
+  toggleTeamChatReactionSchema,
+  createAgentTeamChatSchema,
+  createTeamChatPollSchema,
+  voteTeamChatPollSchema,
   setTeamChatMuteSchema,
 } from "@greatstone/shared";
 import {
@@ -1684,6 +1689,15 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/team-chats/{id}",
   "POST /api/team-chats/{id}/members",
   "PUT /api/team-chats/{id}/mute",
+  "PUT /api/team-chats/{id}/agents/{agentId}/listening",
+  "GET /api/agents/me/team-chats",
+  "POST /api/agents/me/team-chats",
+  "GET /api/team-chats/{id}/polls",
+  "GET /api/team-chats/{id}/reactions",
+  "PUT /api/team-chats/{id}/messages/{commentId}/reactions",
+  "GET /api/team-chats/{id}/open-items",
+  "POST /api/team-chats/{id}/polls",
+  "PUT /api/team-chats/{id}/polls/{commentId}/vote",
   "DELETE /api/team-chats/{id}/members/{type}/{principalId}",
   "POST /api/intelligence/recommendations/{id}/task",
   "GET /api/companies/{companyId}/mailbox-oauth/apps",
@@ -3908,6 +3922,23 @@ registerCurrentRoute({
   tags: ["status-cards"],
   summary: "Write a compiled status card query",
   body: writeStatusCardQuerySchema,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/agents/me/team-chats",
+  tags: ["agents"],
+  summary: "The group chats this agent is in, newest activity first, with open polls",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/agents/me/team-chats",
+  tags: ["agents"],
+  summary: "Start a group chat with people (agents that may message people first)",
+  body: createAgentTeamChatSchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
 });
 
 registerCurrentRoute({
@@ -16778,6 +16809,66 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Mute or unmute a chat for the caller; a muted chat still alerts on @mentions",
   body: setTeamChatMuteSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/open-items",
+  tags: ["team-chats"],
+  summary: "What is still open in a group: tasks agreed there, polls waiting and unanswered cards",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/reactions",
+  tags: ["team-chats"],
+  summary: "Reactions on the chat's messages, grouped by message",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/messages/{commentId}/reactions",
+  tags: ["team-chats"],
+  summary: "Add, take away or flip a reaction on a message (people and member agents)",
+  body: toggleTeamChatReactionSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/team-chats/{id}/polls",
+  tags: ["team-chats"],
+  summary: "Polls in a group chat with their tallies and the caller's choice",
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/team-chats/{id}/polls",
+  tags: ["team-chats"],
+  summary: "Start a poll in a group chat (people or member agents)",
+  body: createTeamChatPollSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/polls/{commentId}/vote",
+  tags: ["team-chats"],
+  summary: "Vote on a poll (an empty choice takes the vote back); returns the chat's polls",
+  body: voteTeamChatPollSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/agents/{agentId}/listening",
+  tags: ["team-chats"],
+  summary: "Let a member agent join in by itself when it can help, or reply only when @mentioned",
+  body: setTeamChatListeningSchema,
   responses: teamChatResponses,
 });
 

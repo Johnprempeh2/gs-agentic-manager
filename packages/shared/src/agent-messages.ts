@@ -89,3 +89,15 @@ export interface AgentMessageResult {
   /** With voice: whether the voice note went with it, or why not. */
   voiceNote?: "attached" | string;
 }
+
+/** An executive agent starts a group chat with people (POST /agents/me/team-chats). */
+export const createAgentTeamChatSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  /** People to bring in (user ids from GET /agents/me/messages/people). */
+  userIds: z.array(z.string().trim().min(1).max(128)).min(1).max(20),
+  /** Other agents to bring in. */
+  agentIds: z.array(z.string().uuid()).max(10).default([]),
+  /** The first message: why this group exists and what you need from whom. */
+  body: z.string().trim().min(1).max(8000).optional(),
+});
+export type CreateAgentTeamChat = z.infer<typeof createAgentTeamChatSchema>;

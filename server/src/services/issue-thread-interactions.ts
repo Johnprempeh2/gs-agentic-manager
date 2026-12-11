@@ -4263,6 +4263,14 @@ export function issueThreadInteractionService(
       const parentById = new Map(
         parentRows.map((row) => [row.id, row] as const),
       );
+      // A team chat cannot have subtasks: tasks it agrees on become ordinary
+      // top-level tasks that link back to the chat (group action items).
+      const [host] = await db
+        .select({ originKind: issues.originKind, title: issues.title, prefix: companies.issuePrefix })
+        .from(issues)
+        .innerJoin(companies, eq(companies.id, issues.companyId))
+        .where(eq(issues.id, issue.id));
+      const chatHost = host?.originKind === "team_chat" ? host : null;
       const createdByClientKey = new Map<
         string,
         SuggestTasksResultCreatedTask
@@ -4306,11 +4314,12 @@ export function issueThreadInteractionService(
             );
           }
 
-          const { issue: createdIssue } = await issueService(
-            tx as unknown as Db,
-          ).createChild(parentIssueId, {
+          const fromChat = chatHost && parentIssueId === issue.id;
+          const taskInput = {
             title: task.title,
-            description: task.description ?? null,
+            description: fromChat
+              ? `${task.description?.trim() ? `${task.description.trim()}\n\n` : ""}Agreed in the group chat [${chatHost.title}](/${chatHost.prefix}/messages/${issue.id}).`
+              : task.description ?? null,
             status: "todo",
             workMode: task.workMode ?? "standard",
             priority: task.priority ?? "medium",
@@ -4325,7 +4334,13 @@ export function issueThreadInteractionService(
             originRunId: interaction.sourceRunId ?? null,
             actorAgentId: actor.agentId ?? null,
             actorUserId: actor.userId ?? null,
-          } as Parameters<ReturnType<typeof issueService>["createChild"]>[1]);
+          } as Parameters<ReturnType<typeof issueService>["createChild"]>[1];
+          const createdIssue = fromChat
+            ? await (async () => {
+              const { actorAgentId: _agent, actorUserId: _user, ...topLevel } = taskInput;
+              return issueService(tx as unknown as Db).create(issue.companyId, topLevel as Parameters<ReturnType<typeof issueService>["create"]>[1], tx as never);
+            })()
+            : (await issueService(tx as unknown as Db).createChild(parentIssueId, taskInput)).issue;
 
           const parentIdentifier =
             createdByClientKey.get(task.parentClientKey ?? "")?.identifier ??
@@ -4336,8 +4351,8 @@ export function issueThreadInteractionService(
             issueId: createdIssue.id,
             identifier: createdIssue.identifier ?? null,
             title: createdIssue.title,
-            parentIssueId,
-            parentIdentifier,
+            parentIssueId: fromChat ? null : parentIssueId,
+            parentIdentifier: fromChat ? null : parentIdentifier,
           });
           createdWakeTargets.push({
             id: createdIssue.id,

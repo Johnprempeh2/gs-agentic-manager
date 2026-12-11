@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { IssueComment } from "@greatstone/shared";
+import type { IssueComment, IssueThreadInteraction } from "@greatstone/shared";
 import { buildTeamChatRows, formatTeamChatDay } from "@/lib/team-chat-messages";
 import { TeamChatThread, type TeamChatThreadProps } from "./TeamChatThread";
 
@@ -46,6 +46,28 @@ function message(author: { user?: string; agent?: string; system?: boolean }, at
 }
 
 describe("buildTeamChatRows", () => {
+  it("puts agent cards between the messages, in time order, and breaks the run of messages", () => {
+    const card = (id: string, at: string) => ({ id, createdAt: new Date(at) }) as unknown as IssueThreadInteraction;
+    const rows = buildTeamChatRows(
+      [
+        message({ user: "u-ama" }, "2026-10-15T09:00:00"),
+        message({ user: "u-ama" }, "2026-10-15T09:02:00"),
+        message({ user: ME }, "2026-10-16T08:00:00"),
+      ],
+      ME,
+      [card("late", "2026-10-16T09:00:00"), card("mid", "2026-10-15T09:01:00")],
+    );
+    expect(rows.map((row) => (row.kind === "group" ? `${row.sender.kind}x${row.messages.length}` : row.kind === "card" ? `card:${row.interaction.id}` : row.kind))).toEqual([
+      "date",
+      "userx1",
+      "card:mid",
+      "userx1",
+      "date",
+      "selfx1",
+      "card:late",
+    ]);
+  });
+
   it("groups consecutive messages from one sender within five minutes", () => {
     const rows = buildTeamChatRows(
       [
@@ -57,7 +79,7 @@ describe("buildTeamChatRows", () => {
       ],
       ME,
     );
-    expect(rows.map((row) => (row.kind === "date" ? "date" : `${row.sender.kind}x${row.messages.length}`))).toEqual([
+    expect(rows.map((row) => (row.kind === "group" ? `${row.sender.kind}x${row.messages.length}` : row.kind))).toEqual([
       "date",
       "selfx2",
       "userx1",
@@ -167,6 +189,24 @@ describe("TeamChatThread", () => {
     });
     expect(props.onSend).toHaveBeenCalledWith("hello @Atlas");
     expect(box.value).toBe("");
+  });
+
+  it("shows a reply with the quoted message, and the message being replied to above the box", async () => {
+    const quoted = "0b371154-1111-4222-8333-444455556666";
+    const onCancelReply = vi.fn();
+    await render({
+      comments: [message({ user: "u-ama" }, "2026-10-15T09:00:00", `> ↩ [Atlas](#comment-${quoted}): Venue options are in the doc\n\nBook the second one`)],
+      replyTo: { name: "Ama", snippet: "Book the second one" },
+      onCancelReply,
+    });
+    const quote = container.querySelector<HTMLAnchorElement>("[data-testid=team-chat-reply-quote]")!;
+    expect(quote.getAttribute("href")).toBe(`/#comment-${quoted}`);
+    expect(quote.textContent).toBe("AtlasVenue options are in the doc");
+    expect(container.querySelector("[data-testid=team-chat-message]")?.textContent).toContain("Book the second one");
+    const replying = container.querySelector<HTMLElement>("[data-testid=team-chat-replying]")!;
+    expect(replying.textContent).toContain("Replying to Ama");
+    await act(async () => replying.querySelector<HTMLButtonElement>("button[aria-label='Cancel reply']")!.click());
+    expect(onCancelReply).toHaveBeenCalled();
   });
 
   it("opens on desktop with the thread in its own scrolling pane, at the newest message", async () => {

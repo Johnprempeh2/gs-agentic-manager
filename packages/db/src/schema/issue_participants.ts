@@ -16,6 +16,9 @@ export const issueParticipants = pgTable(
     addedBy: text("added_by"),
     // A person muted the chat: no alerts for it except @mentions.
     mutedAt: timestamp("muted_at", { withTimezone: true }),
+    // An agent listens to the whole chat and joins in when it can help,
+    // without an @mention. Set for the lead agent when it joins.
+    listeningAt: timestamp("listening_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

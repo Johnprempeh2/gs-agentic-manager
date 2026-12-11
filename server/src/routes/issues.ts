@@ -8858,9 +8858,10 @@ export function issueRoutes(
    * A team chat (enableTeamChat) is private to its members: only member people
    * and agents, and company owners for moderation, reach it through any issue
    * route; everyone else gets the same 404 as a missing issue. A chat takes
-   * messages, read marks and attachments only; nothing else may change it.
+   * messages, read marks, attachments and cards only; nothing else may change it.
    */
-  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments)(\/|$)/;
+  // Interactions: agents put cards in a chat (suggested tasks from what the group agreed).
+  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments|interactions)(\/|$)/;
   const ISSUE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   async function teamChatAccessGuard(req: Request, issueId: string) {
     if (!ISSUE_UUID_RE.test(issueId)) return;
@@ -21371,6 +21372,36 @@ export function issueRoutes(
             : await svc.findMentionedAgents(issue.companyId, req.body.body);
         } catch (err) {
           logger.warn({ err, issueId: id }, "failed to resolve @-mentions");
+        }
+
+        // A group's listening agent (Everest by default) takes a look once people go quiet.
+        if (isTeamChat(currentIssue)) {
+          teamChats.scheduleListen(
+            currentIssue,
+            {
+              author: { type: actorIsAgent ? "agent" : "user", id: actor.actorId },
+              commentId: comment.id,
+              wokeAgents: mentionedIds.length > 0,
+            },
+            (agentId, look) =>
+              heartbeat.wakeup(agentId, {
+                source: "automation",
+                triggerDetail: "system",
+                reason: "issue_comment_mentioned",
+                payload: { issueId: currentIssue.id, commentId: look.commentId },
+                requestedByActorType: "user",
+                requestedByActorId: look.requestedByUserId,
+                contextSnapshot: {
+                  issueId: currentIssue.id,
+                  taskId: currentIssue.id,
+                  commentId: look.commentId,
+                  wakeCommentId: look.commentId,
+                  wakeReason: "issue_comment_mentioned",
+                  source: "comment.mention",
+                  teamChatListen: true,
+                },
+              }),
+          );
         }
 
         for (const mentionedId of mentionedIds) {

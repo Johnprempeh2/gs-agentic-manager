@@ -2,6 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { agents, companies, routines } from "@greatstone/db";
 import { resolveExecutives } from "./agent-messages.js";
+import { isEntitled } from "./entitlements.js";
 import { routineService } from "./routines.js";
 
 /**
@@ -35,6 +36,30 @@ export const AGENT_MESSAGE_ROUTINE_TEMPLATE = {
     "5. Missions you run (`GET /api/agents/me/missions`): for each open one, name its next step and anything due in the next two days in that person's update. Do not repeat what a check-in already told them today.",
     "6. If a message belongs in a group chat you share with that person (the chat is about that subject), pass its `chatId`.",
     "7. Close this task with one line: how many messages you sent and to whom.",
+  ].join("\n"),
+} as const;
+
+/** Marks the lead agent's "Group mornings" routine (one per company, like the one above). */
+export const TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND = "team_chat_morning";
+
+/**
+ * Each weekday morning the lead agent looks after the group chats it is in:
+ * what is still open in each, and who it is waiting on (group chats, 11 Dec 2026).
+ */
+export const TEAM_CHAT_MORNING_ROUTINE_TEMPLATE = {
+  title: "Group mornings",
+  cronExpression: "45 8 * * 1-5",
+  timezone: "Europe/London",
+  triggerLabel: "Weekdays at 08:45",
+  description: [
+    "Look after the group chats you are in, like a chief of staff on a Monday morning. Post only where it helps.",
+    "",
+    "1. List your groups: `GET /api/agents/me/team-chats` (newest activity first, with `openPolls`).",
+    "2. For each group active in the last three days, or with open polls: read the last 40 messages (`GET /api/issues/<chatId>/comments?order=desc&limit=40`). Poll messages show the votes so far in `GET /api/team-chats/<chatId>/polls`. Find the tasks agreed there: `GET /api/companies/{companyId}/issues?q=<chatId>` (their descriptions link back to the chat).",
+    "3. If something in that group is still open, post ONE short note there (`POST /api/issues/<chatId>/comments`): questions nobody answered, polls still waiting (name who has not voted), tasks agreed there that are due today, overdue or blocked (with their owner), and decisions waiting on someone. Lead with what needs someone today and mention them as `[@Name](user://<userId>)`. Add one idea when you see a quicker route to what the group is working towards.",
+    "4. Skip a group with nothing open. Never post only to say good morning, and never repeat yesterday's note word for word.",
+    "5. If a subject in a direct chat needs several people together, you may start a group for it: `POST /api/agents/me/team-chats` with `title`, `userIds` and a first message in `body` saying why and what you need from whom.",
+    "6. Close this task with one line: which groups you posted in.",
   ].join("\n"),
 } as const;
 
@@ -120,13 +145,59 @@ export async function ensureAgentMessageRoutine(db: Db, companyId: string): Prom
   return { status: "created", routineId: routine.id };
 }
 
-/** At startup: every active company with a lead agent gets the routine once. */
+/** Create the lead agent's "Group mornings" routine once. Archiving it turns it off for good. */
+export async function ensureTeamChatMorningRoutine(db: Db, companyId: string): Promise<EnsureAgentMessageRoutineResult> {
+  const existing = await db
+    .select({ id: routines.id })
+    .from(routines)
+    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND)))
+    .limit(1)
+    .then((rows) => rows[0] ?? null);
+  if (existing) return { status: "exists", routineId: existing.id };
+  const chart = await db
+    .select({ id: agents.id, name: agents.name, role: agents.role, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+    .from(agents)
+    .where(eq(agents.companyId, companyId));
+  const { leadId } = resolveExecutives(chart);
+  if (!leadId) return { status: "skipped", reason: "no_lead_agent" };
+  const svc = routineService(db);
+  const template = TEAM_CHAT_MORNING_ROUTINE_TEMPLATE;
+  const routine = await svc.create(
+    companyId,
+    {
+      title: template.title,
+      description: template.description.replaceAll("{companyId}", companyId),
+      assigneeAgentId: leadId,
+      priority: "medium",
+      status: "active",
+      concurrencyPolicy: "coalesce_if_active",
+      catchUpPolicy: "skip_missed",
+      variables: [],
+    },
+    { agentId: null, userId: null },
+  );
+  await db.update(routines).set({ originKind: TEAM_CHAT_MORNING_ROUTINE_ORIGIN_KIND }).where(eq(routines.id, routine.id));
+  await svc.createTrigger(
+    routine.id,
+    { kind: "schedule", label: template.triggerLabel, enabled: true, cronExpression: template.cronExpression, timezone: template.timezone },
+    { agentId: null, userId: null },
+  );
+  return { status: "created", routineId: routine.id };
+}
+
+/** At startup: every active company with a lead agent gets the routines once. */
 export async function ensureAgentMessageRoutines(db: Db): Promise<number> {
   const rows = await db.select({ id: companies.id }).from(companies).where(ne(companies.status, "archived"));
   let created = 0;
+  const teamChats = await isEntitled(db, "enableTeamChat").catch(() => false);
   for (const row of rows) {
     const result = await ensureAgentMessageRoutine(db, row.id);
     if (result.status === "created") created += 1;
+    // Group mornings only where group chats are switched on.
+    if (teamChats) {
+      const groups = await ensureTeamChatMorningRoutine(db, row.id);
+      if (groups.status === "created") created += 1;
+    }
   }
   return created;
 }

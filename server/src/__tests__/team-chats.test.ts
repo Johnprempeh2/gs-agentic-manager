@@ -14,7 +14,7 @@ import {
   issueReadStates,
   issues,
 } from "@greatstone/db";
-import { TEAM_CHAT_ORIGIN_KIND, type TeamChatSummary } from "@greatstone/shared";
+import { TEAM_CHAT_ORIGIN_KIND, teamChatReplyBody, type TeamChatSummary } from "@greatstone/shared";
 import { beforeEach, expect, it, vi } from "vitest";
 
 // Wakes are recorded instead of run: the comment route queues them after it answers.
@@ -46,7 +46,7 @@ const { teamChatRoutes } = await import("../routes/team-chats.js");
 const { buildPaperclipTaskMarkdown } = await import("../services/heartbeat.js");
 const { instanceSettingsService } = await import("../services/instance-settings.js");
 const { issueService } = await import("../services/issues.js");
-const { TEAM_CHAT_DIRECTIVE, teamChatService } = await import("../services/team-chats.js");
+const { TEAM_CHAT_DIRECTIVE, TEAM_CHAT_LISTEN_DIRECTIVE, teamChatService } = await import("../services/team-chats.js");
 const {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -248,6 +248,92 @@ describeEmbeddedPostgres("team chats", () => {
     expect(notes.map((n) => n.body).join("\n")).toContain("Comet is not in this chat");
   });
 
+  it("wakes a member agent a person names in plain words, never from an agent's words", async () => {
+    const { companyId, alice, a, b, chat } = await seed();
+    expect((await say(alice.actor, chat.id, "Beacon, can you check the venue?")).status).toBe(201);
+    await vi.waitFor(() => expect(wakes).toEqual([{ agentId: b.id, reason: "issue_comment_mentioned" }]));
+
+    wakes.length = 0;
+    expect((await say(alice.actor, chat.id, "Comet would know, or the beaconing team")).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+
+    const runA = await runFor(companyId, a.id, chat.id);
+    const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
+    expect((await fromA("Beacon might know")).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+  });
+
+  it("wakes the agent whose message a person replies to, and nobody for a reply to a person", async () => {
+    const { companyId, alice, carol, a, chat } = await seed();
+    const runA = await runFor(companyId, a.id, chat.id);
+    const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
+    const atlasSaid = await fromA("Venue options are in the doc");
+    expect(atlasSaid.status).toBe(201);
+    await settle();
+    wakes.length = 0;
+
+    const reply = teamChatReplyBody({ commentId: atlasSaid.body.id, name: "Atlas", body: "Venue options are in the doc" }, "Book the second one");
+    expect((await say(alice.actor, chat.id, reply)).status).toBe(201);
+    await vi.waitFor(() => expect(wakes).toEqual([{ agentId: a.id, reason: "issue_comment_mentioned" }]));
+
+    wakes.length = 0;
+    const carolSaid = await say(carol.actor, chat.id, "Who has the keys?");
+    expect((await say(alice.actor, chat.id, teamChatReplyBody({ commentId: carolSaid.body.id, name: "Carol", body: "Who has the keys?" }, "Me"))).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+  });
+
+  it("lets the lead agent listen in a group and join in once people go quiet", async () => {
+    process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS = "150";
+    try {
+      const { alice, a, b, chat } = await seed();
+      // Atlas is the lead (the oldest agent at the top of the chart), so it listens; Beacon does not.
+      expect(chat.members.find((m) => m.id === a.id)?.listening).toBe(true);
+      expect(chat.members.find((m) => m.id === b.id)?.listening).toBe(false);
+
+      expect((await say(alice.actor, chat.id, "should we move the launch to Friday?")).status).toBe(201);
+      await vi.waitFor(() => expect(wakes).toEqual([{ agentId: a.id, reason: "issue_comment_mentioned" }]), { timeout: 3000 });
+
+      // One look per cooldown, however much people keep talking.
+      wakes.length = 0;
+      expect((await say(alice.actor, chat.id, "or Monday")).status).toBe(201);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(wakes).toEqual([]);
+
+      const off = await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/agents/${a.id}/listening`).send({ listening: false });
+      expect(off.status).toBe(200);
+      expect((off.body as TeamChatSummary).members.find((m) => m.id === a.id)?.listening).toBe(false);
+      const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+      expect(notes.map((n) => n.body).join("\n")).toContain("asked Atlas to reply only when mentioned");
+
+      const markdown = buildPaperclipTaskMarkdown({
+        issue: { id: chat.id, identifier: chat.identifier, title: chat.title },
+        teamChatContext: "Members: ...",
+        teamChatListen: true,
+      });
+      expect(markdown).toContain(TEAM_CHAT_LISTEN_DIRECTIVE);
+      expect(markdown).not.toContain(TEAM_CHAT_DIRECTIVE);
+    } finally {
+      delete process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS;
+    }
+  });
+
+  it("does not look in while the message woke an agent, or when an agent spoke last", async () => {
+    process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS = "150";
+    try {
+      const { alice, a, b, chat } = await seed();
+      expect((await say(alice.actor, chat.id, `${mention(b)} what's the venue?`)).status).toBe(201);
+      await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([b.id]));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(wakes.map((w) => w.agentId)).toEqual([b.id]);
+      expect(wakes.some((w) => w.agentId === a.id)).toBe(false);
+    } finally {
+      delete process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS;
+    }
+  });
+
   it("stops agent-to-agent mentions after three hops until a person speaks", async () => {
     const { companyId, alice, a, b, chat } = await seed();
     const runA = await runFor(companyId, a.id, chat.id);
@@ -255,7 +341,7 @@ describeEmbeddedPostgres("team chats", () => {
     const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
     const fromB = (body: string) => request(agentApp(companyId, b.id, runB.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
 
-    expect((await say(alice.actor, chat.id, `${mention(a)} plan the launch with Beacon`)).status).toBe(201);
+    expect((await say(alice.actor, chat.id, `${mention(a)} plan the launch with the others`)).status).toBe(201);
     await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([a.id]));
 
     for (const [post, target, hop] of [[fromA, b, 1], [fromB, a, 2], [fromA, b, 3]] as const) {
@@ -278,6 +364,142 @@ describeEmbeddedPostgres("team chats", () => {
     wakes.length = 0;
     expect((await fromA(`${mention(b)} one more`)).status).toBe(201);
     await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([b.id]));
+  });
+
+  it("turns a suggested tasks card in a group into top-level tasks that link back to the chat", async () => {
+    const { companyId, alice, a, b, chat } = await seed();
+    const runA = await runFor(companyId, a.id, chat.id);
+    const card = await request(agentApp(companyId, a.id, runA.id, alice.userId))
+      .post(`/api/issues/${chat.id}/interactions`)
+      .send({
+        kind: "suggest_tasks",
+        continuationPolicy: "none",
+        title: "Make these tasks?",
+        payload: {
+          version: 1,
+          tasks: [
+            { clientKey: "venue", title: "Book the launch venue", description: "Alice, by Friday", assigneeAgentId: b.id },
+            { clientKey: "deck", title: "Draft the launch deck", assigneeUserId: alice.userId },
+          ],
+        },
+      });
+    expect(card.status).toBe(201);
+
+    const listed = await request(app(alice.actor)).get(`/api/issues/${chat.id}/interactions`);
+    expect(listed.status).toBe(200);
+    expect(listed.body).toHaveLength(1);
+
+    const accepted = await request(app(alice.actor))
+      .post(`/api/issues/${chat.id}/interactions/${card.body.id}/accept`)
+      .send({ selectedClientKeys: ["venue", "deck"] });
+    expect(accepted.status).toBe(200);
+    const created = accepted.body.result.createdTasks as Array<{ issueId: string; parentIssueId: string | null }>;
+    expect(created).toHaveLength(2);
+    expect(created.every((task) => task.parentIssueId === null)).toBe(true);
+
+    const rows = await ctx.db.select().from(issues).where(eq(issues.companyId, companyId));
+    const venue = rows.find((row) => row.title === "Book the launch venue")!;
+    expect(venue.parentId).toBeNull();
+    expect(venue.assigneeAgentId).toBe(b.id);
+    expect(venue.description).toContain("Alice, by Friday");
+    expect(venue.description).toContain(`/messages/${chat.id}`);
+    expect(rows.find((row) => row.title === "Draft the launch deck")?.assigneeUserId).toBe(alice.userId);
+
+    // The chat's open items list what it agreed, with owners.
+    await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, venue.id));
+    await request(app(alice.actor)).post(`/api/team-chats/${chat.id}/polls`).send({ question: "Launch day?", options: ["Fri", "Mon"] });
+    const open = await request(app(alice.actor)).get(`/api/team-chats/${chat.id}/open-items`);
+    expect(open.status).toBe(200);
+    expect(open.body).toMatchObject({
+      tasks: [{ title: "Draft the launch deck", status: "todo", assigneeName: alice.userId }],
+      doneTasks: 1,
+      openPolls: [{ question: "Launch day?", voted: 0, people: 2 }],
+      pendingCards: 0,
+      decisions: [],
+    });
+    await say(alice.actor, chat.id, "**Decided:** we launch on Friday in Leeds");
+    const withDecision = await request(app(alice.actor)).get(`/api/team-chats/${chat.id}/open-items`);
+    expect(withDecision.body.decisions).toEqual([expect.objectContaining({ text: "we launch on Friday in Leeds", by: alice.userId })]);
+
+    // People outside the chat still cannot see or touch its cards.
+    const { bob } = await (async () => ({ bob: await addPerson(companyId, "bob2") }))();
+    expect((await request(app(bob.actor)).get(`/api/issues/${chat.id}/interactions`)).status).toBe(404);
+  });
+
+  it("runs a poll: people vote, agents start polls and see the tally, and the chat hears the result", async () => {
+    const { companyId, alice, carol, bob, a, chat } = await seed();
+    const created = await request(app(alice.actor))
+      .post(`/api/team-chats/${chat.id}/polls`)
+      .send({ question: "Launch day?", options: ["Friday", "Monday"] });
+    expect(created.status).toBe(201);
+    expect(created.body.body).toContain("Launch day?");
+    const pollId = created.body.id as string;
+
+    // Only people vote; an option must exist; a single-choice poll takes one.
+    expect((await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o9"] })).status).toBe(422);
+    expect((await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1", "o2"] })).status).toBe(422);
+    expect((await request(app(bob.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] })).status).toBe(404);
+
+    const voted = await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    expect(voted.status).toBe(200);
+    expect(voted.body[0]).toMatchObject({ question: "Launch day?", mine: ["o1"], voted: 1, people: 2, completedAt: null });
+
+    // An agent member sees the tally, in the API and in its transcript, and can start its own poll.
+    const runA = await runFor(companyId, a.id, chat.id);
+    const agentReq = () => {
+      const server = express();
+      server.use(express.json());
+      server.use((req, _res, next) => {
+        (req as any).actor = { type: "agent", agentId: a.id, companyId, runId: runA.id, source: "agent_jwt" };
+        next();
+      });
+      server.use("/api", teamChatRoutes(ctx.db));
+      server.use(errorHandler);
+      return request(server);
+    };
+    const seen = await agentReq().get(`/api/team-chats/${chat.id}/polls`);
+    expect(seen.status).toBe(200);
+    expect(seen.body[0].options[0].voters.map((v: { id: string }) => v.id)).toEqual([alice.userId]);
+    expect((await agentReq().post(`/api/team-chats/${chat.id}/polls`).send({ question: "Venue?", options: ["Soho", "Shoreditch"] })).status).toBe(201);
+    expect(await teamChatService(ctx.db).transcript(chat.id)).toContain(`Friday [o1]: ${alice.userId}`);
+
+    // The last person votes: one notice with the result.
+    await request(app(carol.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    await request(app(carol.actor)).put(`/api/team-chats/${chat.id}/polls/${pollId}/vote`).send({ optionIds: ["o1"] });
+    const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+    expect(notes.filter((n) => n.body.includes("Everyone voted on")).map((n) => n.body)).toEqual(['Everyone voted on "Launch day?": Friday wins (Friday 2, Monday 0)']);
+  });
+
+  it("lets people and member agents react to messages, and shows reactions to agents", async () => {
+    const { companyId, alice, carol, bob, a, chat } = await seed();
+    const posted = await say(carol.actor, chat.id, "thanks all, great work");
+    const messageId = posted.body.id as string;
+    const react = (actor: BoardActor, emoji: string, on?: boolean) =>
+      request(app(actor)).put(`/api/team-chats/${chat.id}/messages/${messageId}/reactions`).send({ emoji, ...(on === undefined ? {} : { on }) });
+    expect((await react(alice.actor, "👍")).status).toBe(200);
+    expect((await react(alice.actor, "🍕")).status).toBe(400);
+    expect((await react(bob.actor, "👍")).status).toBe(404);
+
+    const runA = await runFor(companyId, a.id, chat.id);
+    const server = express();
+    server.use(express.json());
+    server.use((req, _res, next) => {
+      (req as any).actor = { type: "agent", agentId: a.id, companyId, runId: runA.id, source: "agent_jwt" };
+      next();
+    });
+    server.use("/api", teamChatRoutes(ctx.db));
+    server.use(errorHandler);
+    const fromAgent = await request(server).put(`/api/team-chats/${chat.id}/messages/${messageId}/reactions`).send({ emoji: "👍" });
+    expect(fromAgent.status).toBe(200);
+    expect(fromAgent.body).toEqual([{
+      commentId: messageId,
+      reactions: [{ emoji: "👍", by: [expect.objectContaining({ id: alice.userId }), expect.objectContaining({ id: a.id, name: "Atlas" })], mine: true }],
+    }]);
+    expect(await teamChatService(ctx.db).transcript(chat.id)).toContain(`(message ${messageId}, reactions: 👍 ${alice.userId}, Atlas)`);
+
+    // A second tap takes it back.
+    const off = await react(alice.actor, "👍");
+    expect(off.body[0].reactions[0].by.map((who: { id: string }) => who.id)).toEqual([a.id]);
   });
 
   it("keeps team chats out of task lists and inbox counts, and counts unread per chat", async () => {
@@ -407,6 +629,9 @@ describeEmbeddedPostgres("team chats", () => {
     const transcript = await teamChatService(ctx.db).transcript(chat.id);
     expect(transcript).toContain("what is the launch date?");
     expect(transcript).toContain(`agent://${a.id}`);
+    // Who has read what, so an agent can catch someone up on what they missed.
+    expect(transcript).toMatch(/alice-\w+ \(person, last read the chat \d{4}-/);
+    expect(transcript).toMatch(/carol-\w+ \(person, has not opened the chat yet\)/);
     const markdown = buildPaperclipTaskMarkdown({
       issue: { id: chat.id, identifier: chat.identifier, title: chat.title },
       teamChatContext: transcript,
