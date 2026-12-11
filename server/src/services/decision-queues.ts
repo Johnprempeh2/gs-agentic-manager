@@ -735,8 +735,31 @@ export function decisionQueueService(db: Db) {
         }
       }
 
+      // Every needs-me read lands here, and nearly always every item is queued
+      // already. Read what is there in two queries and only write what is
+      // missing; one insert per item on each read took 250 ms at 550 open
+      // questions (GRE-8198). The writes below stay conflict-safe for a race.
+      const seedKeys = DECISION_QUEUE_SEEDS.map((seed) => seed.key).filter((key) => matches.has(key));
+      if (seedKeys.length === 0) return;
+      const existingQueues = await db
+        .select({ id: decisionQueues.id, key: decisionQueues.key, seedRulesEnabled: decisionQueues.seedRulesEnabled })
+        .from(decisionQueues)
+        .where(and(eq(decisionQueues.companyId, companyId), inArray(decisionQueues.key, seedKeys)));
+      const queuedSourceIds = [...new Set(seedKeys.flatMap((key) => matches.get(key)!.map((item) => item.subject.id)))];
+      const queued = new Set(existingQueues.length === 0 ? [] : (await db
+        .select({ queueId: decisionQueueItems.queueId, sourceKind: decisionQueueItems.sourceKind, sourceId: decisionQueueItems.sourceId })
+        .from(decisionQueueItems)
+        .where(and(
+          eq(decisionQueueItems.companyId, companyId),
+          inArray(decisionQueueItems.queueId, existingQueues.map((queue) => queue.id)),
+          inArray(decisionQueueItems.sourceId, queuedSourceIds),
+        ))).map((row) => `${row.queueId}:${row.sourceKind}:${row.sourceId}`));
+
       for (const seed of DECISION_QUEUE_SEEDS) {
-        const matchingItems = matches.get(seed.key) ?? [];
+        const existing = existingQueues.find((queue) => queue.key === seed.key);
+        if (existing && !existing.seedRulesEnabled) continue;
+        const matchingItems = (matches.get(seed.key) ?? []).filter((item) =>
+          !existing || !queued.has(`${existing.id}:${item.sourceKind}:${item.subject.id}`));
         if (matchingItems.length === 0) continue;
         await db.transaction(async (tx) => {
           const txDb = tx as unknown as Db;
