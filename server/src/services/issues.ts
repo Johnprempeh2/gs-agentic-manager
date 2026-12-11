@@ -108,6 +108,7 @@ import {
   extractProjectMentionIds,
   issueCommentAuthorTypeSchema,
   issueCommentMetadataSchema,
+  storedIssueCommentMetadataSchema,
   issueCommentPresentationSchema,
   isUuidLike,
   normalizeIssueIdentifier as normalizeIssueReferenceIdentifier,
@@ -7367,7 +7368,7 @@ export function issueService(db: Db) {
         .nullable()
         .catch(null)
         .parse(comment.presentation ?? null),
-      metadata: issueCommentMetadataSchema
+      metadata: storedIssueCommentMetadataSchema
         .nullable()
         .catch(null)
         .parse(comment.metadata ?? null),

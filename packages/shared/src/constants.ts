@@ -865,6 +865,9 @@ export const APPROVAL_TYPES = [
   // client's tier, sharing a timeline item, deleting a lead); a person with website:commerce approves it and GSAM
   // makes it in their name (GRE-4783).
   "commerce_change_request",
+  // Everest proposes a mission plan in chat (a goal or errand the person mentioned); the person's yes sets it
+  // up at once: a mission task, a task per step and scheduled check-ins (John, 11 Dec 2026).
+  "mission_plan",
 ] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 

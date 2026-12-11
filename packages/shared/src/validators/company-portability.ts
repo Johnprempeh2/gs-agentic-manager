@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PERMISSION_KEYS } from "../constants.js";
 import {
   issueCommentAuthorTypeSchema,
-  issueCommentMetadataSchema,
+  storedIssueCommentMetadataSchema as issueCommentMetadataSchema,
   issueCommentPresentationSchema,
 } from "./issue.js";
 import { routineVariableSchema } from "./routine.js";
