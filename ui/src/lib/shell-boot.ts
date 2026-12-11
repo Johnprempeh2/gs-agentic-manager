@@ -57,10 +57,12 @@ export function holdShellBoot(): () => void {
 // behind the whole burst: +110 ms on an early click after W4.
 //
 // Shell queries wrap their fetch in the lane. It lets SHELL_LANE_WIDTH run at
-// once, and starts none while a page holds the gate for its first paint
-// (holdShellBoot), so the requests a person is waiting for go first. The
-// server is single-threaded, so the narrower lane costs the badges no
-// throughput; they finish about when they did before.
+// once, starts none while a page holds the gate for its first paint
+// (holdShellBoot), and delivers a response that lands during such a hold only
+// once the page has painted, so the requests a person is waiting for go first
+// and the shell does not re-render in the page's first frames. The server is
+// single-threaded, so the narrower lane costs the badges no throughput; they
+// finish about when they did before.
 
 /** Shell requests in flight at once. Three keeps the server busy and leaves the browser's six connections for the page. */
 export const SHELL_LANE_WIDTH = 3;
@@ -87,6 +89,18 @@ let heavyTimer: ReturnType<typeof setTimeout> | null = null;
 
 function noteLaneActivity(): void {
   laneLastActivityAt = Date.now();
+}
+
+function deliverWhenUnheld(deliver: () => void): void {
+  if (holds === 0) {
+    deliver();
+    return;
+  }
+  const unsubscribe = subscribeShellBootHolds(() => {
+    if (holds > 0) return;
+    unsubscribe();
+    deliver();
+  });
 }
 
 function pumpShellLane(): void {
@@ -137,11 +151,19 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
       } catch (error) {
         result = Promise.reject(error);
       }
-      result.then(resolve, reject).finally(() => {
-        laneInFlight -= 1;
-        if (!options.heavy) noteLaneActivity();
-        pumpShellLane();
-      });
+      // A response that lands while a page is painting is delivered once the
+      // page has painted, so the shell's re-render does not share those frames.
+      // The slot is freed at once; the lane stays closed by the hold anyway.
+      result
+        .then(
+          (value) => deliverWhenUnheld(() => resolve(value)),
+          (error) => deliverWhenUnheld(() => reject(error)),
+        )
+        .finally(() => {
+          laneInFlight -= 1;
+          if (!options.heavy) noteLaneActivity();
+          pumpShellLane();
+        });
     };
     const onAbort = () => {
       const index = queue.indexOf(start);

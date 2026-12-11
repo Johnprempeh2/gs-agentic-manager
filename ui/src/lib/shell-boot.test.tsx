@@ -297,6 +297,24 @@ describe("shell lane (GRE-8220)", () => {
     }
   });
 
+  it("a response that lands while a page holds the gate is delivered once the page lets go", async () => {
+    const gate = deferred<string>();
+    let delivered: string | null = null;
+    const result = runInShellLane(() => gate.promise);
+    void result.then((value) => { delivered = value; });
+
+    const release = holdShellBoot();
+    gate.resolve("badge");
+    await flushReact(2);
+    expect(delivered).toBeNull();
+    // The slot is free while the delivery waits: the next request is only held by the hold itself.
+    expect(shellLaneWaitingCount()).toBe(0);
+
+    release();
+    await flushReact(1);
+    expect(delivered).toBe("badge");
+  });
+
   it("a query cancelled while waiting is dropped and rejects like an aborted fetch", async () => {
     holdShellBoot();
     const controller = new AbortController();
