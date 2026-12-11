@@ -4109,6 +4109,15 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/agents/me/org-health",
+  tags: ["agents"],
+  summary: "List failing agents and stuck, blocked or unowned work across the team, each with the fix to try first (Everest and executive agents only)",
+  request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/agents/me/watches",
   tags: ["agents"],
   summary: "List the watches the current agent has running (all=true includes finished ones)",

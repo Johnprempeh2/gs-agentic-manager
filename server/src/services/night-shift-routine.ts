@@ -35,7 +35,7 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
     "If you can read a calendar, for each meeting today write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
     "",
     "## 3. Stuck work, unstuck",
-    "Find tasks blocked for more than two days and agent runs that failed since yesterday. Fix what you can without a person: reassign, split, give missing context, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task.",
+    "`GET /api/agents/me/org-health` lists agents in error or failing again and again, paused agents holding work, and tasks stuck, blocked or unowned, each with the fix to try first. Work it from the top. Fix what you can without a person: reassign, split, give missing context, correct an agent's instructions, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task. Count what you fixed for the headline (\"I fixed 3 things in the team overnight\").",
     "",
     "## 4. One idea nobody asked for",
     "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Look outside too: a tender, grant, partner programme or request for proposals that fits what the company sells and closes soon. Prepare the first step so it is one yes away.",
