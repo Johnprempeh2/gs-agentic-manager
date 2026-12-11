@@ -778,6 +778,7 @@ export const queryKeys = {
   },
   missions: {
     list: (companyId: string) => ["missions", companyId] as const,
+    standingOrders: (companyId: string) => ["missions", companyId, "standing-orders"] as const,
   },
   approvals: {
     list: (companyId: string, status?: string) =>

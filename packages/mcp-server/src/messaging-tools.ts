@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mcpToolHints, proposeMissionSchema, sendAgentMessageSchema } from "@greatstone/shared";
+import { createStandingOrderSchema, mcpToolHints, proposeMissionSchema, sendAgentMessageSchema } from "@greatstone/shared";
 import type { PaperclipApiClient } from "./client.js";
 import { makeTool, type ToolDefinition } from "./tools.js";
 
@@ -69,6 +69,31 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
         const query = params.toString();
         return client.requestJson("GET", `/agents/me/missions${query ? `?${query}` : ""}`);
       },
+    ),
+    makeTool(
+      "standing_orders_create",
+      [
+        "Set up a standing order when a person asks for something on a schedule (\"every Friday at 5 send me new leads\", \"each morning check visa slots and tell me when one opens\").",
+        "Give title (the name they would use to stop it), instructions (everything a future run needs), kind (report: always send; watch: only when the condition is met),",
+        "cron (five fields) in their timezone, and scheduleLabel as they would say it. Each run sends its result to their chat. Executives only.",
+      ].join(" "),
+      mcpToolHints("write"),
+      createStandingOrderSchema,
+      async (input) => client.requestJson("POST", "/agents/me/standing-orders", { body: input }),
+    ),
+    makeTool(
+      "standing_orders_list",
+      "List the standing orders you run (optionally for one person). Check it before setting one up, and when someone asks what you do for them on a schedule.",
+      mcpToolHints("read"),
+      z.object({ userId: z.string().trim().min(1).max(128).optional() }),
+      async ({ userId }) => client.requestJson("GET", `/agents/me/standing-orders${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
+    ),
+    makeTool(
+      "standing_orders_stop",
+      "Stop a standing order you run, when the person asks (\"stop the Friday summary\"). Find its routineId with standing_orders_list.",
+      mcpToolHints("write"),
+      z.object({ routineId: z.string().uuid() }),
+      async ({ routineId }) => client.requestJson("DELETE", `/agents/me/standing-orders/${encodeURIComponent(routineId)}`),
     ),
   ];
 }

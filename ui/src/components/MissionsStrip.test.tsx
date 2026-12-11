@@ -9,7 +9,10 @@ import type { MissionSummary } from "@greatstone/shared";
 import { MissionsStrip, missionNextLine } from "./MissionsStrip";
 
 const list = vi.fn();
-vi.mock("@/api/missions", () => ({ missionsApi: { list: (...args: unknown[]) => list(...args) } }));
+const standingOrders = vi.fn(async () => [] as unknown[]);
+vi.mock("@/api/missions", () => ({
+  missionsApi: { list: (...args: unknown[]) => list(...args), standingOrders: () => standingOrders() },
+}));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "company-1" }) }));
 vi.mock("@/lib/router", () => ({
   Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => <a href={to} {...rest}>{children}</a>,
@@ -77,6 +80,17 @@ describe("MissionsStrip", () => {
     expect(cards[0]!.textContent).toContain("by 6 Mar");
     expect(cards[1]!.getAttribute("href")).toBe("/approvals/a2");
     expect(container.textContent).not.toContain("Finished one");
+    cleanup();
+  });
+
+  it("shows standing orders on repeat, even with no missions", async () => {
+    list.mockResolvedValue([]);
+    standingOrders.mockResolvedValueOnce([
+      { routineId: "r1", title: "Friday leads summary", kind: "report", scheduleLabel: "Fridays at 5pm", userId: "u1", agentId: "e", status: "active", nextRunAt: null, lastTriggeredAt: null, createdAt: "2026-12-11T10:00:00Z" },
+    ]);
+    const { container, cleanup } = await render();
+    expect(container.querySelector("[data-testid='standing-orders']")?.textContent).toContain("Friday leads summary, Fridays at 5pm");
+    expect(container.textContent).not.toContain("Missions");
     cleanup();
   });
 

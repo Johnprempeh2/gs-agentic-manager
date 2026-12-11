@@ -441,6 +441,7 @@ import {
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
   proposeMissionSchema,
+  createStandingOrderSchema,
 } from "@greatstone/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_API_PATH,
@@ -4119,6 +4120,42 @@ registry.registerPath({
   tags: ["companies"],
   summary: "List the signed-in person's missions with step progress (everyone=true for all, board only)",
   request: { params: z.object({ companyId: z.string().uuid() }), query: z.object({ all: z.enum(["true", "1"]).optional(), everyone: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/standing-orders",
+  tags: ["agents"],
+  summary: "Set up a standing order for a person: a routine the agent runs on a schedule, with results sent to their chat (executive agents only)",
+  request: { body: { content: { "application/json": { schema: createStandingOrderSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/standing-orders",
+  tags: ["agents"],
+  summary: "List the standing orders the current agent runs",
+  request: { query: z.object({ userId: z.string().optional(), all: z.enum(["true", "1"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/standing-orders/{routineId}",
+  tags: ["agents"],
+  summary: "Stop a standing order the current agent runs",
+  request: { params: z.object({ routineId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/standing-orders",
+  tags: ["companies"],
+  summary: "List the signed-in person's standing orders",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 

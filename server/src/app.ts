@@ -95,6 +95,7 @@ import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-call
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { missionRoutes } from "./routes/missions.js";
+import { standingOrderRoutes } from "./routes/standing-orders.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
 import { agentRoutes } from "./routes/agents.js";
 import type { SetupTokenSessionService } from "./services/setup-token-session.js";
@@ -866,6 +867,7 @@ export async function createApp(
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));
   api.use(missionRoutes(db));
+  api.use(standingOrderRoutes(db));
   api.use(teamsCatalogRoutes(db));
   // The setup-token login session service. The router builds it and hands it
   // back through the callback below, so the shutdown hook can cancel every live

@@ -44,3 +44,25 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
 The mission state (task ids, next check-in) lives on the approval payload, so
 missions need no table of their own. A `mission_plan` approval cannot be made
 through the general approvals route.
+
+## Missions strip
+
+Messages shows open missions at the top of the conversation list: progress,
+the done-by date and the next step (who does it and by when). A proposed
+mission links to its plan until the person says yes.
+
+## Standing orders
+
+A standing order is something a person asks for on a schedule ("every Friday
+at 5, send me the week's new leads"; "each morning, check for a visa slot and
+tell me when one opens"). The agent sets it up from chat in one call:
+
+- `POST /api/agents/me/standing-orders` (MCP `standing_orders_create`) makes a
+  routine the agent runs for the person (`origin_kind = standing_order`,
+  `origin_id` = their user id), with a schedule trigger in their time zone,
+  and confirms in chat.
+- `kind: report` sends a result each run; `kind: watch` sends only when the
+  condition is met.
+- `GET /api/agents/me/standing-orders` lists them; `DELETE
+  /api/agents/me/standing-orders/{routineId}` stops one (the routine is
+  archived). Messages shows active ones under the missions as "on repeat".

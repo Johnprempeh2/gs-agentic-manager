@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Target } from "lucide-react";
+import { Repeat, Target } from "lucide-react";
 import type { MissionSummary } from "@greatstone/shared";
 import { missionsApi } from "@/api/missions";
 import { useCompany } from "@/context/CompanyContext";
@@ -34,13 +34,22 @@ export function MissionsStrip() {
     enabled: !!selectedCompanyId,
     refetchInterval: 60_000,
   });
+  const orders = useQuery({
+    queryKey: queryKeys.missions.standingOrders(selectedCompanyId ?? ""),
+    queryFn: () => missionsApi.standingOrders(selectedCompanyId!),
+    enabled: !!selectedCompanyId,
+    refetchInterval: 5 * 60_000,
+  });
   const missions = (data ?? []).filter((mission) => mission.status === "active" || mission.status === "proposed");
-  if (!missions.length) return null;
+  const repeats = (orders.data ?? []).filter((order) => order.status === "active");
+  if (!missions.length && !repeats.length) return null;
   return (
     <section aria-label="Missions" className="px-3 pb-2" data-testid="missions-strip">
-      <h3 className="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        Missions
-      </h3>
+      {missions.length ? (
+        <h3 className="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Missions
+        </h3>
+      ) : null}
       <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
         {missions.map((mission) => {
           const percent = mission.stepsTotal ? Math.round((mission.stepsDone / mission.stepsTotal) * 100) : 0;
@@ -79,6 +88,21 @@ export function MissionsStrip() {
           );
         })}
       </ul>
+      {repeats.length ? (
+        <ul aria-label="On repeat" className="flex flex-wrap gap-1.5 px-1 pt-1" data-testid="standing-orders">
+          {repeats.map((order) => (
+            <li
+              key={order.routineId}
+              className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
+              title={order.kind === "watch" ? "Tells you only when it matters" : "Sends you a result each time"}
+            >
+              <Repeat aria-hidden="true" className="size-3" />
+              <span className="text-foreground">{order.title}</span>
+              {order.scheduleLabel ? <span>, {order.scheduleLabel}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
