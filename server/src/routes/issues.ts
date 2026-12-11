@@ -21373,6 +21373,36 @@ export function issueRoutes(
           logger.warn({ err, issueId: id }, "failed to resolve @-mentions");
         }
 
+        // A group's listening agent (Everest by default) takes a look once people go quiet.
+        if (isTeamChat(currentIssue)) {
+          teamChats.scheduleListen(
+            currentIssue,
+            {
+              author: { type: actorIsAgent ? "agent" : "user", id: actor.actorId },
+              commentId: comment.id,
+              wokeAgents: mentionedIds.length > 0,
+            },
+            (agentId, look) =>
+              heartbeat.wakeup(agentId, {
+                source: "automation",
+                triggerDetail: "system",
+                reason: "issue_comment_mentioned",
+                payload: { issueId: currentIssue.id, commentId: look.commentId },
+                requestedByActorType: "user",
+                requestedByActorId: look.requestedByUserId,
+                contextSnapshot: {
+                  issueId: currentIssue.id,
+                  taskId: currentIssue.id,
+                  commentId: look.commentId,
+                  wakeCommentId: look.commentId,
+                  wakeReason: "issue_comment_mentioned",
+                  source: "comment.mention",
+                  teamChatListen: true,
+                },
+              }),
+          );
+        }
+
         for (const mentionedId of mentionedIds) {
           if (
             (actorIsAgent && actor.actorId === mentionedId) ||

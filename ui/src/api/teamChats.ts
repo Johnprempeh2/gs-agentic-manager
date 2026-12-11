@@ -11,6 +11,8 @@ export const teamChatsApi = {
   addMembers: (chatId: string, data: Partial<AddTeamChatMembers>) =>
     api.post<TeamChatSummary>(`/team-chats/${chatId}/members`, data),
   setMuted: (chatId: string, muted: boolean) => api.put<TeamChatSummary>(`/team-chats/${chatId}/mute`, { muted }),
+  setListening: (chatId: string, agentId: string, listening: boolean) =>
+    api.put<TeamChatSummary>(`/team-chats/${chatId}/agents/${agentId}/listening`, { listening }),
   removeMember: (chatId: string, type: "user" | "agent", principalId: string) =>
     api.delete<TeamChatSummary>(`/team-chats/${chatId}/members/${type}/${encodeURIComponent(principalId)}`),
 };

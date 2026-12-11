@@ -25,6 +25,11 @@ export interface TeamChatMember {
   type: "user" | "agent";
   id: string;
   name: string;
+  /**
+   * Agents only: the agent listens to the whole chat and joins in when it can
+   * clearly help, without being @mentioned (the team's lead agent by default).
+   */
+  listening?: boolean;
 }
 
 export interface TeamChatSummary {
@@ -72,6 +77,44 @@ export type AddTeamChatMembers = z.infer<typeof addTeamChatMembersSchema>;
 
 export const setTeamChatMuteSchema = z.object({ muted: z.boolean() });
 export type SetTeamChatMute = z.infer<typeof setTeamChatMuteSchema>;
+
+export const setTeamChatListeningSchema = z.object({ listening: z.boolean() });
+export type SetTeamChatListening = z.infer<typeof setTeamChatListeningSchema>;
+
+/**
+ * How long a listening agent waits after the last message from a person before
+ * it reads the chat and decides whether to join in. Long enough that people
+ * finish their back and forth first; a new message restarts the wait.
+ */
+export const TEAM_CHAT_LISTEN_DELAY_MS = 45_000;
+
+/** At most one unprompted look at a chat by a listening agent in this window. */
+export const TEAM_CHAT_LISTEN_COOLDOWN_MS = 3 * 60_000;
+
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * Member agents a person named in plain words, the way people write in a
+ * group chat or a text ("Everest, can you...", "thanks everest"). Mention
+ * links, code and quotes are skipped so a pasted link or quoted message does
+ * not wake anyone. Whole words, any case.
+ */
+export function findNamedAgents(markdown: string, members: ReadonlyArray<{ id: string; name: string }>): string[] {
+  if (!markdown || !members.length) return [];
+  const text = markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/\[[^\]]*]\([^)]*\)/g, " ")
+    .replace(/^>.*$/gm, " ");
+  const found: string[] = [];
+  for (const member of members) {
+    const name = member.name.trim();
+    if (name.length < 2) continue;
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}_])@?${name.replace(ESCAPE_RE, "\\$&")}(?=$|[^\\p{L}\\p{N}_])`, "iu");
+    if (re.test(text)) found.push(member.id);
+  }
+  return found;
+}
 
 /** One line of a message for an alert: mention links read as their label; markdown punctuation is dropped. */
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };

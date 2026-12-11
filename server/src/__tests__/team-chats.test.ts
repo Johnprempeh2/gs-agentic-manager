@@ -46,7 +46,7 @@ const { teamChatRoutes } = await import("../routes/team-chats.js");
 const { buildPaperclipTaskMarkdown } = await import("../services/heartbeat.js");
 const { instanceSettingsService } = await import("../services/instance-settings.js");
 const { issueService } = await import("../services/issues.js");
-const { TEAM_CHAT_DIRECTIVE, teamChatService } = await import("../services/team-chats.js");
+const { TEAM_CHAT_DIRECTIVE, TEAM_CHAT_LISTEN_DIRECTIVE, teamChatService } = await import("../services/team-chats.js");
 const {
   describeEmbeddedPostgres,
   resetCompanyIssueFixtures,
@@ -248,6 +248,72 @@ describeEmbeddedPostgres("team chats", () => {
     expect(notes.map((n) => n.body).join("\n")).toContain("Comet is not in this chat");
   });
 
+  it("wakes a member agent a person names in plain words, never from an agent's words", async () => {
+    const { companyId, alice, a, b, chat } = await seed();
+    expect((await say(alice.actor, chat.id, "Beacon, can you check the venue?")).status).toBe(201);
+    await vi.waitFor(() => expect(wakes).toEqual([{ agentId: b.id, reason: "issue_comment_mentioned" }]));
+
+    wakes.length = 0;
+    expect((await say(alice.actor, chat.id, "Comet would know, or the beaconing team")).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+
+    const runA = await runFor(companyId, a.id, chat.id);
+    const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
+    expect((await fromA("Beacon might know")).status).toBe(201);
+    await settle();
+    expect(wakes).toEqual([]);
+  });
+
+  it("lets the lead agent listen in a group and join in once people go quiet", async () => {
+    process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS = "150";
+    try {
+      const { alice, a, b, chat } = await seed();
+      // Atlas is the lead (the oldest agent at the top of the chart), so it listens; Beacon does not.
+      expect(chat.members.find((m) => m.id === a.id)?.listening).toBe(true);
+      expect(chat.members.find((m) => m.id === b.id)?.listening).toBe(false);
+
+      expect((await say(alice.actor, chat.id, "should we move the launch to Friday?")).status).toBe(201);
+      await vi.waitFor(() => expect(wakes).toEqual([{ agentId: a.id, reason: "issue_comment_mentioned" }]), { timeout: 3000 });
+
+      // One look per cooldown, however much people keep talking.
+      wakes.length = 0;
+      expect((await say(alice.actor, chat.id, "or Monday")).status).toBe(201);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(wakes).toEqual([]);
+
+      const off = await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/agents/${a.id}/listening`).send({ listening: false });
+      expect(off.status).toBe(200);
+      expect((off.body as TeamChatSummary).members.find((m) => m.id === a.id)?.listening).toBe(false);
+      const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+      expect(notes.map((n) => n.body).join("\n")).toContain("asked Atlas to reply only when mentioned");
+
+      const markdown = buildPaperclipTaskMarkdown({
+        issue: { id: chat.id, identifier: chat.identifier, title: chat.title },
+        teamChatContext: "Members: ...",
+        teamChatListen: true,
+      });
+      expect(markdown).toContain(TEAM_CHAT_LISTEN_DIRECTIVE);
+      expect(markdown).not.toContain(TEAM_CHAT_DIRECTIVE);
+    } finally {
+      delete process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS;
+    }
+  });
+
+  it("does not look in while the message woke an agent, or when an agent spoke last", async () => {
+    process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS = "150";
+    try {
+      const { alice, a, b, chat } = await seed();
+      expect((await say(alice.actor, chat.id, `${mention(b)} what's the venue?`)).status).toBe(201);
+      await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([b.id]));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(wakes.map((w) => w.agentId)).toEqual([b.id]);
+      expect(wakes.some((w) => w.agentId === a.id)).toBe(false);
+    } finally {
+      delete process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS;
+    }
+  });
+
   it("stops agent-to-agent mentions after three hops until a person speaks", async () => {
     const { companyId, alice, a, b, chat } = await seed();
     const runA = await runFor(companyId, a.id, chat.id);
@@ -255,7 +321,7 @@ describeEmbeddedPostgres("team chats", () => {
     const fromA = (body: string) => request(agentApp(companyId, a.id, runA.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
     const fromB = (body: string) => request(agentApp(companyId, b.id, runB.id, alice.userId)).post(`/api/issues/${chat.id}/comments`).send({ body });
 
-    expect((await say(alice.actor, chat.id, `${mention(a)} plan the launch with Beacon`)).status).toBe(201);
+    expect((await say(alice.actor, chat.id, `${mention(a)} plan the launch with the others`)).status).toBe(201);
     await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([a.id]));
 
     for (const [post, target, hop] of [[fromA, b, 1], [fromB, a, 2], [fromA, b, 3]] as const) {

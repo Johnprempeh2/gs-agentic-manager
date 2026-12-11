@@ -554,6 +554,7 @@ import {
   addTeamChatMembersSchema,
   createDirectMessageSchema,
   createTeamChatSchema,
+  setTeamChatListeningSchema,
   setTeamChatMuteSchema,
 } from "@greatstone/shared";
 import {
@@ -1675,6 +1676,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/team-chats/{id}",
   "POST /api/team-chats/{id}/members",
   "PUT /api/team-chats/{id}/mute",
+  "PUT /api/team-chats/{id}/agents/{agentId}/listening",
   "DELETE /api/team-chats/{id}/members/{type}/{principalId}",
   "POST /api/intelligence/recommendations/{id}/task",
   "GET /api/companies/{companyId}/mailbox-oauth/apps",
@@ -16438,6 +16440,15 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "Mute or unmute a chat for the caller; a muted chat still alerts on @mentions",
   body: setTeamChatMuteSchema,
+  responses: teamChatResponses,
+});
+
+registerCurrentRoute({
+  method: "put",
+  path: "/api/team-chats/{id}/agents/{agentId}/listening",
+  tags: ["team-chats"],
+  summary: "Let a member agent join in by itself when it can help, or reply only when @mentioned",
+  body: setTeamChatListeningSchema,
   responses: teamChatResponses,
 });
 

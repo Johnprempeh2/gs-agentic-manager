@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { teamChatAlertReason } from "./team-chat.js";
+import { findNamedAgents, teamChatAlertReason } from "./team-chat.js";
 
 describe("teamChatAlertReason", () => {
   const john = { type: "user" as const, id: "john" };
@@ -37,5 +37,31 @@ describe("teamChatSnippet entities", () => {
     expect(teamChatSnippet("Oh nice&#x20;")).toBe("Oh nice");
     expect(teamChatSnippet("Fish &amp; chips &#8212; &#163;5")).toBe("Fish & chips — £5");
     expect(teamChatSnippet("a &bogus; b")).toBe("a &bogus; b");
+  });
+});
+
+describe("findNamedAgents", () => {
+  const members = [
+    { id: "everest", name: "Everest" },
+    { id: "mica", name: "Mica" },
+    { id: "ops", name: "Ops Lead" },
+  ];
+
+  it("finds an agent named in plain words, any case", () => {
+    expect(findNamedAgents("Everest, can you check the Hult deck?", members)).toEqual(["everest"]);
+    expect(findNamedAgents("thanks everest", members)).toEqual(["everest"]);
+    expect(findNamedAgents("@mica what do you think", members)).toEqual(["mica"]);
+    expect(findNamedAgents("ask ops lead and Mica", members)).toEqual(["mica", "ops"]);
+  });
+
+  it("needs a whole word", () => {
+    expect(findNamedAgents("Mount Everesting is not a name", members)).toEqual([]);
+    expect(findNamedAgents("Micaela joined", members)).toEqual([]);
+  });
+
+  it("skips links, code and quotes", () => {
+    expect(findNamedAgents("see [Everest](agent://everest)", members)).toEqual([]);
+    expect(findNamedAgents("run `everest --help`", members)).toEqual([]);
+    expect(findNamedAgents("> Everest said this\nok", members)).toEqual([]);
   });
 });

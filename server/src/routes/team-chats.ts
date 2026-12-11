@@ -4,6 +4,7 @@ import {
   addTeamChatMembersSchema,
   createDirectMessageSchema,
   createTeamChatSchema,
+  setTeamChatListeningSchema,
   setTeamChatMuteSchema,
 } from "@greatstone/shared";
 import { forbidden, notFound, unprocessable } from "../errors.js";
@@ -81,6 +82,13 @@ export function teamChatRoutes(db: Db, opts: { service?: TeamChatService } = {})
   router.put("/team-chats/:id/mute", validate(setTeamChatMuteSchema), async (req, res) => {
     const { chat, userId } = await loadChat(req);
     await chats.setMuted(chat, userId, req.body.muted);
+    res.json(await chats.summary(chat, userId));
+  });
+
+  // A member agent joins in by itself when it can help, or replies only when @mentioned.
+  router.put("/team-chats/:id/agents/:agentId/listening", validate(setTeamChatListeningSchema), async (req, res) => {
+    const { chat, userId } = await loadChat(req);
+    await chats.setListening(chat, req.params.agentId as string, req.body.listening, userId);
     res.json(await chats.summary(chat, userId));
   });
 

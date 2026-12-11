@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, Bot, User, UserPlus, X } from "lucide-react";
+import { Bell, Bot, Sparkles, User, UserPlus, X } from "lucide-react";
 import type { IssueComment, TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
@@ -34,6 +34,17 @@ import { teamChatLabel, teamChatMentionOptions } from "@/lib/team-chats";
 
 const THREAD_LIMIT = 200;
 const ALERTS_ASKED_KEY = "team-chat-desktop-alerts-asked";
+
+/** Who answers in a group without being asked, in one line under the members. */
+export function listeningHint(summary: Pick<TeamChatSummary, "members">): string {
+  const listening = summary.members.filter((member) => member.type === "agent" && member.listening).map((member) => member.name);
+  const agents = summary.members.filter((member) => member.type === "agent");
+  if (!agents.length) return "Add an agent to get help in this chat.";
+  if (!listening.length) return "Agents here reply when you mention them by name. Tap an agent's icon to let it join in.";
+  const who = listening.length === 1 ? listening[0] : `${listening.slice(0, -1).join(", ")} and ${listening.at(-1)}`;
+  const others = agents.length > listening.length ? " Other agents reply when you mention them by name." : "";
+  return `${who} ${listening.length === 1 ? "joins" : "join"} in when ${listening.length === 1 ? "it" : "they"} can help.${others}`;
+}
 
 /** One direct message or group chat (enableTeamChat). Messages are the chat issue's comments. */
 export function TeamChat() {
@@ -175,7 +186,22 @@ export function TeamChat() {
                 key={`${member.type}:${member.id}`}
                 className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
               >
-                {member.type === "agent" ? <Bot aria-hidden="true" className="size-3" /> : <User aria-hidden="true" className="size-3" />}
+                {member.type === "agent" && group ? (
+                  <button
+                    type="button"
+                    aria-pressed={member.listening === true}
+                    aria-label={member.listening ? `${member.name} joins in when it can help. Make it reply only when mentioned` : `Let ${member.name} join in when it can help`}
+                    title={member.listening ? "Joins in when it can help. Tap to make it reply only when mentioned." : "Replies only when mentioned. Tap to let it join in when it can help."}
+                    className={`-ml-0.5 rounded-full p-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-(length:--rad-3) focus-visible:ring-ring ${member.listening ? "text-primary" : ""}`}
+                    onClick={() => {
+                      void teamChatsApi.setListening(summary.id, member.id, !member.listening).then(updateSummary).catch(() =>
+                        pushToast({ title: `Could not change ${member.name}`, body: "Try again in a moment.", tone: "error" }),
+                      );
+                    }}
+                  >
+                    {member.listening ? <Sparkles aria-hidden="true" className="size-3" /> : <Bot aria-hidden="true" className="size-3" />}
+                  </button>
+                ) : member.type === "agent" ? <Bot aria-hidden="true" className="size-3" /> : <User aria-hidden="true" className="size-3" />}
                 <span>{member.id === userId ? "You" : member.name}</span>
                 {group && member.id !== userId && (
                   <button
@@ -211,7 +237,7 @@ export function TeamChat() {
           </ul>
           <FeatureTour tour={TEAM_CHAT_TOUR} onClose={scrollTeamChatToLatest} />
         </div>
-        {group && <p className="text-xs text-muted-foreground">Agents here reply only when you @mention them.</p>}
+        {group && <p className="text-xs text-muted-foreground">{listeningHint(summary)}</p>}
         {alertsPermission === "default" && !alertsAsked && (
           <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Bell aria-hidden="true" className="size-3.5 shrink-0" />

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   agents,
   authUsers,
+  heartbeatRuns,
   companies,
   companyMemberships,
   issueComments,
@@ -12,9 +13,12 @@ import {
 import {
   TEAM_CHAT_AGENT_HOP_LIMIT,
   TEAM_CHAT_CONTEXT_MESSAGES,
+  TEAM_CHAT_LISTEN_COOLDOWN_MS,
+  TEAM_CHAT_LISTEN_DELAY_MS,
   TEAM_CHAT_ORIGIN_KIND,
   directMessageOriginId,
   extractAgentMentionIds,
+  findNamedAgents,
   extractUserMentionIds,
   teamChatAgentHops,
   teamChatAlertReason,
@@ -38,11 +42,35 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up, summarise what happened since their last message: decisions made, open questions, who owes what, and anything waiting on them, in a few lines. When the chat agrees on work, offer to turn it into tasks (or create them when asked) and name the owner and date for each. When a thanks or an acknowledgement is all there is, do not reply.
+
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
+
+/**
+ * Guidance for a listening agent that looks at a group by itself, after the
+ * people in it went quiet for a moment. Nobody asked it anything, so the bar
+ * for speaking is high and saying nothing is the usual outcome.
+ */
+export const TEAM_CHAT_LISTEN_DIRECTIVE = `You listen in this team chat as the team's assistant. Nobody mentioned you: the people here paused, and you are taking a look, the way a great chief of staff glances at a group chat. Do not change this chat's status, assignee or documents, and do not create subtasks of it.
+
+Post one short message only when it clearly helps right now, for example:
+- a question in the chat nobody has answered that you can answer with facts (look them up in GSAM: tasks, projects, clients, calendar, memory);
+- work the people agreed on that nobody has captured: list it with an owner and a date and offer to make the tasks;
+- a decision they just made that is worth confirming in one line, so nobody remembers it differently;
+- a date, number or fact that conflicts with what you know;
+- a quicker or better route to what they are trying to do that they have not thought of.
+
+If none of these applies, or people are just chatting, joking or saying thanks, post nothing at all and finish. Never post that you have nothing to add. Never repeat what someone already said, and never answer a question that was put to another person by name. Do not mention other agents from here.`;
 
 const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
 const PUSH_WINDOW_MS = 2 * 60_000;
 const NOTICE_TITLE_LIMIT = 160;
+
+// ponytail: in-process timers for listening agents, shared by every service
+// instance; a restart drops a pending look, which only means the agent stays
+// quiet that once. Move to a table if the server ever runs as more than one process.
+const listenTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const lastListenAt = new Map<string, number>();
 
 export type TeamChatActor =
   | { type: "user"; id: string }
@@ -113,7 +141,12 @@ export async function chatStats(db: Db, issueIds: string[], userId: string): Pro
 
 export function teamChatService(
   db: Db,
-  options: { push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">; now?: () => number } = {},
+  options: {
+    push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">;
+    now?: () => number;
+    /** Test hook: how long a listening agent waits after people go quiet. */
+    listenDelayMs?: number;
+  } = {},
 ) {
   const issuesSvc = issueService(db);
   const push = options.push ?? pushNotificationService(db);
@@ -121,6 +154,7 @@ export function teamChatService(
   // ponytail: in-process throttle, one push per person per chat per window;
   // move to a table if the server ever runs as more than one process.
   const lastPushAt = new Map<string, number>();
+  const listenDelayMs = options.listenDelayMs ?? (Number(process.env.GSAM_TEAM_CHAT_LISTEN_DELAY_MS) || TEAM_CHAT_LISTEN_DELAY_MS);
 
   async function getChat(issueId: string): Promise<ChatIssue | null> {
     const [row] = await db
@@ -139,7 +173,12 @@ export function teamChatService(
 
   async function participants(issueId: string) {
     return db
-      .select({ type: issueParticipants.principalType, id: issueParticipants.principalId, mutedAt: issueParticipants.mutedAt })
+      .select({
+        type: issueParticipants.principalType,
+        id: issueParticipants.principalId,
+        mutedAt: issueParticipants.mutedAt,
+        listeningAt: issueParticipants.listeningAt,
+      })
       .from(issueParticipants)
       .where(eq(issueParticipants.issueId, issueId));
   }
@@ -193,6 +232,34 @@ export function teamChatService(
     return rows.map((row) => ({ type: row.type as TeamChatActor["type"], id: row.id }));
   }
 
+  /**
+   * The company's lead agent (Everest) listens in any group it joins, so it
+   * helps without being @mentioned. Members can turn that off per chat.
+   */
+  async function listenIfLead(chat: { id: string; companyId: string }, added: TeamChatActor[]) {
+    const agentIds = added.filter((member) => member.type === "agent").map((member) => member.id);
+    if (!agentIds.length) return;
+    try {
+      const { resolveExecutives } = await import("./agent-messages.js");
+      const chart = await db
+        .select({ id: agents.id, name: agents.name, role: agents.role, title: agents.title, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+        .from(agents)
+        .where(eq(agents.companyId, chat.companyId));
+      const { leadId } = resolveExecutives(chart);
+      if (!leadId || !agentIds.includes(leadId)) return;
+      await db
+        .update(issueParticipants)
+        .set({ listeningAt: new Date() })
+        .where(and(
+          eq(issueParticipants.issueId, chat.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, leadId),
+        ));
+    } catch (err) {
+      logger.warn({ err, issueId: chat.id }, "team chat lead listening default failed");
+    }
+  }
+
   async function createChat(companyId: string, actorUserId: string, input: { title: string; originId: string | null }) {
     const issue = await issuesSvc.create(companyId, {
       title: input.title,
@@ -226,7 +293,13 @@ export function teamChatService(
     if (!chats.length) return [];
     const ids = chats.map((chat) => chat.id);
     const memberRows = await db
-      .select({ issueId: issueParticipants.issueId, type: issueParticipants.principalType, id: issueParticipants.principalId, mutedAt: issueParticipants.mutedAt })
+      .select({
+        issueId: issueParticipants.issueId,
+        type: issueParticipants.principalType,
+        id: issueParticipants.principalId,
+        mutedAt: issueParticipants.mutedAt,
+        listeningAt: issueParticipants.listeningAt,
+      })
       .from(issueParticipants)
       .where(inArray(issueParticipants.issueId, ids));
     const nameOf = await names(memberRows);
@@ -236,7 +309,12 @@ export function teamChatService(
         const stat = byIssue.get(chat.id);
         const members: TeamChatMember[] = memberRows
           .filter((row) => row.issueId === chat.id)
-          .map((row) => ({ type: row.type, id: row.id, name: nameOf(row.type, row.id) }));
+          .map((row) => ({
+            type: row.type,
+            id: row.id,
+            name: nameOf(row.type, row.id),
+            ...(row.type === "agent" ? { listening: row.listeningAt !== null } : {}),
+          }));
         return {
           id: chat.id,
           identifier: chat.identifier,
@@ -334,6 +412,7 @@ export function teamChatService(
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
       const chat = (await getChat(issue.id))!;
+      await listenIfLead(chat, added);
       await announceAdded(chat, actorUserId, added, { created: true });
       return chat;
     },
@@ -368,7 +447,38 @@ export function teamChatService(
         ...userIds.map((id) => ({ type: "user" as const, id })),
         ...agentIds.map((id) => ({ type: "agent" as const, id })),
       ]);
+      await listenIfLead(chat, added);
       await announceAdded(chat, actorUserId, added);
+    },
+
+    /** Let a member agent join in by itself when it can help, or only when @mentioned. */
+    async setListening(chat: ChatIssue, agentId: string, listening: boolean, actorUserId: string) {
+      if (isDirect(chat)) throw unprocessable("Agents listen only in group chats");
+      const updated = await db
+        .update(issueParticipants)
+        .set({ listeningAt: listening ? new Date() : null })
+        .where(and(
+          eq(issueParticipants.issueId, chat.id),
+          eq(issueParticipants.principalType, "agent"),
+          eq(issueParticipants.principalId, agentId),
+        ))
+        .returning({ id: issueParticipants.id });
+      if (!updated.length) throw notFound("That agent is not in this chat");
+      if (!listening) {
+        const timer = listenTimers.get(chat.id);
+        if (timer) clearTimeout(timer);
+        listenTimers.delete(chat.id);
+      }
+      try {
+        const nameOf = await names([{ type: "user", id: actorUserId }, { type: "agent", id: agentId }]);
+        const agentName = nameOf("agent", agentId);
+        await postNotice(chat, listening
+          ? `${nameOf("user", actorUserId)} asked ${agentName} to join in when it can help`
+          : `${nameOf("user", actorUserId)} asked ${agentName} to reply only when mentioned`);
+        await issuesSvc.markRead(chat.companyId, chat.id, actorUserId, new Date());
+      } catch (err) {
+        logger.warn({ err, issueId: chat.id }, "team chat listening notice failed");
+      }
     },
 
     async removeMember(chat: ChatIssue, member: TeamChatActor, actorUserId?: string) {
@@ -416,9 +526,19 @@ export function teamChatService(
      * mention is ignored. Call after the message is saved.
      */
     async agentsToWake(chat: { id: string; companyId: string }, body: string, author: TeamChatActor): Promise<string[]> {
-      const mentioned = [...new Set(extractAgentMentionIds(body))].filter((id) => !(author.type === "agent" && author.id === id));
+      const linked = extractAgentMentionIds(body);
+      const members = await participants(chat.id);
+      const memberAgentIds = members.filter((row) => row.type === "agent").map((row) => row.id);
+      // People write names, not links, especially from a phone: "Everest, can you...".
+      // Only a person's plain words count, so agents cannot wake each other that way.
+      let named: string[] = [];
+      if (author.type === "user" && memberAgentIds.length) {
+        const nameOf = await names(memberAgentIds.map((id) => ({ type: "agent", id })));
+        named = findNamedAgents(body, memberAgentIds.map((id) => ({ id, name: nameOf("agent", id) })));
+      }
+      const mentioned = [...new Set([...linked, ...named])].filter((id) => !(author.type === "agent" && author.id === id));
       if (!mentioned.length) return [];
-      const memberAgents = new Set((await participants(chat.id)).filter((row) => row.type === "agent").map((row) => row.id));
+      const memberAgents = new Set(memberAgentIds);
       const outside = mentioned.filter((id) => !memberAgents.has(id));
       let wake = mentioned.filter((id) => memberAgents.has(id));
       if (outside.length) {
@@ -443,6 +563,57 @@ export function teamChatService(
         }
       }
       return wake;
+    },
+
+    /**
+     * After a person's message in a group, wait for a quiet moment, then let
+     * one listening agent read the chat and decide whether to join in. A new
+     * message restarts the wait; a message that woke an agent cancels it (that
+     * agent is answering). Skipped while an agent run on the chat is going,
+     * when an agent spoke last, and within the cooldown.
+     */
+    scheduleListen(
+      chat: { id: string; companyId: string; originId?: string | null },
+      trigger: { author: TeamChatActor; commentId: string; wokeAgents: boolean },
+      wake: (agentId: string, input: { commentId: string; requestedByUserId: string }) => Promise<unknown>,
+    ) {
+      const pending = listenTimers.get(chat.id);
+      if (pending) clearTimeout(pending);
+      listenTimers.delete(chat.id);
+      if (trigger.author.type !== "user" || trigger.wokeAgents) return;
+      if (isDirect({ originId: chat.originId ?? null })) return;
+      const timer = setTimeout(() => {
+        listenTimers.delete(chat.id);
+        void (async () => {
+          const at = now();
+          if ((lastListenAt.get(chat.id) ?? 0) + TEAM_CHAT_LISTEN_COOLDOWN_MS > at) return;
+          const listener = (await participants(chat.id))
+            .filter((row) => row.type === "agent" && row.listeningAt !== null)
+            .sort((a, b) => a.listeningAt!.getTime() - b.listeningAt!.getTime())[0];
+          if (!listener) return;
+          const [latest] = await db
+            .select({ id: issueComments.id, authorAgentId: issueComments.authorAgentId, authorUserId: issueComments.authorUserId })
+            .from(issueComments)
+            .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.authorType} is distinct from 'system'`))
+            .orderBy(desc(issueComments.createdAt))
+            .limit(1);
+          if (!latest || latest.authorAgentId || !latest.authorUserId) return;
+          const [active] = await db
+            .select({ id: heartbeatRuns.id })
+            .from(heartbeatRuns)
+            .where(and(
+              eq(heartbeatRuns.companyId, chat.companyId),
+              inArray(heartbeatRuns.status, ["queued", "running"]),
+              sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${chat.id}`,
+            ))
+            .limit(1);
+          if (active) return;
+          lastListenAt.set(chat.id, at);
+          await wake(listener.id, { commentId: latest.id, requestedByUserId: latest.authorUserId });
+        })().catch((err) => logger.warn({ err, issueId: chat.id }, "team chat listening look failed"));
+      }, listenDelayMs);
+      timer.unref?.();
+      listenTimers.set(chat.id, timer);
     },
 
     /** The last messages as quoted context for a woken agent. */

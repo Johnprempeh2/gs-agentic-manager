@@ -12,7 +12,7 @@ import { bindLegacyBoardUserId } from "./board-identity.js";
 import { toolActionDeliveryService } from "./tool-action-delivery.js";
 import { githubBotConnectionIdsForRun } from "./chat-github-tools.js";
 import { readQueuedInteractionResponse } from "./queued-interaction-response.js";
-import { TEAM_CHAT_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
+import { TEAM_CHAT_DIRECTIVE, TEAM_CHAT_LISTEN_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
 import { AGENT_CHAT_DIRECTIVE, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
 import { PROCESS_IDENTITY_RECORDED, recordNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasAcknowledgedNativeReassignmentStopIntent, hasAcknowledgedNativeStopIntent, isAcknowledgedNativeStop, acknowledgedNativeStopExecutionHasStopped } from "./acknowledged-native-stop.js";
@@ -9019,6 +9019,8 @@ export function buildPaperclipTaskMarkdown(input: {
   boardQuestionDirective?: string | null;
   /** A team chat (enableTeamChat): the members and the recent thread. */
   teamChatContext?: string | null;
+  /** A listening agent looking at a group by itself (nobody mentioned it). */
+  teamChatListen?: boolean;
   ancestors?: Array<{
     id: string;
     identifier?: string | null;
@@ -9212,7 +9214,7 @@ export function buildPaperclipTaskMarkdown(input: {
         );
       }
     } else if (input.teamChatContext) {
-      lines.push("", "Team chat directive:", TEAM_CHAT_DIRECTIVE, "", input.teamChatContext);
+      lines.push("", "Team chat directive:", input.teamChatListen ? TEAM_CHAT_LISTEN_DIRECTIVE : TEAM_CHAT_DIRECTIVE, "", input.teamChatContext);
     } else if (issue.workMode === "ask") {
       lines.push(
         `- Work mode: ${quoteTaskScalar("ask")}`,
@@ -24239,7 +24241,8 @@ export function heartbeatService(
           }
         })()
         : null;
-      let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext });
+      const teamChatListen = Boolean(teamChatContext) && context.teamChatListen === true;
+      let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext, teamChatListen });
       if (phoneMirrorNote) taskMarkdown += `\n${phoneMirrorNote}`;
       if (isConversation(issueContext) && !taskSession && issueId) {
         markPrestart("wake_payload");
@@ -24251,6 +24254,7 @@ export function heartbeatService(
         taskPlan,
         boardQuestionDirective,
         teamChatContext,
+        teamChatListen,
         includeDescription: false,
       });
       const taskMarkdownCompactWithPhone = phoneMirrorNote && taskMarkdownCompact
