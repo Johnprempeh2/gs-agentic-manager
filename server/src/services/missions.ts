@@ -5,12 +5,14 @@ import {
   MISSION_CHECK_IN_HOURS,
   MISSION_ORIGIN_KIND,
   proposeMissionSchema,
+  updateMissionSchema,
   type MissionPlanPayload,
   type MissionProposalResult,
   type MissionStep,
   type MissionStepSummary,
   type MissionSummary,
   type ProposeMission,
+  type UpdateMission,
 } from "@greatstone/shared";
 import { notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
@@ -114,6 +116,17 @@ export function nextCheckInAt(from: Date, hours: number): Date {
     if (hour === CHECK_IN_HOUR_LONDON) return candidate.getTime() > from.getTime() ? candidate : new Date(candidate.getTime() + 86_400_000);
   }
   return target;
+}
+
+function londonDay(at: Date): string {
+  return at.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+}
+
+/** Paused by the person and not yet due to resume by itself. */
+export function isMissionPaused(plan: Pick<MissionPlanPayload, "pausedAt" | "pausedUntil">, at: Date): boolean {
+  if (!plan.pausedAt) return false;
+  if (!plan.pausedUntil) return true;
+  return plan.pausedUntil > londonDay(at);
 }
 
 /** The plan as a short text for a phone, where the card cannot show: steps, who, when. */
@@ -397,8 +410,9 @@ export function missionService(
         .where(and(eq(issues.companyId, companyId), inArray(issues.id, ids)))
       : [];
     const byId = new Map(issueRows.map((row) => [row.id, row]));
-    const summaries = scoped.map((row) => summarise(row, byId));
-    return filter.includeClosed ? summaries : summaries.filter((s) => s.status === "active" || s.status === "proposed");
+    const at = now();
+    const summaries = scoped.map((row) => summarise(row, byId, at));
+    return filter.includeClosed ? summaries : summaries.filter((s) => s.status === "active" || s.status === "paused" || s.status === "proposed");
   }
 
   /**
@@ -416,6 +430,7 @@ export function missionService(
         eq(approvals.type, MISSION_APPROVAL_TYPE),
         eq(approvals.status, "approved"),
         sql`${approvals.payload} ->> 'nextCheckInAt' <= ${at.toISOString()}`,
+        sql`(${approvals.payload} ->> 'pausedAt' is null or (${approvals.payload} ->> 'pausedUntil' is not null and ${approvals.payload} ->> 'pausedUntil' <= ${londonDay(at)}))`,
         sql`${issues.status} not in ('done', 'cancelled')`,
         sql`${issues.hiddenAt} is null`,
       ))
@@ -426,6 +441,8 @@ export function missionService(
       const plan = row.approval.payload as unknown as MissionPlanPayload;
       try {
         await setPayload(row.approval, {
+          // A pause with an end date ends here: this check-in is the restart.
+          ...(plan.pausedAt ? { pausedAt: null, pausedUntil: null } : {}),
           lastCheckInAt: at.toISOString(),
           nextCheckInAt: nextCheckInAt(at, MISSION_CHECK_IN_HOURS[plan.checkIn] ?? 48).toISOString(),
         });
@@ -521,6 +538,7 @@ export function missionService(
     let sent = 0;
     for (const row of open) {
       const plan = row.approval.payload as unknown as MissionPlanPayload;
+      if (isMissionPaused(plan, now())) continue;
       const ids = plan.stepIssueIds ?? {};
       const done = plan.steps.filter((step) => statusById.get(ids[step.key] ?? "") === "done").map((step) => step.key);
       const agentForReminders = row.assigneeAgentId ?? plan.proposedByAgentId;
@@ -582,7 +600,51 @@ export function missionService(
     return summary;
   }
 
-  return { propose, applyApproval, startFromReply, list, wakeDueCheckIns, notifyStepProgress, getForAgent };
+  /**
+   * The person changes a running mission in words; the agent that runs it
+   * passes the change on: pause (optionally until a date), resume, cancel,
+   * or a new check-in cadence.
+   */
+  async function update(companyId: string, agentId: string, approvalId: string, raw: UpdateMission, meta: { runId?: string | null } = {}): Promise<MissionSummary> {
+    const input = updateMissionSchema.parse(raw);
+    const before = await getForAgent(companyId, agentId, approvalId);
+    if (before.status !== "active" && before.status !== "paused") {
+      throw unprocessable(`This mission is ${before.status}; only a running or paused mission can be changed.`);
+    }
+    const [approval] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
+    const plan = approval!.payload as unknown as MissionPlanPayload;
+    const at = now();
+    const hours = MISSION_CHECK_IN_HOURS[input.checkIn ?? plan.checkIn] ?? 48;
+    if (input.action === "pause") {
+      if (input.until && input.until <= londonDay(at)) throw unprocessable("Pick a date after today to resume on, or leave until out.");
+      await setPayload(approval!, {
+        pausedAt: at.toISOString(),
+        pausedUntil: input.until ?? null,
+        ...(input.until ? { nextCheckInAt: nextCheckInAt(new Date(`${input.until}T00:00:00Z`), 0).toISOString() } : {}),
+      });
+    } else if (input.action === "resume") {
+      if (!plan.pausedAt) throw unprocessable("This mission is not paused.");
+      await setPayload(approval!, { pausedAt: null, pausedUntil: null, nextCheckInAt: nextCheckInAt(at, hours).toISOString() });
+    } else if (input.action === "check_in") {
+      await setPayload(approval!, { checkIn: input.checkIn!, nextCheckInAt: nextCheckInAt(at, hours).toISOString() });
+    } else {
+      const ids = [plan.missionIssueId, ...Object.values(plan.stepIssueIds ?? {})].filter((id): id is string => Boolean(id));
+      await db
+        .update(issues)
+        .set({ status: "cancelled", cancelledAt: at, updatedAt: at })
+        .where(and(eq(issues.companyId, companyId), inArray(issues.id, ids), sql`${issues.status} not in ('done', 'cancelled')`));
+      await setPayload(approval!, { cancelledAt: at.toISOString(), pausedAt: null, pausedUntil: null });
+    }
+    await logActivity(db, {
+      companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
+      action: { pause: "mission.paused", resume: "mission.resumed", cancel: "mission.cancelled", check_in: "mission.check_in_changed" }[input.action],
+      entityType: "issue", entityId: plan.missionIssueId ?? approvalId,
+      details: { approvalId, title: plan.title, ...(input.until ? { until: input.until } : {}), ...(input.checkIn ? { checkIn: input.checkIn } : {}), ...(input.reason ? { reason: input.reason } : {}) },
+    });
+    return getForAgent(companyId, agentId, approvalId);
+  }
+
+  return { propose, applyApproval, startFromReply, list, wakeDueCheckIns, notifyStepProgress, getForAgent, update };
 }
 
 const YES_START = /^\s*(yes|yeah|yep|yup|ya|sure|ok|okay|k|go|go ahead|go for it|do it|set it up|please do|sounds good|let'?s do it|let'?s go|approve|approved|perfect|great|lovely|brilliant|absolutely|definitely|100%|\u{1F44D})(?=$|[\s,.!:;)\u{1F44D}\u{1F3FB}-\u{1F3FF}])/iu;
@@ -609,7 +671,7 @@ function pickPlan(p: MissionPlanPayload): ProposeMission {
   };
 }
 
-function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: string; identifier: string | null }>): MissionSummary {
+function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: string; identifier: string | null }>, at: Date): MissionSummary {
   const p = row.payload as unknown as MissionPlanPayload;
   const steps: MissionStepSummary[] = (p.steps ?? []).map((step) => {
     const issueId = p.stepIssueIds?.[step.key] ?? null;
@@ -631,6 +693,7 @@ function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: str
   else if (row.status === "cancelled") status = "cancelled";
   else if (mission?.status === "done") status = "done";
   else if (mission?.status === "cancelled") status = "cancelled";
+  else if (isMissionPaused(p, at)) status = "paused";
   else status = "active";
   const closed = (s: string | null) => s === "done" || s === "cancelled";
   return {
@@ -644,7 +707,8 @@ function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: str
     missionIssueId: p.missionIssueId ?? null,
     missionIdentifier: mission?.identifier ?? p.missionIdentifier ?? null,
     checkIn: p.checkIn,
-    nextCheckInAt: status === "active" ? p.nextCheckInAt ?? null : null,
+    nextCheckInAt: status === "active" || (status === "paused" && p.pausedUntil) ? p.nextCheckInAt ?? null : null,
+    pausedUntil: status === "paused" ? p.pausedUntil ?? null : null,
     stepsDone: steps.filter((step) => step.status === "done").length,
     stepsTotal: steps.length,
     nextStep: steps.find((step) => step.issueId && !closed(step.status)) ?? null,
@@ -664,7 +728,7 @@ export const MISSION_CHAT_NOTE = [
   "",
   "Missions (you are this person's chief of staff):",
   "Listen for goals and errands that take real steps over days or weeks: a visa or passport, a move, a trip, a hire, a launch, a filing or tax return, a purchase, an event, a client deliverable. When you spot one, do not stop at an answer. Research what it really takes from official sources (requirements, fees, lead times, appointment slots, documents), then propose a mission: POST /api/agents/me/missions (MCP: missions_propose) with userId, title, outcome, targetDate, 3 to 12 steps (each with owner \"agent\" for what you or your team can do, such as research, drafting, filling forms, finding slots, or \"person\" for what only they can do, such as signing, paying, attending; dueDate working back from the deadline; after for order), a checklist of documents and things to gather, notes with sources, costs and risks, and checkIn (daily, every_2_days, twice_weekly or weekly). Write message in your own voice: what you will handle and the first thing you need from them.",
-  "They get one card (or an APPROVE code by text). Their yes sets up the tasks and check-ins at once; you are then woken to start. If they answer the card in words with a clear yes instead (\"yes\", \"go ahead\", a thumbs up), start it yourself: POST /api/agents/me/missions/{approvalId}/start with their message's commentId (MCP: missions_start_from_reply), then carry on. Propose only when it is real and worth it; if the deadline or a key fact is unknown, ask one short question first. Check GET /api/agents/me/missions before proposing so you never send a duplicate, and answer questions about a mission from it.",
+  "They get one card (or an APPROVE code by text). Their yes sets up the tasks and check-ins at once; you are then woken to start. If they answer the card in words with a clear yes instead (\"yes\", \"go ahead\", a thumbs up), start it yourself: POST /api/agents/me/missions/{approvalId}/start with their message's commentId (MCP: missions_start_from_reply), then carry on. Propose only when it is real and worth it; if the deadline or a key fact is unknown, ask one short question first. Check GET /api/agents/me/missions before proposing so you never send a duplicate, and answer questions about a mission from it. When they ask to pause it (\"park the visa till January\"), carry on, drop it, or hear from you more or less often, do it at once with PATCH /api/agents/me/missions/{approvalId} (MCP: missions_update) and confirm in one line.",
   "Standing orders: when they ask for something on a schedule (\"every Friday send me the new leads\", \"each morning check for a visa slot and tell me when one opens\"), set it up at once with POST /api/agents/me/standing-orders (MCP: standing_orders_create): title, full instructions, kind report or watch, a five-field cron in their time zone and a scheduleLabel as they would say it. List them with GET /api/agents/me/standing-orders and stop one with DELETE /api/agents/me/standing-orders/{routineId} when they ask.",
   "Also anticipate: when you notice something they will need next (a deadline coming up, a document expiring, a quicker or cheaper route, a risk), say it in one line and offer to handle it.",
 ].join("\n");

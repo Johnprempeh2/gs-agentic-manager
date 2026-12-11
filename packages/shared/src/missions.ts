@@ -124,7 +124,37 @@ export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "ch
   notifiedDoneKeys?: string[];
   /** Person steps already reminded about as their due date came near. */
   remindedKeys?: string[];
+  /** Paused by the person: no check-ins or reminders until pausedUntil (or until resumed). */
+  pausedAt?: string | null;
+  pausedUntil?: string | null;
+  cancelledAt?: string | null;
 }
+
+/**
+ * The person changes a running mission in words: "pause the visa until
+ * January", "carry on", "drop it", "check in weekly instead".
+ */
+export const MISSION_UPDATE_ACTIONS = ["pause", "resume", "cancel", "check_in"] as const;
+export const updateMissionSchema = z
+  .object({
+    action: z.enum(MISSION_UPDATE_ACTIONS),
+    /** pause only: resume by itself on this date. Leave out to pause until resumed. */
+    until: isoDate.optional(),
+    /** check_in only: the new cadence. */
+    checkIn: z.enum(MISSION_CHECK_IN_CADENCES).optional(),
+    /** In their words, kept on the record. */
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.action === "check_in" && !value.checkIn) {
+      ctx.addIssue({ code: "custom", path: ["checkIn"], message: "Give the new check-in cadence." });
+    }
+    if (value.until && value.action !== "pause") {
+      ctx.addIssue({ code: "custom", path: ["until"], message: "until is only for pause." });
+    }
+  });
+export type UpdateMission = z.infer<typeof updateMissionSchema>;
 
 /** The person typed yes instead of tapping: the agent passes their message. */
 export const startMissionFromReplySchema = z
@@ -150,7 +180,7 @@ export interface MissionStepSummary {
 
 export interface MissionSummary {
   approvalId: string;
-  status: "proposed" | "active" | "done" | "cancelled" | "declined";
+  status: "proposed" | "active" | "paused" | "done" | "cancelled" | "declined";
   title: string;
   outcome: string;
   targetDate: string | null;
@@ -160,6 +190,8 @@ export interface MissionSummary {
   missionIdentifier: string | null;
   checkIn: MissionCheckInCadence;
   nextCheckInAt: string | null;
+  /** Set while paused; null when paused until resumed. */
+  pausedUntil: string | null;
   stepsDone: number;
   stepsTotal: number;
   /** The first open step, by plan order. */

@@ -49,11 +49,16 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
 | `POST /api/agents/me/missions` | executive agent | Propose a plan to a person |
 | `GET /api/agents/me/missions` | agent | Missions it runs (`all=true` includes closed) |
 | `GET /api/agents/me/missions/{approvalId}` | agent | One mission with step status |
+| `PATCH /api/agents/me/missions/{approvalId}` | agent that runs it | `pause` (optional `until` date), `resume`, `cancel`, or `check_in` with a new cadence, as the person asked (MCP `missions_update`) |
 | `GET /api/companies/{companyId}/missions` | board | The signed-in person's missions |
 
 The mission state (task ids, next check-in) lives on the approval payload, so
 missions need no table of their own. A `mission_plan` approval cannot be made
 through the general approvals route.
+
+A paused mission gets no check-ins, reminders or progress texts. With `until`,
+the next check-in is 09:00 London that day and it restarts by itself; without
+it, it waits for `resume`. Cancelling closes the mission and its open steps.
 
 ## Missions strip
 

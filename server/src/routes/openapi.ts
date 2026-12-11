@@ -442,6 +442,7 @@ import {
   sendAgentMessageSchema,
   proposeMissionSchema,
   startMissionFromReplySchema,
+  updateMissionSchema,
   createStandingOrderSchema,
 } from "@greatstone/shared";
 import {
@@ -4113,6 +4114,15 @@ registry.registerPath({
   summary: "List the missions the current agent runs or proposed, with step progress",
   request: { query: z.object({ all: z.enum(["true", "1"]).optional(), userId: z.string().optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/agents/me/missions/{approvalId}",
+  tags: ["agents"],
+  summary: "Pause (optionally until a date), resume, cancel or change the check-in cadence of a mission the current agent runs, as the person asked",
+  request: { params: z.object({ approvalId: z.string().uuid() }), body: { content: { "application/json": { schema: updateMissionSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
 });
 
 registry.registerPath({

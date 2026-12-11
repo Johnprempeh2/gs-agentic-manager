@@ -34,6 +34,7 @@ function mission(extra: Partial<MissionSummary> = {}): MissionSummary {
     missionIdentifier: "GRE-9001",
     checkIn: "every_2_days",
     nextCheckInAt: null,
+    pausedUntil: null,
     stepsDone: 1,
     stepsTotal: 4,
     nextStep: { key: "appointment", title: "Attend the appointment", owner: "person", dueDate: "2027-02-10", issueId: "s2", identifier: "GRE-9003", status: "todo" },
@@ -48,6 +49,8 @@ describe("missionNextLine", () => {
     expect(missionNextLine(mission())).toBe("Next: Attend the appointment (You, by 10 Feb)");
     expect(missionNextLine(mission({ status: "proposed" }))).toBe("Waiting for your yes in chat");
     expect(missionNextLine(mission({ nextStep: null }))).toBe("Wrapping up");
+    expect(missionNextLine(mission({ status: "paused", pausedUntil: "2027-01-05" }))).toBe("Paused until 5 Jan");
+    expect(missionNextLine(mission({ status: "paused" }))).toBe("Paused until you say");
   });
 });
 

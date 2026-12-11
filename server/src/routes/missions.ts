@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import type { Db } from "@greatstone/db";
-import { proposeMissionSchema, startMissionFromReplySchema } from "@greatstone/shared";
+import { proposeMissionSchema, startMissionFromReplySchema, updateMissionSchema } from "@greatstone/shared";
 import { unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { missionService, type MissionService } from "../services/missions.js";
@@ -30,6 +30,12 @@ export function missionRoutes(db: Db, opts: { service?: MissionService } = {}) {
   router.post("/agents/me/missions/:approvalId/start", validate(startMissionFromReplySchema), async (req, res) => {
     const { agentId, companyId, runId } = agentActor(req);
     res.json(await missions.startFromReply(companyId, agentId, req.params.approvalId as string, req.body.commentId, { runId }));
+  });
+
+  /** The person asked to pause, resume, cancel or change check-ins on a mission this agent runs. */
+  router.patch("/agents/me/missions/:approvalId", validate(updateMissionSchema), async (req, res) => {
+    const { agentId, companyId, runId } = agentActor(req);
+    res.json(await missions.update(companyId, agentId, req.params.approvalId as string, req.body, { runId }));
   });
 
   /** The missions this agent runs or has proposed; ?all=true includes closed ones. */

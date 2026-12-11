@@ -14,6 +14,7 @@ function day(iso: string | null | undefined) {
 /** One line under the title: what happens next, and who it waits on. */
 export function missionNextLine(mission: MissionSummary): string {
   if (mission.status === "proposed") return "Waiting for your yes in chat";
+  if (mission.status === "paused") return mission.pausedUntil ? `Paused until ${day(mission.pausedUntil)}` : "Paused until you say";
   const next = mission.nextStep;
   if (!next) return mission.stepsTotal ? "Wrapping up" : "Starting";
   const due = day(next.dueDate);
@@ -40,7 +41,7 @@ export function MissionsStrip() {
     enabled: !!selectedCompanyId,
     refetchInterval: 5 * 60_000,
   });
-  const missions = (data ?? []).filter((mission) => mission.status === "active" || mission.status === "proposed");
+  const missions = (data ?? []).filter((mission) => mission.status === "active" || mission.status === "paused" || mission.status === "proposed");
   const repeats = (orders.data ?? []).filter((order) => order.status === "active");
   if (!missions.length && !repeats.length) return null;
   return (

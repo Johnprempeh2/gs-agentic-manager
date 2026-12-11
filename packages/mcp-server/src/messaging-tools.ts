@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createStandingOrderSchema, mcpToolHints, proposeMissionSchema, sendAgentMessageSchema } from "@greatstone/shared";
+import { createStandingOrderSchema, mcpToolHints, proposeMissionSchema, sendAgentMessageSchema, updateMissionSchema } from "@greatstone/shared";
 import type { PaperclipApiClient } from "./client.js";
 import { makeTool, type ToolDefinition } from "./tools.js";
 
@@ -63,6 +63,13 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
       mcpToolHints("write"),
       z.object({ approvalId: z.string().uuid(), commentId: z.string().uuid() }),
       async ({ approvalId, commentId }) => client.requestJson("POST", `/agents/me/missions/${encodeURIComponent(approvalId)}/start`, { body: { commentId } }),
+    ),
+    makeTool(
+      "missions_update",
+      "When the person asks to change a running mission in words, do it: action pause (until: a date to restart by itself, or leave out to pause until they say), resume, cancel (closes the mission and its open steps), or check_in with a new checkIn cadence. Add reason in their words. Confirm back in one line.",
+      mcpToolHints("write"),
+      z.object({ approvalId: z.string().uuid(), ...updateMissionSchema.shape }),
+      async ({ approvalId, ...body }) => client.requestJson("PATCH", `/agents/me/missions/${encodeURIComponent(approvalId)}`, { body }),
     ),
     makeTool(
       "missions_list",

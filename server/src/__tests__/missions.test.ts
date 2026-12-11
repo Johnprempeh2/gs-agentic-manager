@@ -1,7 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   activityLog,
   agents,
@@ -289,6 +289,44 @@ describeEmbeddedPostgres("missions", () => {
     expect(await svc.wakeDueCheckIns(heartbeat as never)).toEqual({ due: 0, woken: 0 });
     const [summary] = await svc.list(companyId, { userId: john, includeClosed: true });
     expect(summary!.status).toBe("done");
+  });
+
+  it("pauses until a date (no check-ins), restarts by itself on that day, changes cadence, and cancels with its open steps", async () => {
+    const { companyId, john, everest } = await seed();
+    const svc = service();
+    const proposed = await svc.propose(companyId, everest.id, visaPlan(john, { checkIn: "daily" }));
+    await ctx.db.update(approvals).set({ status: "approved" }).where(eq(approvals.id, proposed.approvalId));
+    const [row] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
+    const applied = await svc.applyApproval(row!, john);
+    const plan = applied.payload as unknown as MissionPlanPayload;
+    const app = agentApp(companyId, everest.id);
+    wakes.length = 0;
+
+    const bad = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "check_in" });
+    expect(bad.status).toBe(400);
+    const paused = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "pause", until: "2026-12-20", reason: "Travelling" });
+    expect(paused.status).toBe(200);
+    expect(paused.body).toMatchObject({ status: "paused", pausedUntil: "2026-12-20", nextCheckInAt: "2026-12-20T09:00:00.000Z" });
+
+    clock = new Date("2026-12-15T09:05:00Z");
+    expect(await svc.wakeDueCheckIns(heartbeat as never)).toEqual({ due: 0, woken: 0 });
+    clock = new Date("2026-12-20T09:05:00Z");
+    expect(await svc.wakeDueCheckIns(heartbeat as never)).toEqual({ due: 1, woken: 1 });
+    expect((await svc.getForAgent(companyId, everest.id, proposed.approvalId)).status).toBe("active");
+
+    const weekly = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "check_in", checkIn: "weekly" });
+    expect(weekly.body).toMatchObject({ checkIn: "weekly", nextCheckInAt: "2026-12-27T09:00:00.000Z" });
+    const resume = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "resume" });
+    expect(resume.status).toBe(422);
+
+    const cancelled = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "cancel", reason: "Trip off" });
+    expect(cancelled.body.status).toBe("cancelled");
+    const stepRows = await ctx.db.select({ status: issues.status }).from(issues).where(inArray(issues.id, Object.values(plan.stepIssueIds!)));
+    expect(stepRows.every((step) => step.status === "cancelled")).toBe(true);
+    const again = await request(app).patch(`/api/agents/me/missions/${proposed.approvalId}`).send({ action: "pause" });
+    expect(again.status).toBe(422);
+    const logged = await ctx.db.select({ action: activityLog.action }).from(activityLog).where(eq(activityLog.companyId, companyId));
+    expect(logged.map((entry) => entry.action)).toEqual(expect.arrayContaining(["mission.paused", "mission.check_in_changed", "mission.cancelled"]));
   });
 
   it("lists a person's missions with progress and the next open step", async () => {

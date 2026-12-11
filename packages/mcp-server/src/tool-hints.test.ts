@@ -21,6 +21,7 @@ const WRITES = [
   "messaging_send",
   "missions_propose",
   "missions_start_from_reply",
+  "missions_update",
   "standing_orders_create",
   "standing_orders_stop",
   "paperclipControlIssueWorkspaceServices",
