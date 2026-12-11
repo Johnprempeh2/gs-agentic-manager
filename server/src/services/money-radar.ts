@@ -18,11 +18,14 @@ export type MoneyRadarKind =
   | "deal_gone_quiet"
   | "close_date_passed"
   | "engagement_pack_waiting"
-  | "nda_waiting";
+  | "nda_waiting"
+  | "client_gone_quiet";
 
 export interface MoneyRadarFinding {
   kind: MoneyRadarKind;
-  caseId: string;
+  /** The CRM case; null for a client relationship with no open case. */
+  caseId: string | null;
+  organisationId?: string | null;
   title: string;
   pipeline: string;
   stage: string;
@@ -71,7 +74,15 @@ export const MONEY_RADAR_THRESHOLDS = {
   dealQuietDays: 14,
   engagementDays: 7,
   ndaDays: 7,
+  clientQuietDays: 45,
 } as const;
+
+/** A client organisation and the last time anything happened with it. */
+export interface MoneyRadarClient {
+  id: string;
+  name: string;
+  lastActivityAt: Date;
+}
 
 function num(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -104,6 +115,7 @@ const KIND_WEIGHT: Record<MoneyRadarKind, number> = {
   engagement_pack_waiting: 2,
   deal_gone_quiet: 1.5,
   nda_waiting: 1,
+  client_gone_quiet: 1.2,
 };
 
 /** Value at stake, weighted by kind and by how long it has been cold (capped at 60 days). */
@@ -113,8 +125,28 @@ function scoreOf(kind: MoneyRadarKind, value: number | null, quietDays: number) 
 }
 
 /** The rules, kept free of the database so they are easy to test and to read. */
-export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = new Date()): MoneyRadar {
+export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = new Date(), clients: readonly MoneyRadarClient[] = []): MoneyRadar {
   const findings: MoneyRadarFinding[] = [];
+  for (const client of clients) {
+    const quietDays = Math.max(0, Math.floor((now.getTime() - client.lastActivityAt.getTime()) / DAY_MS));
+    if (quietDays < MONEY_RADAR_THRESHOLDS.clientQuietDays) continue;
+    findings.push({
+      kind: "client_gone_quiet",
+      caseId: null,
+      organisationId: client.id,
+      title: client.name,
+      pipeline: "Clients",
+      stage: "Client",
+      organisation: client.name,
+      contact: null,
+      value: null,
+      currency: null,
+      quietDays,
+      why: `A client we have not touched in ${quietDays} days.`,
+      nextStep: "Draft a warm check-in with something useful for them (a result, an idea, an introduction), and look for the next piece of work.",
+      score: scoreOf("client_gone_quiet", null, quietDays),
+    });
+  }
   for (const row of rows) {
     if (row.stageKind === "done" || row.stageKind === "cancelled") continue;
     if (dealIsClosed(row.fields)) continue;
@@ -202,6 +234,7 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
     close_date_passed: 0,
     engagement_pack_waiting: 0,
     nda_waiting: 0,
+    client_gone_quiet: 0,
   } as Record<MoneyRadarKind, number>;
   for (const finding of findings) counts[finding.kind] += 1;
   return {
@@ -225,6 +258,7 @@ export function moneyRadarService(db: Db) {
           stageKind: pipelineStages.kind,
           stagePosition: pipelineStages.position,
           organisation: organisations.name,
+          organisationId: pipelineCases.organisationId,
           fields: pipelineCases.fields,
           ndaStatus: pipelineCases.ndaStatus,
           engagementStatus: pipelineCases.engagementStatus,
@@ -264,7 +298,21 @@ export function moneyRadarService(db: Db) {
           lastActivityAt: event && event > updated ? event : updated,
         };
       });
-      const radar = classifyMoneyRadar(cases, opts.now);
+      // Clients: the latest of the organisation's own update and any case of theirs.
+      const clientRows = await db
+        .select({ id: organisations.id, name: organisations.name, updatedAt: organisations.updatedAt, caseAt: max(pipelineCases.updatedAt) })
+        .from(organisations)
+        .leftJoin(pipelineCases, and(eq(pipelineCases.organisationId, organisations.id), eq(pipelineCases.companyId, companyId)))
+        .where(and(eq(organisations.companyId, companyId), eq(organisations.status, "client"), isNull(organisations.archivedAt), eq(organisations.isTestClient, false)))
+        .groupBy(organisations.id, organisations.name, organisations.updatedAt);
+      const openByOrganisation = new Set(rows.map((row) => row.organisationId).filter(Boolean));
+      const clients: MoneyRadarClient[] = clientRows
+        .filter((row) => !openByOrganisation.has(row.id))
+        .map((row) => {
+          const caseAt = row.caseAt ? new Date(row.caseAt) : null;
+          return { id: row.id, name: row.name, lastActivityAt: caseAt && caseAt > row.updatedAt ? caseAt : row.updatedAt };
+        });
+      const radar = classifyMoneyRadar(cases, opts.now, clients);
       const limit = Math.max(1, Math.min(opts.limit ?? 25, 200));
       return { ...radar, findings: radar.findings.slice(0, limit) };
     },

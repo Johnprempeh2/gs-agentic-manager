@@ -31,16 +31,20 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
     "- Write the follow-up they need, in the voice of the person who owns the relationship: short, specific, with a reason to reply now (a result, an idea, news about them). Never a bare \"just checking in\".",
     "- Ask for one yes: `POST /api/companies/{companyId}/approvals` with `type` `request_board_approval`, `issueIds` set to the case's task if it has one, and a `payload` with `title` (\"Send follow-up to <name>\"), `summary` (the full draft, ready to send), `recommendedAction` (what you will do on approval and when) and `risks`. If you have no tool that can send it yourself, say in `recommendedAction` that approving puts the draft in their hands to send.",
     "",
+    "## 1b. Replies waiting in Drafts",
+    "`GET /api/companies/{companyId}/mailboxes` lists the mailboxes assigned to you. For each, search the inbox for the last 3 days (`POST /api/companies/{companyId}/mailboxes/<mailboxId>/search` with `since`) for emails from clients, leads, partners or investors that still need the owner's answer: search the Sent folder for a reply first, and skip newsletters, receipts and notifications. For the five that matter most, read the email (`.../read`), write the reply in the owner's voice and save it to their Drafts (`POST .../draft` with `to`, `subject`, `text` and `inReplyTo` set to the email's Message-ID, so it sits in the same conversation). Never send. In the morning message say it plainly: \"3 replies are waiting in your Drafts: Ben (Acme), ...\".",
+    "",
     "## 2. Today, prepared",
-    "If you can read a calendar, for each meeting today write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
+    "`GET /api/agents/me/calendars/upcoming?hours=18` lists today's meetings for people who gave you their calendar link. For each, write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message; the server also wakes you before each one for a fresh brief. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
     "",
     "## 3. Stuck work, unstuck",
-    "Find tasks blocked for more than two days and agent runs that failed since yesterday. Fix what you can without a person: reassign, split, give missing context, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task.",
+    "`GET /api/agents/me/org-health` lists work past its due date or due tomorrow and not started (promises about to break), agents in error or failing again and again, paused agents holding work, and tasks stuck, blocked or unowned, each with the fix to try first. Work it from the top. Fix what you can without a person: reassign, split, give missing context, correct an agent's instructions, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task. Count what you fixed for the headline (\"I fixed 3 things in the team overnight\").",
     "",
     "## 4. One idea nobody asked for",
-    "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Prepare the first step so it is one yes away.",
+    "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Look outside too: a tender, grant, partner programme or request for proposals that fits what the company sells and closes soon. Prepare the first step so it is one yes away.",
     "",
     "## 5. The morning message",
+    "Before writing, read `GET /api/agents/me/messages/insights` and follow each person's advice there (when they answer, how long a message they read).",
     "For each person you may message (`GET /api/agents/me/messages/people`) who has something from this shift, send ONE message (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `night-shift-<YYYY-MM-DD>`). Write it like a sharp chief of staff, not a report:",
     "- First line: the headline, such as \"While you slept: 4 follow-ups drafted (about £38k at stake), 2 tasks unstuck, 1 thing needs you.\"",
     "- Then numbered items, each one line, each ending in what a yes does.",
@@ -53,17 +57,51 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
   ].join("\n"),
 } as const;
 
+/** Sunday evening (ideas lab, 11 Dec 2026): the week in a two-minute memo, and three bets for the next. */
+export const WEEKLY_MEMO_ROUTINE_ORIGIN_KIND = "weekly_memo";
+export const WEEKLY_MEMO_ROUTINE_TEMPLATE = {
+  title: "Sunday memo",
+  cronExpression: "0 18 * * 0",
+  timezone: "Europe/London",
+  triggerLabel: "Sundays at 18:00",
+  description: [
+    "Write each person you may message (`GET /api/agents/me/messages/people`) their Sunday memo: the week in two minutes, as their chief of staff would brief them before Monday.",
+    "",
+    "Gather the week: goals and their check-ins (`GET /api/companies/{companyId}/goals`), work finished and work stuck, the money radar (`GET /api/agents/me/money-radar`), new leads and deals that moved, and what they asked you for in chat.",
+    "",
+    "Then send ONE message per person (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `memo-<YYYY-MM-DD>`), written to be listened to, with `voice: true` if the send API accepts it:",
+    "1. The week in three lines: what moved, with numbers where you have them.",
+    "2. What is at risk, and what you are already doing about it.",
+    "3. Three bets for next week: the moves that would matter most, each with the first step you can take Monday morning.",
+    "If their decision journal (`GET /api/agents/me/decisions/lessons?userId=<id>`) has something new, add one line on what their decisions are teaching you, such as \"Your pricing calls keep landing; I'll pre-decide the small ones your way.\"",
+    "End with \"Shall I set the three bets up?\" When they say yes, make the tasks, assign them, and set watches so you report back as they land.",
+    "If the week had a win worth sharing (a client result, a launch, a lesson), also draft one short LinkedIn post about it in that person's own voice, without client names unless they are public, and send it as its own message for them to post or change.",
+    "Skip a person with nothing worth a memo. Close this task with one line: memos sent and to whom.",
+  ].join("\n"),
+} as const;
+
 export type EnsureNightShiftRoutineResult =
   | { status: "created"; routineId: string }
   | { status: "exists"; routineId: string }
   | { status: "skipped"; reason: "no_lead_agent" };
 
+type LeadRoutineTemplate = { title: string; cronExpression: string; timezone: string; triggerLabel: string; description: string };
+
 /** Create the lead agent's "Night shift" routine once. Safe to call more than once. */
 export async function ensureNightShiftRoutine(db: Db, companyId: string): Promise<EnsureNightShiftRoutineResult> {
+  return ensureLeadRoutine(db, companyId, NIGHT_SHIFT_ROUTINE_ORIGIN_KIND, NIGHT_SHIFT_ROUTINE_TEMPLATE);
+}
+
+/** Create the lead agent's "Sunday memo" routine once. Safe to call more than once. */
+export async function ensureWeeklyMemoRoutine(db: Db, companyId: string): Promise<EnsureNightShiftRoutineResult> {
+  return ensureLeadRoutine(db, companyId, WEEKLY_MEMO_ROUTINE_ORIGIN_KIND, WEEKLY_MEMO_ROUTINE_TEMPLATE);
+}
+
+async function ensureLeadRoutine(db: Db, companyId: string, originKind: string, template: LeadRoutineTemplate): Promise<EnsureNightShiftRoutineResult> {
   const existing = await db
     .select({ id: routines.id })
     .from(routines)
-    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, NIGHT_SHIFT_ROUTINE_ORIGIN_KIND)))
+    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, originKind)))
     .limit(1)
     .then((rows) => rows[0] ?? null);
   if (existing) return { status: "exists", routineId: existing.id };
@@ -76,7 +114,6 @@ export async function ensureNightShiftRoutine(db: Db, companyId: string): Promis
   if (!leadId) return { status: "skipped", reason: "no_lead_agent" };
 
   const svc = routineService(db);
-  const template = NIGHT_SHIFT_ROUTINE_TEMPLATE;
   const routine = await svc.create(
     companyId,
     {
@@ -91,7 +128,7 @@ export async function ensureNightShiftRoutine(db: Db, companyId: string): Promis
     },
     { agentId: null, userId: null },
   );
-  await db.update(routines).set({ originKind: NIGHT_SHIFT_ROUTINE_ORIGIN_KIND }).where(eq(routines.id, routine.id));
+  await db.update(routines).set({ originKind }).where(eq(routines.id, routine.id));
   await svc.createTrigger(
     routine.id,
     {
@@ -113,6 +150,8 @@ export async function ensureNightShiftRoutines(db: Db): Promise<number> {
   for (const row of rows) {
     const result = await ensureNightShiftRoutine(db, row.id);
     if (result.status === "created") created += 1;
+    const memo = await ensureWeeklyMemoRoutine(db, row.id);
+    if (memo.status === "created") created += 1;
   }
   return created;
 }

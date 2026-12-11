@@ -12,6 +12,7 @@ import { bindLegacyBoardUserId } from "./board-identity.js";
 import { toolActionDeliveryService } from "./tool-action-delivery.js";
 import { githubBotConnectionIdsForRun } from "./chat-github-tools.js";
 import { readQueuedInteractionResponse } from "./queued-interaction-response.js";
+import { assistantPlaybookNoteFor } from "./assistant-playbook.js";
 import { TEAM_CHAT_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
 import { missionChatNoteFor } from "./missions.js";
 import { AGENT_CHAT_DIRECTIVE, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
@@ -24244,12 +24245,20 @@ export function heartbeatService(
           }
         })()
         : null;
+      // Assistant playbook (ideas lab, 11 Dec 2026): agents that speak to people act ahead in direct chats.
+      const playbookNote = issueRef && isConversation(issueContext) && !isTeamChat(issueContext)
+        ? await assistantPlaybookNoteFor(db, agent.companyId, agent.id).catch((err) => {
+          logger.warn({ err, issueId: issueRef.id }, "assistant playbook unavailable");
+          return null;
+        })
+        : null;
       // Missions (11 Dec 2026): executives spot goals in direct chats and propose a plan.
       const missionNote = issueRef && isConversation(issueContext) && !isTeamChat(issueContext)
         ? await missionChatNoteFor(db, agent.companyId, agent.id)
         : null;
       let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext });
       if (phoneMirrorNote) taskMarkdown += `\n${phoneMirrorNote}`;
+      if (playbookNote) taskMarkdown += `\n${playbookNote}`;
       if (missionNote) taskMarkdown += `\n${missionNote}`;
       if (isConversation(issueContext) && !taskSession && issueId) {
         markPrestart("wake_payload");
