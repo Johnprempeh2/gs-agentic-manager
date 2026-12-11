@@ -249,8 +249,17 @@ export function TeamChat() {
             : "flex shrink-0 flex-col gap-2 border-b border-border pb-3"
         }
       >
-        <div className="flex items-start justify-between gap-2">
-          <ul aria-label="Members" data-tour="team-chat-members" className="flex flex-wrap items-center gap-1.5">
+        <div className={isMobile ? "flex items-center justify-between gap-2" : "flex items-start justify-between gap-2"}>
+          <ul
+            aria-label="Members"
+            data-tour="team-chat-members"
+            className={
+              // Phones: one row that scrolls sideways, so the header stays short and the messages keep the screen.
+              isMobile
+                ? "flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&>li]:shrink-0"
+                : "flex flex-wrap items-center gap-1.5"
+            }
+          >
             {summary.members.map((member) => (
               <li
                 key={`${member.type}:${member.id}`}
