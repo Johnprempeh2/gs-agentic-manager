@@ -264,6 +264,14 @@ jobs:
           path: packaging/windows/dist/
           retention-days: 7
 
+      # GRE-8311: this step's time swings 12-33 min across runs with no code
+      # change. The installer-logs artifact from two 32-33 min runs shows the
+      # "deps" phase (pnpm install writing node_modules under the gsamsmoke
+      # profile) taking 19 min there against 4.5 min on a 12 min run: not a
+      # sandbox-hub retry. Excluding those paths from Windows Defender was
+      # tried and ruled out: a run with the exclusion in place still took
+      # 33.5 min with the same 19 min deps phase. The real cause is still
+      # unknown.
       - name: Install, check and uninstall as a standard user
         shell: powershell
         run: |
