@@ -88,6 +88,7 @@ export function missionDescription(plan: MissionPlanPayload, personName: string,
     `- When it starts: begin your own steps now, and message ${personName} (POST /api/agents/me/messages, subjectKey "mission-${"{"}missionId${"}"}") with the first thing they need to do and by when. Keep it short.`,
     `- On each check-in (${CADENCE_WORDS[plan.checkIn]}): read the step tasks. Move what is stuck, do the next agent step, research anything that changed (rules, fees, slots, prices), and message ${personName} only with what needs them, what moved, or a quicker route you found. Say nothing when nothing changed and nothing is due.`,
     "- GSAM texts a reminder the day before a person step is due, and a short progress note as steps finish, so do not repeat those. On check-ins, chase what is overdue with exactly what to do and what to bring.",
+    "- At the end of each run, once you have done what you can, set this task to blocked with a one-line note on what it waits for. GSAM wakes you on it for each check-in and when every step is done, so do not poll.",
     "- If the plan needs to change, say so in chat and propose a new mission instead of quietly changing scope.",
     `- When every step is done, tell ${personName} it is done, with anything they should keep. Save a short playbook to memory (what it really took, costs, lead times, what to do differently) so the next mission like this is faster. Then mark this task done.`,
   );
@@ -256,7 +257,6 @@ export function missionService(
             actorResponsibleUserId: userId,
             trustExplicitResponsibleUserId: true,
             actorAgentId: agentId,
-            blockParentUntilDone: true,
             allowDuplicate: true,
             ...(blockers.length ? { blockedByIssueIds: blockers } : {}),
           } as never);
@@ -489,7 +489,7 @@ export function missionService(
    * owning agent tells the person at once what is done and what comes next.
    * The last step is left to the agent, which wraps the mission up itself.
    */
-  async function notifyStepProgress(): Promise<{ missions: number; sent: number }> {
+  async function notifyStepProgress(heartbeat?: IssueAssignmentWakeupDeps): Promise<{ missions: number; sent: number }> {
     const open = await db
       .select({ approval: approvals, missionStatus: issues.status, assigneeAgentId: issues.assigneeAgentId })
       .from(approvals)
@@ -518,7 +518,24 @@ export function missionService(
       const fresh = done.filter((key) => !told.has(key));
       if (!fresh.length) continue;
       await setPayload(row.approval, { notifiedDoneKeys: [...told, ...fresh] });
-      if (done.length >= plan.steps.length) continue;
+      if (done.length >= plan.steps.length) {
+        // Every step is done: the owning agent wraps the mission up.
+        const owner = row.assigneeAgentId ?? plan.proposedByAgentId;
+        const wake = heartbeat ?? options.heartbeat;
+        if (owner && wake && plan.missionIssueId) {
+          await queueIssueAssignmentWakeup({
+            heartbeat: wake,
+            issue: { id: plan.missionIssueId, assigneeAgentId: owner, status: row.missionStatus },
+            reason: "mission_steps_done",
+            mutation: "steps_done",
+            contextSource: "mission.steps_done",
+            requestedByActorType: "system",
+            requestedByActorId: "system",
+            responsibleUserId: plan.userId,
+          });
+        }
+        continue;
+      }
       const agentId = row.assigneeAgentId ?? plan.proposedByAgentId;
       if (!agentId) continue;
       const titles = plan.steps.filter((step) => fresh.includes(step.key)).map((step) => step.title);

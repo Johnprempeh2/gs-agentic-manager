@@ -26,7 +26,8 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
      person, with the plan, the checklist and the run instructions;
    - one child task per step: agent steps go to the agent (or the named
      agent), person steps go to the person, and `after` becomes blocked-by
-     links; every step blocks the mission until it is done;
+     links. The mission task is never blocked by its steps, because GSAM
+     cancels runs on a task with open blockers, and the agent must run on it;
    - agent steps with nothing before them wake at once; the owning agent wakes
      on the mission with `approval_approved`;
    - the first check-in is set at 09:00 London after the chosen cadence.
@@ -37,8 +38,9 @@ to do a Schengen visa application and it just wrote it like a normal workflow."
    left to the agent, which closes the mission itself. The scheduler also wakes the owning agent with `mission_check_in`
    when a check-in is due, and moves the next check-in first. The morning
    "Keep people posted" round also names each open mission's next step.
-5. **Finish.** When every step is done, the mission task wakes on its
-   blockers, and the agent tells the person and closes it.
+5. **Finish.** When every step is done, the sweep wakes the owning agent on
+   the mission with `mission_steps_done`; it tells the person, saves a short
+   playbook to memory, and closes it.
 
 ## API
 

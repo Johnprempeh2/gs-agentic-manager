@@ -1419,6 +1419,7 @@ const ISSUE_RESPONSIBLE_USER_WAKE_REASONS = new Set([
   "approval_approved",
   // Missions (11 Dec 2026): a check-in runs for the person the mission is for.
   "mission_check_in",
+  "mission_steps_done",
 ]);
 const SESSIONED_LOCAL_ADAPTERS = new Set([
   "claude_local",

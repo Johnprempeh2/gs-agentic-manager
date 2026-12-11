@@ -2164,7 +2164,7 @@ async function startServerWithDatabaseTeardown(
         // the owning agent for each due check-in.
         trackHeartbeatSchedulerWork((async () => {
           const missions = missionService(db as any);
-          const progress = await missions.notifyStepProgress();
+          const progress = await missions.notifyStepProgress(heartbeat);
           if (progress.sent > 0) logger.info({ ...progress }, "sent mission progress messages");
           return missions.wakeDueCheckIns(heartbeat);
         })()

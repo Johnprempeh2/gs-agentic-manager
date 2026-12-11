@@ -237,7 +237,9 @@ describeEmbeddedPostgres("missions", () => {
     const pairs = blocks.map((rel) => `${rel.issueId}>${rel.relatedIssueId}`);
     expect(pairs).toContain(`${requirements.id}>${form.id}`);
     expect(pairs).toContain(`${form.id}>${appointment.id}`);
-    for (const step of steps) expect(pairs).toContain(`${step.id}>${mission!.id}`);
+    // The mission itself is never blocked by its steps: a blocked task's runs are cancelled,
+    // and the owning agent must be able to run on it for check-ins.
+    expect(pairs.filter((pair) => pair.endsWith(`>${mission!.id}`))).toEqual([]);
 
     const links = await ctx.db.select().from(issueApprovals).where(eq(issueApprovals.approvalId, proposed.approvalId));
     expect(links.map((link) => link.issueId)).toEqual([mission!.id]);
@@ -323,8 +325,13 @@ describeEmbeddedPostgres("missions", () => {
     expect(last).toContain("Next, for you: Attend the TLScontact appointment, by Wed 10 Feb.");
     expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
 
+    wakes.length = 0;
     await ctx.db.update(issues).set({ status: "done" }).where(eq(issues.id, ids.appointment!));
     expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
+    const missionId = (applied.payload as unknown as MissionPlanPayload).missionIssueId!;
+    expect(wakes).toEqual([{ agentId: everest.id, reason: "mission_steps_done", issueId: missionId }]);
+    expect(await svc.notifyStepProgress()).toEqual({ missions: 1, sent: 0 });
+    expect(wakes).toHaveLength(1);
     const [after] = await ctx.db.select().from(approvals).where(eq(approvals.id, proposed.approvalId));
     expect((after!.payload as unknown as MissionPlanPayload).notifiedDoneKeys).toEqual(["requirements", "form", "appointment"]);
   });
