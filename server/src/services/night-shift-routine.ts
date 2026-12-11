@@ -32,7 +32,7 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
     "- Ask for one yes: `POST /api/companies/{companyId}/approvals` with `type` `request_board_approval`, `issueIds` set to the case's task if it has one, and a `payload` with `title` (\"Send follow-up to <name>\"), `summary` (the full draft, ready to send), `recommendedAction` (what you will do on approval and when) and `risks`. If you have no tool that can send it yourself, say in `recommendedAction` that approving puts the draft in their hands to send.",
     "",
     "## 2. Today, prepared",
-    "If you can read a calendar, for each meeting today write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
+    "`GET /api/agents/me/calendars/upcoming?hours=18` lists today's meetings for people who gave you their calendar link. For each, write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message; the server also wakes you before each one for a fresh brief. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
     "",
     "## 3. Stuck work, unstuck",
     "`GET /api/agents/me/org-health` lists agents in error or failing again and again, paused agents holding work, and tasks stuck, blocked or unowned, each with the fix to try first. Work it from the top. Fix what you can without a person: reassign, split, give missing context, correct an agent's instructions, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task. Count what you fixed for the headline (\"I fixed 3 things in the team overnight\").",

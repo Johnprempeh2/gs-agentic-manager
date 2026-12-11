@@ -96,6 +96,7 @@ import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { agentWatchRoutes } from "./routes/agent-watches.js";
 import { agentDecisionRoutes } from "./routes/agent-decisions.js";
+import { personCalendarRoutes } from "./routes/person-calendars.js";
 import { agentChartRoutes } from "./routes/agent-charts.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
 import { agentRoutes } from "./routes/agents.js";
@@ -869,6 +870,7 @@ export async function createApp(
   api.use(agentMessageRoutes(db));
   api.use(agentWatchRoutes(db));
   api.use(agentDecisionRoutes(db));
+  api.use(personCalendarRoutes(db));
   api.use(agentChartRoutes());
   api.use(teamsCatalogRoutes(db));
   // The setup-token login session service. The router builds it and hands it

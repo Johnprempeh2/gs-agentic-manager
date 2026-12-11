@@ -442,6 +442,7 @@ import {
   sendAgentMessageSchema,
   createAgentWatchSchema,
   logAgentDecisionSchema,
+  connectPersonCalendarSchema,
   reviewAgentDecisionSchema,
   agentChartSchema,
 } from "@greatstone/shared";
@@ -4218,6 +4219,59 @@ registry.registerPath({
   tags: ["agents"],
   summary: "An agent's decision journal and the lessons from it, for the board",
   request: { params: z.object({ agentId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/calendars",
+  tags: ["agents"],
+  summary: "List the calendars the current agent reads for people (the secret link is never returned)",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/calendars",
+  tags: ["agents"],
+  summary: "Read a person's private iCal link so the agent briefs them before each meeting and offers the follow-up after it",
+  request: { body: { content: { "application/json": { schema: connectPersonCalendarSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable, 429: r.tooManyRequests },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/calendars/upcoming",
+  tags: ["agents"],
+  summary: "Meetings in the next hours for the people this agent briefs, from the last calendar read (Everest and executive agents only)",
+  request: { query: z.object({ userId: z.string().optional(), hours: z.coerce.number().int().min(1).max(36).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/calendars/{calendarId}",
+  tags: ["agents"],
+  summary: "Stop reading a person's calendar",
+  request: { params: z.object({ calendarId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/calendars",
+  tags: ["agents"],
+  summary: "List the calendars an agent reads, for the board (no secret links)",
+  request: { params: z.object({ agentId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/{agentId}/calendars/{calendarId}/disconnect",
+  tags: ["agents"],
+  summary: "Stop an agent reading a calendar, from the board",
+  request: { params: z.object({ agentId: z.string().uuid(), calendarId: z.string().uuid() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 

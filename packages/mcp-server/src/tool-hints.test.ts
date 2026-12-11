@@ -23,6 +23,8 @@ const WRITES = [
   "watch_create",
   "decision_log",
   "decision_review",
+  "calendar_connect",
+  "calendar_disconnect",
   "paperclipControlIssueWorkspaceServices",
   "paperclipCreateApproval",
   "paperclipCreateIssue",
