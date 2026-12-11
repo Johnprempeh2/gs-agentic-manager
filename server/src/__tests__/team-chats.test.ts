@@ -98,10 +98,13 @@ describeEmbeddedPostgres("team chats", () => {
     return { userId, actor };
   }
 
+  // Agents made in the same millisecond tie for "oldest", so each one is a second newer than the last.
+  let agentClock = Date.now() - 3_600_000;
   async function addAgent(companyId: string, name: string, status = "idle") {
+    agentClock += 1000;
     const [agent] = await ctx.db
       .insert(agents)
-      .values({ companyId, name, role: "general", status, adapterType: "process", adapterConfig: {}, runtimeConfig: {}, permissions: {} })
+      .values({ companyId, name, role: "general", status, adapterType: "process", adapterConfig: {}, runtimeConfig: {}, permissions: {}, createdAt: new Date(agentClock) })
       .returning();
     return agent!;
   }
