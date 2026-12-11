@@ -17,6 +17,8 @@ export const teamChatsApi = {
   react: (chatId: string, commentId: string, emoji: string) =>
     api.put<TeamChatReactionSummary[]>(`/team-chats/${chatId}/messages/${commentId}/reactions`, { emoji }),
   openItems: (chatId: string) => api.get<TeamChatOpenItems>(`/team-chats/${chatId}/open-items`),
+  pin: (chatId: string, commentId: string, pinned: boolean) =>
+    api.put<TeamChatOpenItems>(`/team-chats/${chatId}/messages/${commentId}/pin`, { pinned }),
   polls: (chatId: string) => api.get<TeamChatPoll[]>(`/team-chats/${chatId}/polls`),
   createPoll: (chatId: string, poll: CreateTeamChatPoll) => api.post<IssueComment>(`/team-chats/${chatId}/polls`, poll),
   vote: (chatId: string, commentId: string, optionIds: string[]) =>

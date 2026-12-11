@@ -19,6 +19,7 @@ import {
   TEAM_CHAT_CONTEXT_MESSAGES,
   TEAM_CHAT_LISTEN_COOLDOWN_MS,
   TEAM_CHAT_LISTEN_DELAY_MS,
+  TEAM_CHAT_MAX_PINS,
   TEAM_CHAT_ORIGIN_KIND,
   directMessageOriginId,
   extractAgentMentionIds,
@@ -54,7 +55,7 @@ export const TEAM_CHAT_DIRECTIVE = `You were @mentioned in a team chat of people
 
 If the ask needs real work, create an ordinary task (with a project and an assignee), put a link to this chat and the message that asked in its description, then reply here with the task link. Small questions you answer directly.
 
-Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript). When you answer one message among several, reply to it: start your message with the line "> ↩ [Their name](#comment-{message id}): a few words of what they said", then a blank line, then your answer. A reply to your own message is addressed to you. When someone asks to be reminded, or the chat agrees to come back to something at a time, schedule it in this chat: POST /api/agents/me/messages with {"userId": the person who asked, "chatId": this chat's id, "sendAt": ISO 8601 with their time zone offset, "body": the reminder}, then confirm in one line with the day and time. GET /api/agents/me/messages/scheduled lists what you have waiting, and DELETE cancels one.
+Be the best assistant a team could have. Write like a person in a group chat: short, warm, no headings, no filler. When someone asks you to catch them up on the messages they missed, summarise those last messages for them by name: decisions made, open questions, who owes what, and anything waiting on them, in a few short lines. Lead with what needs them. When the chat agrees on work, put it in a suggested tasks card on this chat (POST /api/issues/{this chat's id}/interactions with kind "suggest_tasks" and continuationPolicy "none"; one task per action item, each with an assignee and, when you know it, a project; say the owner and date in the description). People tap to create them, and they become ordinary tasks linked to this chat. When someone simply asks you to do the work, create the tasks yourself. When people need to choose between options, start a poll instead of asking everyone in turn: POST /api/team-chats/{this chat's id}/polls with {"question", "options": [two to ten], "multiple": false}; the transcript shows the votes so far, and a notice says how it came out once everyone voted. When the chat makes a clear decision and you confirm it, start that message with "Decided:" so it joins the chat's list of decisions, and also save it to GSAM Memory if you have memory tools, so every agent remembers it. When a thanks or an acknowledgement is all there is, do not reply; at most react to it: PUT /api/team-chats/{this chat's id}/messages/{message id}/reactions with {"emoji": "👍"} (also ❤️ 😂 🎉 👀 ✅; message ids are in the transcript). When you answer one message among several, reply to it: start your message with the line "> ↩ [Their name](#comment-{message id}): a few words of what they said", then a blank line, then your answer. A reply to your own message is addressed to you. When someone asks to be reminded, or the chat agrees to come back to something at a time, schedule it in this chat: POST /api/agents/me/messages with {"userId": the person who asked, "chatId": this chat's id, "sendAt": ISO 8601 with their time zone offset, "body": the reminder}, then confirm in one line with the day and time. GET /api/agents/me/messages/scheduled lists what you have waiting, and DELETE cancels one. When the chat settles something people will need to find again (an address, a link, a final figure, a deadline, the agreed plan), pin that message to the top of the chat: PUT /api/team-chats/{this chat's id}/messages/{message id}/pin with {"pinned": true}. Pin sparingly; the chat keeps five pins.
 
 Mention another agent only when you need its help, and only agents who are members of this chat. Agents wake only when mentioned, and after ${TEAM_CHAT_AGENT_HOP_LIMIT} agent-to-agent mentions in a row nobody wakes until a person speaks.`;
 
@@ -893,6 +894,24 @@ export function teamChatService(
         const by = row.authorAgentId ? decisionAuthor("agent", row.authorAgentId) : row.authorUserId ? decisionAuthor("user", row.authorUserId) : "System";
         return [{ commentId: row.id, text, at: row.createdAt.toISOString(), by }];
       });
+      const pinRows = await db
+        .select({ id: issueComments.id, body: issueComments.body, metadata: issueComments.metadata, authorAgentId: issueComments.authorAgentId, authorUserId: issueComments.authorUserId })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.metadata} ? 'pinned'`))
+        .orderBy(sql`${issueComments.metadata}->'pinned'->>'at' desc`)
+        .limit(TEAM_CHAT_MAX_PINS);
+      const pinNames = await names(pinRows.flatMap((row) => [
+        ...(row.authorAgentId ? [{ type: "agent", id: row.authorAgentId }] : row.authorUserId ? [{ type: "user", id: row.authorUserId }] : []),
+        ...(row.metadata?.pinned ? [{ type: row.metadata.pinned.byType, id: row.metadata.pinned.byId }] : []),
+      ]));
+      const pinned = pinRows.flatMap((row) => {
+        const pin = row.metadata?.pinned;
+        if (!pin) return [];
+        const text = teamChatSnippet(parseTeamChatReply(row.body)?.text ?? row.body, 200);
+        if (!text) return [];
+        const author = row.authorAgentId ? pinNames("agent", row.authorAgentId) : row.authorUserId ? pinNames("user", row.authorUserId) : "System";
+        return [{ commentId: row.id, text, author, pinnedBy: pinNames(pin.byType, pin.byId), pinnedAt: pin.at }];
+      });
       return {
         tasks: open.map((row) => ({
           id: row.id,
@@ -906,7 +925,50 @@ export function teamChatService(
         openPolls: polls.map((poll) => ({ commentId: poll.commentId, question: poll.question, voted: poll.voted, people: poll.people })),
         pendingCards: cards.filter((card) => card.status === "pending").length,
         decisions,
+        pinned,
       };
+    },
+
+    /**
+     * Pin a message to the top of the chat, or take the pin off. A chat keeps
+     * at most TEAM_CHAT_MAX_PINS pins: pinning one more takes the oldest off.
+     * A new pin posts a short notice so everyone (agents too) sees what was pinned.
+     */
+    async pin(chat: { id: string; companyId: string }, actor: TeamChatActor, commentId: string, pinned: boolean) {
+      const [message] = await db
+        .select({ id: issueComments.id, body: issueComments.body, metadata: issueComments.metadata, authorType: issueComments.authorType })
+        .from(issueComments)
+        .where(and(eq(issueComments.id, commentId), eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt)));
+      if (!message) throw notFound("Message not found");
+      const was = message.metadata?.pinned ?? null;
+      if (pinned === !!was) return;
+      if (!pinned) {
+        await db
+          .update(issueComments)
+          .set({ metadata: sql`${issueComments.metadata} - 'pinned'` })
+          .where(eq(issueComments.id, commentId));
+        return;
+      }
+      const pin = { byType: actor.type, byId: actor.id, at: new Date().toISOString() };
+      await db
+        .update(issueComments)
+        .set({ metadata: sql`coalesce(${issueComments.metadata}, ${JSON.stringify({ version: 1, sections: [] })}::jsonb) || jsonb_build_object('pinned', ${JSON.stringify(pin)}::jsonb)` })
+        .where(eq(issueComments.id, commentId));
+      const stale = await db
+        .select({ id: issueComments.id })
+        .from(issueComments)
+        .where(and(eq(issueComments.issueId, chat.id), isNull(issueComments.deletedAt), sql`${issueComments.metadata} ? 'pinned'`))
+        .orderBy(sql`${issueComments.metadata}->'pinned'->>'at' desc`)
+        .offset(TEAM_CHAT_MAX_PINS);
+      if (stale.length) {
+        await db
+          .update(issueComments)
+          .set({ metadata: sql`${issueComments.metadata} - 'pinned'` })
+          .where(inArray(issueComments.id, stale.map((row) => row.id)));
+      }
+      const nameOf = await names([actor]);
+      const snippet = teamChatSnippet(parseTeamChatReply(message.body)?.text ?? message.body, 80);
+      await postNotice(chat, `${nameOf(actor.type, actor.id)} pinned a message${snippet ? `: "${snippet}"` : ""}`);
     },
 
     /** Add, take away or flip one member's reaction on a message in this chat. */
@@ -1014,7 +1076,7 @@ export function teamChatService(
         const poll = pollTallies.get(row.id);
         if (poll) body += `\n\n(Poll ${row.id}, votes so far: ${poll})`;
         const reacted = reactionLines.get(row.id);
-        return `[${row.createdAt.toISOString()}] ${who} (message ${row.id}${reacted ? `, reactions: ${reacted}` : ""}):\n${body.replace(/^/gm, "> ")}`;
+        return `[${row.createdAt.toISOString()}] ${who} (message ${row.id}${row.metadata?.pinned ? ", pinned" : ""}${reacted ? `, reactions: ${reacted}` : ""}):\n${body.replace(/^/gm, "> ")}`;
       });
       const roster = members.map((m) => {
         if (m.type === "agent") return `- ${memberNames(m.type, m.id)} (agent, mention as [@${memberNames(m.type, m.id)}](agent://${m.id}))`;

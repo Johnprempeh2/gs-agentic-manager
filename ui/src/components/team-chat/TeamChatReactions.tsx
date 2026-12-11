@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MessageCircleQuestion, Reply, SmilePlus } from "lucide-react";
+import { MessageCircleQuestion, Pin, PinOff, Reply, SmilePlus } from "lucide-react";
 import { TEAM_CHAT_REACTIONS, type TeamChatReactionSummary } from "@greatstone/shared";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,7 @@ export function TeamChatReactions({
   onToggle,
   onReply,
   askPrivately,
+  pin,
 }: {
   reactions?: TeamChatReactionSummary["reactions"];
   own?: boolean;
@@ -21,6 +22,8 @@ export function TeamChatReactions({
   onReply?: () => void;
   /** Ask the helper agent about this message in your own chat with it. */
   askPrivately?: { agentName: string; onAsk: () => void };
+  /** Pin this message to the top of the chat, or take the pin off. */
+  pin?: { pinned: boolean; onToggle: () => void };
 }) {
   const [picking, setPicking] = useState(false);
   return (
@@ -99,6 +102,21 @@ export function TeamChatReactions({
           )}
         >
           <MessageCircleQuestion aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : null}
+      {pin ? (
+        <button
+          type="button"
+          aria-label={pin.pinned ? "Unpin" : "Pin to the top of the chat"}
+          title={pin.pinned ? "Unpin" : "Pin to the top of the chat"}
+          aria-pressed={pin.pinned}
+          onClick={pin.onToggle}
+          className={cn(
+            "rounded-full p-0.5 text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            pin.pinned ? "text-primary" : !alwaysShowPicker && "opacity-0 group-hover/row:opacity-100",
+          )}
+        >
+          {pin.pinned ? <PinOff aria-hidden="true" className="size-3.5" /> : <Pin aria-hidden="true" className="size-3.5" />}
         </button>
       ) : null}
     </div>

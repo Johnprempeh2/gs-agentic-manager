@@ -505,6 +505,46 @@ describeEmbeddedPostgres("team chats", () => {
     expect(off.body[0].reactions[0].by.map((who: { id: string }) => who.id)).toEqual([a.id]);
   });
 
+  it("lets people and member agents pin messages to the top of the chat, five at most", async () => {
+    const { companyId, alice, bob, a, chat } = await seed();
+    const ids: string[] = [];
+    for (const text of ["Venue: 12 Dock Street", "Deck link https://example.test/deck", "Budget is 40k", "Deadline Friday", "Dress code smart", "Parking at the back"]) {
+      ids.push((await say(alice.actor, chat.id, text)).body.id as string);
+    }
+    const pin = (actor: BoardActor, id: string, pinned: boolean) =>
+      request(app(actor)).put(`/api/team-chats/${chat.id}/messages/${id}/pin`).send({ pinned });
+    expect((await pin(bob.actor, ids[0], true)).status).toBe(404);
+    expect((await request(app(alice.actor)).put(`/api/team-chats/${chat.id}/messages/${ids[0]}/pin`).send({})).status).toBe(400);
+    const first = await pin(alice.actor, ids[0], true);
+    expect(first.status).toBe(200);
+    expect(first.body.pinned).toEqual([expect.objectContaining({ commentId: ids[0], text: "Venue: 12 Dock Street" })]);
+    expect(first.body.pinned[0].pinnedBy).toBe(first.body.pinned[0].author);
+    const transcript = await teamChatService(ctx.db).transcript(chat.id);
+    expect(transcript).toContain(`(message ${ids[0]}, pinned)`);
+    expect(transcript).toContain(`${first.body.pinned[0].pinnedBy} pinned a message: "Venue: 12 Dock Street"`);
+
+    // A member agent pins too; the sixth pin takes the oldest off.
+    const runA = await runFor(companyId, a.id, chat.id);
+    const server = express();
+    server.use(express.json());
+    server.use((req, _res, next) => {
+      (req as any).actor = { type: "agent", agentId: a.id, companyId, runId: runA.id, source: "agent_jwt" };
+      next();
+    });
+    server.use("/api", teamChatRoutes(ctx.db));
+    server.use(errorHandler);
+    for (const id of ids.slice(1)) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect((await request(server).put(`/api/team-chats/${chat.id}/messages/${id}/pin`).send({ pinned: true })).status).toBe(200);
+    }
+    const items = (await request(app(alice.actor)).get(`/api/team-chats/${chat.id}/open-items`)).body;
+    expect(items.pinned.map((p: { commentId: string }) => p.commentId)).toEqual(ids.slice(1).reverse());
+    expect(items.pinned[0].pinnedBy).toBe("Atlas");
+
+    const off = await pin(alice.actor, ids[5], false);
+    expect(off.body.pinned.map((p: { commentId: string }) => p.commentId)).toEqual(ids.slice(1, 5).reverse());
+  });
+
   it("keeps team chats out of task lists and inbox counts, and counts unread per chat", async () => {
     const { companyId, alice, carol, chat } = await seed();
     await say(carol.actor, chat.id, "news for Alice");
