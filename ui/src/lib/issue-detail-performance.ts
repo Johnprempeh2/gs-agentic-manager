@@ -1,3 +1,6 @@
+import { useSyncExternalStore } from "react";
+import { holdShellBoot } from "./shell-boot";
+
 export const ISSUE_DETAIL_NAVIGATE_MARK = "issue-detail:navigate";
 export const ISSUE_DETAIL_HEADER_PAINT_MARK = "issue-detail:header-paint";
 export const ISSUE_DETAIL_CONTENT_PAINT_MARK = "issue-detail:content-paint";
@@ -16,8 +19,72 @@ function supportsPerformanceMarks(): boolean {
   return typeof window !== "undefined" && typeof performance !== "undefined" && typeof performance.mark === "function";
 }
 
+/**
+ * Whether the task page has painted its thread for the current navigation.
+ *
+ * The side panel (6,000 lines of properties UI and a dozen requests) and the
+ * page's secondary lists used to render and fetch in the same task as the
+ * thread, and the thread waited for them (GRE-8208). They now follow this
+ * flag, which flips once the content-paint mark is placed, or after
+ * CONTENT_PAINT_FALLBACK_MS if the thread never reports (an error page).
+ * Always true where marks are unavailable, and in unit tests.
+ */
+export const CONTENT_PAINT_FALLBACK_MS = 2_000;
+const alwaysPainted = !supportsPerformanceMarks() || import.meta.env.MODE === "test";
+let contentPainted = alwaysPainted;
+let paintFallback: ReturnType<typeof setTimeout> | null = null;
+let releaseShellBoot: (() => void) | null = null;
+const paintListeners = new Set<() => void>();
+
+function setContentPainted(painted: boolean): void {
+  if (paintFallback) {
+    clearTimeout(paintFallback);
+    paintFallback = null;
+  }
+  if (!painted && !alwaysPainted) {
+    paintFallback = setTimeout(() => setContentPainted(true), CONTENT_PAINT_FALLBACK_MS);
+    // The shell's badge requests wait for this paint too (lib/shell-boot).
+    releaseShellBoot ??= holdShellBoot();
+  }
+  const next = alwaysPainted || painted;
+  if (next) {
+    releaseShellBoot?.();
+    releaseShellBoot = null;
+  }
+  if (next === contentPainted) return;
+  contentPainted = next;
+  for (const listener of paintListeners) listener();
+}
+
+export function isIssueDetailContentPainted(): boolean {
+  return contentPainted;
+}
+
+/**
+ * A cold task URL: say at boot that a thread paint is coming, so the shell's
+ * badge requests wait for it even though the task's own requests (started by
+ * the page before the app's code ran) may already be answered when the shell
+ * mounts. The page's navigation effect takes over from here.
+ */
+export function expectIssueDetailContentPaint(): void {
+  setContentPainted(false);
+}
+
+export function subscribeIssueDetailContentPainted(listener: () => void): () => void {
+  paintListeners.add(listener);
+  return () => {
+    paintListeners.delete(listener);
+  };
+}
+
+/** True once the thread of the task on screen has painted; false again when a new task starts loading. */
+export function useIssueDetailContentPainted(): boolean {
+  return useSyncExternalStore(subscribeIssueDetailContentPainted, isIssueDetailContentPainted, isIssueDetailContentPainted);
+}
+
 export function beginIssueDetailNavigation(): void {
   issueDetailNavigationGeneration += 1;
+  setContentPainted(false);
   if (!supportsPerformanceMarks()) return;
 
   performance.clearMarks(ISSUE_DETAIL_NAVIGATE_MARK);
@@ -37,7 +104,11 @@ export function scheduleIssueDetailPaintMeasure(
   markName: typeof ISSUE_DETAIL_HEADER_PAINT_MARK | typeof ISSUE_DETAIL_CONTENT_PAINT_MARK,
   measureName: typeof ISSUE_DETAIL_HEADER_MEASURE | typeof ISSUE_DETAIL_CONTENT_MEASURE,
 ): void {
-  if (!supportsPerformanceMarks() || performance.getEntriesByName(measureName).length > 0) return;
+  const isContent = markName === ISSUE_DETAIL_CONTENT_PAINT_MARK;
+  if (!supportsPerformanceMarks() || performance.getEntriesByName(measureName).length > 0) {
+    if (isContent) setContentPainted(true);
+    return;
+  }
 
   const navigationGeneration = issueDetailNavigationGeneration;
   requestAnimationFrame(() => {
@@ -50,6 +121,7 @@ export function scheduleIssueDetailPaintMeasure(
       }
       performance.mark(markName);
       performance.measure(measureName, ISSUE_DETAIL_NAVIGATE_MARK, markName);
+      if (isContent) setContentPainted(true);
     });
   });
 }

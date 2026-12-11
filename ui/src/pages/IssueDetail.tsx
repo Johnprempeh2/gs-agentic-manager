@@ -12,6 +12,7 @@ import {
   Network,
 } from "lucide-react";
 import {
+  Suspense,
   useState,
   useMemo,
   useRef,
@@ -101,7 +102,14 @@ import { useIssueDetailDerivedState } from "./issue-detail/useIssueDetailDerived
 import { useIssueDetailQueries } from "./issue-detail/useIssueDetailQueries";
 import { useIssueAndComments } from "./issue-detail/useIssueAndComments";
 import { IssueDetailChatPanel } from "./issue-detail/IssueDetailChatPanel";
-import { IssueDetailClassicSections } from "./issue-detail/IssueDetailClassicSections";
+import { lazyPage } from "../lib/lazy-page";
+
+// The classic (non-chat) task interface: its sections, with the sub-task list,
+// documents and attachments they bring, load only when that interface is on (GRE-8208).
+const IssueDetailClassicSections = lazyPage(
+  () => import("./issue-detail/IssueDetailClassicSections"),
+  "IssueDetailClassicSections",
+);
 export { canBoardResolveRecoveryAction, shouldScrollIssueDetailToTopOnNavigation } from "./issue-detail/helpers";
 export type { AttributionActor } from "./issue-detail/IssueAttribution";
 
@@ -1220,6 +1228,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
 
           {taskChatShellEnabled ? null : pluginOutletsBlock}
 
+          {taskChatShellEnabled ? null : (
+          <Suspense fallback={null}>
           <IssueDetailClassicSections
             taskChatShellEnabled={taskChatShellEnabled}
             showRichSubIssuesSection={showRichSubIssuesSection}
@@ -1260,6 +1270,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
             setAttachmentDragActive={setAttachmentDragActive}
             handleAttachmentDrop={handleAttachmentDrop}
           />
+          </Suspense>
+          )}
 
           <ImageGalleryModal
             items={mediaGalleryItems}

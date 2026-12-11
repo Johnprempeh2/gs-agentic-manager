@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PAGE_SETTLE_MAX_WAIT_MS,
   SHELL_SETTLE_HARD_FALLBACK_MS,
+  holdShellBoot,
   isShellSettled,
   markShellSettled,
   resetShellBootForTests,
@@ -133,6 +134,44 @@ describe("shell boot gate (GRE-8197)", () => {
     expect(gate()).toBe("closed");
 
     await vi.advanceTimersByTimeAsync(SHELL_SETTLE_HARD_FALLBACK_MS);
+    flushSync(() => {});
+    expect(gate()).toBe("open");
+  });
+
+  it("a page holding the gate for its first paint keeps it closed until it lets go (GRE-8208)", async () => {
+    const release = holdShellBoot();
+    render(
+      <>
+        <GateReader />
+        <ShellBootProbe />
+      </>,
+    );
+    await flushReact();
+    expect(gate()).toBe("closed");
+
+    release();
+    await flushReact();
+    expect(gate()).toBe("open");
+
+    // Letting go twice, or after the gate opened, changes nothing.
+    release();
+    expect(isShellSettled()).toBe(true);
+  });
+
+  it("a hold that is never released still opens after the wait limit", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    holdShellBoot();
+    render(
+      <>
+        <GateReader />
+        <ShellBootProbe />
+      </>,
+    );
+    await vi.advanceTimersByTimeAsync(PAGE_SETTLE_MAX_WAIT_MS - 1);
+    flushSync(() => {});
+    expect(gate()).toBe("closed");
+
+    await vi.advanceTimersByTimeAsync(1);
     flushSync(() => {});
     expect(gate()).toBe("open");
   });
