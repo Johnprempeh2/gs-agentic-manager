@@ -11,6 +11,38 @@ pnpm metrics:collect --company <id> --window-days 7 --database-url postgres://�
 pnpm test:metrics                          # fixture tests for the definitions
 ```
 
+### Which database
+
+With no `--database-url` and no `$GSAM_METRICS_DATABASE_URL`, the collector
+reads the embedded Postgres of one instance: `$GSAM_HOME/instances/$GSAM_INSTANCE_ID`
+(default `~/.gsam` and `default`). The port is that instance's `config.json`
+`database.embeddedPostgresPort` (54329 when unset) and the password is its
+`secrets/embedded-postgres.password`. Name the instance you mean:
+
+| Instance | Command |
+|---|---|
+| Dev checkout instance (`pnpm dev`, `~/.gsam`) | `pnpm metrics:collect` |
+| Live app (`~/GSAM/live`, data in `~/GSAM/data`) | `GSAM_HOME=~/GSAM/data pnpm metrics:collect` |
+| Another instance id under a home | `GSAM_HOME=<home> GSAM_INSTANCE_ID=<id> pnpm metrics:collect` |
+| Any other loopback database | `pnpm metrics:collect --database-url postgres://paperclip:<password>@127.0.0.1:<port>/paperclip` |
+
+The live app is the one the baselines on GRE-1 measure. Only an operator task
+that is cleared to read it should run that row.
+
+Every report says what it read. `metrics.json` has
+`source: {origin, home, instanceId, hostPort, passwordFile, host, database, companyId}`
+(never the password); `origin` is `default instance`, `GSAM_METRICS_DATABASE_URL`
+or `--database-url`, and `home`, `instanceId` and `passwordFile` are null when a
+URL was given. The same line opens stdout and `metrics.md`:
+
+```text
+Database: 127.0.0.1:54329/paperclip · instance /home/me/.gsam/instances/default (default instance) · password /home/me/.gsam/instances/default/secrets/embedded-postgres.password
+```
+
+If Postgres refuses the login or nothing listens on the port, the collector
+stops before reading anything and names `GSAM_HOME` and `--database-url` as
+the fix (GRE-8206).
+
 The collector runs in a read-only transaction and accepts only loopback hosts.
 It writes `.lifecycle-baseline/metrics/<stamp>/metrics.{json,md}`, plus
 `.lifecycle-baseline/metrics/latest.json`, which the weekly budget check reads
