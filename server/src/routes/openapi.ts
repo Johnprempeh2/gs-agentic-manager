@@ -440,6 +440,8 @@ import {
   linkDeepDiveFileSchema,
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
+  createAgentWatchSchema,
+  agentChartSchema,
 } from "@greatstone/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_API_PATH,
@@ -4092,6 +4094,60 @@ registry.registerPath({
   summary: "List leads, deals and packs going cold, ranked by money at stake, each with the next step to draft (Everest and executive agents only)",
   request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/watches",
+  tags: ["agents"],
+  summary: "List the watches the current agent has running (all=true includes finished ones)",
+  request: { query: z.object({ all: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/watches",
+  tags: ["agents"],
+  summary: "Keep an eye on a page, task or deal; the server checks it cheaply and wakes the agent, or messages the person, only when it changes",
+  request: { body: { content: { "application/json": { schema: createAgentWatchSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable, 429: r.tooManyRequests },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/watches/{watchId}",
+  tags: ["agents"],
+  summary: "Stop one of the current agent's watches",
+  request: { params: z.object({ watchId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/watches",
+  tags: ["agents"],
+  summary: "List what an agent is keeping an eye on (all=true includes finished ones)",
+  request: { params: z.object({ agentId: z.string().uuid() }), query: z.object({ all: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/{agentId}/watches/{watchId}/cancel",
+  tags: ["agents"],
+  summary: "Stop one of an agent's watches from the board",
+  request: { params: z.object({ agentId: z.string().uuid(), watchId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/charts",
+  tags: ["agents"],
+  summary: "Draw a bar or line chart as a PNG for the agent to attach to a chat reply",
+  request: { body: { content: { "application/json": { schema: agentChartSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 422: r.unprocessable },
 });
 
 registry.registerPath({

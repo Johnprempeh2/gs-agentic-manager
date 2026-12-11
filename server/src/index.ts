@@ -147,6 +147,8 @@ import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
 import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
+import { agentWatchService } from "./services/agent-watches.js";
+import { speedToLeadService } from "./services/speed-to-lead.js";
 import { defaultConnectivityStateFile } from "./services/connectivity-watch.js";
 import { buildRuntimeApiCandidateUrls, choosePrimaryRuntimeApiUrl } from "./runtime-api.js";
 import { isLoopbackHost, rewriteLoopbackUrlPort } from "./url-utils.js";
@@ -2470,6 +2472,33 @@ async function startServerWithDatabaseTeardown(
       .catch((err) => logger.warn({ err }, "could not create Night shift routines"));
   }, 90_000);
   agentMessageRoutineTimer.unref?.();
+
+  // Watches (ideas lab, 11 Dec 2026): cheap checks agents set ("tell me when
+  // Ben replies"); an agent is woken, or a person messaged, only on a change.
+  if (heartbeat) {
+    const watches = agentWatchService(db as any, { heartbeat });
+    // Speed to lead: a fresh website enquiry wakes the lead agent within a minute.
+    const speedToLead = speedToLeadService(db as any, { heartbeat });
+    let watchSweepRunning = false;
+    const watchSweep = setInterval(() => {
+      if (watchSweepRunning) return;
+      watchSweepRunning = true;
+      void watches
+        .sweep()
+        .then((tally) => {
+          if (tally.fired) logger.info({ tally }, "watches fired");
+        })
+        .then(() => speedToLead.sweep())
+        .then((woken) => {
+          if (woken) logger.info({ woken }, "speed to lead: lead agent woken for new enquiries");
+        })
+        .catch((err) => logger.warn({ err }, "watch sweep failed"))
+        .finally(() => {
+          watchSweepRunning = false;
+        });
+    }, 60_000);
+    watchSweep.unref?.();
+  }
 
   if (config.databaseBackupEnabled) {
     const backupIntervalMs = config.databaseBackupIntervalMinutes * 60 * 1000;

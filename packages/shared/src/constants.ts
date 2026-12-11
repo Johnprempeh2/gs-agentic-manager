@@ -489,6 +489,8 @@ export const ROUTINE_ISSUE_ORIGIN_KINDS = [
   "memory_steward_grant_renewal",
   "looks_finished_review",
   "decision_stall_recovery",
+  // A watch an agent set fired (ideas lab, 11 Dec 2026).
+  "agent_watch",
 ] as const;
 
 export function isRoutineIssueOriginKind(originKind: string | null | undefined): boolean {

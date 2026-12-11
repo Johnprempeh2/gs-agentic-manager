@@ -3046,6 +3046,13 @@
       "when": 1796461465345,
       "tag": "0436_intelligence_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 437,
+      "version": "7",
+      "when": 1796965450179,
+      "tag": "0437_agent_watches",
+      "breakpoints": true
     }
   ]
 }

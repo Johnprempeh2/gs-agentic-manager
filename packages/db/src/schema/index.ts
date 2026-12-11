@@ -315,3 +315,4 @@ export {
   deepDiveRoadmapItems,
   deepDiveRoadmapKpis,
 } from "./deep_dive_traceability.js";
+export { agentWatches } from "./agent_watches.js";

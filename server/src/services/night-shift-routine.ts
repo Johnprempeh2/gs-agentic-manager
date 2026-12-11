@@ -38,7 +38,7 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
     "Find tasks blocked for more than two days and agent runs that failed since yesterday. Fix what you can without a person: reassign, split, give missing context, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task.",
     "",
     "## 4. One idea nobody asked for",
-    "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Prepare the first step so it is one yes away.",
+    "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Look outside too: a tender, grant, partner programme or request for proposals that fits what the company sells and closes soon. Prepare the first step so it is one yes away.",
     "",
     "## 5. The morning message",
     "For each person you may message (`GET /api/agents/me/messages/people`) who has something from this shift, send ONE message (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `night-shift-<YYYY-MM-DD>`). Write it like a sharp chief of staff, not a report:",
@@ -53,17 +53,50 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
   ].join("\n"),
 } as const;
 
+/** Sunday evening (ideas lab, 11 Dec 2026): the week in a two-minute memo, and three bets for the next. */
+export const WEEKLY_MEMO_ROUTINE_ORIGIN_KIND = "weekly_memo";
+export const WEEKLY_MEMO_ROUTINE_TEMPLATE = {
+  title: "Sunday memo",
+  cronExpression: "0 18 * * 0",
+  timezone: "Europe/London",
+  triggerLabel: "Sundays at 18:00",
+  description: [
+    "Write each person you may message (`GET /api/agents/me/messages/people`) their Sunday memo: the week in two minutes, as their chief of staff would brief them before Monday.",
+    "",
+    "Gather the week: goals and their check-ins (`GET /api/companies/{companyId}/goals`), work finished and work stuck, the money radar (`GET /api/agents/me/money-radar`), new leads and deals that moved, and what they asked you for in chat.",
+    "",
+    "Then send ONE message per person (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `memo-<YYYY-MM-DD>`), written to be listened to, with `voice: true` if the send API accepts it:",
+    "1. The week in three lines: what moved, with numbers where you have them.",
+    "2. What is at risk, and what you are already doing about it.",
+    "3. Three bets for next week: the moves that would matter most, each with the first step you can take Monday morning.",
+    "End with \"Shall I set the three bets up?\" When they say yes, make the tasks, assign them, and set watches so you report back as they land.",
+    "If the week had a win worth sharing (a client result, a launch, a lesson), also draft one short LinkedIn post about it in that person's own voice, without client names unless they are public, and send it as its own message for them to post or change.",
+    "Skip a person with nothing worth a memo. Close this task with one line: memos sent and to whom.",
+  ].join("\n"),
+} as const;
+
 export type EnsureNightShiftRoutineResult =
   | { status: "created"; routineId: string }
   | { status: "exists"; routineId: string }
   | { status: "skipped"; reason: "no_lead_agent" };
 
+type LeadRoutineTemplate = { title: string; cronExpression: string; timezone: string; triggerLabel: string; description: string };
+
 /** Create the lead agent's "Night shift" routine once. Safe to call more than once. */
 export async function ensureNightShiftRoutine(db: Db, companyId: string): Promise<EnsureNightShiftRoutineResult> {
+  return ensureLeadRoutine(db, companyId, NIGHT_SHIFT_ROUTINE_ORIGIN_KIND, NIGHT_SHIFT_ROUTINE_TEMPLATE);
+}
+
+/** Create the lead agent's "Sunday memo" routine once. Safe to call more than once. */
+export async function ensureWeeklyMemoRoutine(db: Db, companyId: string): Promise<EnsureNightShiftRoutineResult> {
+  return ensureLeadRoutine(db, companyId, WEEKLY_MEMO_ROUTINE_ORIGIN_KIND, WEEKLY_MEMO_ROUTINE_TEMPLATE);
+}
+
+async function ensureLeadRoutine(db: Db, companyId: string, originKind: string, template: LeadRoutineTemplate): Promise<EnsureNightShiftRoutineResult> {
   const existing = await db
     .select({ id: routines.id })
     .from(routines)
-    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, NIGHT_SHIFT_ROUTINE_ORIGIN_KIND)))
+    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, originKind)))
     .limit(1)
     .then((rows) => rows[0] ?? null);
   if (existing) return { status: "exists", routineId: existing.id };
@@ -76,7 +109,6 @@ export async function ensureNightShiftRoutine(db: Db, companyId: string): Promis
   if (!leadId) return { status: "skipped", reason: "no_lead_agent" };
 
   const svc = routineService(db);
-  const template = NIGHT_SHIFT_ROUTINE_TEMPLATE;
   const routine = await svc.create(
     companyId,
     {
@@ -91,7 +123,7 @@ export async function ensureNightShiftRoutine(db: Db, companyId: string): Promis
     },
     { agentId: null, userId: null },
   );
-  await db.update(routines).set({ originKind: NIGHT_SHIFT_ROUTINE_ORIGIN_KIND }).where(eq(routines.id, routine.id));
+  await db.update(routines).set({ originKind }).where(eq(routines.id, routine.id));
   await svc.createTrigger(
     routine.id,
     {
@@ -113,6 +145,8 @@ export async function ensureNightShiftRoutines(db: Db): Promise<number> {
   for (const row of rows) {
     const result = await ensureNightShiftRoutine(db, row.id);
     if (result.status === "created") created += 1;
+    const memo = await ensureWeeklyMemoRoutine(db, row.id);
+    if (memo.status === "created") created += 1;
   }
   return created;
 }

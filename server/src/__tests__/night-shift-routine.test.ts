@@ -4,6 +4,8 @@ import { activityLog, agents, routineTriggers, routines } from "@greatstone/db";
 import {
   NIGHT_SHIFT_ROUTINE_ORIGIN_KIND,
   NIGHT_SHIFT_ROUTINE_TEMPLATE,
+  WEEKLY_MEMO_ROUTINE_ORIGIN_KIND,
+  WEEKLY_MEMO_ROUTINE_TEMPLATE,
   ensureNightShiftRoutine,
   ensureNightShiftRoutines,
 } from "../services/night-shift-routine.js";
@@ -24,6 +26,14 @@ describe("Night shift routine template", () => {
     expect(text).toContain("While you slept");
     expect(text).toContain("approvalId");
     expect(text).toContain("Send nothing to a person with nothing new");
+  });
+});
+
+describe("Sunday memo routine template", () => {
+  it("runs Sunday evening in London and ends with three bets to set up", () => {
+    expect(WEEKLY_MEMO_ROUTINE_TEMPLATE.cronExpression).toBe("0 18 * * 0");
+    expect(WEEKLY_MEMO_ROUTINE_TEMPLATE.description).toContain("Shall I set the three bets up?");
+    expect(WEEKLY_MEMO_ROUTINE_TEMPLATE.description).toContain("voice: true");
   });
 });
 
@@ -65,6 +75,11 @@ describeEmbeddedPostgres("Night shift routine", () => {
 
     await ctx.db.update(routines).set({ status: "archived" }).where(eq(routines.id, rows[0]!.id));
     const { companyId: empty } = await seedCompanyWithBoardAccess(ctx.db, "Empty");
+    // The archived night shift stays archived; the Sunday memo is new.
+    expect(await ensureNightShiftRoutines(ctx.db)).toBe(1);
+    const memo = await ctx.db.select().from(routines).where(eq(routines.originKind, WEEKLY_MEMO_ROUTINE_ORIGIN_KIND));
+    expect(memo).toHaveLength(1);
+    expect(memo[0]!.assigneeAgentId).toBe(everest.id);
     expect(await ensureNightShiftRoutines(ctx.db)).toBe(0);
     expect(await ensureNightShiftRoutine(ctx.db, empty)).toEqual({ status: "skipped", reason: "no_lead_agent" });
   });

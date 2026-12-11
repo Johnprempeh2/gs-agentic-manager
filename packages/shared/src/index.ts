@@ -72,6 +72,8 @@ export {
 } from "./strategy-board.js";
 export * from "./team-chat.js";
 export * from "./agent-messages.js";
+export * from "./agent-watches.js";
+export * from "./agent-charts.js";
 export * from "./unblock-waiting.js";
 export * from "./prompt-injection-prevention.js";
 export * from "./prototype-review.js";
