@@ -1782,7 +1782,8 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     // Approve by text: the request names what is approved and its code; only
     // that exact reply from the linked person decides it, without agent work.
     const [approval] = await db.insert(approvals).values({
-      companyId: fixture.companyId, type: "website_publish", payload: { title: "Publish the pricing page" },
+      companyId: fixture.companyId, type: "website_publish",
+      payload: { title: "Publish the pricing page", phoneText: "The plan:\n1. Check prices (me)\n2. Publish (me, today)" },
     }).returning();
     const code = approvalReplyCode(approval!.id);
     const ask = await issuesSvc.addComment(chat.id, "Can I publish the pricing page?", { agentId: fixture.assignedAgentId }, { authorType: "agent" });
@@ -1791,7 +1792,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     }).where(eq(issueComments.id, ask.id));
     await service.processPendingPublications();
     expect(JSON.parse(String(outbound.mock.calls.at(-1)?.[1]?.body)).text).toBe(
-      `Can I publish the pricing page?\n\nApproval needed: Publish the pricing page. Reply APPROVE ${code} to approve or REJECT ${code} to reject.`,
+      `Can I publish the pricing page?\n\nThe plan:\n1. Check prices (me)\n2. Publish (me, today)\n\nApproval needed: Publish the pricing page. Reply APPROVE ${code} to approve or REJECT ${code} to reject.`,
     );
     const wakesBefore = wakeup.mock.calls.length;
     expect((await receive("WA_IN_3", "APPROVE ZZZZZZ")).status).toBe(204);

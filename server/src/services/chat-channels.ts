@@ -14436,11 +14436,13 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     const rows = await db.execute<{
       comment_id: string; company_id: string; issue_id: string; body: string;
       author_type: string; approval_id: string | null; approval_title: string | null;
-      endpoint_id: string; conversation_id: string; created_at: Date | string;
+      approval_phone_text: string | null; endpoint_id: string; conversation_id: string; created_at: Date | string;
     }>(sql`
       select c.id as comment_id, c.company_id, c.issue_id, c.body, c.author_type, c.metadata->'outreach'->>'approvalId' as approval_id,
         (select coalesce(nullif(a.payload->>'title', ''), nullif(a.payload->>'summary', ''), nullif(a.payload->>'name', ''), replace(a.type, '_', ' '))
           from approvals a where a.id::text = c.metadata->'outreach'->>'approvalId' and a.company_id = c.company_id) as approval_title,
+        (select nullif(a.payload->>'phoneText', '')
+          from approvals a where a.id::text = c.metadata->'outreach'->>'approvalId' and a.company_id = c.company_id) as approval_phone_text,
         conv.endpoint_id, conv.id as conversation_id, c.created_at
       from chat_conversations conv
       join chat_endpoints e on e.id = conv.endpoint_id and e.company_id = conv.company_id
@@ -14470,6 +14472,8 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       try {
         text = projectSafeChatPublicationText([
           fromApp ? `You, in GSAM: ${row.body}` : row.body,
+          // A plan's own phone text (for example a mission's numbered steps), since the card can't show on a phone.
+          ...(row.approval_id && row.approval_phone_text?.trim() ? [row.approval_phone_text.trim()] : []),
           ...(row.approval_id
             ? [`Approval needed: ${row.approval_title ?? "see GSAM"}. Reply APPROVE ${approvalReplyCode(row.approval_id)} to approve or REJECT ${approvalReplyCode(row.approval_id)} to reject.`]
             : []),
