@@ -20,11 +20,13 @@ import { PluginLauncherOutlet, usePluginLaunchers } from "@/plugins/launchers";
 import { cn } from "../lib/utils";
 import { goBackOr, mobileBackFallback } from "../lib/mobile-back";
 import { lazyPage } from "../lib/lazy-page";
-import { useShellSettled } from "../lib/shell-boot";
+import { runInShellLane, useShellSettled } from "../lib/shell-boot";
 
 // The tour button and the search spotlight bring the tour engine and every
-// tour's steps; they arrive once the first page has settled (GRE-8208).
-const PageTours = lazyPage(() => import("./PageTours"), "PageTours");
+// tour's steps; they arrive once the first page has settled (GRE-8208), through
+// the shell lane as heavy work: three files that nobody is waiting for, which
+// run at boot landed in the frames of an early click (GRE-8220).
+const PageTours = lazyPage(() => runInShellLane(() => import("./PageTours"), undefined, { heavy: true }), "PageTours");
 import { openCommandPalette } from "../lib/global-search";
 import { IconTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 

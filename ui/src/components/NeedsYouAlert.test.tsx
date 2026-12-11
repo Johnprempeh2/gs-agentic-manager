@@ -7,7 +7,7 @@ import { NeedsYouAlert } from "./NeedsYouAlert";
 
 const state = vi.hoisted(() => ({ data: null as NeedsMe | null, pushToast: vi.fn() }));
 
-vi.mock("../hooks/useDecisionsFeed", () => ({ useNeedsMe: () => ({ data: state.data }) }));
+vi.mock("../hooks/useDecisionsFeed", () => ({ useNeedsMeInShell: () => ({ data: state.data }) }));
 vi.mock("../context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "c" }) }));
 vi.mock("../context/ToastContext", () => ({ useOptionalToastActions: () => ({ pushToast: state.pushToast }) }));
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { announcementIdSchema, type Announcement } from "@greatstone/shared";
 import { announcementsApi } from "@/api/announcements";
 import { announcementStoragePrefix, readAnnouncementDismissals, saveAnnouncementDismissal } from "@/lib/announcement-dismissals";
+import { runInShellLane } from "@/lib/shell-boot";
 
 export const ANNOUNCEMENT_SETTLE_MS = 3000;
 interface Options {
@@ -85,7 +86,8 @@ export function useAnnouncement(options: Options) {
       };
       settleTimer = setTimeout(() => { settled = true; show(); }, ANNOUNCEMENT_SETTLE_MS);
       void flush();
-      void announcementsApi.current(controller.signal).then((value) => {
+      // Shell data: through the shell lane (GRE-8220).
+      void runInShellLane(() => announcementsApi.current(controller.signal), controller.signal).then((value) => {
         candidate = value;
         loaded = true;
         show();

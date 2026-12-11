@@ -5,6 +5,7 @@ import type { Issue } from "@greatstone/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { timeAgo } from "@/lib/timeAgo";
 import { createIssueDetailPath, withIssueDetailHeaderSeed } from "@/lib/issueDetailBreadcrumb";
+import { expectIssueDetailContentPaint } from "@/lib/issue-detail-performance";
 import {
   getIssueDetailQueryOptions,
   ISSUE_DETAIL_STALE_TIME_MS,
@@ -216,6 +217,20 @@ export function IssueQuicklookCard({
   );
 }
 
+/**
+ * A click that navigates here: the main button, no modifier, no other target.
+ * Anything else (a new tab, a context menu, a handler that said no) is not a
+ * navigation in flight. Exported for tests.
+ */
+export function isPlainNavigationClick(
+  event: Pick<React.MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">,
+  target?: string,
+): boolean {
+  if (event.defaultPrevented || event.button !== 0) return false;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  return !target || target === "_self";
+}
+
 export const IssueLinkQuicklook = React.forwardRef<
   HTMLAnchorElement,
   React.ComponentProps<typeof RouterDom.Link> & {
@@ -387,6 +402,11 @@ export const IssueLinkQuicklook = React.forwardRef<
       }}
       onClickCapture={(event) => {
         handlePrefetch();
+        // A plain click opens the task here. The route commits only once the
+        // router's transition renders, which on an early click waits for the
+        // page's code; say now that a thread paint is coming so the shell's
+        // badge requests (lib/shell-boot) make way at once (GRE-8220).
+        if (isPlainNavigationClick(event, props.target)) expectIssueDetailContentPaint();
         onClickCapture?.(event);
       }}
       onClick={(event) => {

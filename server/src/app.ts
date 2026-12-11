@@ -95,6 +95,10 @@ import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-call
 import { synthesizeVoiceNote } from "./services/voice-calls/voice-notes.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
+import { agentWatchRoutes } from "./routes/agent-watches.js";
+import { agentDecisionRoutes } from "./routes/agent-decisions.js";
+import { personCalendarRoutes } from "./routes/person-calendars.js";
+import { agentChartRoutes } from "./routes/agent-charts.js";
 import { missionRoutes } from "./routes/missions.js";
 import { standingOrderRoutes } from "./routes/standing-orders.js";
 import { teamsCatalogRoutes } from "./routes/teams-catalog.js";
@@ -874,6 +878,10 @@ export async function createApp(
   api.use(teamChatRoutes(db));
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));
+  api.use(agentWatchRoutes(db));
+  api.use(agentDecisionRoutes(db));
+  api.use(personCalendarRoutes(db));
+  api.use(agentChartRoutes());
   api.use(missionRoutes(db));
   api.use(standingOrderRoutes(db));
   api.use(teamsCatalogRoutes(db));

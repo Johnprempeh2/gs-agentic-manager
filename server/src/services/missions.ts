@@ -36,6 +36,7 @@ type ApprovalRow = typeof approvals.$inferSelect;
 
 const DEAD_AGENT_STATUSES = ["terminated", "pending_approval"];
 const CHECK_IN_HOUR_LONDON = 9;
+const RECENT_DONE_MS = 3 * 86_400_000;
 
 function formatDay(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -405,14 +406,19 @@ export function missionService(
     const ids = [...new Set([...stepIssueIds, ...missionIds])];
     const issueRows = ids.length
       ? await db
-        .select({ id: issues.id, status: issues.status, identifier: issues.identifier })
+        .select({ id: issues.id, status: issues.status, identifier: issues.identifier, completedAt: issues.completedAt })
         .from(issues)
         .where(and(eq(issues.companyId, companyId), inArray(issues.id, ids)))
       : [];
     const byId = new Map(issueRows.map((row) => [row.id, row]));
     const at = now();
     const summaries = scoped.map((row) => summarise(row, byId, at));
-    return filter.includeClosed ? summaries : summaries.filter((s) => s.status === "active" || s.status === "paused" || s.status === "proposed");
+    // Open ones, plus a mission finished in the last few days so the win shows.
+    const recent = at.getTime() - RECENT_DONE_MS;
+    return filter.includeClosed
+      ? summaries
+      : summaries.filter((s) => s.status === "active" || s.status === "paused" || s.status === "proposed"
+        || (s.status === "done" && s.doneAt !== null && Date.parse(s.doneAt) >= recent));
   }
 
   /**
@@ -671,7 +677,7 @@ function pickPlan(p: MissionPlanPayload): ProposeMission {
   };
 }
 
-function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: string; identifier: string | null }>, at: Date): MissionSummary {
+function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: string; identifier: string | null; completedAt?: Date | null }>, at: Date): MissionSummary {
   const p = row.payload as unknown as MissionPlanPayload;
   const steps: MissionStepSummary[] = (p.steps ?? []).map((step) => {
     const issueId = p.stepIssueIds?.[step.key] ?? null;
@@ -709,6 +715,7 @@ function summarise(row: ApprovalRow, byId: Map<string, { id: string; status: str
     checkIn: p.checkIn,
     nextCheckInAt: status === "active" || (status === "paused" && p.pausedUntil) ? p.nextCheckInAt ?? null : null,
     pausedUntil: status === "paused" ? p.pausedUntil ?? null : null,
+    doneAt: status === "done" ? (mission?.completedAt ?? row.updatedAt).toISOString() : null,
     stepsDone: steps.filter((step) => step.status === "done").length,
     stepsTotal: steps.length,
     nextStep: steps.find((step) => step.issueId && !closed(step.status)) ?? null,

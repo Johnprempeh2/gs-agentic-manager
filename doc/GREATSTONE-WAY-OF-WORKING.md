@@ -142,10 +142,16 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `Upstream-Commit: <sha> partial` (only some of it). Use the upstream sha, 9
   or more characters. When the rest of a partial commit is taken later, that
   commit says `taken`; if the rest is skipped, add a skip line.
+  A port from an **open** upstream pull request uses
+  `Upstream-PR: #<PR> taken|partial` instead: upstream merges the PR later as
+  a new squash commit, and the script matches it by the `(#<PR>)` at the end
+  of its subject. A line with no `taken` or `partial` word (a bare sha,
+  `adapted`) does not count; `scripts/upstream-pending.sh --check` names it.
 - **Skipped upstream commits** go in `doc/upstream-skipped.txt`, one per line:
   `<sha> <reason>`.
-- `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026).
-  Do not add new lines there; use the commit line.
+- `doc/upstream-taken.txt` holds commits taken before this rule (4 Oct 2026),
+  and rows (`<sha>` or `#<PR>`) for merged takes whose line had no
+  `taken|partial` word. Do not add other lines there; use the commit line.
 - **Adapt decisions** (Beacon decided to port the behaviour by hand) go in
   `doc/upstream-adapt.txt`: `<sha> <YYYY-MM-DD decided> <our task> <note>`.
   The pending list marks them `adapt (since <date>)` and prints

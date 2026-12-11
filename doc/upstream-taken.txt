@@ -1,7 +1,14 @@
-# Upstream commits (`paperclipai/paperclip`) taken before the Upstream-Commit trailer rule (GRE-532).
+# Upstream commits (`paperclipai/paperclip`) taken before the Upstream-Commit trailer rule (GRE-532),
+# and takes whose commit message has no taken|partial word (history is not rewritten).
 # Read by scripts/upstream-pending.sh. New takes carry the trailer in the commit
-# message instead; do not add them here.
+# message instead; do not add them here:
+#   Upstream-Commit: <sha> taken|partial   (a merged upstream commit)
+#   Upstream-PR: #<PR> taken|partial       (an open upstream PR; counts the commit
+#                                           whose subject ends in "(#<PR>)" once it merges)
 # Format: <upstream sha> taken|partial <our commit> <note>
+#     or: #<upstream PR> taken|partial <our commit> <note>
+# A row covers the bare or "adapted" Upstream-Commit lines in <our commit> for
+# `scripts/upstream-pending.sh --check`.
 6f40e2353 taken 1a724a151 PR #68: redact cloud authentication headers
 8b4aa0692 taken 8d59b1b46 PR #215: multer 2.4.0 (CVE-2026-88932)
 483dbc889 taken d277166c9 PR #275: enforce stored tool grant restrictions
@@ -9,3 +16,30 @@ c46e41e81 taken 2d4052797 PR #275: validate native MCP gateway ownership
 b17019e14 partial a11103cec PR #290: only the ACP session-env security part; rest waits for a sync
 cad26c6bf partial 2cb0c980b PR #275: only the test helper tool-gateway-listing-fixture.ts; the fix itself waits for a sync
 1206373a9 partial 0199a2666 PR #1100: only the nested-array secret check and redaction; plugin environment recovery parts skipped (plugin entries not in our fork)
+# Takes from 23 Nov to 7 Dec 2026 whose Upstream-Commit line has no taken|partial word (GRE-8234).
+574448e91 taken 99924959fc PR #22656: interaction resolution policy for direct tool review decisions
+ba1b0585b taken 484a2d78cb PR #22649 (GRE-6142): OAuth client secrets only to their token endpoint
+d28becf0f taken 33fefe7db1 PR #22643 (GRE-6144): person-opened gateway sessions run as their opener
+624a78fd5 taken f3bad99587 PR #22635 (GRE-6141): tool-call arguments out of failed request logs
+7044ff96e taken 948096481b PR #20252: task-tree controls board-only
+09e24dd12 taken bdb3525f43 PR #20207: plugin management board-only denials
+b96967a97 taken bdb3525f43 PR #20880: environment settings page in denials
+5e53fec10 taken de7c10a3e5 PR #12379: Claude Opus 4.5 in the static model fallback
+01d74a52a taken ff3e4153cc PR #22211: expired sign-in in connection search
+ac02de773 taken b1cb8c7dab PR #22516: 400 for a malformed agentId on company activity
+6be53f083 taken e1f3ce4ac5 PR #22245: held task stays blocked on resume
+264beefef taken 4fa79d1eb7 PR #22329: retry a tool audit write that loses a deadlock
+13709b4c7 partial df2cb2b1c3 PR #17737: delegated personal connection handoff only
+# Security ports from open upstream PRs, merged 10 Dec 2026 with bare or "adapted" lines (GRE-8234).
+#23454 taken dc5353e9cf PR #1444 (GRE-8149): closed environment for host helper subprocesses
+#23456 taken dc5353e9cf PR #1444 (GRE-8149): closed environment for host helper subprocesses
+#23459 taken bd5734e75e PR #1437 (GRE-8150): contain detached SSH run children
+#23460 taken bd5734e75e PR #1437 (GRE-8150): handle pipe resets, verify remote run stop
+#23451 taken c6ff57ee05 PR #1436 (GRE-8151): redact GitHub tokens in streamed run output
+#23455 taken c6ff57ee05 PR #1436 (GRE-8151): redact reformatted private keys on run reads
+#23461 taken 1e7777d566 PR #1439 (GRE-8152): Postgres password out of pg_dump/psql argv, validate backups
+#23462 taken cd50d9c207 PR #1438 (GRE-8153): managed Codex MCP bearer token out of config.toml
+#23464 taken e3882a9e8b PR #1441 (GRE-8154): /api/auth request content out of HTTP logs
+#23466 taken 9ffef7a340 PR #1440 (GRE-8155): keep concurrent approval decisions on revision and resubmit
+#23457 taken 0bc2941e96 PR #1443 (GRE-8156): confine local Claude workers from server-private paths
+#23407 taken 457962fa1c PR #1442 (GRE-8157): Compose Postgres port on loopback only

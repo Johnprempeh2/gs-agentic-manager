@@ -25,7 +25,7 @@ import { NavLink } from "@/lib/router";
 import { INSTANCE_SETTINGS_PATH_PREFIX } from "@/lib/instance-settings";
 import { SIDEBAR_SCROLL_RESET_STATE } from "@/lib/navigation-scroll";
 import { queryKeys } from "@/lib/queryKeys";
-import { useShellSettled } from "@/lib/shell-boot";
+import { shellLaneQueryFn, useShellSettled } from "@/lib/shell-boot";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { useCompany } from "@/context/CompanyContext";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
@@ -71,7 +71,7 @@ export function CompanySettingsSidebar() {
     queryKey: selectedCompanyId
       ? queryKeys.sidebarBadges(selectedCompanyId)
       : ["sidebar-badges", "__disabled__"] as const,
-    queryFn: async () => {
+    queryFn: shellLaneQueryFn(async () => {
       try {
         return await sidebarBadgesApi.get(selectedCompanyId!);
       } catch (error) {
@@ -80,8 +80,9 @@ export function CompanySettingsSidebar() {
         }
         throw error;
       }
-    },
+    }),
     // A badge query: it starts after the first page has settled (GRE-8197).
+    // Through the shell lane, so a task someone opens goes first (GRE-8220).
     enabled: !!selectedCompanyId && shellSettled,
     retry: false,
     refetchInterval: 15_000,

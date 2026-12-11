@@ -316,3 +316,6 @@ export {
   deepDiveRoadmapItems,
   deepDiveRoadmapKpis,
 } from "./deep_dive_traceability.js";
+export { agentWatches } from "./agent_watches.js";
+export { agentDecisions } from "./agent_decisions.js";
+export { personCalendars } from "./person_calendars.js";

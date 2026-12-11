@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authApi } from "@/api/auth";
 import { tourDismissalsApi, type TourDismissal } from "@/api/tourDismissals";
 import type { TourDefinition } from "@/lib/feature-tours";
+import { shellLaneQueryFn } from "@/lib/shell-boot";
 
 // The tour list is read only for the one-off migration and "show all again",
 // so it loads then, not with the shell (GRE-8208).
@@ -51,7 +52,8 @@ export function useTourSeen() {
   const key = queryKeys.tourDismissals(userId);
   const query = useQuery({
     queryKey: key,
-    queryFn: () => tourDismissalsApi.list(),
+    // Shell data: through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn(() => tourDismissalsApi.list()),
     enabled: sessionFetched,
     retry: false,
     staleTime: 60_000,
