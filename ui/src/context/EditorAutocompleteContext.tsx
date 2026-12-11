@@ -5,7 +5,7 @@ import { companySkillsApi } from "../api/companySkills";
 import { routinesApi } from "../api/routines";
 import { useCompany } from "./CompanyContext";
 import { queryKeys } from "../lib/queryKeys";
-import { useShellSettled } from "../lib/shell-boot";
+import { shellLaneQueryFn, useShellSettled } from "../lib/shell-boot";
 
 export interface SkillCommandOption {
   id: string;
@@ -59,14 +59,14 @@ export function EditorAutocompleteProvider({ children }: { children: ReactNode }
     queryKey: selectedCompanyId
       ? queryKeys.companySkills.list(selectedCompanyId)
       : ["company-skills", "__none__"],
-    queryFn: () => companySkillsApi.list(selectedCompanyId!),
+    queryFn: shellLaneQueryFn(() => companySkillsApi.list(selectedCompanyId!)),
     enabled: shellSettled && Boolean(selectedCompanyId),
   });
   const { data: routines = [] } = useQuery({
     queryKey: selectedCompanyId
       ? queryKeys.routines.list(selectedCompanyId)
       : ["routines", "__none__", "__all-projects__"],
-    queryFn: () => routinesApi.list(selectedCompanyId!),
+    queryFn: shellLaneQueryFn(() => routinesApi.list(selectedCompanyId!)),
     enabled: shellSettled && Boolean(selectedCompanyId),
   });
 

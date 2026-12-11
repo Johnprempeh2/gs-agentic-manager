@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { NeedsMe } from "@greatstone/shared";
 import { decisionsFeedApi } from "../api/decisionsFeed";
 import { queryKeys } from "../lib/queryKeys";
-import { useShellSettled } from "../lib/shell-boot";
+import { shellLaneQueryFn, useShellSettled } from "../lib/shell-boot";
 
 /** The one Decisions feed (GRE-263). List and Focus read the same query. */
 export function useDecisionsFeed(companyId: string | null | undefined) {
@@ -21,7 +21,10 @@ export function useDecisionsFeed(companyId: string | null | undefined) {
 export function useNeedsMe(companyId: string | null | undefined) {
   return useQuery({
     queryKey: queryKeys.decisionsFeed.needsMe(companyId!),
-    queryFn: () => decisionsFeedApi.needsMe(companyId!),
+    // Shell data first of all (the badge): through the shell lane, so a task
+    // someone opens is not queued behind it (GRE-8220). Pages that show the
+    // list share the query and wait no longer than the task's first paint.
+    queryFn: shellLaneQueryFn(() => decisionsFeedApi.needsMe(companyId!)),
     enabled: !!companyId,
     refetchOnWindowFocus: true,
     refetchInterval: 60_000,

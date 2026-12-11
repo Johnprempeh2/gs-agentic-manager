@@ -6,6 +6,7 @@ import { authApi } from "@/api/auth";
 import { teamChatsApi } from "@/api/teamChats";
 import { leadChatHref, resolveLeadAgent } from "@/components/MobileEverestButton";
 import { useCompany } from "@/context/CompanyContext";
+import { shellLaneQueryFn } from "@/lib/shell-boot";
 import {
   agentConversationKey,
   buildConversations,
@@ -40,12 +41,13 @@ export function useConversations() {
   });
   const agentChats = useQuery({
     queryKey: queryKeys.teamChats.agentList(companyId),
-    queryFn: () => agentChatsApi.list(companyId),
+    // Sidebar data: through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn(() => agentChatsApi.list(companyId)),
     enabled: !!selectedCompanyId && agentChat.enabled,
   });
   const teamChats = useQuery({
     queryKey: queryKeys.teamChats.list(companyId),
-    queryFn: () => teamChatsApi.list(companyId),
+    queryFn: shellLaneQueryFn(() => teamChatsApi.list(companyId)),
     enabled: !!selectedCompanyId && teamChat.enabled,
   });
   const liveRuns = useCompanyLiveRuns(selectedCompanyId);

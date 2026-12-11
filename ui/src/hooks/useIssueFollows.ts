@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IssueFollowWithRollup, RecentlyOpenedIssue } from "@greatstone/shared";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
+import { shellLaneQueryFn } from "../lib/shell-boot";
 import { useOptionalToastActions } from "../context/ToastContext";
 
 /** Followed tasks refresh on their own so the rollups stay live. */
@@ -12,7 +13,8 @@ const FOLLOWS_REFETCH_MS = 60_000;
 export function useIssueFollows(companyId: string | null | undefined) {
   const query = useQuery({
     queryKey: queryKeys.issueFollows(companyId ?? "__none__"),
-    queryFn: () => issuesApi.listFollows(companyId!),
+    // Sidebar data: through the shell lane (GRE-8220).
+    queryFn: shellLaneQueryFn(() => issuesApi.listFollows(companyId!)),
     enabled: !!companyId,
     refetchInterval: FOLLOWS_REFETCH_MS,
     refetchOnWindowFocus: true,
@@ -61,7 +63,7 @@ export function useRecentlyOpenedIssuesQuery(
 ) {
   return useQuery({
     queryKey: queryKeys.recentIssues(companyId ?? "__none__"),
-    queryFn: () => issuesApi.listRecentlyOpened(companyId!),
+    queryFn: shellLaneQueryFn(() => issuesApi.listRecentlyOpened(companyId!)),
     enabled: !!companyId && options.enabled !== false,
     retry: false,
     retryOnMount: false,

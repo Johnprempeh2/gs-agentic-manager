@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCompany } from "@/context/CompanyContext";
 import { queryKeys } from "@/lib/queryKeys";
-import { useShellSettled } from "@/lib/shell-boot";
+import { shellLaneQueryFn, useShellSettled } from "@/lib/shell-boot";
 import { toolsApi } from "@/api/tools";
 
 /**
@@ -18,7 +18,7 @@ export function useReviewCount(): number {
   const ready = useShellSettled();
   const query = useQuery({
     queryKey: queryKeys.tools.actionRequests(selectedCompanyId ?? "__none__", "pending"),
-    queryFn: () => toolsApi.listActionRequests(selectedCompanyId!, "pending"),
+    queryFn: shellLaneQueryFn(() => toolsApi.listActionRequests(selectedCompanyId!, "pending")),
     enabled: !!selectedCompanyId && ready,
     refetchInterval: 20_000,
   });

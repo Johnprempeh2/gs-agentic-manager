@@ -6,11 +6,15 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PAGE_SETTLE_MAX_WAIT_MS,
+  SHELL_LANE_WIDTH,
   SHELL_SETTLE_HARD_FALLBACK_MS,
   holdShellBoot,
   isShellSettled,
   markShellSettled,
   resetShellBootForTests,
+  runInShellLane,
+  shellLaneQueryFn,
+  shellLaneWaitingCount,
   useShellSettled,
 } from "./shell-boot";
 import { ShellBootProbe } from "../components/ShellBootProbe";
@@ -174,5 +178,117 @@ describe("shell boot gate (GRE-8197)", () => {
     await vi.advanceTimersByTimeAsync(1);
     flushSync(() => {});
     expect(gate()).toBe("open");
+  });
+});
+
+describe("shell lane (GRE-8220)", () => {
+  beforeEach(() => {
+    resetShellBootForTests();
+  });
+
+  afterEach(() => {
+    resetShellBootForTests();
+  });
+
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it("starts work at once while a slot is free, and queues the rest", async () => {
+    const started: number[] = [];
+    const gates = Array.from({ length: SHELL_LANE_WIDTH + 2 }, () => deferred<string>());
+    const results = gates.map((gate, index) => runInShellLane(() => { started.push(index); return gate.promise; }));
+
+    expect(started).toEqual([0, 1, 2]);
+    expect(shellLaneWaitingCount()).toBe(2);
+
+    gates[0].resolve("a");
+    await results[0];
+    await flushReact(1);
+    expect(started).toEqual([0, 1, 2, 3]);
+
+    gates[1].resolve("b");
+    await results[1];
+    await flushReact(1);
+    expect(started).toEqual([0, 1, 2, 3, 4]);
+    expect(shellLaneWaitingCount()).toBe(0);
+
+    gates.slice(2).forEach((gate, index) => gate.resolve(`late ${index}`));
+    await expect(Promise.all(results)).resolves.toEqual(["a", "b", "late 0", "late 1", "late 2"]);
+  });
+
+  it("starts nothing while a page holds the gate for its paint, and resumes when it lets go", async () => {
+    const release = holdShellBoot();
+    const started: string[] = [];
+    const result = runInShellLane(() => { started.push("badge"); return Promise.resolve(1); });
+
+    await flushReact(1);
+    expect(started).toEqual([]);
+    expect(shellLaneWaitingCount()).toBe(1);
+
+    release();
+    expect(started).toEqual(["badge"]);
+    await expect(result).resolves.toBe(1);
+  });
+
+  it("work queued behind a hold does not jump a slot once the hold is gone", async () => {
+    const release = holdShellBoot();
+    const gates = Array.from({ length: SHELL_LANE_WIDTH + 1 }, () => deferred<number>());
+    const started: number[] = [];
+    const results = gates.map((gate, index) => runInShellLane(() => { started.push(index); return gate.promise; }));
+    expect(started).toEqual([]);
+
+    release();
+    expect(started).toEqual([0, 1, 2]);
+    gates.forEach((gate, index) => gate.resolve(index));
+    await expect(Promise.all(results)).resolves.toEqual([0, 1, 2, 3]);
+    expect(started).toEqual([0, 1, 2, 3]);
+  });
+
+  it("a query cancelled while waiting is dropped and rejects like an aborted fetch", async () => {
+    holdShellBoot();
+    const controller = new AbortController();
+    const work = vi.fn(() => Promise.resolve("never"));
+    const result = runInShellLane(work, controller.signal);
+    expect(shellLaneWaitingCount()).toBe(1);
+
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    expect(shellLaneWaitingCount()).toBe(0);
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("a failing request frees its slot", async () => {
+    const gates = Array.from({ length: SHELL_LANE_WIDTH - 1 }, () => deferred<number>());
+    const held = gates.map((gate) => runInShellLane(() => gate.promise));
+    const failing = runInShellLane(() => { throw new Error("server said no"); });
+    const started = vi.fn(() => Promise.resolve("next"));
+    const next = runInShellLane(started);
+    expect(started).not.toHaveBeenCalled();
+
+    await expect(failing).rejects.toThrow("server said no");
+    await flushReact(1);
+    expect(started).toHaveBeenCalledTimes(1);
+    await expect(next).resolves.toBe("next");
+    gates.forEach((gate, index) => gate.resolve(index));
+    await Promise.all(held);
+  });
+
+  it("shellLaneQueryFn hands the query its context and honours its signal", async () => {
+    const queryFn = vi.fn((context: { queryKey: readonly string[]; signal: AbortSignal }) => Promise.resolve(context.queryKey.join("/")));
+    const wrapped = shellLaneQueryFn(queryFn);
+    const context = { queryKey: ["badges", "x"] as const, signal: new AbortController().signal };
+    await expect(wrapped(context as never)).resolves.toBe("badges/x");
+    expect(queryFn).toHaveBeenCalledWith(context);
+
+    const release = holdShellBoot();
+    const controller = new AbortController();
+    const waiting = wrapped({ queryKey: ["badges", "y"], signal: controller.signal } as never);
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    release();
+    expect(queryFn).toHaveBeenCalledTimes(1);
   });
 });
