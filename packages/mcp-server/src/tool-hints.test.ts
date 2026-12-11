@@ -21,6 +21,8 @@ const WRITES = [
   "messaging_send",
   "watch_cancel",
   "watch_create",
+  "decision_log",
+  "decision_review",
   "paperclipControlIssueWorkspaceServices",
   "paperclipCreateApproval",
   "paperclipCreateIssue",

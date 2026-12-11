@@ -70,6 +70,7 @@ export const WEEKLY_MEMO_ROUTINE_TEMPLATE = {
     "1. The week in three lines: what moved, with numbers where you have them.",
     "2. What is at risk, and what you are already doing about it.",
     "3. Three bets for next week: the moves that would matter most, each with the first step you can take Monday morning.",
+    "If their decision journal (`GET /api/agents/me/decisions/lessons?userId=<id>`) has something new, add one line on what their decisions are teaching you, such as \"Your pricing calls keep landing; I'll pre-decide the small ones your way.\"",
     "End with \"Shall I set the three bets up?\" When they say yes, make the tasks, assign them, and set watches so you report back as they land.",
     "If the week had a win worth sharing (a client result, a launch, a lesson), also draft one short LinkedIn post about it in that person's own voice, without client names unless they are public, and send it as its own message for them to post or change.",
     "Skip a person with nothing worth a memo. Close this task with one line: memos sent and to whom.",

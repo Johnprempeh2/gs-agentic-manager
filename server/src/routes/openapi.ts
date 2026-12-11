@@ -441,6 +441,8 @@ import {
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
   createAgentWatchSchema,
+  logAgentDecisionSchema,
+  reviewAgentDecisionSchema,
   agentChartSchema,
 } from "@greatstone/shared";
 import {
@@ -4147,6 +4149,51 @@ registry.registerPath({
   tags: ["agents"],
   summary: "Stop one of an agent's watches from the board",
   request: { params: z.object({ agentId: z.string().uuid(), watchId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/decisions",
+  tags: ["agents"],
+  summary: "List the decisions in the current agent's journal (awaiting=true: asked how it went and not yet answered)",
+  request: { query: z.object({ userId: z.string().optional(), awaiting: z.enum(["true"]).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/decisions",
+  tags: ["agents"],
+  summary: "Log a person's decision with their reasoning; the server asks how it turned out at 30 and 90 days",
+  request: { body: { content: { "application/json": { schema: logAgentDecisionSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/decisions/{decisionId}/review",
+  tags: ["agents"],
+  summary: "Record how a logged decision turned out (good, mixed or bad, with a note)",
+  request: { params: z.object({ decisionId: z.string().uuid() }), body: { content: { "application/json": { schema: reviewAgentDecisionSchema } } } },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/decisions/lessons",
+  tags: ["agents"],
+  summary: "What reviewed decisions say about a person's judgement: hit rate, calibration, categories, lessons and advice",
+  request: { query: z.object({ userId: z.string().optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{agentId}/decisions",
+  tags: ["agents"],
+  summary: "An agent's decision journal and the lessons from it, for the board",
+  request: { params: z.object({ agentId: z.string().uuid() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 

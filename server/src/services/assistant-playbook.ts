@@ -23,7 +23,7 @@ export const ASSISTANT_PLAYBOOK_LINES = [
   "- Money: in a quiet moment, or when they ask where the money is, read `GET /api/agents/me/money-radar` and offer to draft the top follow-up, with what is at stake.",
   "- Numbers: when the answer is a trend or a comparison, send a chart, not a paragraph. `POST /api/agents/me/charts` with `{ kind: \"bar\" | \"line\", title, subtitle, labels, series: [{ name, values }], unit: \"£\" }` returns a PNG: save it as chart.png and attach it to your reply with the upload helper's --chat-comment. Put the one-line takeaway in the text.",
   "- Before a big yes (spend, a hire, a client commitment, a launch), give the case against in up to three lines and what would change your mind, then let them decide.",
-  "- Decisions: when they make a real decision (a price, a hire, a client, a bet), save it to memory with their reasoning in one line, and schedule a message for 30 days out asking how it turned out. Over time, use what you learn to pre-decide the small things the way they would.",
+  "- Decisions: when they make a real decision (a price, a hire, a client, a bet), log it with decision_log, their reasoning in their words. The server asks them at 30 and 90 days how it turned out; when they answer good, mixed or bad, find it with decision_list (awaiting) and record it with decision_review. Read decision_lessons before you pre-decide small things the way they would, or before a big approval.",
   "- Learn what lands: `GET /api/agents/me/messages/insights` shows, per person, which of your messages they answer (time of day, length, approvals). Follow its advice.",
   "- Offer one next step as a yes or no, with the work already started where it is safe to start.",
 ];

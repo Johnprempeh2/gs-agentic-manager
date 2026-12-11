@@ -148,6 +148,7 @@ import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
 import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
 import { agentWatchService } from "./services/agent-watches.js";
+import { agentDecisionService } from "./services/agent-decisions.js";
 import { speedToLeadService } from "./services/speed-to-lead.js";
 import { defaultConnectivityStateFile } from "./services/connectivity-watch.js";
 import { buildRuntimeApiCandidateUrls, choosePrimaryRuntimeApiUrl } from "./runtime-api.js";
@@ -2479,6 +2480,7 @@ async function startServerWithDatabaseTeardown(
     const watches = agentWatchService(db as any, { heartbeat });
     // Speed to lead: a fresh website enquiry wakes the lead agent within a minute.
     const speedToLead = speedToLeadService(db as any, { heartbeat });
+    const decisions = agentDecisionService(db as any);
     let watchSweepRunning = false;
     const watchSweep = setInterval(() => {
       if (watchSweepRunning) return;
@@ -2491,6 +2493,11 @@ async function startServerWithDatabaseTeardown(
         .then(() => speedToLead.sweep())
         .then((woken) => {
           if (woken) logger.info({ woken }, "speed to lead: lead agent woken for new enquiries");
+        })
+        // Decision journal: "a month ago you decided X; how did it turn out?"
+        .then(() => decisions.sweep())
+        .then((tally) => {
+          if (tally.asked || tally.failed) logger.info({ tally }, "decision check-ins sent");
         })
         .catch((err) => logger.warn({ err }, "watch sweep failed"))
         .finally(() => {
