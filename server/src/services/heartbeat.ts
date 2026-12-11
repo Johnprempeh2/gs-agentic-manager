@@ -13,6 +13,7 @@ import { toolActionDeliveryService } from "./tool-action-delivery.js";
 import { githubBotConnectionIdsForRun } from "./chat-github-tools.js";
 import { readQueuedInteractionResponse } from "./queued-interaction-response.js";
 import { TEAM_CHAT_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
+import { missionChatNoteFor } from "./missions.js";
 import { AGENT_CHAT_DIRECTIVE, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
 import { PROCESS_IDENTITY_RECORDED, recordNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasAcknowledgedNativeReassignmentStopIntent, hasAcknowledgedNativeStopIntent, isAcknowledgedNativeStop, acknowledgedNativeStopExecutionHasStopped } from "./acknowledged-native-stop.js";
@@ -1416,6 +1417,8 @@ const ISSUE_RESPONSIBLE_USER_WAKE_REASONS = new Set([
   "execution_approval_requested",
   "execution_changes_requested",
   "approval_approved",
+  // Missions (11 Dec 2026): a check-in runs for the person the mission is for.
+  "mission_check_in",
 ]);
 const SESSIONED_LOCAL_ADAPTERS = new Set([
   "claude_local",
@@ -24239,8 +24242,13 @@ export function heartbeatService(
           }
         })()
         : null;
+      // Missions (11 Dec 2026): executives spot goals in direct chats and propose a plan.
+      const missionNote = issueRef && isConversation(issueContext) && !isTeamChat(issueContext)
+        ? await missionChatNoteFor(db, agent.companyId, agent.id)
+        : null;
       let taskMarkdown = buildPaperclipTaskMarkdown({ ...taskMarkdownInput, taskPlan, boardQuestionDirective, teamChatContext });
       if (phoneMirrorNote) taskMarkdown += `\n${phoneMirrorNote}`;
+      if (missionNote) taskMarkdown += `\n${missionNote}`;
       if (isConversation(issueContext) && !taskSession && issueId) {
         markPrestart("wake_payload");
         const replay = await conversationReplay(db, agent.companyId, issueId, wakeCommentId);
@@ -24253,8 +24261,8 @@ export function heartbeatService(
         teamChatContext,
         includeDescription: false,
       });
-      const taskMarkdownCompactWithPhone = phoneMirrorNote && taskMarkdownCompact
-        ? `${taskMarkdownCompact}\n${phoneMirrorNote}`
+      const taskMarkdownCompactWithPhone = (phoneMirrorNote || missionNote) && taskMarkdownCompact
+        ? [taskMarkdownCompact, phoneMirrorNote, missionNote].filter(Boolean).join("\n")
         : taskMarkdownCompact;
       if (issueRef) {
         context.paperclipIssue = {

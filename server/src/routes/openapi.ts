@@ -440,6 +440,7 @@ import {
   linkDeepDiveFileSchema,
   patchDeepDiveFileSchema,
   sendAgentMessageSchema,
+  proposeMissionSchema,
 } from "@greatstone/shared";
 import {
   COMPANY_IMPORT_TRANSFERS_API_PATH,
@@ -4083,6 +4084,42 @@ registry.registerPath({
   summary: "Message a person first, in the agent's direct chat with them or a named shared group chat (Everest and executive agents only)",
   request: { body: { content: { "application/json": { schema: sendAgentMessageSchema } } } },
   responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/missions",
+  tags: ["agents"],
+  summary: "Propose a mission to a person: a plan card in their chat; their yes sets up the mission task, step tasks and check-ins (executive agents only)",
+  request: { body: { content: { "application/json": { schema: proposeMissionSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/missions",
+  tags: ["agents"],
+  summary: "List the missions the current agent runs or proposed, with step progress",
+  request: { query: z.object({ all: z.enum(["true", "1"]).optional(), userId: z.string().optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/missions/{approvalId}",
+  tags: ["agents"],
+  summary: "One mission the current agent runs, with each step's task and status",
+  request: { params: z.object({ approvalId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions",
+  tags: ["companies"],
+  summary: "List the signed-in person's missions with step progress (everyone=true for all, board only)",
+  request: { params: z.object({ companyId: z.string().uuid() }), query: z.object({ all: z.enum(["true", "1"]).optional(), everyone: z.enum(["true"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({

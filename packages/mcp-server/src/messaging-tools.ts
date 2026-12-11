@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mcpToolHints, sendAgentMessageSchema } from "@greatstone/shared";
+import { mcpToolHints, proposeMissionSchema, sendAgentMessageSchema } from "@greatstone/shared";
 import type { PaperclipApiClient } from "./client.js";
 import { makeTool, type ToolDefinition } from "./tools.js";
 
@@ -17,6 +17,14 @@ const MESSAGE_PERSON_DESCRIPTION = [
   "chatId: post in a group chat you and the person are both in (messaging_list_chats) when the subject belongs to that room; leave it out for your direct chat with them.",
   "approvalId: when the message asks the person to approve something, pass the pending approval's id (GET /companies/{companyId}/approvals?status=pending) and they get Approve and Reject buttons right in the chat.",
   "Before messaging, check memory for what this person has said they want to hear about, and save any new preference they state in conversation (for example 'always tell me about new leads').",
+].join(" ");
+
+// Missions (John, 11 Dec 2026): a goal or errand someone mentions becomes a plan card; their yes sets it up.
+const MISSION_PROPOSE_DESCRIPTION = [
+  "Propose a mission to a person: turn a goal or errand they mentioned (a visa, a move, a trip, a hire, a filing, an event) into a ready plan they approve with one tap, or APPROVE by text.",
+  "Research first from official sources, then give: title, outcome (what done looks like), targetDate, 3 to 12 steps (key, title, detail, dueDate, owner agent or person, after for order),",
+  "checklist of documents and things to gather, notes with sources, costs and risks, checkIn cadence, and message in your own voice.",
+  "On their yes GSAM creates the mission task you own, a task per step and scheduled check-ins, and wakes you to start. Executives only.",
 ].join(" ");
 
 export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
@@ -41,6 +49,26 @@ export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {
       mcpToolHints("write"),
       sendAgentMessageSchema,
       async (input) => client.requestJson("POST", "/agents/me/messages", { body: input }),
+    ),
+    makeTool(
+      "missions_propose",
+      MISSION_PROPOSE_DESCRIPTION,
+      mcpToolHints("write"),
+      proposeMissionSchema,
+      async (input) => client.requestJson("POST", "/agents/me/missions", { body: input }),
+    ),
+    makeTool(
+      "missions_list",
+      "List the missions you run or proposed (open ones; all: true includes closed), with each step's task and status. Check it before proposing so you never send a duplicate.",
+      mcpToolHints("read"),
+      z.object({ userId: z.string().trim().min(1).max(128).optional(), all: z.boolean().optional() }),
+      async ({ userId, all }) => {
+        const params = new URLSearchParams();
+        if (userId) params.set("userId", userId);
+        if (all) params.set("all", "true");
+        const query = params.toString();
+        return client.requestJson("GET", `/agents/me/missions${query ? `?${query}` : ""}`);
+      },
     ),
   ];
 }

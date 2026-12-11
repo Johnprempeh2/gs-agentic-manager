@@ -402,3 +402,44 @@ describe("commerce_change_request approvals (GRE-4783)", () => {
     container.remove();
   });
 });
+
+describe("mission plan card", () => {
+  it("shows the outcome, each step with who does it and when, and the things to gather", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <ApprovalPayloadRenderer
+            type="mission_plan"
+            payload={{
+              title: "Schengen visa for Paris",
+              outcome: "Visa in your passport before you fly on 20 March.",
+              targetDate: "2027-03-06",
+              checkIn: "every_2_days",
+              steps: [
+                { key: "requirements", title: "Confirm the French consulate's document list", owner: "agent", after: [] },
+                { key: "appointment", title: "Attend the TLScontact appointment", owner: "person", dueDate: "2027-02-10", after: ["requirements"] },
+              ],
+              checklist: [{ label: "Passport valid 3 months past return" }, { label: "Bank statements", note: "last 3 months" }],
+            }}
+          />
+        </ThemeProvider>,
+      );
+    });
+    const text = container.textContent ?? "";
+    expect(text).toContain("Visa in your passport before you fly on 20 March.");
+    expect(text).toContain("Done by 6 Mar");
+    expect(text).toContain("Check-ins every other morning");
+    expect(text).toContain("Confirm the French consulate's document list");
+    expect(text).toContain("Agent");
+    expect(text).toContain("You, by 10 Feb");
+    expect(text).toContain("2 things to gather");
+    expect(text).toContain("Set it up and the agent creates the tasks");
+    expect(approvalActionLabels("mission_plan").approve).toBe("Set it up");
+    expect(approvalLabel("mission_plan", { title: "Schengen visa for Paris" })).toBe("Mission plan: Schengen visa for Paris");
+    act(() => root.unmount());
+    container.remove();
+  });
+});

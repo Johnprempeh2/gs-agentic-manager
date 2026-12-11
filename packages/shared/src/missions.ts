@@ -1,0 +1,152 @@
+import { z } from "zod";
+
+/**
+ * Missions (John, 11 Dec 2026): when a person mentions a goal or an errand in
+ * chat ("I need to apply for a Schengen visa"), Everest turns it into a ready
+ * plan: steps with dates, what to gather, who does what, and how often it will
+ * check in. The plan arrives as one card in the chat (or an APPROVE code by
+ * text). On the person's yes GSAM sets it up at once: a mission task Everest
+ * owns, a task per step, and scheduled check-ins until it is done.
+ */
+export const MISSION_APPROVAL_TYPE = "mission_plan" as const;
+/** issues.origin_kind of the task a mission runs on. */
+export const MISSION_ORIGIN_KIND = "mission" as const;
+
+export const MISSION_CHECK_IN_CADENCES = ["daily", "every_2_days", "twice_weekly", "weekly"] as const;
+export type MissionCheckInCadence = (typeof MISSION_CHECK_IN_CADENCES)[number];
+
+/** Hours between check-ins for each cadence. */
+export const MISSION_CHECK_IN_HOURS: Record<MissionCheckInCadence, number> = {
+  daily: 24,
+  every_2_days: 48,
+  twice_weekly: 84,
+  weekly: 168,
+};
+
+export const MISSION_MAX_STEPS = 20;
+export const MISSION_MAX_CHECKLIST = 30;
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-24");
+const stepKey = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use a short key like book-appointment");
+
+export const missionStepSchema = z
+  .object({
+    /** Short id other steps use in `after`. */
+    key: stepKey,
+    title: z.string().trim().min(1).max(200),
+    /** What to do and how, with links; becomes the step task's description. */
+    detail: z.string().trim().max(4000).optional(),
+    /** When this step should be done by. */
+    dueDate: isoDate.optional(),
+    /** "agent": an agent does it (research, drafting, booking forms); "person": only the person can (sign, attend, pay). */
+    owner: z.enum(["agent", "person"]).default("agent"),
+    /** The agent who does an agent step; leave out for the proposing agent. */
+    agentId: z.string().uuid().optional(),
+    /** Keys of earlier steps that must finish first. */
+    after: z.array(stepKey).max(10).default([]),
+  })
+  .strict();
+export type MissionStep = z.infer<typeof missionStepSchema>;
+
+export const missionChecklistItemSchema = z
+  .object({
+    label: z.string().trim().min(1).max(200),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type MissionChecklistItem = z.infer<typeof missionChecklistItemSchema>;
+
+export const proposeMissionSchema = z
+  .object({
+    /** The person the mission is for (from GET /agents/me/messages/people). */
+    userId: z.string().trim().min(1).max(128),
+    /** Short name, such as "Schengen visa for Paris in March". */
+    title: z.string().trim().min(1).max(120),
+    /** What done looks like, in one or two sentences. */
+    outcome: z.string().trim().min(1).max(600),
+    /** Why now, or what it unlocks; optional. */
+    why: z.string().trim().max(600).optional(),
+    /** The date it must be done by, when there is one. */
+    targetDate: isoDate.optional(),
+    steps: z.array(missionStepSchema).min(1).max(MISSION_MAX_STEPS),
+    /** Documents and things to gather, such as "Passport valid 3 months past return". */
+    checklist: z.array(missionChecklistItemSchema).max(MISSION_MAX_CHECKLIST).default([]),
+    /** Research, costs, links and risks worth keeping with the mission (Markdown). */
+    notes: z.string().trim().max(8000).optional(),
+    /** How often the owning agent checks in with the person until it is done. */
+    checkIn: z.enum(MISSION_CHECK_IN_CADENCES).default("every_2_days"),
+    /** Your message above the card, in your own voice; a summary is written when left out. */
+    message: z.string().trim().min(1).max(4000).optional(),
+    /** Post in a group chat both of you are in instead of your direct chat. */
+    chatId: z.string().uuid().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.steps.forEach((step, index) => {
+      if (seen.has(step.key)) {
+        ctx.addIssue({ code: "custom", path: ["steps", index, "key"], message: `Step key "${step.key}" is used twice` });
+      }
+      for (const before of step.after) {
+        if (!seen.has(before)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index, "after"],
+            message: `"${before}" must be the key of an earlier step`,
+          });
+        }
+      }
+      seen.add(step.key);
+    });
+  });
+export type ProposeMission = z.infer<typeof proposeMissionSchema>;
+
+/** What the approval card carries; the mission's state is kept on it too. */
+export interface MissionPlanPayload extends Omit<ProposeMission, "message" | "chatId"> {
+  /** Read by the generic approval card as its subject. */
+  summary: string;
+  proposedByAgentId: string;
+  /** Set once the mission is set up. */
+  missionIssueId?: string;
+  missionIdentifier?: string | null;
+  stepIssueIds?: Record<string, string>;
+  startedAt?: string;
+  nextCheckInAt?: string;
+  lastCheckInAt?: string;
+}
+
+export interface MissionProposalResult {
+  approvalId: string;
+  issueId: string;
+  commentId: string;
+}
+
+export interface MissionStepSummary {
+  key: string;
+  title: string;
+  owner: "agent" | "person";
+  dueDate: string | null;
+  issueId: string | null;
+  identifier: string | null;
+  status: string | null;
+}
+
+export interface MissionSummary {
+  approvalId: string;
+  status: "proposed" | "active" | "done" | "cancelled" | "declined";
+  title: string;
+  outcome: string;
+  targetDate: string | null;
+  userId: string | null;
+  agentId: string | null;
+  missionIssueId: string | null;
+  missionIdentifier: string | null;
+  checkIn: MissionCheckInCadence;
+  nextCheckInAt: string | null;
+  stepsDone: number;
+  stepsTotal: number;
+  /** The first open step, by plan order. */
+  nextStep: MissionStepSummary | null;
+  steps: MissionStepSummary[];
+  createdAt: string;
+}

@@ -19,6 +19,7 @@ const WRITES = [
   "deep_dive_log_interview",
   "deep_dive_propose_record",
   "messaging_send",
+  "missions_propose",
   "paperclipControlIssueWorkspaceServices",
   "paperclipCreateApproval",
   "paperclipCreateIssue",
