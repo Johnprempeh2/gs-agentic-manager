@@ -6,6 +6,7 @@ import { validate } from "../middleware/validate.js";
 import { requireEntitlement } from "../services/entitlements.js";
 import { agentMessageService, type AgentMessageService } from "../services/agent-messages.js";
 import { issueService } from "../services/issues.js";
+import { moneyRadarService } from "../services/money-radar.js";
 import { teamChatService } from "../services/team-chats.js";
 
 // Agent messages (John, 6 Dec 2026): Everest and the executive agents message
@@ -65,6 +66,18 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
       void chats.notifyPeople(chat, comment, { type: "agent", id: agentId });
     }
     res.status(201).json(await chats.summary(chat, `agent:${agentId}`));
+  });
+
+  /**
+   * Money radar: leads, deals and packs going cold, ranked by value at stake,
+   * each with the next step to draft. Same people as messaging may read it.
+   */
+  router.get("/agents/me/money-radar", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    await messages.assertExecutive(companyId, agentId);
+    const raw = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+    const limit = raw !== undefined && Number.isFinite(raw) ? raw : undefined;
+    res.json(await moneyRadarService(db).scan(companyId, { limit }));
   });
 
   return router;

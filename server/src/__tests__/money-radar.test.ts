@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { classifyMoneyRadar, moneyRadarService, type MoneyRadarCase } from "../services/money-radar.js";
+import {
+  describeEmbeddedPostgres,
+  resetCompanyIssueFixtures,
+  seedCompanyWithBoardAccess,
+  useEmbeddedPostgres,
+} from "./helpers/route-test-harness.js";
+import { WEBSITE_ENQUIRIES_PIPELINE_KEY } from "../services/website/enquiries.js";
+
+const NOW = new Date("2026-12-11T05:30:00Z");
+const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
+
+function row(extra: Partial<MoneyRadarCase>): MoneyRadarCase {
+  return {
+    id: extra.id ?? "case",
+    title: "Deal",
+    pipelineKey: "sales",
+    pipelineName: "Sales",
+    stageName: "Proposal",
+    stageKind: "working",
+    stagePosition: 2,
+    organisation: "Acme",
+    fields: {},
+    ndaStatus: "accepted",
+    engagementStatus: "not_sent",
+    engagementSentAt: null,
+    createdAt: daysAgo(60),
+    lastActivityAt: daysAgo(1),
+    ...extra,
+  };
+}
+
+describe("money radar", () => {
+  it("finds enquiries with no reply after a day, but not fresh or answered ones", () => {
+    const enquiry = { pipelineKey: WEBSITE_ENQUIRIES_PIPELINE_KEY, stagePosition: 0 };
+    const radar = classifyMoneyRadar([
+      row({ ...enquiry, id: "cold", createdAt: daysAgo(2), lastActivityAt: daysAgo(2) }),
+      row({ ...enquiry, id: "fresh", createdAt: new Date(NOW.getTime() - 3_600_000), lastActivityAt: new Date(NOW.getTime() - 3_600_000) }),
+      row({ ...enquiry, id: "answered", createdAt: daysAgo(3), lastActivityAt: daysAgo(2) }),
+    ], NOW);
+    expect(radar.findings.map((f) => [f.caseId, f.kind])).toEqual([["cold", "enquiry_unanswered"]]);
+    expect(radar.findings[0]!.why).toContain("2 days");
+  });
+
+  it("ranks by money at stake and totals it per currency", () => {
+    const radar = classifyMoneyRadar([
+      row({ id: "small", lastActivityAt: daysAgo(20), fields: { dealValue: 1000, dealCurrency: "GBP" } }),
+      row({ id: "big", lastActivityAt: daysAgo(20), fields: { dealValue: "40,000", dealCurrency: "GBP", contactPerson: "Kwame" } }),
+      row({ id: "warm", lastActivityAt: daysAgo(3), fields: { dealValue: 90000, dealCurrency: "GBP" } }),
+    ], NOW);
+    expect(radar.findings.map((f) => f.caseId)).toEqual(["big", "small"]);
+    expect(radar.findings[0]).toMatchObject({ kind: "deal_gone_quiet", contact: "Kwame", value: 40000, quietDays: 20 });
+    expect(radar.atStake).toEqual([{ currency: "GBP", value: 41000 }]);
+    expect(radar.counts.deal_gone_quiet).toBe(2);
+  });
+
+  it("flags passed close dates and waiting packs, and skips won, lost and done work", () => {
+    const radar = classifyMoneyRadar([
+      row({ id: "slipped", fields: { expectedCloseDate: "2026-12-01" } }),
+      row({ id: "pack", engagementStatus: "sent", engagementSentAt: daysAgo(9) }),
+      row({ id: "nda", ndaStatus: "required", lastActivityAt: daysAgo(8) }),
+      row({ id: "won", lastActivityAt: daysAgo(30), fields: { dealStatus: "Won" } }),
+      row({ id: "done", lastActivityAt: daysAgo(30), stageKind: "done" }),
+    ], NOW);
+    const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
+    expect(kinds).toEqual({ slipped: "close_date_passed", pack: "engagement_pack_waiting", nda: "nda_waiting" });
+  });
+});
+
+describeEmbeddedPostgres("money radar scan", () => {
+  const ctx = useEmbeddedPostgres("gsam-money-radar-", {
+    resetEach: async (db) => {
+      await db.delete(pipelineCaseEvents);
+      await db.delete(pipelineCases);
+      await db.delete(pipelineStages);
+      await db.delete(pipelines);
+      await resetCompanyIssueFixtures(db);
+    },
+  });
+
+  it("reads open cases with their latest event and skips done stages", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Radar");
+    const [pipeline] = await ctx.db.insert(pipelines).values({ companyId, key: "sales", name: "Sales" }).returning();
+    const [open, won] = await ctx.db.insert(pipelineStages).values([
+      { pipelineId: pipeline!.id, key: "proposal", name: "Proposal", kind: "working", position: 1 },
+      { pipelineId: pipeline!.id, key: "won", name: "Won", kind: "done", position: 2 },
+    ]).returning();
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const [quiet, recent] = await ctx.db.insert(pipelineCases).values([
+      { companyId, pipelineId: pipeline!.id, stageId: open!.id, caseKey: "q", title: "Quiet deal", fields: { dealValue: 5000, dealCurrency: "GBP" }, ndaStatus: "accepted", createdAt: old, updatedAt: old },
+      { companyId, pipelineId: pipeline!.id, stageId: open!.id, caseKey: "r", title: "Recent event", fields: {}, ndaStatus: "accepted", createdAt: old, updatedAt: old },
+      { companyId, pipelineId: pipeline!.id, stageId: won!.id, caseKey: "w", title: "Won deal", fields: {}, createdAt: old, updatedAt: old },
+    ]).returning();
+    await ctx.db.insert(pipelineCaseEvents).values({ companyId, caseId: recent!.id, type: "updated", actorType: "user", createdAt: new Date() });
+
+    const radar = await moneyRadarService(ctx.db).scan(companyId);
+    expect(radar.findings.map((f) => f.caseId)).toEqual([quiet!.id]);
+    expect(radar.atStake).toEqual([{ currency: "GBP", value: 5000 }]);
+  });
+});
