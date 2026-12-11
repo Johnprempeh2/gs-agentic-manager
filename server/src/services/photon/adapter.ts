@@ -111,9 +111,21 @@ export function phoneBubbles(text: string): string[] {
     if (startsWithList && paragraphs.length > 0) paragraphs[paragraphs.length - 1] += `\n${block}`;
     else paragraphs.push(block);
   }
-  if (paragraphs.length < 2) return [text];
-  const bubbles = paragraphs.slice(0, MAX_BUBBLES - 1);
-  const rest = paragraphs.slice(MAX_BUBBLES - 1);
+  // A link alone in its text shows as a rich preview card in Messages.
+  const isBareUrl = (line: string) => /^https?:\/\/\S+$/u.test(line.trim());
+  const withLinks: string[] = [];
+  for (const paragraph of paragraphs) {
+    const lines = paragraph.split("\n");
+    const last = lines[lines.length - 1] ?? "";
+    if (lines.length > 1 && isBareUrl(last)) {
+      withLinks.push(lines.slice(0, -1).join("\n"), last.trim());
+    } else {
+      withLinks.push(paragraph);
+    }
+  }
+  if (withLinks.length < 2) return [text];
+  const bubbles = withLinks.slice(0, MAX_BUBBLES - 1);
+  const rest = withLinks.slice(MAX_BUBBLES - 1);
   if (rest.length) bubbles.push(rest.join("\n\n"));
   return bubbles;
 }
