@@ -35,6 +35,12 @@ export function sidebarBadgeRoutes(db: Db) {
   router.get("/companies/:companyId/sidebar-badges", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // Started first so it runs beside the reads below, and so a page load
+    // shares the needs-me build its other request already started (GRE-8198).
+    const decisionCount = req.actor.type === "board" && req.actor.userId
+      ? needsMe.build(companyId, { userId: req.actor.userId }).then((built) => built.decisionCount)
+      : null;
+    decisionCount?.catch(() => {});
     let canApproveJoins = false;
     if (req.actor.type === "board") {
       canApproveJoins =
@@ -90,10 +96,8 @@ export function sidebarBadgeRoutes(db: Db) {
       (summary.agents.error > 0 && !hasFailedRuns ? 1 : 0) +
       (summary.costs.monthBudgetCents > 0 && summary.costs.monthUtilizationPercent >= 80 ? 1 : 0);
     badges.inbox = badges.failedRuns + alertsCount + badges.joinRequests + badges.approvals;
-    if (req.actor.type === "board" && req.actor.userId) {
-      // The one "needs you" number (NeedsMe.decisionCount).
-      badges.decisions = (await needsMe.build(companyId, { userId: req.actor.userId })).decisionCount;
-    }
+    // The one "needs you" number (NeedsMe.decisionCount).
+    if (decisionCount) badges.decisions = await decisionCount;
 
     res.json(badges);
   });
