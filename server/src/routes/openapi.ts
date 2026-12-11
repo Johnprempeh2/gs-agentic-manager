@@ -4089,6 +4089,15 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/agents/me/messages/insights",
+  tags: ["agents"],
+  summary: "Per person, how often and how fast they answer the agent's messages (by time of day, length and priority), with advice (Everest and executive agents only)",
+  request: { query: z.object({ days: z.coerce.number().int().min(1).max(120).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/agents/me/money-radar",
   tags: ["agents"],
   summary: "List leads, deals and packs going cold, ranked by money at stake, each with the next step to draft (Everest and executive agents only)",

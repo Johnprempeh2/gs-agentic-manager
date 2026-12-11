@@ -5,6 +5,7 @@ import { unauthorized, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { agentMessageService, type AgentMessageService } from "../services/agent-messages.js";
 import { moneyRadarService } from "../services/money-radar.js";
+import { outreachInsightsService } from "../services/outreach-insights.js";
 
 // Agent messages (John, 6 Dec 2026): Everest and the executive agents message
 // people first. Agents below them get a 403 that names who to report to.
@@ -38,6 +39,14 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
   router.post("/agents/me/messages", validate(sendAgentMessageSchema), async (req, res) => {
     const { agentId, companyId, runId } = agentActor(req);
     res.status(201).json(await messages.send(companyId, agentId, req.body, { runId }));
+  });
+
+  /** What lands: per person, how often and how fast they answer this agent's messages, and advice. */
+  router.get("/agents/me/messages/insights", async (req, res) => {
+    const { agentId, companyId } = agentActor(req);
+    await messages.assertExecutive(companyId, agentId);
+    const raw = typeof req.query.days === "string" ? Number(req.query.days) : undefined;
+    res.json(await outreachInsightsService(db).forAgent(companyId, agentId, { days: raw !== undefined && Number.isFinite(raw) ? raw : undefined }));
   });
 
   /**

@@ -41,6 +41,7 @@ export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
     "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Look outside too: a tender, grant, partner programme or request for proposals that fits what the company sells and closes soon. Prepare the first step so it is one yes away.",
     "",
     "## 5. The morning message",
+    "Before writing, read `GET /api/agents/me/messages/insights` and follow each person's advice there (when they answer, how long a message they read).",
     "For each person you may message (`GET /api/agents/me/messages/people`) who has something from this shift, send ONE message (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `night-shift-<YYYY-MM-DD>`). Write it like a sharp chief of staff, not a report:",
     "- First line: the headline, such as \"While you slept: 4 follow-ups drafted (about £38k at stake), 2 tasks unstuck, 1 thing needs you.\"",
     "- Then numbered items, each one line, each ending in what a yes does.",
