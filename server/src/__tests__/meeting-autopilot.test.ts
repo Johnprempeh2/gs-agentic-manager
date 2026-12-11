@@ -144,4 +144,30 @@ describeEmbeddedPostgres("meeting autopilot", () => {
     expect(row!.failureCount).toBe(1);
     expect(row!.nextFetchAt.toISOString()).toBe("2026-12-11T08:46:00.000Z");
   });
+
+  it("lets a person link their own calendar in the app, briefed by the lead agent, and unlink it", async () => {
+    const { companyId, userId, everest } = await seed();
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      (req as any).actor = {
+        type: "board", userId, userName: null, userEmail: null, source: "session", isInstanceAdmin: false,
+        companyIds: [companyId], memberships: [{ companyId, membershipRole: "owner", status: "active" }],
+      };
+      next();
+    });
+    app.use("/api", personCalendarRoutes(ctx.db, { service: service() }));
+    app.use(errorHandler);
+
+    expect((await request(app).get(`/api/companies/${companyId}/my-calendar`)).body).toEqual({ calendar: null });
+    const linked = await request(app).put(`/api/companies/${companyId}/my-calendar`).send({ url: "https://calendar.google.com/x/private-zzz/basic.ics" });
+    expect(linked.status).toBe(200);
+    expect(linked.body.calendar).toMatchObject({ agentId: everest.id, userId, source: "calendar.google.com", upcoming: 1 });
+    expect(JSON.stringify(linked.body)).not.toContain("private-zzz");
+    // Linking again replaces, never duplicates.
+    await request(app).put(`/api/companies/${companyId}/my-calendar`).send({ url: "https://outlook.office365.com/owa/calendar/abc/calendar.ics" });
+    expect(await ctx.db.select().from(personCalendars)).toHaveLength(1);
+    expect((await request(app).delete(`/api/companies/${companyId}/my-calendar`)).body).toEqual({ ok: true, removed: 1 });
+    expect((await request(app).get(`/api/companies/${companyId}/my-calendar`)).body).toEqual({ calendar: null });
+  });
 });

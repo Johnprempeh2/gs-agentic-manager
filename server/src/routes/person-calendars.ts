@@ -71,5 +71,31 @@ export function personCalendarRoutes(db: Db, opts: { service?: MeetingAutopilotS
     res.json(await calendars.disconnect(agent.companyId, agent.id, req.params.calendarId as string, { userId: actor.actorId }));
   });
 
+  // A person links their own calendar in the app, so the secret link never goes through a chat.
+  const myCalendarSchema = connectPersonCalendarSchema.omit({ userId: true });
+  function person(req: Request) {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const actor = getActorInfo(req);
+    if (actor.actorType !== "user") throw unauthorized("Sign in to link your calendar");
+    return { companyId, userId: actor.actorId };
+  }
+
+  router.get("/companies/:companyId/my-calendar", async (req, res) => {
+    const { companyId, userId } = person(req);
+    res.json({ calendar: await calendars.forPerson(companyId, userId) });
+  });
+
+  router.put("/companies/:companyId/my-calendar", validate(myCalendarSchema), async (req, res) => {
+    const { companyId, userId } = person(req);
+    res.json({ calendar: await calendars.connectForPerson(companyId, userId, req.body) });
+  });
+
+  router.delete("/companies/:companyId/my-calendar", async (req, res) => {
+    const { companyId, userId } = person(req);
+    res.json(await calendars.disconnectForPerson(companyId, userId));
+  });
+
   return router;
 }

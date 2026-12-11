@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, lte } from "drizzle-orm";
+import { agents } from "@greatstone/db";
 import type { Db } from "@greatstone/db";
 import { personCalendars } from "@greatstone/db";
 import type { CalendarMeeting, ConnectPersonCalendar, PersonCalendar } from "@greatstone/shared";
 import { notFound, tooManyRequests, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
-import { agentMessageService } from "./agent-messages.js";
+import { agentMessageService, resolveExecutives } from "./agent-messages.js";
 import { icsOccurrences, type IcsEvent } from "./ics.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
 import { issueService } from "./issues.js";
@@ -261,6 +262,62 @@ export function meetingAutopilotService(db: Db, deps: MeetingAutopilotDeps = {})
         details: { calendarId: row!.id, userId: input.userId, source: calendarSource(input.url) },
       });
       return toApi(row!, at);
+    },
+
+    /**
+     * A person links their own calendar in the app (Notifications page), so the
+     * secret link never passes through a chat or a phone relay. The lead agent briefs them.
+     */
+    async connectForPerson(companyId: string, userId: string, input: Omit<ConnectPersonCalendar, "userId">): Promise<PersonCalendar> {
+      const chart = await db
+        .select({ id: agents.id, name: agents.name, role: agents.role, title: agents.title, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+        .from(agents)
+        .where(eq(agents.companyId, companyId));
+      const leadId = resolveExecutives(chart).leadId;
+      if (!leadId) throw unprocessable("This organisation has no lead agent to brief you yet.");
+      const at = now();
+      let events: CalendarMeeting[];
+      try {
+        events = await read(input.url, at);
+      } catch (err) {
+        throw unprocessable(`Could not read that calendar: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      // One linked calendar per person here: linking a new one replaces the old.
+      await db.delete(personCalendars).where(and(eq(personCalendars.companyId, companyId), eq(personCalendars.userId, userId)));
+      const [row] = await db.insert(personCalendars).values({
+        companyId, userId, agentId: leadId, url: input.url.trim(), label: input.label ?? "My calendar",
+        leadMinutes: input.leadMinutes ?? 15, followUps: input.followUps ?? true,
+        events: events as unknown as Array<Record<string, unknown>>,
+        lastFetchedAt: at, nextFetchAt: new Date(at.getTime() + FETCH_EVERY_MS),
+      }).returning();
+      await logActivity(db, {
+        companyId, actorType: "user", actorId: userId, agentId: leadId,
+        action: "agent.calendar_connected", entityType: "agent", entityId: leadId,
+        details: { calendarId: row!.id, userId, source: calendarSource(input.url) },
+      });
+      return toApi(row!, at);
+    },
+
+    async forPerson(companyId: string, userId: string): Promise<PersonCalendar | null> {
+      const [row] = await db.select().from(personCalendars)
+        .where(and(eq(personCalendars.companyId, companyId), eq(personCalendars.userId, userId)))
+        .orderBy(desc(personCalendars.createdAt))
+        .limit(1);
+      return row ? toApi(row, now()) : null;
+    },
+
+    async disconnectForPerson(companyId: string, userId: string) {
+      const rows = await db.delete(personCalendars)
+        .where(and(eq(personCalendars.companyId, companyId), eq(personCalendars.userId, userId)))
+        .returning({ id: personCalendars.id, agentId: personCalendars.agentId });
+      for (const row of rows) {
+        await logActivity(db, {
+          companyId, actorType: "user", actorId: userId, agentId: row.agentId,
+          action: "agent.calendar_disconnected", entityType: "agent", entityId: row.agentId,
+          details: { calendarId: row.id, userId },
+        });
+      }
+      return { ok: true, removed: rows.length };
     },
 
     async list(companyId: string, agentId: string): Promise<PersonCalendar[]> {

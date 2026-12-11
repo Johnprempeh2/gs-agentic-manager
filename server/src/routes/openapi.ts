@@ -4276,6 +4276,36 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "The signed-in person's linked calendar for meeting briefs (host only, never the secret link)",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "Link the signed-in person's calendar by its private iCal link, so the lead agent briefs them before meetings and offers the follow-up after",
+  request: {
+    params: z.object({ companyId: z.string().uuid() }),
+    body: { content: { "application/json": { schema: connectPersonCalendarSchema.omit({ userId: true }) } } },
+  },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 422: r.unprocessable },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/my-calendar",
+  tags: ["companies"],
+  summary: "Unlink the signed-in person's calendar",
+  request: { params: z.object({ companyId: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
   method: "post",
   path: "/api/agents/me/charts",
   tags: ["agents"],
