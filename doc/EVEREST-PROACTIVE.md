@@ -6,7 +6,7 @@ The lead agent (Everest) and the executives who may message people do the work f
 
 The server makes two routines for the lead agent once per company at startup. Archive a routine to turn it off for good.
 
-- **Night shift** runs at 05:30 London (origin `night_shift`). It works the money radar, writes the top five follow-ups as `request_board_approval` approvals, preps the day, unsticks blocked work, and brings one idea that nobody asked for (an outside tender or partner programme counts). It then sends each person one "While you slept" message, with each approval as its own card.
+- **Night shift** runs at 05:30 London (origin `night_shift`). It works the money radar, writes the top five follow-ups as `request_board_approval` approvals, saves replies to unanswered client emails in the owner's Drafts folder when a mailbox is assigned to it, preps the day, unsticks blocked work, and brings one idea that nobody asked for (an outside tender or partner programme counts). It then sends each person one "While you slept" message, with each approval as its own card.
 - **Sunday memo** runs at 18:00 London on Sundays (origin `weekly_memo`). It covers the week in three lines, the risks, and three bets for next week. It ends with "Shall I set the three bets up?"
 
 Code: `server/src/services/night-shift-routine.ts`.
