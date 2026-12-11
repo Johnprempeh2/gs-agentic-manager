@@ -247,6 +247,43 @@ describe("shell lane (GRE-8220)", () => {
     expect(started).toEqual([0, 1, 2, 3]);
   });
 
+  it("heavy work goes after every light request, one at a time, and waits behind a hold", async () => {
+    const started: string[] = [];
+    const heavyA = deferred<string>();
+    const heavyB = deferred<string>();
+    const light = Array.from({ length: SHELL_LANE_WIDTH + 1 }, () => deferred<string>());
+    const resultA = runInShellLane(() => { started.push("heavy A"); return heavyA.promise; }, undefined, { heavy: true });
+    // Heavy work waiting alone still starts at once: nothing is ahead of it.
+    expect(started).toEqual(["heavy A"]);
+
+    const resultB = runInShellLane(() => { started.push("heavy B"); return heavyB.promise; }, undefined, { heavy: true });
+    const lightResults = light.map((gate, index) => runInShellLane(() => { started.push(`light ${index}`); return gate.promise; }));
+    // Light work takes the free slots while heavy A runs; heavy B waits for all of it.
+    expect(started).toEqual(["heavy A", "light 0", "light 1"]);
+    expect(shellLaneWaitingCount()).toBe(3);
+
+    heavyA.resolve("A");
+    await resultA;
+    await flushReact(1);
+    expect(started).toEqual(["heavy A", "light 0", "light 1", "light 2"]);
+
+    light.forEach((gate, index) => gate.resolve(`l${index}`));
+    await Promise.all(lightResults);
+    await flushReact(1);
+    expect(started).toEqual(["heavy A", "light 0", "light 1", "light 2", "light 3", "heavy B"]);
+
+    heavyB.resolve("B");
+    await expect(resultB).resolves.toBe("B");
+
+    // A hold stops heavy work like any other.
+    const release = holdShellBoot();
+    const held = runInShellLane(() => { started.push("heavy C"); return Promise.resolve("C"); }, undefined, { heavy: true });
+    await flushReact(1);
+    expect(started).not.toContain("heavy C");
+    release();
+    await expect(held).resolves.toBe("C");
+  });
+
   it("a query cancelled while waiting is dropped and rejects like an aborted fetch", async () => {
     holdShellBoot();
     const controller = new AbortController();

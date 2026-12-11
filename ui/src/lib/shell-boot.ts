@@ -64,19 +64,35 @@ export function holdShellBoot(): () => void {
 /** Shell requests in flight at once. Three keeps the server busy and leaves the browser's six connections for the page. */
 export const SHELL_LANE_WIDTH = 3;
 
+/**
+ * Most shell requests take the server under 10 ms. A few (needs-me, the chat
+ * list, the skill list) take 100 ms or more, and a click that lands while one
+ * of them is in flight waits for it, lane or no lane. Those are marked heavy:
+ * they go after every light request, one at a time, so an early click meets at
+ * most one of them, and the light badges are in before they start.
+ */
+export type ShellLaneOptions = { heavy?: boolean };
+
 let laneInFlight = 0;
 const laneWaiting: Array<() => void> = [];
+const laneWaitingHeavy: Array<() => void> = [];
 
 function pumpShellLane(): void {
-  while (laneInFlight < SHELL_LANE_WIDTH && holds === 0 && laneWaiting.length > 0) {
+  if (holds > 0) return;
+  while (laneInFlight < SHELL_LANE_WIDTH && laneWaiting.length > 0) {
     const start = laneWaiting.shift();
+    start?.();
+  }
+  // A heavy request runs alone, once nothing light is waiting or in flight.
+  if (laneInFlight === 0 && laneWaiting.length === 0 && laneWaitingHeavy.length > 0) {
+    const start = laneWaitingHeavy.shift();
     start?.();
   }
 }
 
 /** Tests and diagnostics: how many shell requests are waiting for a turn. */
 export function shellLaneWaitingCount(): number {
-  return laneWaiting.length;
+  return laneWaiting.length + laneWaitingHeavy.length;
 }
 
 /**
@@ -84,7 +100,8 @@ export function shellLaneWaitingCount(): number {
  * Starts synchronously when it can, so an idle lane changes nothing. An aborted
  * `signal` while waiting drops the work and rejects like a cancelled fetch.
  */
-export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSignal, options: ShellLaneOptions = {}): Promise<T> {
+  const queue = options.heavy ? laneWaitingHeavy : laneWaiting;
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("The operation was aborted.", "AbortError"));
@@ -105,12 +122,12 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
       });
     };
     const onAbort = () => {
-      const index = laneWaiting.indexOf(start);
-      if (index !== -1) laneWaiting.splice(index, 1);
+      const index = queue.indexOf(start);
+      if (index !== -1) queue.splice(index, 1);
       reject(new DOMException("The operation was aborted.", "AbortError"));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    laneWaiting.push(start);
+    queue.push(start);
     pumpShellLane();
   });
 }
@@ -121,8 +138,9 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
  */
 export function shellLaneQueryFn<T, TKey extends QueryKey = QueryKey>(
   queryFn: QueryFunction<T, TKey>,
+  options?: ShellLaneOptions,
 ): QueryFunction<T, TKey> {
-  return (context) => runInShellLane(() => queryFn(context), context.signal);
+  return (context) => runInShellLane(() => queryFn(context), context.signal, options);
 }
 
 export function hasShellBootHolds(): boolean {
@@ -202,4 +220,5 @@ export function resetShellBootForTests(): void {
   holdListeners.clear();
   laneInFlight = 0;
   laneWaiting.length = 0;
+  laneWaitingHeavy.length = 0;
 }

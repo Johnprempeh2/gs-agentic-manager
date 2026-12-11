@@ -24,7 +24,8 @@ export function useNeedsMe(companyId: string | null | undefined) {
     // Shell data first of all (the badge): through the shell lane, so a task
     // someone opens is not queued behind it (GRE-8220). Pages that show the
     // list share the query and wait no longer than the task's first paint.
-    queryFn: shellLaneQueryFn(() => decisionsFeedApi.needsMe(companyId!)),
+    // Heavy on the server (100 ms+): goes after the light badges, alone (GRE-8220).
+    queryFn: shellLaneQueryFn(() => decisionsFeedApi.needsMe(companyId!), { heavy: true }),
     enabled: !!companyId,
     refetchOnWindowFocus: true,
     refetchInterval: 60_000,

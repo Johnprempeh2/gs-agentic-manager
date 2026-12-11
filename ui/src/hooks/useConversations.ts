@@ -41,8 +41,9 @@ export function useConversations() {
   });
   const agentChats = useQuery({
     queryKey: queryKeys.teamChats.agentList(companyId),
-    // Sidebar data: through the shell lane (GRE-8220).
-    queryFn: shellLaneQueryFn(() => agentChatsApi.list(companyId)),
+    // Sidebar data: through the shell lane; the chat list is heavy on the server
+    // (100 ms+), so it goes after the light badges, alone (GRE-8220).
+    queryFn: shellLaneQueryFn(() => agentChatsApi.list(companyId), { heavy: true }),
     enabled: !!selectedCompanyId && agentChat.enabled,
   });
   const teamChats = useQuery({

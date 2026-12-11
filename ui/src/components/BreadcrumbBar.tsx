@@ -24,8 +24,9 @@ import { runInShellLane, useShellSettled } from "../lib/shell-boot";
 
 // The tour button and the search spotlight bring the tour engine and every
 // tour's steps; they arrive once the first page has settled (GRE-8208), through
-// the shell lane like the badge requests (GRE-8220).
-const PageTours = lazyPage(() => runInShellLane(() => import("./PageTours")), "PageTours");
+// the shell lane like the badge requests, after them: the engine is three files
+// and nobody is waiting for it (GRE-8220).
+const PageTours = lazyPage(() => runInShellLane(() => import("./PageTours"), undefined, { heavy: true }), "PageTours");
 import { openCommandPalette } from "../lib/global-search";
 import { IconTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 

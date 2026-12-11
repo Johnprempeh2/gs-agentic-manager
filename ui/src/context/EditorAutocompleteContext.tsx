@@ -59,7 +59,8 @@ export function EditorAutocompleteProvider({ children }: { children: ReactNode }
     queryKey: selectedCompanyId
       ? queryKeys.companySkills.list(selectedCompanyId)
       : ["company-skills", "__none__"],
-    queryFn: shellLaneQueryFn(() => companySkillsApi.list(selectedCompanyId!)),
+    // Heavy on the server (100 ms+): goes after the light badges, alone (GRE-8220).
+    queryFn: shellLaneQueryFn(() => companySkillsApi.list(selectedCompanyId!), { heavy: true }),
     enabled: shellSettled && Boolean(selectedCompanyId),
   });
   const { data: routines = [] } = useQuery({
