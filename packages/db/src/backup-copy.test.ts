@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { writeDatabaseCopyStream } from "./backup-copy.js";
+import { withDatabaseCopyDeadline, writeDatabaseCopyStream } from "./backup-copy.js";
 import { runDatabaseBackup } from "./backup-lib.js";
 const state = vi.hoisted(() => ({ queries: [] as string[], options: [] as Record<string, unknown>[], closed: 0, fail: false }));
 vi.mock("postgres", () => ({ default: (_url: string, options: Record<string, unknown>) => {
@@ -30,6 +30,10 @@ describe("bounded database COPY", () => {
     const writes: Buffer[] = [];
     await writeDatabaseCopyStream((async function* () { yield* chunks; })(), async data => { await Promise.resolve(); writes.push(data); });
     expect(Buffer.concat(writes).equals(Buffer.concat(chunks))).toBe(true); expect(writes.map(x => x.length)).toEqual(chunks.map(x => x.length));
+  });
+  it("fails a COPY that never starts instead of waiting forever", async () => {
+    await expect(withDatabaseCopyDeadline(new Promise(() => {}), 20, "COPY of fixture")).rejects.toThrow("COPY of fixture did not start within 0.02 s");
+    await expect(withDatabaseCopyDeadline(Promise.resolve("started"), 20, "COPY of fixture")).resolves.toBe("started");
   });
   it.each([false, true])("copies an immutable temp heap in 128-page ranges and closes on failure=%s", async fail => {
     const dir = await mkdtemp(join(tmpdir(), "backup-copy-")); state.queries = []; state.options = []; state.closed = 0; state.fail = fail;

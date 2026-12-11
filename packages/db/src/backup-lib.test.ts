@@ -4,6 +4,7 @@ import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import postgres from "postgres";
+import { resumeDatabaseCopySession, withDatabaseCopyDeadline } from "./backup-copy.js";
 import { createBufferedTextFileWriter, runDatabaseBackup, runDatabaseRestore } from "./backup-lib.js";
 import { ensurePostgresDatabase } from "./client.js";
 import {
@@ -613,6 +614,96 @@ describeEmbeddedPostgres("runDatabaseBackup", () => {
       }
     },
     60_000,
+  );
+
+  // GRE-8253: a COPY range that ended while postgres.js had paused the socket
+  // left it paused, so the next range on the same session never got a reply.
+  it(
+    "runs the next statement after a COPY range read by a slow consumer",
+    async () => {
+      const sourceSql = postgres(await createTempDatabase(), { max: 1, onnotice: () => {} });
+      try {
+        await sourceSql.unsafe(`
+          CREATE TEMP TABLE "copy_range_rows" AS
+            SELECT g AS "id", repeat(md5(g::text), 12) AS "details" FROM generate_series(1, 40000) AS g;
+        `);
+        const [heap] = await sourceSql.unsafe<{ pages: number }[]>(
+          `SELECT (pg_relation_size('"copy_range_rows"') / current_setting('block_size')::int)::int AS pages`,
+        );
+        expect(heap!.pages).toBeGreaterThan(128 * 4);
+        let rows = 0;
+        for (let first = 0; first < heap!.pages; first += 128) {
+          const copyStream = await withDatabaseCopyDeadline(
+            sourceSql.unsafe(
+              `COPY (SELECT * FROM "copy_range_rows" WHERE ctid >= '(${first},0)'::tid AND ctid < '(${first + 128},0)'::tid) TO STDOUT`,
+            ).readable(),
+            5_000,
+            `COPY range ${first}`,
+          );
+          for await (const chunk of copyStream) {
+            rows += chunk.toString().split("\n").length - 1;
+            await new Promise((resolve) => setTimeout(resolve, 1));
+          }
+          resumeDatabaseCopySession(copyStream);
+        }
+        const [after] = await withDatabaseCopyDeadline(sourceSql`SELECT 1 AS "ok"`, 5_000, "statement after COPY");
+        expect(after).toEqual({ ok: 1 });
+        expect(rows).toBe(40000);
+      } finally {
+        await sourceSql.end({ timeout: 1 });
+      }
+    },
+    60_000,
+  );
+
+  it(
+    "copy engine finishes a table that spans many COPY ranges",
+    async () => {
+      const sourceConnectionString = await createTempDatabase();
+      const restoreConnectionString = await createSiblingDatabase(sourceConnectionString, "paperclip_copy_ranges_restore");
+      const backupDir = createTempDir("paperclip-db-copy-ranges-");
+      const sourceSql = postgres(sourceConnectionString, { max: 1, onnotice: () => {} });
+      const restoreSql = postgres(restoreConnectionString, { max: 1, onnotice: () => {} });
+
+      try {
+        await sourceSql.unsafe(`
+          CREATE TABLE "public"."copy_range_events" ("id" serial PRIMARY KEY, "details" text NOT NULL);
+          INSERT INTO "public"."copy_range_events" ("details")
+            SELECT repeat(md5(g::text), 12) FROM generate_series(1, 40000) AS g;
+        `);
+        const [heap] = await sourceSql.unsafe<{ pages: number }[]>(
+          `SELECT (pg_relation_size('"public"."copy_range_events"') / current_setting('block_size')::int)::int AS pages`,
+        );
+        expect(heap!.pages).toBeGreaterThan(128 * 8);
+
+        let stalled: NodeJS.Timeout | undefined;
+        const result = await Promise.race([
+          runDatabaseBackup({
+            connectionString: sourceConnectionString,
+            backupDir,
+            retention: { dailyDays: 7, weeklyWeeks: 4, monthlyMonths: 1 },
+            filenamePrefix: "paperclip-copy-ranges",
+            backupEngine: "copy",
+          }),
+          new Promise<never>((_, reject) => {
+            stalled = setTimeout(() => reject(new Error("copy backup stalled between COPY ranges")), 30_000);
+          }),
+        ]).finally(() => clearTimeout(stalled));
+
+        await runDatabaseRestore({ connectionString: restoreConnectionString, backupFile: result.backupFile });
+        const [restored] = await restoreSql.unsafe<{ n: number; last: string }[]>(
+          `SELECT count(*)::int AS n, max("details") AS last FROM "public"."copy_range_events"`,
+        );
+        const [source] = await sourceSql.unsafe<{ last: string }[]>(
+          `SELECT max("details") AS last FROM "public"."copy_range_events"`,
+        );
+        expect(restored).toEqual({ n: 40000, last: source!.last });
+      } finally {
+        await sourceSql.end();
+        await restoreSql.end();
+      }
+    },
+    90_000,
   );
 
   it(
