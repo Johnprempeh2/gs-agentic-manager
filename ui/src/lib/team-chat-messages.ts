@@ -1,4 +1,4 @@
-import type { IssueComment } from "@greatstone/shared";
+import type { IssueComment, IssueThreadInteraction } from "@greatstone/shared";
 import { formatClockTime, formatDate, formatWeekdayShortDate } from "./utils";
 
 /** Consecutive messages from one sender join a group when they are this close together. */
@@ -15,7 +15,9 @@ export interface TeamChatSender {
 
 export type TeamChatRow =
   | { kind: "date"; key: string; date: Date }
-  | { kind: "group"; key: string; sender: TeamChatSender; messages: IssueComment[] };
+  | { kind: "group"; key: string; sender: TeamChatSender; messages: IssueComment[] }
+  /** A card an agent put in the chat (suggested tasks, a question), in time order with the messages. */
+  | { kind: "card"; key: string; interaction: IssueThreadInteraction };
 
 export function teamChatSender(comment: IssueComment, currentUserId: string | null | undefined): TeamChatSender {
   if (comment.authorAgentId) return { key: `agent:${comment.authorAgentId}`, kind: "agent", agentId: comment.authorAgentId };
@@ -33,19 +35,37 @@ function dayKey(date: Date) {
  * at each new day, and runs of messages from one sender within
  * TEAM_CHAT_GROUP_GAP_MS of each other folded into one group.
  */
-export function buildTeamChatRows(comments: IssueComment[], currentUserId: string | null | undefined): TeamChatRow[] {
+export function buildTeamChatRows(
+  comments: IssueComment[],
+  currentUserId: string | null | undefined,
+  interactions: readonly IssueThreadInteraction[] = [],
+): TeamChatRow[] {
   const rows: TeamChatRow[] = [];
   let lastDay: string | null = null;
   let lastAt = 0;
   let group: Extract<TeamChatRow, { kind: "group" }> | null = null;
-  for (const comment of comments) {
-    const at = new Date(comment.createdAt);
+  const cards = [...interactions].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  let nextCard = 0;
+  const startDay = (at: Date) => {
     const day = dayKey(at);
     if (day !== lastDay) {
       rows.push({ kind: "date", key: `date:${day}`, date: at });
       lastDay = day;
       group = null;
     }
+  };
+  const cardsUpTo = (time: number) => {
+    while (nextCard < cards.length && new Date(cards[nextCard]!.createdAt).getTime() <= time) {
+      const card = cards[nextCard++]!;
+      startDay(new Date(card.createdAt));
+      rows.push({ kind: "card", key: `card:${card.id}`, interaction: card });
+      group = null;
+    }
+  };
+  for (const comment of comments) {
+    const at = new Date(comment.createdAt);
+    cardsUpTo(at.getTime() - 1);
+    startDay(at);
     const sender = teamChatSender(comment, currentUserId);
     if (group && group.sender.key === sender.key && sender.kind !== "system" && at.getTime() - lastAt <= TEAM_CHAT_GROUP_GAP_MS) {
       group.messages.push(comment);
@@ -55,6 +75,7 @@ export function buildTeamChatRows(comments: IssueComment[], currentUserId: strin
     }
     lastAt = at.getTime();
   }
+  cardsUpTo(Number.POSITIVE_INFINITY);
   return rows;
 }
 

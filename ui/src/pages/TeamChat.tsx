@@ -9,6 +9,7 @@ import { issuesApi } from "@/api/issues";
 import { teamChatsApi } from "@/api/teamChats";
 import { ConversationAvatar } from "@/components/ConversationList";
 import { FeatureTour } from "@/components/FeatureTour";
+import { TaskChatCompactInteractionCard } from "@/components/task-chat/TaskChatCompactInteractionCard";
 import { ConversationHeaderActions } from "@/components/MessagesPane";
 import { NewTeamChatDialog, type NewTeamChatInput } from "@/components/NewTeamChatDialog";
 import { desktopAlertsPermission } from "@/components/team-chat/TeamChatAlerts";
@@ -76,6 +77,14 @@ export function TeamChat() {
     queryKey: commentsKey,
     queryFn: async () => (await issuesApi.listComments(chatId, { order: "desc", limit: THREAD_LIMIT })).reverse(),
     enabled: !!chat.data,
+  });
+  // Cards agents put in the chat, such as the tasks a group agreed on.
+  const interactionsKey = [...queryKeys.issues.comments(chatId), "team-chat-cards"] as const;
+  const interactions = useQuery({
+    queryKey: interactionsKey,
+    queryFn: () => issuesApi.listInteractions(chatId),
+    enabled: !!chat.data,
+    refetchInterval: visible ? 15_000 : false,
   });
   const agents = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId ?? ""),
@@ -314,6 +323,22 @@ export function TeamChat() {
               ? async (file) => (await issuesApi.uploadAttachment(selectedCompanyId, summary.id, file)).contentPath
               : undefined
           }
+          interactions={interactions.data}
+          renderInteraction={(interaction) => (
+            <TaskChatCompactInteractionCard
+              interaction={interaction}
+              agentMap={agentMap}
+              currentUserId={userId}
+              onAcceptInteraction={async (target, selectedClientKeys, selectedOptionIds) => {
+                await issuesApi.acceptInteraction(summary.id, target.id, { selectedClientKeys, selectedOptionIds });
+                await client.invalidateQueries({ queryKey: interactionsKey });
+              }}
+              onRejectInteraction={async (target, reason) => {
+                await issuesApi.rejectInteraction(summary.id, target.id, reason);
+                await client.invalidateQueries({ queryKey: interactionsKey });
+              }}
+            />
+          )}
           onSend={async (body) => {
             await issuesApi.addComment(summary.id, body);
             await client.invalidateQueries({ queryKey: queryKeys.issues.comments(summary.id) });

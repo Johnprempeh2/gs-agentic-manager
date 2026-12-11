@@ -346,6 +346,50 @@ describeEmbeddedPostgres("team chats", () => {
     await vi.waitFor(() => expect(wakes.map((w) => w.agentId)).toEqual([b.id]));
   });
 
+  it("turns a suggested tasks card in a group into top-level tasks that link back to the chat", async () => {
+    const { companyId, alice, a, b, chat } = await seed();
+    const runA = await runFor(companyId, a.id, chat.id);
+    const card = await request(agentApp(companyId, a.id, runA.id, alice.userId))
+      .post(`/api/issues/${chat.id}/interactions`)
+      .send({
+        kind: "suggest_tasks",
+        continuationPolicy: "none",
+        title: "Make these tasks?",
+        payload: {
+          version: 1,
+          tasks: [
+            { clientKey: "venue", title: "Book the launch venue", description: "Alice, by Friday", assigneeAgentId: b.id },
+            { clientKey: "deck", title: "Draft the launch deck", assigneeUserId: alice.userId },
+          ],
+        },
+      });
+    expect(card.status).toBe(201);
+
+    const listed = await request(app(alice.actor)).get(`/api/issues/${chat.id}/interactions`);
+    expect(listed.status).toBe(200);
+    expect(listed.body).toHaveLength(1);
+
+    const accepted = await request(app(alice.actor))
+      .post(`/api/issues/${chat.id}/interactions/${card.body.id}/accept`)
+      .send({ selectedClientKeys: ["venue", "deck"] });
+    expect(accepted.status).toBe(200);
+    const created = accepted.body.result.createdTasks as Array<{ issueId: string; parentIssueId: string | null }>;
+    expect(created).toHaveLength(2);
+    expect(created.every((task) => task.parentIssueId === null)).toBe(true);
+
+    const rows = await ctx.db.select().from(issues).where(eq(issues.companyId, companyId));
+    const venue = rows.find((row) => row.title === "Book the launch venue")!;
+    expect(venue.parentId).toBeNull();
+    expect(venue.assigneeAgentId).toBe(b.id);
+    expect(venue.description).toContain("Alice, by Friday");
+    expect(venue.description).toContain(`/messages/${chat.id}`);
+    expect(rows.find((row) => row.title === "Draft the launch deck")?.assigneeUserId).toBe(alice.userId);
+
+    // People outside the chat still cannot see or touch its cards.
+    const { bob } = await (async () => ({ bob: await addPerson(companyId, "bob2") }))();
+    expect((await request(app(bob.actor)).get(`/api/issues/${chat.id}/interactions`)).status).toBe(404);
+  });
+
   it("keeps team chats out of task lists and inbox counts, and counts unread per chat", async () => {
     const { companyId, alice, carol, chat } = await seed();
     await say(carol.actor, chat.id, "news for Alice");

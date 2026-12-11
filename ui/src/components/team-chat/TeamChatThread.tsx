@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { ArrowDown, Bot, Loader2, PaperclipIcon, SendHorizontal } from "lucide-react";
-import type { Agent, IssueComment } from "@greatstone/shared";
+import type { Agent, IssueComment, IssueThreadInteraction } from "@greatstone/shared";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { TypingDots } from "@/components/ConversationList";
 import { deriveInitials } from "@/components/Identity";
@@ -85,6 +85,9 @@ export interface TeamChatThreadProps {
   onSend: (body: string) => Promise<void>;
   /** An agent replying in this chat right now: a typing bubble at the end. */
   typing?: string | null;
+  /** Cards agents put in the chat, shown in time order with the messages. */
+  interactions?: IssueThreadInteraction[];
+  renderInteraction?: (interaction: IssueThreadInteraction) => ReactNode;
 }
 
 /**
@@ -104,8 +107,13 @@ export function TeamChatThread({
   imageUploadHandler,
   onSend,
   typing = null,
+  interactions,
+  renderInteraction,
 }: TeamChatThreadProps) {
-  const rows = useMemo(() => buildTeamChatRows(comments, currentUserId), [comments, currentUserId]);
+  const rows = useMemo(
+    () => buildTeamChatRows(comments, currentUserId, renderInteraction ? interactions : []),
+    [comments, currentUserId, interactions, renderInteraction],
+  );
   const { isMobile } = useSidebar();
   const location = useLocation();
   const last = comments.at(-1);
@@ -179,6 +187,10 @@ export function TeamChatThread({
               <span className="h-px flex-1 bg-border" />
               <span className="rounded-full bg-muted px-2.5 py-0.5 font-medium">{formatTeamChatDay(row.date)}</span>
               <span className="h-px flex-1 bg-border" />
+            </li>
+          ) : row.kind === "card" ? (
+            <li key={row.key} className="max-w-xl" data-testid="team-chat-card">
+              {renderInteraction?.(row.interaction)}
             </li>
           ) : (
             <MessageGroup

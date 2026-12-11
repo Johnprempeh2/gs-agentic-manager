@@ -8858,9 +8858,10 @@ export function issueRoutes(
    * A team chat (enableTeamChat) is private to its members: only member people
    * and agents, and company owners for moderation, reach it through any issue
    * route; everyone else gets the same 404 as a missing issue. A chat takes
-   * messages, read marks and attachments only; nothing else may change it.
+   * messages, read marks, attachments and cards only; nothing else may change it.
    */
-  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments)(\/|$)/;
+  // Interactions: agents put cards in a chat (suggested tasks from what the group agreed).
+  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments|interactions)(\/|$)/;
   const ISSUE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   async function teamChatAccessGuard(req: Request, issueId: string) {
     if (!ISSUE_UUID_RE.test(issueId)) return;
