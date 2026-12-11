@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IssueComment, TeamChatMember, TeamChatSummary } from "@greatstone/shared";
-import { buildTeamChatAlert, teamChatForLiveComment, teamChatLabel, teamChatMentionOptions } from "./team-chats";
+import { buildTeamChatAlert, teamChatForLiveComment, teamChatLabel, teamChatMentionOptions, teamChatAskPrivatelyDraft, teamChatQuickAsks } from "./team-chats";
 
 const members: TeamChatMember[] = [
   { type: "user", id: "me", name: "John" },
@@ -64,5 +64,18 @@ describe("team chat alerts", () => {
     expect(buildTeamChatAlert(chat({ muted: true }), comment("[@Ben](user://u-ben) you?"), "u-ben")).toEqual({
       reason: "mention", title: "John mentioned you in Launch", body: "@Ben you?",
     });
+  });
+});
+
+describe("asking the helper agent", () => {
+  it("starts a private question that quotes and links the group message", () => {
+    expect(teamChatAskPrivatelyDraft({ name: "Ben", chatTitle: "Atlas [deck]", href: "/GRE/messages/c1#comment-m1", body: "Can we **ship** Friday?" }))
+      .toBe("About this from Ben in [Atlas deck](/GRE/messages/c1#comment-m1):\n> Can we ship Friday?\n\n");
+  });
+
+  it("offers quick asks by the agent's plain name", () => {
+    const asks = teamChatQuickAsks("Everest");
+    expect(asks.map((ask) => ask.label)).toEqual(["Sum it up", "Make tasks", "Run a poll", "Remind us", "What's late?"]);
+    expect(asks.every((ask) => ask.text.startsWith("Everest, "))).toBe(true);
   });
 });
