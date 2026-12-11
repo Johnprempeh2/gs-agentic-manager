@@ -43,6 +43,7 @@ export function holdShellBoot(): () => void {
     holds -= 1;
     for (const listener of holdListeners) listener();
     // A page has painted: the shell requests that waited for it may go.
+    noteLaneActivity();
     pumpShellLane();
   };
 }
@@ -66,16 +67,27 @@ export const SHELL_LANE_WIDTH = 3;
 
 /**
  * Most shell requests take the server under 10 ms. A few (needs-me, the chat
- * list, the skill list) take 100 ms or more, and a click that lands while one
- * of them is in flight waits for it, lane or no lane. Those are marked heavy:
- * they go after every light request, one at a time, so an early click meets at
- * most one of them, and the light badges are in before they start.
+ * list, the skill list, the tour engine's files) take 100 ms or more, and a
+ * click that lands while one of them is in flight waits for it, lane or no
+ * lane. Those are marked heavy: they go after every light request, one at a
+ * time, and only once the lane has been quiet for SHELL_HEAVY_QUIET_MS, so a
+ * click in the moments after a page appears meets none of them, and a later
+ * click meets at most one.
  */
 export type ShellLaneOptions = { heavy?: boolean };
+
+/** Quiet time (no light request, no hold released, gate not just opened) before heavy work starts. */
+export const SHELL_HEAVY_QUIET_MS = 1_000;
 
 let laneInFlight = 0;
 const laneWaiting: Array<() => void> = [];
 const laneWaitingHeavy: Array<() => void> = [];
+let laneLastActivityAt = 0;
+let heavyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function noteLaneActivity(): void {
+  laneLastActivityAt = Date.now();
+}
 
 function pumpShellLane(): void {
   if (holds > 0) return;
@@ -83,10 +95,19 @@ function pumpShellLane(): void {
     const start = laneWaiting.shift();
     start?.();
   }
-  // A heavy request runs alone, once nothing light is waiting or in flight.
-  if (laneInFlight === 0 && laneWaiting.length === 0 && laneWaitingHeavy.length > 0) {
+  if (laneInFlight > 0 || laneWaiting.length > 0 || laneWaitingHeavy.length === 0) return;
+  // A heavy request runs alone, once the lane has been quiet long enough.
+  const quietFor = Date.now() - laneLastActivityAt;
+  if (quietFor >= SHELL_HEAVY_QUIET_MS) {
     const start = laneWaitingHeavy.shift();
     start?.();
+    return;
+  }
+  if (heavyTimer === null) {
+    heavyTimer = setTimeout(() => {
+      heavyTimer = null;
+      pumpShellLane();
+    }, SHELL_HEAVY_QUIET_MS - quietFor);
   }
 }
 
@@ -118,6 +139,7 @@ export function runInShellLane<T>(work: () => T | Promise<T>, signal?: AbortSign
       }
       result.then(resolve, reject).finally(() => {
         laneInFlight -= 1;
+        if (!options.heavy) noteLaneActivity();
         pumpShellLane();
       });
     };
@@ -171,6 +193,8 @@ export function markShellSettled(): void {
   }
   if (settled) return;
   settled = true;
+  // The gate opening starts the light requests; heavy work waits for quiet after them.
+  noteLaneActivity();
   for (const listener of listeners) listener();
 }
 
@@ -221,4 +245,9 @@ export function resetShellBootForTests(): void {
   laneInFlight = 0;
   laneWaiting.length = 0;
   laneWaitingHeavy.length = 0;
+  laneLastActivityAt = 0;
+  if (heavyTimer !== null) {
+    clearTimeout(heavyTimer);
+    heavyTimer = null;
+  }
 }
