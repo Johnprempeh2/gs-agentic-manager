@@ -36,6 +36,8 @@ export const sendAgentMessageSchema = z
      * a reminder or follow-up the agent promised. Within a minute of now it sends at once.
      */
     sendAt: z.string().datetime({ offset: true }).optional(),
+    /** Also send it as a spoken voice note, with the text kept as its transcript. */
+    voice: z.boolean().optional(),
   })
   .strict();
 
@@ -51,6 +53,7 @@ export interface AgentScheduledMessage {
   body: string;
   priority: AgentMessagePriority;
   subjectKey: string | null;
+  voice: boolean;
   sendAt: string;
   status: AgentScheduledMessageStatus;
   lastError: string | null;
@@ -83,4 +86,6 @@ export interface AgentMessageResult {
   chat: { kind: "direct" | "group"; title: string };
   /** True when an earlier message on the same subject was updated instead of a new one sent. */
   updated: boolean;
+  /** With voice: whether the voice note went with it, or why not. */
+  voiceNote?: "attached" | string;
 }

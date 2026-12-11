@@ -275,6 +275,17 @@ describeEmbeddedPostgres("agent messages", () => {
     expect(refused.status).toBe(403);
   });
 
+  it("sends text only, and says why, when a voice note cannot be made", async () => {
+    const { companyId, john, everest } = await seed();
+    const result = await agentMessageService(ctx.db, {
+      push: { sendToUser: async () => ({ targets: 0, delivered: 0 }) },
+      voiceNote: async () => { throw new Error("the voice service is not running"); },
+    }).send(companyId, everest.id, { userId: john, body: "Morning John.", priority: "normal", voice: true });
+    expect(result.voiceNote).toBe("not sent: the voice service is not running");
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, result.commentId));
+    expect(comment!.body).toBe("Morning John.");
+  });
+
   it("marks a scheduled message failed when it can no longer be sent", async () => {
     const { companyId, john, everest } = await seed();
     const scheduled = await service().sendOrSchedule(companyId, everest.id, { userId: john, body: "Later", priority: "normal", sendAt: new Date(clock.getTime() + 3_600_000).toISOString() });

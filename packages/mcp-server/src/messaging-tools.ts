@@ -18,6 +18,7 @@ const MESSAGE_PERSON_DESCRIPTION = [
   "approvalId: when the message asks the person to approve something, pass the pending approval's id (GET /companies/{companyId}/approvals?status=pending) and they get Approve and Reject buttons right in the chat.",
   "Before messaging, check memory for what this person has said they want to hear about, and save any new preference they state in conversation (for example 'always tell me about new leads').",
   "sendAt: send it later, as an ISO 8601 time with offset (in the person's time zone, London unless you know otherwise). Use it whenever you promise to come back: 'remind me at 5', 'check in Friday morning', 'chase Ben if no reply by Tuesday'. Write the body as it should read when it arrives, with what to do next. Confirm the time back to them in your reply.",
+  "voice: also send it as a spoken voice note (the text stays as its transcript); use it for the morning update, a quick personal check-in, or whenever the person prefers voice notes. The result says whether the voice note went.",
 ].join(" ");
 
 export function messagingTools(client: PaperclipApiClient): ToolDefinition[] {

@@ -1598,6 +1598,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "voice": {
+          "name": "voice",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "send_at": {
           "name": "send_at",
           "type": "timestamp with time zone",

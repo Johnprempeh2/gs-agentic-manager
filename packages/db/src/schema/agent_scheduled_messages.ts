@@ -1,4 +1,4 @@
-import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { agents } from "./agents.js";
 import { companies } from "./companies.js";
 
@@ -18,6 +18,7 @@ export const agentScheduledMessages = pgTable(
     body: text("body").notNull(),
     priority: text("priority").notNull().default("normal"),
     subjectKey: text("subject_key"),
+    voice: boolean("voice").notNull().default(false),
     sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
     /** pending, sent, cancelled or failed. */
     status: text("status").notNull().default("pending"),

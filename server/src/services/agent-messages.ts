@@ -31,6 +31,11 @@ import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { issueService } from "./issues.js";
 import { pushNotificationService } from "./push-notifications.js";
+import { getStorageService } from "../storage/index.js";
+import type { StorageService } from "../storage/types.js";
+import { instanceSettingsService } from "./instance-settings.js";
+import { resolveVoiceCallSettings, speechClientFor } from "./voice-calls/calls.js";
+import { synthesizeVoiceNote } from "./voice-calls/voice-notes.js";
 import { teamChatService } from "./team-chats.js";
 
 /**
@@ -95,9 +100,19 @@ export function agentMessageService(
     push?: Pick<ReturnType<typeof pushNotificationService>, "sendToUser">;
     chats?: Pick<ReturnType<typeof teamChatService>, "notifyPeople">;
     now?: () => Date;
+    /** Speaks a message as a voice note (CAF); the default uses the voice call speech settings. */
+    voiceNote?: (text: string) => Promise<Buffer>;
+    storage?: StorageService;
   } = {},
 ) {
   const issuesSvc = issueService(db);
+  const voiceNote = options.voiceNote ?? (async (text: string) => {
+    const speech = speechClientFor(resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls));
+    if (!speech) throw new Error("speech is not set up (Settings > Organisation > Voice calls)");
+    const health = await speech.health();
+    if (!health.ok) throw new Error(health.detail ?? "the voice service is not running");
+    return synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
+  });
   const push = options.push ?? pushNotificationService(db);
   const chats = options.chats ?? teamChatService(db);
   const now = options.now ?? (() => new Date());
@@ -296,6 +311,7 @@ export function agentMessageService(
       // Same subject inside the hour: update the earlier message instead of adding another.
       let updated = false;
       let commentId: string;
+      let voiceStatus: string | undefined;
       const earlier = input.subjectKey
         ? (await db
           .select({ id: issueComments.id, metadata: issueComments.metadata })
@@ -317,9 +333,49 @@ export function agentMessageService(
         commentId = earlier.id;
         updated = true;
       } else {
-        const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" });
-        await markOutreach(comment.id, comment.metadata);
-        commentId = comment.id;
+        // A voice note (John, 11 Dec 2026): spoken first, then the comment and
+        // its audio are saved together, so the phone never gets one without the other.
+        let audio: Buffer | null = null;
+        if (input.voice) {
+          try {
+            audio = await voiceNote(input.body);
+          } catch (err) {
+            voiceStatus = `not sent: ${err instanceof Error ? err.message : "speech failed"}`;
+            logger.warn({ err, agentId }, "agent message voice note failed; sending text only");
+          }
+        }
+        if (audio) {
+          const stored = await (options.storage ?? getStorageService()).putFile({
+            companyId,
+            namespace: `issues/${chat.id}`,
+            originalFilename: "voice-note.caf",
+            contentType: "audio/x-caf",
+            body: audio,
+          });
+          commentId = await db.transaction(async (tx) => {
+            const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" }, tx);
+            await tx
+              .update(issueComments)
+              .set({ metadata: { ...(comment.metadata ?? { version: 1 as const, sections: [] }), outreach } })
+              .where(eq(issueComments.id, comment.id));
+            await issueService(tx as unknown as Db).createAttachment({
+              issueId: chat.id,
+              issueCommentId: comment.id,
+              provider: stored.provider,
+              objectKey: stored.objectKey,
+              contentType: stored.contentType,
+              byteSize: stored.byteSize,
+              sha256: stored.sha256,
+              originalFilename: stored.originalFilename,
+            });
+            return comment.id;
+          });
+          voiceStatus = "attached";
+        } else {
+          const comment = await issuesSvc.addComment(chat.id, input.body, { agentId }, { authorType: "agent" });
+          await markOutreach(comment.id, comment.metadata);
+          commentId = comment.id;
+        }
       }
 
       await logActivity(db, {
@@ -350,7 +406,8 @@ export function agentMessageService(
         logger.warn({ err, issueId: chat.id }, "agent message push failed");
       }
 
-      return { issueId: chat.id, commentId, chat: { kind: chat.kind, title: chat.title }, updated };
+      if (input.voice && !voiceStatus) voiceStatus = "not sent: an update to an earlier message on the same subject is text only";
+      return { issueId: chat.id, commentId, chat: { kind: chat.kind, title: chat.title }, updated, ...(voiceStatus ? { voiceNote: voiceStatus } : {}) };
     },
 
     /**
@@ -396,6 +453,7 @@ export function agentMessageService(
           body: input.body,
           priority: input.priority,
           subjectKey: input.subjectKey ?? null,
+          voice: input.voice ?? false,
           sendAt,
           createdByRunId: meta.runId ?? null,
         })
@@ -477,6 +535,7 @@ export function agentMessageService(
             priority: row.priority as SendAgentMessage["priority"],
             ...(row.subjectKey ? { subjectKey: row.subjectKey } : {}),
             ...(row.chatId ? { chatId: row.chatId } : {}),
+            ...(row.voice ? { voice: true } : {}),
           });
           await db
             .update(agentScheduledMessages)
@@ -509,6 +568,7 @@ function scheduledView(row: typeof agentScheduledMessages.$inferSelect): AgentSc
     body: row.body,
     priority: row.priority as AgentScheduledMessage["priority"],
     subjectKey: row.subjectKey,
+    voice: row.voice,
     sendAt: row.sendAt.toISOString(),
     status: row.status as AgentScheduledMessage["status"],
     lastError: row.lastError,

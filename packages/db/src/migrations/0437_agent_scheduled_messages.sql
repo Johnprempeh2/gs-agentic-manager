@@ -7,6 +7,7 @@ CREATE TABLE "agent_scheduled_messages" (
 	"body" text NOT NULL,
 	"priority" text DEFAULT 'normal' NOT NULL,
 	"subject_key" text,
+	"voice" boolean DEFAULT false NOT NULL,
 	"send_at" timestamp with time zone NOT NULL,
 	"status" text DEFAULT 'pending' NOT NULL,
 	"last_error" text,

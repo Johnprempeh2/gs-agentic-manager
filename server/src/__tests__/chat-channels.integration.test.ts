@@ -2,6 +2,7 @@ import { createChatSdkRuntime } from "../services/chat-sdk-runtime.js";
 import { whatsappWebIssueBinding } from "../services/whatsapp-web-chat.js";
 import { approvalReplyCode } from "../services/chat-channels.js";
 import { phoneMirrorNoteFor } from "../services/heartbeat.js";
+import { agentMessageService } from "../services/agent-messages.js";
 import { toolActionRequests, toolInvocations } from "@greatstone/db";
 import { GitHubPublicationLeaseLost, withGitHubPublicationLease } from "../services/chat-github-publication-lease.js";
 import { githubChatManagementService } from "../services/chat-github-management.js";
@@ -1809,6 +1810,28 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const lastBodies = (await db.select({ body: issueComments.body }).from(issueComments)
       .where(eq(issueComments.issueId, chat.id)).orderBy(asc(issueComments.createdAt))).map((row) => row.body);
     expect(lastBodies.slice(-2)).toEqual(["APPROVE ZZZZZZ", `approve ${code.toLowerCase()}`]);
+
+    // A message sent as a voice note reaches the phone as its text and the
+    // audio together (John, 11 Dec 2026).
+    await db.update(agents).set({ role: "ceo" }).where(eq(agents.id, fixture.assignedAgentId));
+    const voiceStore = new Map<string, Buffer>();
+    const voiced = await agentMessageService(db, {
+      push: { sendToUser: async () => ({ targets: 0, delivered: 0 }) },
+      voiceNote: async () => Buffer.from("caff voice"),
+      storage: {
+        provider: "local_disk",
+        putFile: async (input) => {
+          const objectKey = `${input.namespace}/${randomUUID()}`;
+          voiceStore.set(objectKey, input.body);
+          return { provider: "local_disk", objectKey, contentType: input.contentType, byteSize: input.body.length, sha256: "0".repeat(64), originalFilename: input.originalFilename };
+        },
+      } as never,
+    }).send(fixture.companyId, fixture.assignedAgentId, { userId: "owner-user", body: "Morning John, three things today.", priority: "normal", voice: true });
+    expect(voiced.voiceNote).toBe("attached");
+    await service.processPendingPublications();
+    const voicePublications = await db.select({ payload: chatPublications.payload }).from(chatPublications)
+      .where(eq(chatPublications.commentId, voiced.commentId));
+    expect(voicePublications.map((row) => (row.payload as { text?: string; attachmentIds?: string[] }).attachmentIds?.length ?? 0).sort()).toEqual([0, 1]);
 
     // A DM that began before mirroring stays on its own task; the next text
     // moves it to the person's Messages chat.
