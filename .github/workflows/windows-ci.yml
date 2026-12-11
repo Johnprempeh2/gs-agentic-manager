@@ -232,31 +232,14 @@ jobs:
           path: packaging/windows/dist/
           retention-days: 7
 
-      # GRE-8311: this step's time swung 12-33 min across runs with no code
+      # GRE-8311: this step's time swings 12-33 min across runs with no code
       # change. The installer-logs artifact from two 32-33 min runs shows the
       # "deps" phase (pnpm install writing node_modules under the gsamsmoke
       # profile) taking 19 min there against 4.5 min on a 12 min run: not a
-      # sandbox-hub retry. Windows Defender's real-time scan on those writes
-      # is not reproducible between runners, so it is the likely source of
-      # that swing. Excluding the paths this step writes to (not the checkout
-      # as a whole, so built sources are still scanned by anything that reads
-      # them later) removes that variance; it does not change what the test
-      # proves, since the test is the installer's own behaviour, not
-      # antivirus interaction.
-      #
-      # This step runs as the runner's own admin account, but the install
-      # itself runs as the gsamsmoke standard user (run-as-standard-user.ps1,
-      # -LoadUserProfile), so $env:TEMP/$env:LOCALAPPDATA/$env:USERPROFILE
-      # here resolve to the admin account's profile, not gsamsmoke's. Use
-      # gsamsmoke's paths directly; Add-MpPreference accepts a path that does
-      # not exist yet.
-      - name: Exclude installer-smoke paths from Windows Defender
-        shell: powershell
-        run: |
-          foreach ($p in @("C:\Users\gsamsmoke\AppData\Local\Temp\gsam-installer-smoke", "C:\Users\gsamsmoke\AppData\Local\GSAM", "C:\Users\gsamsmoke\GSAM-data", "$env:RUNNER_TEMP")) {
-            Add-MpPreference -ExclusionPath $p
-          }
-
+      # sandbox-hub retry. Excluding those paths from Windows Defender was
+      # tried and ruled out: a run with the exclusion in place still took
+      # 33.5 min with the same 19 min deps phase. The real cause is still
+      # unknown.
       - name: Install, check and uninstall as a standard user
         shell: powershell
         run: |

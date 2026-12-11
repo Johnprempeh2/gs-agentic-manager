@@ -549,9 +549,12 @@ jobs:
       # but it frees slots for other runs sooner, the way the push cap
       # already does for main. The trade: with 13 shards and a cap of 10,
       # every pull request run now gets a second wave for its last 3 shards
-      # even with nothing else queued (GRE-8311 PR #1475's own run: capped
-      # Tests span vs an uncapped baseline run on PR #1474/GRE-8300, see the
-      # issue for both times).
+      # even with nothing else queued: on PR #1475's own capped run (48857208972,
+      # fa048b3d48), with nothing else queued, "Tests (ui and cli)" started 34
+      # seconds in and the whole Fork CI run took 28 minutes, against an
+      # uncapped baseline with no queue, PR #1474/GRE-8300 run 48834523202,
+      # where all 13 shards started within 4 minutes and the last finished 23.5
+      # minutes after the first started.
       max-parallel: ${{ github.event_name == 'push' && 6 || (github.event_name == 'pull_request' && 10 || 256) }}
       matrix:
         include:
