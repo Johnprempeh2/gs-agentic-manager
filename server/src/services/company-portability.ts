@@ -59,7 +59,7 @@ import {
   deriveProjectUrlKey,
   envConfigSchema,
   issueCommentAuthorTypeSchema,
-  issueCommentMetadataSchema,
+  storedIssueCommentMetadataSchema,
   issueCommentPresentationSchema,
   normalizeAgentUrlKey,
   PERMISSION_KEYS,
@@ -907,7 +907,7 @@ function readPortableIssueComments(
       warnings.push(`${sourceLabel} comment ${index + 1} has invalid presentation metadata and was ignored.`);
       continue;
     }
-    const metadata = entry.metadata == null ? null : issueCommentMetadataSchema.safeParse(entry.metadata);
+    const metadata = entry.metadata == null ? null : storedIssueCommentMetadataSchema.safeParse(entry.metadata);
     if (metadata && !metadata.success) {
       warnings.push(`${sourceLabel} comment ${index + 1} has invalid hidden metadata and was ignored.`);
       continue;
