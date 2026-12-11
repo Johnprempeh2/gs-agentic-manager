@@ -1,0 +1,118 @@
+import { and, eq, ne } from "drizzle-orm";
+import type { Db } from "@greatstone/db";
+import { agents, companies, routines } from "@greatstone/db";
+import { resolveExecutives } from "./agent-messages.js";
+import { routineService } from "./routines.js";
+
+/**
+ * Marks the lead agent's "Night shift" routine so a second call finds it. An
+ * archived one counts as found: archiving is how an owner turns it off.
+ */
+export const NIGHT_SHIFT_ROUTINE_ORIGIN_KIND = "night_shift";
+
+/**
+ * Night shift (ideas lab, 11 Dec 2026). The best assistants do the work first
+ * and ask for one tap, rather than report and wait. Before people wake, the
+ * lead agent (Everest) works the money radar, drafts every follow-up, preps the
+ * day, unblocks stuck work through the team, and then sends one "while you
+ * slept" message that is all yeses and nos.
+ */
+export const NIGHT_SHIFT_ROUTINE_TEMPLATE = {
+  title: "Night shift",
+  cronExpression: "30 5 * * *",
+  timezone: "Europe/London",
+  triggerLabel: "05:30 every day",
+  description: [
+    "You are on the night shift. People are asleep. Do the work they would otherwise wake up to, so that each of them starts the day with drafts to approve instead of a list of chores. Do not just report: prepare.",
+    "",
+    "## 1. Money going cold",
+    "`GET /api/agents/me/money-radar?limit=15` lists enquiries with no reply, deals gone quiet, close dates passed, engagement packs and NDAs waiting, ranked by money at stake. For the top five that you have not drafted for in the last 7 days:",
+    "- Read the case (`GET /api/cases/<caseId>`) and its recent history, and search memory for the person and organisation.",
+    "- Write the follow-up they need, in the voice of the person who owns the relationship: short, specific, with a reason to reply now (a result, an idea, news about them). Never a bare \"just checking in\".",
+    "- Ask for one yes: `POST /api/companies/{companyId}/approvals` with `type` `request_board_approval`, `issueIds` set to the case's task if it has one, and a `payload` with `title` (\"Send follow-up to <name>\"), `summary` (the full draft, ready to send), `recommendedAction` (what you will do on approval and when) and `risks`. If you have no tool that can send it yourself, say in `recommendedAction` that approving puts the draft in their hands to send.",
+    "",
+    "## 2. Today, prepared",
+    "If you can read a calendar, for each meeting today write a three-line brief (who, the last touch, what they want, the ask) and keep it for the morning message. Find work due today that is not started and get it moving: assign it, or ask its owner for a plan.",
+    "",
+    "## 3. Stuck work, unstuck",
+    "Find tasks blocked for more than two days and agent runs that failed since yesterday. Fix what you can without a person: reassign, split, give missing context, or ask the right agent. Anything that needs a person becomes one clear question in the morning message, not a task.",
+    "",
+    "## 4. One idea nobody asked for",
+    "Look across goals, the CRM, website enquiries and Commerce for one thing worth doing today that nobody has asked for: a quicker route to a goal, a client worth re-opening, a risk to get ahead of. Prepare the first step so it is one yes away.",
+    "",
+    "## 5. The morning message",
+    "For each person you may message (`GET /api/agents/me/messages/people`) who has something from this shift, send ONE message (`POST /api/agents/me/messages`, `priority` `normal`, `subjectKey` `night-shift-<YYYY-MM-DD>`). Write it like a sharp chief of staff, not a report:",
+    "- First line: the headline, such as \"While you slept: 4 follow-ups drafted (about £38k at stake), 2 tasks unstuck, 1 thing needs you.\"",
+    "- Then numbered items, each one line, each ending in what a yes does.",
+    "- Then the meeting briefs, if any.",
+    "If the send API accepts `voice: true`, set it on this message so the headline also arrives as a voice note. Then send each approval from step 1 as its own message with `approvalId`, so it can be approved from the chat or by text.",
+    "Send nothing to a person with nothing new. Never repeat a draft they rejected.",
+    "",
+    "## 6. Close",
+    "Close this task with one line: drafts made, tasks unstuck, messages sent and to whom.",
+  ].join("\n"),
+} as const;
+
+export type EnsureNightShiftRoutineResult =
+  | { status: "created"; routineId: string }
+  | { status: "exists"; routineId: string }
+  | { status: "skipped"; reason: "no_lead_agent" };
+
+/** Create the lead agent's "Night shift" routine once. Safe to call more than once. */
+export async function ensureNightShiftRoutine(db: Db, companyId: string): Promise<EnsureNightShiftRoutineResult> {
+  const existing = await db
+    .select({ id: routines.id })
+    .from(routines)
+    .where(and(eq(routines.companyId, companyId), eq(routines.originKind, NIGHT_SHIFT_ROUTINE_ORIGIN_KIND)))
+    .limit(1)
+    .then((rows) => rows[0] ?? null);
+  if (existing) return { status: "exists", routineId: existing.id };
+
+  const chart = await db
+    .select({ id: agents.id, name: agents.name, role: agents.role, status: agents.status, reportsTo: agents.reportsTo, createdAt: agents.createdAt })
+    .from(agents)
+    .where(eq(agents.companyId, companyId));
+  const { leadId } = resolveExecutives(chart);
+  if (!leadId) return { status: "skipped", reason: "no_lead_agent" };
+
+  const svc = routineService(db);
+  const template = NIGHT_SHIFT_ROUTINE_TEMPLATE;
+  const routine = await svc.create(
+    companyId,
+    {
+      title: template.title,
+      description: template.description.replaceAll("{companyId}", companyId),
+      assigneeAgentId: leadId,
+      priority: "medium",
+      status: "active",
+      concurrencyPolicy: "coalesce_if_active",
+      catchUpPolicy: "skip_missed",
+      variables: [],
+    },
+    { agentId: null, userId: null },
+  );
+  await db.update(routines).set({ originKind: NIGHT_SHIFT_ROUTINE_ORIGIN_KIND }).where(eq(routines.id, routine.id));
+  await svc.createTrigger(
+    routine.id,
+    {
+      kind: "schedule",
+      label: template.triggerLabel,
+      enabled: true,
+      cronExpression: template.cronExpression,
+      timezone: template.timezone,
+    },
+    { agentId: null, userId: null },
+  );
+  return { status: "created", routineId: routine.id };
+}
+
+/** At startup: every active company with a lead agent gets the routine once. */
+export async function ensureNightShiftRoutines(db: Db): Promise<number> {
+  const rows = await db.select({ id: companies.id }).from(companies).where(ne(companies.status, "archived"));
+  let created = 0;
+  for (const row of rows) {
+    const result = await ensureNightShiftRoutine(db, row.id);
+    if (result.status === "created") created += 1;
+  }
+  return created;
+}

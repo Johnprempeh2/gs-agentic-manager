@@ -147,6 +147,7 @@ import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
 import { missionService } from "./services/missions.js";
+import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
 import { defaultConnectivityStateFile } from "./services/connectivity-watch.js";
 import { buildRuntimeApiCandidateUrls, choosePrimaryRuntimeApiUrl } from "./runtime-api.js";
 import { isLoopbackHost, rewriteLoopbackUrlPort } from "./url-utils.js";
@@ -2477,7 +2478,13 @@ async function startServerWithDatabaseTeardown(
       .then((created) => {
         if (created > 0) logger.info({ created }, "created Keep people posted routines");
       })
-      .catch((err) => logger.warn({ err }, "could not create Keep people posted routines"));
+      .catch((err) => logger.warn({ err }, "could not create Keep people posted routines"))
+      // Night shift (ideas lab, 11 Dec 2026): Everest preps the day before people wake.
+      .then(() => ensureNightShiftRoutines(db as any))
+      .then((created) => {
+        if (created) logger.info({ created }, "created Night shift routines");
+      })
+      .catch((err) => logger.warn({ err }, "could not create Night shift routines"));
   }, 90_000);
   agentMessageRoutineTimer.unref?.();
 
