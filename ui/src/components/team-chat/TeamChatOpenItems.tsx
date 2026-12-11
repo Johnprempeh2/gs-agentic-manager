@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ListTodo } from "lucide-react";
 import type { TeamChatOpenItems as OpenItems } from "@greatstone/shared";
 import { Link } from "@/lib/router";
-import { cn } from "@/lib/utils";
+import { cn, formatShortDate } from "@/lib/utils";
 
 const STATUS_LABEL: Record<string, string> = {
   backlog: "Not started",
@@ -20,7 +20,7 @@ function dueLabel(due: string | null, today = new Date()): { text: string; late:
   if (diff < 0) return { text: diff === -1 ? "Due yesterday" : `${-diff} days late`, late: true };
   if (diff === 0) return { text: "Due today", late: true };
   if (diff === 1) return { text: "Due tomorrow", late: false };
-  return { text: `Due ${day.toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, late: false };
+  return { text: `Due ${formatShortDate(day)}`, late: false };
 }
 
 /** One line under a group's members: what the group agreed and is still open. Tap to see it. */
