@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { agents, companies, companyMemberships, memoryConflicts, memoryRecords, memoryRelationships, memoryReviewEvents } from "@greatstone/db";
+import { agents, authUsers, companies, companyMemberships, memoryConflicts, memoryRecords, memoryRelationships, memoryReviewEvents } from "@greatstone/db";
 import type { MemoryCallerApp, MemoryConflictLink, MemoryRecordStatus, MemoryReviewEventAction } from "@greatstone/shared";
 import { differingValues, isCommonTerm, textConflictTerms } from "./text-conflict.js";
 
@@ -210,8 +210,9 @@ export function possibleConflictTerms(candidate: TagRecord, approved: TagRecord,
  * Terms the contribution check opens a conflict on, or empty: shared tags
  * first, then the text check (GRE-934). One shared topic and nothing else is
  * on too many records to mark a contradiction ("sandbox", "voice calls",
- * "messaging"; GRE-7824), so it counts only when the texts also state a
- * different value of the same kind. `byText` says the text supplied the lead.
+ * "messaging"; GRE-7824), and so is one shared entity, such as a person's
+ * name (GRE-8255): each counts only when the texts also state a different
+ * value of the same kind. `byText` says the text supplied the lead.
  */
 export function contributionConflictTerms(
   candidate: TagRecord & Pick<RecordRow, "content">,
@@ -219,9 +220,9 @@ export function contributionConflictTerms(
   common: ReadonlySet<string>,
 ): { terms: string[]; byText: boolean } {
   const tags = sharedTags(candidate, approved, common);
-  if (tags.topics.length === 1 && tags.entities.length === 0 && !tags.title) {
+  if (tags.topics.length + tags.entities.length === 1 && !tags.title) {
     const differences = differingValues(candidate, approved, common);
-    if (differences.length > 0) return { terms: [...tags.topics, ...differences], byText: true };
+    if (differences.length > 0) return { terms: [...tags.topics, ...tags.entities, ...differences], byText: true };
   } else {
     const terms = possibleConflictTerms(candidate, approved, common);
     if (terms.length > 0) return { terms, byText: false };
@@ -229,13 +230,21 @@ export function contributionConflictTerms(
   return { terms: textConflictTerms(candidate, approved, common), byText: true };
 }
 
-/** Words of the company's name and its agents' names: they are on too many records to mark a subject. */
+/**
+ * Words of the company's name, its agents' names and its members' names
+ * ("John", GRE-8255): they are on too many records to mark a subject.
+ */
 export async function companyCommonTerms(database: DbOrTransaction, companyId: string): Promise<Set<string>> {
-  const [company, agentRows] = await Promise.all([
+  const [company, agentRows, memberRows] = await Promise.all([
     database.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId)),
     database.select({ name: agents.name }).from(agents).where(eq(agents.companyId, companyId)),
+    database
+      .select({ name: authUsers.name })
+      .from(companyMemberships)
+      .innerJoin(authUsers, eq(authUsers.id, companyMemberships.principalId))
+      .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"))),
   ]);
-  const names = [...company, ...agentRows].map((row) => row.name.toLowerCase());
+  const names = [...company, ...agentRows, ...memberRows].map((row) => row.name.toLowerCase());
   return new Set(names.flatMap((name) => name.split(/[^a-z0-9]+/)).filter((word) => word.length >= 3));
 }
 

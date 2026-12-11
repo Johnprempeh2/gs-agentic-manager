@@ -128,3 +128,37 @@ describe("contributionConflictTerms: one shared topic alone is not a conflict (G
     );
   });
 });
+
+// GRE-8255: shapes of the flags cleared by hand on 11 Dec 2026. Record 5df5aab3
+// has no topics, so one shared entity ("John") was enough on its own.
+describe("contributionConflictTerms: one shared name alone is not a conflict (GRE-8255)", () => {
+  const direction = entry(
+    "John's direction (11 Dec 2026): Everest on iMessage should become a proper proactive assistant and send voice notes.",
+    { title: "Everest on iMessage to become a full proactive assistant", entities: ["Everest", "John", "iMessage", "GSAM Messages"] },
+  );
+  const approved = [
+    entry("Mica was hired on 27 Sep from GRE-30, on John's choice to have one agent own all UI fixes.", { entities: ["Mica", "John"], topics: ["history", "roles"] }),
+    entry("In the growth push (GRE-296, 2 Oct) John set four goals; Mica owns mobile layout at 390 px.", { entities: ["Mica", "John"], topics: ["goals", "mobile"] }),
+    entry("Slate hands each draft pack to Mikey; Mikey takes approved work to John (John, 4 Oct, GRE-612).", { entities: ["Slate", "Mikey", "John"], topics: ["marketing", "review"] }),
+    entry("Release channels are Stable, Beta and Dev (John, 28 Sep 2026, GRE-124).", { entities: ["John", "GRE-124"], topics: ["naming", "release channels"] }),
+    entry("John decided on 5 Oct 2026 (GRE-934) that the memory conflict check adds a text comparison with no model cost.", {
+      entities: ["John", "Mason"],
+      topics: ["organisation memory", "conflict check"],
+    }),
+  ];
+
+  for (const other of approved) {
+    it(`does not flag "john" alone against "${other.content.slice(0, 40)}..."`, () => {
+      expect(possibleConflictTerms(direction, other, common)).toEqual(["john"]);
+      expect(contributionConflictTerms(direction, other, common)).toEqual({ terms: [], byText: true });
+    });
+  }
+
+  it("flags one shared entity when the texts state a different value of the same kind", () => {
+    const terms = entry("Heron pays invoices in 30 days.", { entities: ["Heron"], topics: ["payment terms"] });
+    expect(contributionConflictTerms(entry("Heron pays invoices in 45 days.", { entities: ["Heron"] }), terms, common)).toEqual({
+      terms: ["heron", "45 days vs 30 days"],
+      byText: true,
+    });
+  });
+});

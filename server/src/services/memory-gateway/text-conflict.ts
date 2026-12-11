@@ -14,6 +14,9 @@
  *
  * GRE-7824: the contribution check also asks `differingValues` when two
  * records share one topic tag and nothing else, so a weekday is a value too.
+ *
+ * GRE-8255: a percentage, quantity or weekday counts only against one with a
+ * word in common just around it ("35% slower" is not "98% full").
  */
 
 export type TextConflictInput = {
@@ -23,8 +26,11 @@ export type TextConflictInput = {
   topics: string[];
 };
 
-/** `label`: the last few words before the value in its clause, which say what the value is of. */
-type StatedValue = { key: string; value: string; display: string; label: string[] };
+/**
+ * `label`: the last few words before the value in its clause, which say what
+ * the value is of. `after`: the first words after it ("98% full").
+ */
+type StatedValue = { key: string; value: string; display: string; label: string[]; after: string[] };
 
 /** Issue and pull request references, such as GRE-562 or PR #1253. */
 const ISSUE_REF = /\b[A-Z][A-Z0-9]{1,9}-\d+\b|\bPR\s?#\d+\b|#\d+\b/gi;
@@ -52,6 +58,7 @@ export function isCommonTerm(term: string, common: ReadonlySet<string> = new Set
 
 /** Kinds whose value is a point in time: they need the same label to count. */
 const WHEN_KEYS = new Set(["date", "time"]);
+const MONEY_KEY = /^money:/;
 
 /** Words that say when or by whom something was written, not what a date is of. */
 const STAMP_WORDS = new Set(
@@ -71,6 +78,14 @@ function labelBefore(text: string) {
   return words(clause)
     .filter((word) => !STAMP_WORDS.has(word))
     .slice(-3);
+}
+
+/** The first two words after a value in its clause ("35% slower", "38% of watchlist rows"). */
+function labelAfter(text: string) {
+  const clause = text.split(/[.;:!?()[\]\n,]/)[0] ?? "";
+  return words(clause)
+    .filter((word) => !STAMP_WORDS.has(word))
+    .slice(0, 2);
 }
 
 const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?`;
@@ -148,7 +163,13 @@ function extractValues(text: string): { values: StatedValue[]; rest: string } {
       const found = read(match, rest.slice(end));
       if (!found) continue;
       const stop = end + (found.extra ?? 0);
-      values.push({ key: found.key, value: found.value, display: rest.slice(start, stop).trim(), label: labelBefore(rest.slice(0, start)) });
+      values.push({
+        key: found.key,
+        value: found.value,
+        display: rest.slice(start, stop).trim(),
+        label: labelBefore(rest.slice(0, start)),
+        after: labelAfter(rest.slice(stop)),
+      });
       spans.push([start, stop]);
     }
     for (const [start, stop] of spans) rest = rest.slice(0, start) + " ".repeat(stop - start) + rest.slice(stop);
@@ -249,6 +270,17 @@ function valueDifferences(a: Subject, b: Subject, common: ReadonlySet<string>) {
   // Different names in both texts mean different subjects.
   if (a.strongNames.size > 0 && b.strongNames.size > 0 && intersect(a.strongNames, b.strongNames).length === 0) return [];
 
+  // Words that say what a value is of; names say who, not what. A date or time is
+  // often just when the note was written, so it needs a specific word before it.
+  // A percentage, quantity or weekday needs any shared word next to it, so two
+  // unrelated percentages are not compared (GRE-8255). Money's kind already
+  // names its currency and period.
+  const about = (value: StatedValue) =>
+    (WHEN_KEYS.has(value.key) ? value.label : [...value.label, ...value.after]).filter(
+      (word) =>
+        !(WHEN_KEYS.has(value.key) ? isCommonTerm(word, common) : common.has(word)) && !a.strongNames.has(word) && !b.strongNames.has(word),
+    );
+
   const differences: string[] = [];
   for (const key of new Set(a.values.map((value) => value.key))) {
     const approvedValues = b.values.filter((value) => value.key === key);
@@ -256,9 +288,8 @@ function valueDifferences(a: Subject, b: Subject, common: ReadonlySet<string>) {
     const known = new Set(approvedValues.map((value) => value.value));
     const differing = a.values.filter((value) => value.key === key && !known.has(value.value));
     for (const value of differing) {
-      // A date or time is often just when the note was written: it counts only against one stated for the same thing.
-      const label = value.label.filter((word) => !isCommonTerm(word, common) && !a.strongNames.has(word) && !b.strongNames.has(word));
-      const against = WHEN_KEYS.has(key) ? approvedValues.filter((other) => other.label.some((word) => label.includes(word))) : approvedValues;
+      const of = about(value);
+      const against = MONEY_KEY.test(key) ? approvedValues : approvedValues.filter((other) => about(other).some((word) => of.includes(word)));
       if (against.length === 0) continue;
       differences.push(`${value.display} vs ${[...new Set(against.map((other) => other.display))].join(" / ")}`);
     }
