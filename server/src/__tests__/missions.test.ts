@@ -407,6 +407,8 @@ describeEmbeddedPostgres("missions", () => {
       return comment!.id;
     };
     const start = (commentId: string) => request(app).post(`/api/agents/me/missions/${proposed.approvalId}/start`).send({ commentId });
+    // The card's own comment is stamped by the database clock, so replies must come after the real now.
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
 
     expect((await start(await say("yes but change step 2", { userId: john }))).status).toBe(422);
     expect((await start(await say("yes", { agentId: everest.id }))).status).toBe(422);

@@ -181,7 +181,7 @@ describeEmbeddedPostgres("agent messages", () => {
     const { companyId, john, ben, everest, sales, rep } = await seed();
     const res = await request(agentApp(companyId, everest.id))
       .post("/api/agents/me/team-chats")
-      .send({ title: "Hult deck", userIds: [john, ben], agentIds: [sales.id], body: "John and Ben, the Hult deck is due Friday. Ben owns pricing, John the story." });
+      .send({ title: "Atlas deck", userIds: [john, ben], agentIds: [sales.id], body: "John and Ben, the Atlas deck is due Friday. Ben owns pricing, John the story." });
     expect(res.status).toBe(201);
     const chatId = res.body.id as string;
     const members = await ctx.db.select().from(issueParticipants).where(eq(issueParticipants.issueId, chatId));
@@ -191,13 +191,13 @@ describeEmbeddedPostgres("agent messages", () => {
     const thread = await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, chatId));
     expect(thread.map((c) => c.body)).toEqual(expect.arrayContaining([
       "Everest started this group with John, Ben and Sales Lead",
-      expect.stringContaining("Hult deck is due Friday"),
+      expect.stringContaining("Atlas deck is due Friday"),
     ]));
     expect(thread.find((c) => c.body.includes("due Friday"))?.authorAgentId).toBe(everest.id);
 
     const listed = await request(agentApp(companyId, everest.id)).get("/api/agents/me/team-chats");
     expect(listed.status).toBe(200);
-    expect(listed.body).toEqual([expect.objectContaining({ id: chatId, title: "Hult deck", listening: true, openPolls: 0 })]);
+    expect(listed.body).toEqual([expect.objectContaining({ id: chatId, title: "Atlas deck", listening: true, openPolls: 0 })]);
 
     // Agents below the executives cannot start groups, and nobody can add an outsider.
     expect((await request(agentApp(companyId, rep.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: [john] })).status).toBe(403);
@@ -248,6 +248,25 @@ describeEmbeddedPostgres("agent messages", () => {
     // Ben is not in it, and Sales Lead is not a member.
     await expect(service().send(companyId, everest.id, { userId: ben, body: "x", priority: "normal", chatId: group!.id })).rejects.toThrow(/both you and this person/);
     await expect(service().send(companyId, sales.id, { userId: john, body: "x", priority: "normal", chatId: group!.id })).rejects.toThrow(/both you and this person/);
+  });
+
+  it("keeps a group reminder for later and posts it in the group when due", async () => {
+    const { companyId, john, everest } = await seed();
+    const [group] = await ctx.db.insert(issues).values({
+      companyId, title: "Atlas deck", originKind: TEAM_CHAT_ORIGIN_KIND, status: "todo", priority: "medium",
+    }).returning();
+    await ctx.db.insert(issueParticipants).values([
+      { companyId, issueId: group!.id, principalType: "user", principalId: john },
+      { companyId, issueId: group!.id, principalType: "agent", principalId: everest.id },
+    ] as never);
+    const sendAt = new Date(clock.getTime() + 2 * 60 * 60_000).toISOString();
+    const kept = await service().sendOrSchedule(companyId, everest.id, { userId: john, body: "Reminder for the group: deck to Atlas by 5pm", priority: "normal", chatId: group!.id, sendAt });
+    expect(kept).toMatchObject({ scheduled: true, message: { chatId: group!.id } });
+    clock = new Date(clock.getTime() + 2 * 60 * 60_000 + 1000);
+    expect(await service().sendDueScheduled()).toBe(1);
+    const thread = await ctx.db.select().from(issueComments).where(eq(issueComments.issueId, group!.id));
+    expect(thread.map((c) => c.body)).toEqual(["Reminder for the group: deck to Atlas by 5pm"]);
+    expect(groupAlerts).toEqual([group!.id]);
   });
 
   it("leaves out people whose owner limited them to other agents", async () => {

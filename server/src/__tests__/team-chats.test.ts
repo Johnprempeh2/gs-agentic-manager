@@ -638,6 +638,8 @@ describeEmbeddedPostgres("team chats", () => {
     });
     expect(markdown).toContain(TEAM_CHAT_DIRECTIVE);
     expect(markdown).toContain("what is the launch date?");
+    // Reminders asked for in the chat go out later, in the chat.
+    expect(TEAM_CHAT_DIRECTIVE).toContain('"chatId": this chat\'s id, "sendAt"');
   });
 
   it("migration: the participants table refuses an unknown member type", async () => {
