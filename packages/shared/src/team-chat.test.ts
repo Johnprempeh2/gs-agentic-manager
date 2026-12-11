@@ -48,7 +48,7 @@ describe("findNamedAgents", () => {
   ];
 
   it("finds an agent named in plain words, any case", () => {
-    expect(findNamedAgents("Everest, can you check the Hult deck?", members)).toEqual(["everest"]);
+    expect(findNamedAgents("Everest, can you check the Atlas deck?", members)).toEqual(["everest"]);
     expect(findNamedAgents("thanks everest", members)).toEqual(["everest"]);
     expect(findNamedAgents("@mica what do you think", members)).toEqual(["mica"]);
     expect(findNamedAgents("ask ops lead and Mica", members)).toEqual(["mica", "ops"]);
