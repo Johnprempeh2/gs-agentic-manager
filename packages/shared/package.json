@@ -12,6 +12,12 @@
     "directory": "packages/shared"
   },
   "type": "module",
+  "sideEffects": [
+    "./src/legacy-env-bootstrap.ts",
+    "./dist/legacy-env-bootstrap.js",
+    "./src/worktree-port-registry.ts",
+    "./dist/worktree-port-registry.js"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./telemetry": "./src/telemetry/index.ts",

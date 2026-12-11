@@ -25,6 +25,7 @@ import { NavLink } from "@/lib/router";
 import { INSTANCE_SETTINGS_PATH_PREFIX } from "@/lib/instance-settings";
 import { SIDEBAR_SCROLL_RESET_STATE } from "@/lib/navigation-scroll";
 import { queryKeys } from "@/lib/queryKeys";
+import { useShellSettled } from "@/lib/shell-boot";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { useCompany } from "@/context/CompanyContext";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
@@ -50,6 +51,7 @@ function isSandboxProviderOnly(plugin: PluginRecord): boolean {
 
 export function CompanySettingsSidebar() {
   const { selectedCompanyId } = useCompany();
+  const shellSettled = useShellSettled();
   const { hidden: hiddenSettings } = useHiddenSettings();
   const showPage = (pageKey: string) => !hiddenSettings.has(pageKey);
   const showPlugins = showPage("instance.plugins");
@@ -79,7 +81,8 @@ export function CompanySettingsSidebar() {
         throw error;
       }
     },
-    enabled: !!selectedCompanyId,
+    // A badge query: it starts after the first page has settled (GRE-8197).
+    enabled: !!selectedCompanyId && shellSettled,
     retry: false,
     refetchInterval: 15_000,
   });

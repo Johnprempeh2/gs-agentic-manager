@@ -9,6 +9,7 @@ import { buildInfoPlugin, readBrowserBuildCommit } from "./src/lib/vite-build-co
 import { precompressAssetsPlugin } from "./src/lib/vite-precompress";
 import { routePreloadPlugin } from "./src/lib/vite-route-preload";
 import { ISSUE_DETAIL_PATH } from "./src/lib/issue-detail-path";
+import { ISSUES_LIST_PATH } from "./src/lib/issues-list-path";
 import { isLoopbackHost, resolveDevServerHost } from "./src/lib/dev-server-host.mjs";
 
 // GSAM_UI_API_TARGET points the dev UI at another server (for example the
@@ -27,7 +28,11 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(), tailwindcss(), serviceWorkerBuildIdPlugin(), buildInfoPlugin(buildCommit), precompressAssetsPlugin(),
-    routePreloadPlugin([{ page: "/src/pages/IssueDetail.tsx", path: ISSUE_DETAIL_PATH }]),
+    routePreloadPlugin([
+      { page: "/src/pages/IssueDetail.tsx", path: ISSUE_DETAIL_PATH },
+      // The Tasks board is the other S2 screen: start its page code at t=0 too (GRE-8192).
+      { page: "/src/pages/Issues.tsx", path: ISSUES_LIST_PATH },
+    ]),
   ],
   build: {
     minify: "esbuild",

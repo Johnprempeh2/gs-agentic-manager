@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "@/lib/queryKeys";
+import { markShellSettled } from "@/lib/shell-boot";
 import { CompanySettingsSidebar } from "./CompanySettingsSidebar";
 import { primarySidebarStyles } from "./primary-sidebar-styles";
 
@@ -105,6 +106,8 @@ describe("CompanySettingsSidebar", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    // The badge query waits for the first page to settle (GRE-8197); here there is no page.
+    markShellSettled();
     mockSidebarBadgesApi.get.mockResolvedValue({
       inbox: 0,
       approvals: 0,
@@ -377,6 +380,8 @@ describe("CompanySettingsSidebar operator-hidden entries", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    // The badge query waits for the first page to settle (GRE-8197); here there is no page.
+    markShellSettled();
     mockSidebarBadgesApi.get.mockResolvedValue({
       inbox: 0,
       approvals: 0,

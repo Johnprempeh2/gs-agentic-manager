@@ -45,6 +45,10 @@ export default defineConfig({
     url: `${BASE_URL}/api/health`,
     reuseExistingServer: false,
     timeout: 120_000,
+    // Playwright otherwise SIGKILLs the server, so embedded Postgres never removes
+    // /tmp/.s.PGSQL.<port>; after about 20 runs the port lookahead is used up (GRE-8199).
+    // SIGTERM lets the server stop Postgres cleanly.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },
     stdout: "pipe",
     stderr: "pipe",
     env: {
@@ -63,6 +67,8 @@ export default defineConfig({
       GSAM_DEPLOYMENT_EXPOSURE: "private",
     },
   },
-  outputDir: "../../../test-results/issue-detail-perf/playwright",
+  outputDir: process.env.GSAM_ISSUE_PERF_OUTPUT_DIR
+    ? path.resolve(process.env.GSAM_ISSUE_PERF_OUTPUT_DIR, "playwright")
+    : "../../../test-results/issue-detail-perf/playwright",
   reporter: [["list"]],
 });

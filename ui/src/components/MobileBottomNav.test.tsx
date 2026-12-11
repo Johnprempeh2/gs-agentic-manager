@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { markShellSettled } from "@/lib/shell-boot";
 
 const mockDecisionsFeedApi = vi.hoisted(() => ({
   needsMe: vi.fn(),
@@ -62,6 +63,8 @@ describe("MobileBottomNav", () => {
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    // The badge queries wait for the first page to settle (GRE-8197); here there is no page.
+    markShellSettled();
     // 2 decisions + 1 assigned task: the badge counts only the decisions (GRE-586).
     mockDecisionsFeedApi.needsMe.mockResolvedValue({
       companyId: "company-1",

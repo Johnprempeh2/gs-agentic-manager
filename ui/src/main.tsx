@@ -5,6 +5,8 @@ import { BrowserRouter } from "@/lib/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { restoreSnapshots } from "./lib/offline-snapshot";
 import { prefetchColdIssueDetail } from "./lib/issueDetailCache";
+import { preloadColdIssuesPage } from "./lib/issues-page";
+import { prefetchAccountAndCompanies } from "./api/companies-query";
 import { shouldRetryQuery } from "./lib/query-retry";
 import { App } from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
@@ -60,6 +62,8 @@ const queryClient = new QueryClient({
 // Open with the lists saved on this device, so there is something to read with no signal.
 restoreSnapshots(queryClient);
 prefetchColdIssueDetail(queryClient, window.location);
+preloadColdIssuesPage(window.location);
+void prefetchAccountAndCompanies(queryClient);
 
 function CompanyAwareBreadcrumbProvider({ children }: { children: React.ReactNode }) {
   const { selectedCompany } = useCompany();

@@ -22,6 +22,8 @@ import {
 
 const { errorHandler } = await import("../middleware/index.js");
 const { decisionsFeedRoutes } = await import("../routes/decisions-feed.js");
+const { needsMeService } = await import("../services/needs-me.js");
+const { publishLiveEvent } = await import("../services/live-events.js");
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -336,6 +338,61 @@ describeEmbeddedPostgres("one needs-me list for the board user (GRE-355)", () =>
     const body = await needsMe(companyId);
 
     expect(body.expiredCards?.map((card) => card.id)).toEqual([stillMissed]);
+  });
+
+  describe("one build per viewer at a time (GRE-8198)", () => {
+    it("shares a running build between the page's two requests", async () => {
+      const { companyId } = await seedCompany();
+      const assignedId = await task(companyId, { assigneeUserId: USER_ID });
+      // needs-me and sidebar-badges each hold their own service instance.
+      const first = needsMeService(db).build(companyId, { userId: USER_ID });
+      const second = needsMeService(db).build(companyId, { userId: USER_ID });
+
+      expect(second).toBe(first);
+      expect((await first).assignedTasks.map((t) => t.id)).toEqual([assignedId]);
+    });
+
+    it("starts a fresh build after a live event for the company", async () => {
+      const { companyId } = await seedCompany();
+      const before = await task(companyId, { assigneeUserId: USER_ID });
+      const svc = needsMeService(db);
+      const first = svc.build(companyId, { userId: USER_ID });
+      const added = await task(companyId, { assigneeUserId: USER_ID });
+      publishLiveEvent({ companyId, type: "activity.logged", payload: {} });
+      const second = svc.build(companyId, { userId: USER_ID });
+
+      expect(second).not.toBe(first);
+      expect((await second).assignedTasks.map((t) => t.id).sort()).toEqual([before, added].sort());
+      await first;
+    });
+
+    it("keeps sharing across another company's events, and keeps nothing once settled", async () => {
+      const { companyId } = await seedCompany();
+      const { companyId: otherCompanyId } = await seedCompany();
+      const svc = needsMeService(db);
+      const first = svc.build(companyId, { userId: USER_ID });
+      publishLiveEvent({ companyId: otherCompanyId, type: "activity.logged", payload: {} });
+      expect(svc.build(companyId, { userId: USER_ID })).toBe(first);
+      expect((await first).assignedTasks).toEqual([]);
+
+      // A write with no live event is still seen by the next read.
+      const added = await task(companyId, { assigneeUserId: USER_ID });
+      expect((await svc.build(companyId, { userId: USER_ID })).assignedTasks.map((t) => t.id)).toEqual([added]);
+    });
+
+    it("never shares between viewers, a member view, or a pinned clock", async () => {
+      const { companyId } = await seedCompany();
+      const svc = needsMeService(db);
+      const mine = svc.build(companyId, { userId: USER_ID });
+      const others = [
+        svc.build(companyId, { userId: OTHER_USER_ID }),
+        svc.build(companyId, { userId: USER_ID, asMember: true }),
+        svc.build(companyId, { userId: USER_ID, now: new Date() }),
+        needsMeService(db, { now: () => Date.now() }).build(companyId, { userId: USER_ID }),
+      ];
+      for (const other of others) expect(other).not.toBe(mine);
+      await Promise.all([mine, ...others]);
+    });
   });
 
   it("refuses agents", async () => {

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { preloadMarkdownEditor } from "../components/MarkdownEditor";
 import { ISSUE_DETAIL_PATH } from "./issue-detail-path";
 
 type IssueDetailPageModule = typeof import("../pages/IssueDetail");
@@ -45,19 +46,27 @@ export function issueRefFromPath(pathname: string): string | null {
 }
 
 /**
- * Fetch the task page right after the caller's list has painted. Waiting for
- * an idle moment was too late: a quick click still beat it.
+ * The task page and the composer's editor, which the page loads on first use
+ * (GRE-8192). Lists and hovered links fetch both, so a task opened from them
+ * shows its editor at once. The editor goes first: it is one large file and
+ * runs while the page's many small files are still arriving, so both are in
+ * by the time the page resolves.
+ */
+export function preloadIssueDetailPageForNavigation(): void {
+  preloadMarkdownEditor();
+  preloadIssueDetailPage();
+}
+
+/**
+ * Fetch the task page as soon as the caller's list has rendered. Waiting for
+ * an idle moment was too late: a quick click still beat it. So was waiting a
+ * frame and a tick: the list now renders while the shell is still booting
+ * (GRE-8192), and the boot's long tasks pushed that frame past the first
+ * click. Issuing the requests costs the paint nothing.
  */
 export function usePreloadIssueDetailPageAfterPaint(ready: boolean): void {
   useEffect(() => {
     if (!ready || pending) return;
-    let timeout: number | undefined;
-    const frame = window.requestAnimationFrame(() => {
-      timeout = window.setTimeout(preloadIssueDetailPage, 0);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timeout);
-    };
+    preloadIssueDetailPageForNavigation();
   }, [ready]);
 }

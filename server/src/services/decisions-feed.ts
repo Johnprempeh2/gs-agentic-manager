@@ -298,17 +298,23 @@ export function decisionsFeedService(db: Db, serviceOptions: AttentionServiceOpt
   }
 
   return {
-    build: async (companyId: string, options: { userId: string; asMember?: boolean }): Promise<DecisionsFeed> => {
+    build: async (
+      companyId: string,
+      options: { userId: string; asMember?: boolean; viewerUserIds?: string[] },
+    ): Promise<DecisionsFeed> => {
       const now = serviceOptions.now?.() ?? Date.now();
-      // An owner also answers for the legacy `local-board` user (one rule, board-identity.ts).
-      const viewerUserIds = await viewerPrincipalUserIds(db, companyId, options.userId);
+      const [viewerUserIds, routing] = await Promise.all([
+        // An owner also answers for the legacy `local-board` user (one rule, board-identity.ts).
+        options.viewerUserIds ?? viewerPrincipalUserIds(db, companyId, options.userId),
+        // Approval and review cards go to the person they wait on (Ben's access).
+        deskRouting(db, companyId, options.userId, { asMember: options.asMember }),
+      ]);
       const feed = await attention.list(companyId, {
         userId: options.userId,
         userIdAliases: viewerUserIds.filter((id) => id !== options.userId),
         all: true,
         allowUnscopedAll: true,
-        // Approval and review cards go to the person they wait on (Ben's access).
-        routing: await deskRouting(db, companyId, options.userId, { asMember: options.asMember }),
+        routing,
       });
       const rawItems = feed.items;
 

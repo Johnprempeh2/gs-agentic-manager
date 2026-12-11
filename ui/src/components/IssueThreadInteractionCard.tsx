@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@greatstone/shared";
 import { ASK_TYPE_COPY, readAskType } from "@greatstone/shared";
 import { AlertTriangle, ArrowUpRight, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Clock, ExternalLink, FileText, GitBranch, ImagePlus, KeyRound, Loader2, MessageSquareQuote, MinusCircle, ShieldAlert, ThumbsUp, TriangleAlert, Wrench, X, XCircle } from "lucide-react";
@@ -49,7 +49,14 @@ import { Badge } from "@/components/ui/badge";
 import { ProposalJustification } from "../pages/secrets/proposal-review";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { AppLogo } from "@/pages/apps/AppLogo";
-import { ConnectionIntentInteractionBody } from "@/features/connections/ConnectionIntentInteractionBody";
+// The connection card carries the whole connection setup flow, agent config
+// form and adapter registry (about 20 files, 700 KB). Fetched when such a card
+// is on the thread, not with every task page (GRE-8192).
+const ConnectionIntentInteractionBody = lazy(() =>
+  import("@/features/connections/ConnectionIntentInteractionBody").then((module) => ({
+    default: module.ConnectionIntentInteractionBody,
+  })),
+);
 import { ReauthCancelledError } from "./ReauthDialog";
 import { IssueDocumentSheet } from "./IssueDocumentSheet";
 import { DraftReviewCard } from "./DraftReviewCard";
@@ -4035,11 +4042,13 @@ export function IssueThreadInteractionCard({
               onRejectInteraction={onRejectInteraction}
             />
           ) : interaction.kind === "connection_intent" ? (
-            <ConnectionIntentInteractionBody
-              interaction={interaction}
-              currentUserId={currentUserId}
-              addresseeLabel={addresseeLabel ?? "the addressed person"}
-            />
+            <Suspense fallback={<div className="min-h-(--sz-120px) animate-pulse rounded-md bg-muted/40" aria-busy="true" />}>
+              <ConnectionIntentInteractionBody
+                interaction={interaction}
+                currentUserId={currentUserId}
+                addresseeLabel={addresseeLabel ?? "the addressed person"}
+              />
+            </Suspense>
           ) : interaction.kind === "request_steps" ? (
             <StepsCard
               interaction={interaction}

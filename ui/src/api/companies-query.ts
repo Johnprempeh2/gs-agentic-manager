@@ -113,6 +113,27 @@ export function useCompanyListQuery(
 }
 
 /**
+ * A cold URL asks for the session and then the company list while the app
+ * boots. Left to the shell they start only after the app has rendered its
+ * first frame, and every page waits on them (GRE-8192). Same keys and fetchers
+ * as CompanyProvider, so it renders from cache; a failure is retried there.
+ *
+ * The list is fetched only once the session has *answered* (see
+ * useAccountIdentity): a failed session lookup must not key a credentialed
+ * company list to `anonymous`.
+ */
+export function prefetchAccountAndCompanies(queryClient: QueryClient): Promise<void> {
+  return queryClient
+    .prefetchQuery(sessionQueryOptions)
+    .then(() => {
+      const state = queryClient.getQueryState<Awaited<ReturnType<typeof authApi.getSession>>>(queryKeys.auth.session);
+      if (state?.status !== "success") return;
+      return queryClient.prefetchQuery(companyListQueryOptions(state.data?.user.id ?? null));
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Resolve the account identity for an imperative path, fetching the session if
  * the cache has no answer yet.
  *

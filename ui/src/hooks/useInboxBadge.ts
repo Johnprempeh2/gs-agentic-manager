@@ -10,6 +10,7 @@ import { dashboardApi } from "../api/dashboard";
 import { heartbeatsApi } from "../api/heartbeats";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
+import { useShellSettled } from "../lib/shell-boot";
 import {
   filterLocalInboxArchivedIssues,
   useLocalInboxArchiveIssueIds,
@@ -55,7 +56,10 @@ export function useDismissedInboxAlerts() {
   return { dismissed, dismiss };
 }
 
-export function useInboxDismissals(companyId: string | null | undefined) {
+export function useInboxDismissals(
+  companyId: string | null | undefined,
+  options: { enabled?: boolean } = {},
+) {
   const queryClient = useQueryClient();
   const queryKey = companyId
     ? queryKeys.inboxDismissals(companyId)
@@ -64,7 +68,7 @@ export function useInboxDismissals(companyId: string | null | undefined) {
   const { data: dismissals = [] } = useQuery({
     queryKey,
     queryFn: () => inboxDismissalsApi.list(companyId!),
-    enabled: !!companyId,
+    enabled: !!companyId && options.enabled !== false,
   });
 
   const dismissMutation = useMutation({
@@ -178,10 +182,17 @@ export function useReadInboxItems() {
   return { readItems, markRead, markUnread };
 }
 
+/**
+ * The Inbox badge's data. Its queries wait for the shell boot gate (GRE-8197):
+ * on a cold open the page the person asked for loads first, then these start
+ * and stay live (polling, invalidation and cross-tab sharing are unchanged).
+ */
 export function useInboxBadge(companyId: string | null | undefined) {
   const locallyArchivedIssueIds = useLocalInboxArchiveIssueIds(companyId);
   const { dismissed: dismissedAlerts } = useDismissedInboxAlerts();
-  const { dismissedAtByKey } = useInboxDismissals(companyId);
+  const ready = useShellSettled();
+  const active = !!companyId && ready;
+  const { dismissedAtByKey } = useInboxDismissals(companyId, { enabled: ready });
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
@@ -190,7 +201,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
   const { data: approvals = [] } = useQuery({
     queryKey: queryKeys.approvals.list(companyId!),
     queryFn: () => approvalsApi.list(companyId!),
-    enabled: !!companyId,
+    enabled: active,
   });
 
   const { data: joinRequests = [] } = useQuery({
@@ -205,7 +216,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
         throw err;
       }
     },
-    enabled: !!companyId,
+    enabled: active,
     retry: false,
   });
 
@@ -214,12 +225,12 @@ export function useInboxBadge(companyId: string | null | undefined) {
     companyId,
     resourceKey: "dashboard",
     queryKey: dashboardQueryKey,
-    enabled: !!companyId,
+    enabled: active,
   });
   const { data: dashboard, dataUpdatedAt: dashboardUpdatedAt } = useQuery({
     queryKey: dashboardQueryKey,
     queryFn: () => dashboardApi.summary(companyId!),
-    enabled: !!companyId,
+    enabled: active,
   });
   usePublishSharedQueryData(sharedDashboard, dashboard, dashboardUpdatedAt);
 
@@ -228,7 +239,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
     companyId,
     resourceKey: "inbox-badge:mine-issues",
     queryKey: mineIssuesQueryKey,
-    enabled: !!companyId,
+    enabled: active,
   });
   const { data: mineIssuesRaw = [], dataUpdatedAt: mineIssuesUpdatedAt } = useQuery({
     queryKey: mineIssuesQueryKey,
@@ -239,7 +250,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
         status: INBOX_ISSUE_STATUSES,
         limit: INBOX_BADGE_ISSUE_LIMIT,
       }),
-    enabled: !!companyId,
+    enabled: active,
     refetchOnWindowFocus: false,
     staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
   });
@@ -254,7 +265,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
   const { data: heartbeatRuns = [] } = useQuery({
     queryKey: [...queryKeys.heartbeats(companyId!), "limit", INBOX_BADGE_HEARTBEAT_RUN_LIMIT],
     queryFn: () => heartbeatsApi.list(companyId!, undefined, INBOX_BADGE_HEARTBEAT_RUN_LIMIT, { summary: true }),
-    enabled: !!companyId,
+    enabled: active,
     refetchOnWindowFocus: false,
     staleTime: INBOX_BADGE_HOT_PATH_STALE_MS,
   });
@@ -262,7 +273,7 @@ export function useInboxBadge(companyId: string | null | undefined) {
   const { data: agents } = useQuery({
     queryKey: queryKeys.agents.list(companyId!),
     queryFn: () => agentsApi.list(companyId!),
-    enabled: !!companyId,
+    enabled: active,
   });
 
   return useMemo(

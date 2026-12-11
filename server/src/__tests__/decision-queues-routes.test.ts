@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   agents,
@@ -358,7 +358,12 @@ describeEmbeddedPostgres("decision queue routes", () => {
       .where(eq(decisionTriageEvents.companyId, companyId));
     const firstActivity = await db.select().from(activityLog).where(eq(activityLog.companyId, companyId));
     const firstUpdatedAt = new Map(queues.map((queue) => [queue.key, queue.updatedAt.toISOString()]));
+    // Every needs-me read runs this. With nothing new to queue it must not
+    // open a write, let alone one insert per item (GRE-8198).
+    const transaction = vi.spyOn(db, "transaction");
     await decisionQueueService(db).materializeSeededQueues(companyId, candidates);
+    expect(transaction).not.toHaveBeenCalled();
+    transaction.mockRestore();
     const unchangedQueues = await db.select().from(decisionQueues).where(eq(decisionQueues.companyId, companyId));
     expect(unchangedQueues.every((queue) => queue.updatedAt.toISOString() === firstUpdatedAt.get(queue.key))).toBe(true);
     expect(await db.select().from(decisionTriageEvents).where(eq(decisionTriageEvents.companyId, companyId)))
@@ -366,7 +371,22 @@ describeEmbeddedPostgres("decision queue routes", () => {
     expect(await db.select().from(activityLog).where(eq(activityLog.companyId, companyId)))
       .toHaveLength(firstActivity.length);
 
+    // A new question joins the existing queues (its task has a pull request,
+    // so the PR queue too), audited once in each.
     const questionsQueue = queues.find((queue) => queue.key === "questions")!;
+    const newQuestionId = randomUUID();
+    await decisionQueueService(db).materializeSeededQueues(companyId, [...candidates, attentionItem({
+      sourceKind: "issue_thread_interaction",
+      sourceId: newQuestionId,
+      subjectKind: "interaction",
+      metadata: { kind: "ask_user_questions", issueId },
+      issueId,
+    })]);
+    expect((await db.select().from(decisionQueueItems).where(eq(decisionQueueItems.queueId, questionsQueue.id)))
+      .map((item) => item.sourceId).sort()).toEqual([interactionId, newQuestionId].sort());
+    expect(await db.select().from(decisionTriageEvents).where(eq(decisionTriageEvents.companyId, companyId)))
+      .toHaveLength(firstEvents.length + 2);
+
     await db.update(decisionQueues).set({ seedRulesEnabled: false }).where(eq(decisionQueues.id, questionsQueue.id));
     await decisionQueueService(db).materializeSeededQueues(companyId, [attentionItem({
       sourceKind: "issue_thread_interaction",
@@ -376,7 +396,7 @@ describeEmbeddedPostgres("decision queue routes", () => {
       issueId,
     })]);
     expect(await db.select().from(decisionQueueItems).where(eq(decisionQueueItems.queueId, questionsQueue.id)))
-      .toHaveLength(1);
+      .toHaveLength(2);
   });
 
   it("records agent decide-by, preserves override history, and exposes the board override attribution", async () => {

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { routePreloadFiles, routePreloadScript } from "./vite-route-preload";
 import { ISSUE_DETAIL_PATH } from "./issue-detail-path";
+import { ISSUES_LIST_PATH } from "./issues-list-path";
 
 const chunk = (fileName: string, imports: string[], extra: { isEntry?: boolean; moduleIds?: string[] } = {}) => ({
   type: "chunk" as const,
@@ -39,7 +40,10 @@ describe("routePreloadFiles", () => {
 
 describe("routePreloadScript", () => {
   function linksFor(pathname: string) {
-    const script = routePreloadScript([{ path: ISSUE_DETAIL_PATH, files: ["assets/IssueDetail.js", "assets/markdown.js"] }], "/");
+    const script = routePreloadScript([
+      { path: ISSUE_DETAIL_PATH, files: ["assets/IssueDetail.js", "assets/markdown.js"] },
+      { path: ISSUES_LIST_PATH, files: ["assets/Issues.js"] },
+    ], "/");
     document.head.innerHTML = "";
     const body = script.replace(/^<script>/, "").replace(/<\/script>$/, "");
     new Function("location", body)({ pathname });
@@ -49,6 +53,14 @@ describe("routePreloadScript", () => {
   it("preloads the task page only on a task URL", () => {
     expect(linksFor("/GRE/issues/GRE-12")).toEqual(["/assets/IssueDetail.js", "/assets/markdown.js"]);
     expect(linksFor("/GRE/dashboard")).toEqual([]);
+    expect(linksFor("/GRE/issues/GRE-12/tree")).toEqual([]);
+  });
+
+  it("preloads the Tasks page only on the list or board URL", () => {
+    expect(linksFor("/GRE/issues")).toEqual(["/assets/Issues.js"]);
+    expect(linksFor("/GRE/issues/")).toEqual(["/assets/Issues.js"]);
+    expect(linksFor("/issues")).toEqual(["/assets/Issues.js"]);
+    expect(linksFor("/GRE/inbox")).toEqual([]);
     expect(linksFor("/GRE/issues/GRE-12/tree")).toEqual([]);
   });
 });
