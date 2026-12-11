@@ -4086,6 +4086,23 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/messages/scheduled",
+  tags: ["agents"],
+  summary: "List the agent's scheduled messages (reminders and follow-ups), soonest first",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/agents/me/messages/scheduled/{id}",
+  tags: ["agents"],
+  summary: "Cancel a scheduled message that has not been sent",
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
   method: "post",
   path: "/api/agents/me/voice-notes",
   tags: ["agents"],

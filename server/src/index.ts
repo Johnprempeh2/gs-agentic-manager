@@ -146,6 +146,7 @@ import { morningSummaryService } from "./services/morning-summary.js";
 import { weeklyReportService } from "./services/weekly-report.js";
 import { agentDailyDigestService } from "./services/agent-daily-digest.js";
 import { ensureAgentMessageRoutines } from "./services/agent-message-routine.js";
+import { agentMessageService } from "./services/agent-messages.js";
 import { defaultConnectivityStateFile } from "./services/connectivity-watch.js";
 import { buildRuntimeApiCandidateUrls, choosePrimaryRuntimeApiUrl } from "./runtime-api.js";
 import { isLoopbackHost, rewriteLoopbackUrlPort } from "./url-utils.js";
@@ -2463,6 +2464,24 @@ async function startServerWithDatabaseTeardown(
       .catch((err) => logger.warn({ err }, "could not create Keep people posted routines"));
   }, 90_000);
   agentMessageRoutineTimer.unref?.();
+
+  // Reminders and follow-ups agents scheduled (John, 11 Dec 2026): sent when due.
+  const scheduledAgentMessages = agentMessageService(db as any);
+  let scheduledAgentMessagesBusy = false;
+  const scheduledAgentMessagesTimer = setInterval(() => {
+    if (scheduledAgentMessagesBusy) return;
+    scheduledAgentMessagesBusy = true;
+    void scheduledAgentMessages
+      .sendDueScheduled()
+      .then((sent) => {
+        if (sent > 0) logger.info({ sent }, "sent scheduled agent messages");
+      })
+      .catch((err) => logger.warn({ err }, "could not send scheduled agent messages"))
+      .finally(() => {
+        scheduledAgentMessagesBusy = false;
+      });
+  }, 30_000);
+  scheduledAgentMessagesTimer.unref?.();
 
   if (config.databaseBackupEnabled) {
     const backupIntervalMs = config.databaseBackupIntervalMinutes * 60 * 1000;

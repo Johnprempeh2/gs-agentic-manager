@@ -31,10 +31,38 @@ export const sendAgentMessageSchema = z
     chatId: z.string().uuid().optional(),
     /** A pending approval to show as a card the person can approve or reject from the chat. */
     approvalId: z.string().uuid().optional(),
+    /**
+     * Send later (ISO 8601 with a time zone offset, such as 2026-12-11T17:00:00+00:00):
+     * a reminder or follow-up the agent promised. Within a minute of now it sends at once.
+     */
+    sendAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict();
 
 export type SendAgentMessage = z.infer<typeof sendAgentMessageSchema>;
+
+export const AGENT_SCHEDULED_MESSAGE_STATUSES = ["pending", "sending", "sent", "cancelled", "failed"] as const;
+export type AgentScheduledMessageStatus = (typeof AGENT_SCHEDULED_MESSAGE_STATUSES)[number];
+
+export interface AgentScheduledMessage {
+  id: string;
+  userId: string;
+  chatId: string | null;
+  body: string;
+  priority: AgentMessagePriority;
+  subjectKey: string | null;
+  sendAt: string;
+  status: AgentScheduledMessageStatus;
+  lastError: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+/** What a send with a future sendAt returns: the message is stored and goes out at sendAt. */
+export interface AgentMessageScheduledResult {
+  scheduled: true;
+  message: AgentScheduledMessage;
+}
 
 export interface AgentMessageChat {
   kind: "direct" | "group";

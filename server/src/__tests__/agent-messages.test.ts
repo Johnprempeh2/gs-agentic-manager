@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   activityLog,
+  agentScheduledMessages,
   agents,
   approvals,
   authUsers,
@@ -67,6 +68,7 @@ describeEmbeddedPostgres("agent messages", () => {
   const ctx = useEmbeddedPostgres("gsam-agent-messages-", {
     resetEach: async (db) => {
       await db.delete(activityLog);
+      await db.delete(agentScheduledMessages);
       await db.delete(approvals);
       await db.delete(issueReadStates);
       await db.delete(issueParticipants);
@@ -229,6 +231,60 @@ describeEmbeddedPostgres("agent messages", () => {
     const ok = await service().send(companyId, sales.id, { userId: ben, body: "Hello Ben", priority: "fyi" });
     const [comment] = await ctx.db.select().from(issueComments).where(and(eq(issueComments.id, ok.commentId)));
     expect(comment!.metadata?.outreach?.priority).toBe("fyi");
+  });
+
+  it("keeps a reminder for later, lists and cancels it, and sends it when due", async () => {
+    const { companyId, john, everest, rep } = await seed();
+    const app = agentApp(companyId, everest.id);
+    const fivePm = new Date(clock.getTime() + 3 * 60 * 60_000).toISOString();
+    const res = await request(app)
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "Reminder: call Ben about the Northwind proposal.", sendAt: fivePm });
+    expect(res.status).toBe(201);
+    expect(res.body.scheduled).toBe(true);
+    expect(res.body.message).toMatchObject({ userId: john, status: "pending", sendAt: fivePm });
+    expect(await ctx.db.select().from(issueComments)).toHaveLength(0);
+    expect(pushes).toHaveLength(0);
+
+    const other = await request(app)
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "Check in on the deck", sendAt: new Date(clock.getTime() + 2 * 86_400_000).toISOString() });
+    const listed = await request(app).get("/api/agents/me/messages/scheduled");
+    expect(listed.body.map((row: { body: string }) => row.body)).toEqual(["Reminder: call Ben about the Northwind proposal.", "Check in on the deck"]);
+    expect((await request(app).delete(`/api/agents/me/messages/scheduled/${other.body.message.id}`)).body.status).toBe("cancelled");
+    expect((await request(app).delete(`/api/agents/me/messages/scheduled/${other.body.message.id}`)).status).toBe(404);
+
+    // Not due yet: nothing goes out.
+    expect(await service().sendDueScheduled()).toBe(0);
+    clock = new Date(clock.getTime() + 3 * 60 * 60_000 + 1000);
+    expect(await service().sendDueScheduled()).toBe(1);
+    expect(await service().sendDueScheduled()).toBe(0);
+    const [sent] = await ctx.db.select().from(agentScheduledMessages).where(eq(agentScheduledMessages.id, res.body.message.id));
+    expect(sent).toMatchObject({ status: "sent", lastError: null });
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, sent!.commentId!));
+    expect(comment!.body).toBe("Reminder: call Ben about the Northwind proposal.");
+    expect(pushes.map((push) => push.userId)).toEqual([john]);
+
+    // A time within the minute sends at once; agents below the executives are refused.
+    const now = await request(app).post("/api/agents/me/messages").send({ userId: john, body: "Now", sendAt: clock.toISOString() });
+    expect(now.body.scheduled).toBeUndefined();
+    expect(now.body.commentId).toBeTruthy();
+    const refused = await request(agentApp(companyId, rep.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "Later", sendAt: new Date(clock.getTime() + 86_400_000).toISOString() });
+    expect(refused.status).toBe(403);
+  });
+
+  it("marks a scheduled message failed when it can no longer be sent", async () => {
+    const { companyId, john, everest } = await seed();
+    const scheduled = await service().sendOrSchedule(companyId, everest.id, { userId: john, body: "Later", priority: "normal", sendAt: new Date(clock.getTime() + 3_600_000).toISOString() });
+    if (!("scheduled" in scheduled)) throw new Error("expected a scheduled message");
+    await ctx.db.update(companyMemberships).set({ status: "suspended" }).where(eq(companyMemberships.principalId, john));
+    clock = new Date(clock.getTime() + 3_600_001);
+    expect(await service().sendDueScheduled()).toBe(0);
+    const [row] = await ctx.db.select().from(agentScheduledMessages).where(eq(agentScheduledMessages.id, scheduled.message.id));
+    expect(row!.status).toBe("failed");
+    expect(row!.lastError).toBeTruthy();
   });
 
   it("answers 401 to a person and 422 without userId on the chat list", async () => {
