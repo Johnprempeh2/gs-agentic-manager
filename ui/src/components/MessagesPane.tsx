@@ -6,6 +6,7 @@ import { accessApi } from "@/api/access";
 import { teamChatsApi } from "@/api/teamChats";
 import { ConversationList, TypingDots } from "@/components/ConversationList";
 import { ErrorState } from "@/components/ErrorState";
+import { MissionsStrip } from "@/components/MissionsStrip";
 import { NewMessageDialog } from "@/components/NewMessageDialog";
 import { NewTeamChatDialog, type NewTeamChatInput } from "@/components/NewTeamChatDialog";
 import { Button } from "@/components/ui/button";
@@ -82,9 +83,14 @@ export function MessagesPane({ className, heading = true }: { className?: string
         query={query}
         onQueryChange={setQuery}
         isPinned={conversations.isPinned}
-        notice={conversations.error ? (
-          <ErrorState compact className="px-4" error={conversations.error} title="Could not load every chat" onRetry={conversations.refetch} />
-        ) : null}
+        notice={
+          <>
+            {conversations.error ? (
+              <ErrorState compact className="px-4" error={conversations.error} title="Could not load every chat" onRetry={conversations.refetch} />
+            ) : null}
+            <MissionsStrip />
+          </>
+        }
         newMessage={
           <Button type="button" onClick={() => setPicker(true)} className="h-11 gap-2 rounded-full px-4 shadow-sm" data-testid="new-message">
             <Plus aria-hidden="true" className="size-4" />
