@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockAgentService = vi.hoisted(() => ({
   create: vi.fn(),
@@ -118,10 +118,11 @@ function boardActor() {
 }
 
 async function createApp(actor: Record<string, unknown> = boardActor(), db: Record<string, unknown> = {}) {
-  const [{ agentRoutes }, { errorHandler }] = await Promise.all([
-    vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
-    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
-  ]);
+  // Import one graph at a time. Vitest tracks factory-mock resolution in one
+  // shared call stack, so importing both concurrently can drop a factory mock
+  // (see agent-live-run-routes.test.ts, GRE-8327).
+  const { agentRoutes } = await vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js");
+  const { errorHandler } = await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js");
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -195,6 +196,16 @@ function makeReflectionCoachAgent(overrides: Record<string, unknown> = {}) {
 }
 
 describe("agent instructions bundle routes", () => {
+  // Load the real route and middleware modules once before the tests run. The
+  // first import transforms a large module graph; on a loaded CI shard that
+  // cold cost crossed the first test's 15s testTimeout (GRE-8327), and the
+  // timed-out request then hit the next test's mocks. The hook's own budget
+  // absorbs the transform cost, so later createApp() calls use cached modules.
+  beforeAll(async () => {
+    registerModuleMocks();
+    await createApp();
+  }, 60_000);
+
   beforeEach(() => {
     vi.resetModules();
     vi.doUnmock("../routes/agents.js");
