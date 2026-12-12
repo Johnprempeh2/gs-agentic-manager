@@ -24,6 +24,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,8 +109,89 @@ async function waitHealthy(server) {
   throw new Error(`no healthy /api/health within ${startTimeoutMs / 1000}s`);
 }
 
+// The embedded PostgreSQL under the smoke data folder, from its postmaster.pid
+// (line 1 the postmaster's PID, line 2 its data directory, line 4 its port).
+// Read before the stop: a forced stop leaves the file behind, but read after
+// it a fresh start may already have rewritten it.
+function embeddedPostgres() {
+  let files = [];
+  try {
+    files = readdirSync(dataDir, { recursive: true }).filter((name) => path.basename(name) === "postmaster.pid");
+  } catch {
+    return null;
+  }
+  for (const name of files) {
+    try {
+      const lines = readFileSync(path.join(dataDir, name), "utf8").split(/\r?\n/);
+      const pid = Number(lines[0]);
+      const pgPort = Number(lines[3]);
+      if (pid > 0 && pgPort > 0) return { pid, port: pgPort, dataDir: lines[1]?.trim() || path.dirname(path.join(dataDir, name)) };
+    } catch {
+      // Unreadable (mid-write): try the next one.
+    }
+  }
+  return null;
+}
+
+function portFree(target) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port: target });
+    socket.setTimeout(2000);
+    socket.once("connect", () => { socket.destroy(); resolve(false); });
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(true));
+  });
+}
+
+// postgres.exe processes left from this instance: the postmaster, any child it
+// started (Windows does not re-parent orphans, so they still name it), and any
+// whose command line names the smoke data folder. Any of them can still hold
+// the shared memory block the next start needs.
+function leftoverPostgres(pg) {
+  const result = spawnSync(
+    "powershell",
+    ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='postgres.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)\" }"],
+    { encoding: "utf8" },
+  );
+  const norm = (value) => value.replace(/\\/g, "/").toLowerCase();
+  const folders = [dataDir, pg?.dataDir].filter(Boolean).map(norm);
+  return (result.stdout ?? "")
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [pid, parent, ...rest] = line.split("\t");
+      return { pid: Number(pid), parent: Number(parent), commandLine: rest.join("\t") };
+    })
+    .filter((row) =>
+      (pg && (row.pid === pg.pid || row.parent === pg.pid)) ||
+      folders.some((folder) => norm(row.commandLine).includes(folder)));
+}
+
+// Windows only: the forced tree stop does not wait for PostgreSQL, and a start
+// while an old postgres.exe still holds the shared memory fails with
+// "pre-existing shared memory block is still in use" (CI run 48855533663).
+async function waitPostgresGone(pg) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const portBusy = pg ? !(await portFree(pg.port)) : false;
+    const left = leftoverPostgres(pg);
+    if (!portBusy && left.length === 0) {
+      log(`embedded PostgreSQL is gone${pg ? ` (port ${pg.port} free)` : ""}`);
+      return;
+    }
+    if (Date.now() > deadline) {
+      const named = left.map((row) => `pid ${row.pid} (parent ${row.parent}): ${row.commandLine}`).join("; ");
+      throw new Error(
+        `embedded PostgreSQL still running 30s after the stop: ${portBusy ? `port ${pg.port} still accepts connections; ` : ""}${named || "no postgres.exe process found"}`,
+      );
+    }
+    await sleep(500);
+  }
+}
+
 async function stop(server) {
   const { child, exited } = server;
+  const pg = isWindows ? embeddedPostgres() : null;
   if (child.exitCode !== null || child.signalCode !== null) {
     // Already gone; nothing to stop.
   } else if (isWindows) {
@@ -127,6 +209,7 @@ async function stop(server) {
     if (Date.now() > deadline) throw new Error(`port ${port} still answers after the stop`);
     await sleep(1000);
   }
+  if (isWindows) await waitPostgresGone(pg);
   log(`stopped (${JSON.stringify(result)}), port ${port} is free`);
 }
 
