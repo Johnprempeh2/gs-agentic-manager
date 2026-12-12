@@ -87,7 +87,11 @@
 # Upstream-Commit or Upstream-PR line on <main> with no taken|partial word (bare,
 # or "adapted") does not count: it gets "no taken|partial word: <our commit>
 # <line>", unless a doc/upstream-taken.txt row names <our commit> or the taken
-# or skip files already record its sha. --check prints only those lines
+# or skip files already record its sha. A commit on <main> with a line that is
+# github.com/paperclipai/paperclip/pull/<N> on its own (an optional label such as
+# "Upstream:" before it; not a link inside prose) but no Upstream-Commit or
+# Upstream-PR line gets "port with no trailer: <our commit> #<N>", unless a
+# doc/upstream-taken.txt row names <our commit>. --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
 # --not-live prints one line for the daily note: the merged "Security sync" pull
@@ -495,8 +499,27 @@ done < <(git log --format='%x1e%H%n%B' "$BASE..$MAIN" | awk '
   /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
     sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
   }')
+# A commit on $MAIN with a line that is an upstream PR URL on its own (after an
+# optional label such as "Upstream:") but no Upstream-Commit or Upstream-PR
+# line: the script does not see the port at all. A URL inside prose does not
+# count: upstream commits cherry-picked with their own message link other PRs
+# that way, and the patch-id match already counts them. A doc/upstream-taken.txt
+# row naming the commit covers it, as above.
+while read -r ours pr; do
+  [ -n "$ours" ] || continue
+  prefix_in "$ours" "$TAKEN_OURS" && continue
+  OVERLAP+=("port with no trailer: $(git rev-parse --short "$ours") #$pr")
+done < <(git log --format='%x1e%H%n%B' "$BASE..$MAIN" | awk '
+  function flush(   i) { if (c != "" && !trailer) for (i = 1; i <= n; i++) print c, prs[i]; n = 0; trailer = 0; split("", seen) }
+  /^\036/ { flush(); c = substr($0, 2); next }
+  /^[[:space:]]*Upstream-(Commit|PR):/ { trailer = 1; next }
+  /^[[:space:]]*([A-Za-z-]+:?[[:space:]]+)?(https?:\/\/)?github\.com\/paperclipai\/paperclip\/pull\/[0-9]+\/?[[:space:]]*$/ {
+    pr = $0; sub(/\/?[[:space:]]*$/, "", pr); sub(/.*\//, "", pr)
+    if (!(pr in seen)) { seen[pr] = 1; prs[++n] = pr }
+  }
+  END { flush() }')
 if [ "$CHECK" -eq 1 ]; then
-  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped, taken or ported; no Upstream line lacks taken|partial."; exit 0; fi
+  if [ "${#OVERLAP[@]}" -eq 0 ]; then echo "ok: no adapt line is skipped, taken or ported; no Upstream line lacks taken|partial; no port lacks a trailer."; exit 0; fi
   printf '%s\n' "${OVERLAP[@]}"
   exit 1
 fi
