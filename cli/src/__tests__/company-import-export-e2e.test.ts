@@ -231,13 +231,17 @@ async function runCliJson<T>(
   return JSON.parse(stdout.slice(jsonStart)) as T;
 }
 
+// Poll until the server answers, the server exits, or teardown aborts the wait.
+// There is no deadline of its own: a fixed 30s cut-off here fired on a loaded
+// CI runner just as the server bound its port (GRE-8327). The beforeAll hook
+// timeout is the only budget, and afterAll aborts the loop if that hook timed out.
 async function waitForServer(
   apiBase: string,
   child: GuardedProcess,
   output: { stdout: string[]; stderr: string[] },
+  signal: AbortSignal,
 ) {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < 30_000) {
+  while (!signal.aborted) {
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(
         `gsam run exited before healthcheck succeeded.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
@@ -255,7 +259,7 @@ async function waitForServer(
   }
 
   throw new Error(
-    `Timed out waiting for ${apiBase}/api/health.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
+    `Stopped waiting for ${apiBase}/api/health.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
   );
 }
 
@@ -269,6 +273,7 @@ describeEmbeddedPostgres("gsam company import/export e2e", () => {
   let paperclipInstanceId = "";
   let serverProcess: GuardedProcess | null = null;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
+  const serverWait = new AbortController();
 
   beforeAll(async () => {
     tempRoot = mkdtempSync(path.join(os.tmpdir(), "paperclip-company-cli-e2e-"));
@@ -312,10 +317,11 @@ describeEmbeddedPostgres("gsam company import/export e2e", () => {
       output.stderr.push(String(chunk));
     });
 
-    await waitForServer(apiBase, child, output);
-  }, 60_000);
+    await waitForServer(apiBase, child, output, serverWait.signal);
+  }, 120_000);
 
   afterAll(async () => {
+    serverWait.abort();
     await stopProcessGroup(serverProcess);
     await tempDb?.cleanup();
     if (tempRoot) {
