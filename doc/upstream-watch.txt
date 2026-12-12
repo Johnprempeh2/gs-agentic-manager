@@ -41,3 +41,5 @@ decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-08 wait GRE-7784 wide env refactor; take it when it merges
+decided #23722 2026-12-12 port GRE-8386 netstat fail-open grants board access in local-agent-process-boundary.ts, same hole upstream closes; fix to Ridge on GRE-8388
+decided #23727 2026-12-12 port GRE-8386 cross-spawn/ws/react-router already at or above the floor via today's GRE-8365 sync (upstream #24548); tar is not a dependency in our tree
