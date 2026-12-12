@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockAgentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -281,6 +281,16 @@ async function requestApp(
 }
 
 describe("agent live run routes", () => {
+  // Load the real route and middleware modules once before the tests run. The
+  // first import transforms a large module graph; on a loaded CI shard that
+  // cold cost crossed the first test's 15s testTimeout (GRE-8327). The hook's
+  // own budget absorbs the transform cost, so later createApp() calls use
+  // cached modules.
+  beforeAll(async () => {
+    registerModuleMocks();
+    await createApp();
+  }, 60_000);
+
   beforeEach(() => {
     vi.resetModules();
     vi.doUnmock("../services/agents.js");

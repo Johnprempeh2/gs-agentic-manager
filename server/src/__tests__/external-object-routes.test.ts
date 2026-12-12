@@ -103,10 +103,11 @@ function makeIssue(overrides: Record<string, unknown> = {}) {
 }
 
 async function createApp(actor: Express.Request["actor"]) {
-  const [{ errorHandler }, { issueRoutes }] = await Promise.all([
-    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
-    vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
-  ]);
+  // Import one graph at a time. Vitest tracks factory-mock resolution in one
+  // shared call stack, so importing both concurrently can drop a factory mock
+  // and load the real service (see agent-live-run-routes.test.ts, GRE-8327).
+  const { errorHandler } = await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js");
+  const { issueRoutes } = await vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js");
   const routeDb = {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
@@ -166,7 +167,12 @@ describe("external object routes", () => {
   // (maxWorkers=1) that cold cost crossed the 5s testTimeout of the first test.
   // The hook has a 30s budget, so it absorbs the transform cost and every later
   // createApp() call hits the cached modules.
+  // Register the mocks first so the warm-up never evaluates the real services.
+  // Without them the real external-objects module stayed loaded, and once on
+  // CI (GRE-8327) a test got it instead of the mock: its getIssueSummaries
+  // returns an empty Map for [] without touching the mock.
   beforeAll(async () => {
+    registerRouteMocks();
     await createApp(boardActor());
   });
 
