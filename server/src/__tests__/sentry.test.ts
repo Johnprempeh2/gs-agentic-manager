@@ -675,8 +675,8 @@ describe.skipIf(!sentryPackage)("captured event shape against the real @sentry/n
    * Initialize the real SDK with this module's exact options, plus a
    * transport stub so no event leaves the test process, plus `beforeSend`
    * so the test can inspect the resolved event before it would have been
-   * sent. `beforeSend` is test-only introspection — the module under test
-   * adds no `beforeSend` of its own (constraint: built-in options only).
+   * sent. The test `beforeSend` replaces the module's credential scrubber;
+   * `sentry-credential-scrub.test.ts` covers that scrubber.
    */
   async function initRealSentryForTest(onEvent: (event: Record<string, unknown>) => void) {
     const Sentry = sentryPackage!;

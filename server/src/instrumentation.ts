@@ -36,6 +36,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { checkExactPeerVersions } from "./peer-version-check.js";
+import { withUrlScrubbingExporter } from "./telemetry-url-scrub.js";
 
 export { checkExactPeerVersions } from "./peer-version-check.js";
 
@@ -505,9 +506,11 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
       // `SpanExporter` breaks the compile when the optional packages are
       // absent. Cast to `never` instead: `never` is assignable to
       // `SpanExporter` and needs no import.
-      traceExporter: (protocol === "grpc"
+      // The wrapper exports span views with query strings removed from URL
+      // attributes (OAuth callback codes); recorded spans do not change.
+      traceExporter: withUrlScrubbingExporter((protocol === "grpc"
         ? new OTLPTraceExporter({ url: endpoint })
-        : new OTLPTraceExporter()) as never,
+        : new OTLPTraceExporter()) as Parameters<typeof withUrlScrubbingExporter>[0]) as never,
       instrumentations: [
         getNodeAutoInstrumentations({
           // Too chatty for this workload.

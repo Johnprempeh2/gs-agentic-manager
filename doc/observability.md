@@ -242,8 +242,8 @@ environment variables: `SENTRY_DSN_FRONTEND` for the browser and
 specific variable always wins for its own component; a legacy variable,
 `SENTRY_DSN`, supplies a component that has no specific value set. An
 empty string counts as absent for all three variables. The feature uses
-built-in Sentry options only. It adds no `beforeSend` hook and no custom
-filter code.
+built-in Sentry options, plus one server `beforeSend` hook that scrubs
+credential text from each event (see "Privacy settings").
 
 The server is inactive when the backend DSN resolves to `null`; then it
 imports no Sentry package. The browser is inactive when the front-end DSN
@@ -359,12 +359,17 @@ loaded bundle, even if the server has since deployed another version.
 
 ### Privacy settings
 
-The feature uses built-in Sentry options only.
+The feature uses built-in Sentry options, plus one server `beforeSend` hook.
 
 - `sendDefaultPii` is `false`, on both runtimes.
 - `tracesSampleRate` is `0`, on both runtimes. GS Agentic Manager sends no
   performance trace and no profile.
-- There is no `beforeSend` hook and no custom filter, on either runtime.
+- The server `beforeSend` hook (`scrubServerEventCredentials` in
+  `server/src/sentry.ts`) redacts bearer values and credential query
+  parameters (`code`, `state`, `*token*`, `*secret*` and similar) in the
+  message, exception values, contexts, extra, tags and breadcrumbs. It
+  reduces `request.url` to origin and path and drops `request.query_string`.
+  It changes no other field. The browser has no `beforeSend` hook.
 
 ### Server request data
 
