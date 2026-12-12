@@ -41,3 +41,20 @@ decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-08 wait GRE-7784 wide env refactor; take it when it merges
+decided #23407 2026-12-10 port GRE-8130 docker-compose.yml still binds 5432:5432 on all interfaces, same unscoped Postgres port
+decided #23451 2026-12-10 port GRE-8130 our streamed-output redaction (run-secret-redaction.ts) has no GitHub-token pattern; broker-minted tokens can leak
+decided #23452 2026-12-10 not-ours GRE-8130 no managed-repository-checkout.ts or repository-git-env.ts service exists in our tree
+decided #23454 2026-12-10 port GRE-8130 git-workspace-sync.ts, sandbox-managed-runtime.ts, ssh.ts, workspace-git-stream.ts all still spawn with raw ...process.env
+decided #23455 2026-12-10 port GRE-8130 run-secret-redaction.ts only exact-matches registered values; historical transcripts with reformatted PEM blocks are not scrubbed
+decided #23456 2026-12-10 port GRE-8130 workspace-runtime.ts, smoke-lab.ts, board-chat.ts, execution-workspaces.ts, native-codex-runner.ts, quota.ts all still spawn with raw process.env
+decided #23457 2026-12-10 port GRE-8130 local-process-sandbox.ts/execute.ts have no protectServerPrivatePaths guard for /run/paperclip-private (we already have a server-private concept in exposure-manager.ts)
+decided #23459 2026-12-10 port GRE-8130 ssh.ts attaches only a stdin error handler and no supervisor; same pipe-reset/uncontained-child bug this PR fixes
+decided #23460 2026-12-10 port GRE-8130 same ssh.ts; we have no verified-cleanup step after a remote run is stopped
+decided #23461 2026-12-10 port GRE-8130 backup-lib.ts puts the Postgres connection string directly in pg_dump argv (visible via ps) and spawns with raw process.env
+decided #23462 2026-12-10 port GRE-8130 codex-home.ts writes the MCP bearer token straight into the on-disk TOML config instead of an env var
+decided #23463 2026-12-10 not-ours GRE-8130 no staff-secret-operations route or service exists in our tree
+decided #23464 2026-12-10 port GRE-8130 http-log-policy.ts/logger.ts have no isAuthenticationHttpRequest guard; /api/auth request content is not excluded from logging
+decided #23465 2026-12-10 not-ours GRE-8130 no connector oauth-callback or diagnostic files exist in our tree (tool-access is a flat file, no oauth subtree)
+decided #23466 2026-12-10 port GRE-8130 approvals.ts requestRevision/resubmit update by id only, no status guard; a concurrent decision can be lost
+decided #23467 2026-12-10 not-ours GRE-8130 our Slack board activity logging (slack-board-messages.ts) never carries raw provider error prose
+decided #23468 2026-12-10 not-ours GRE-8130 runner-api-client.ts already calls and enforces runnerApiRestriction; the core protection is already wired
