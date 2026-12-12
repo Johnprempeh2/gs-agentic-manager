@@ -6,8 +6,8 @@
 //   pnpm test:metrics:s2 --metrics <file>     # only check an existing metrics.json
 //   pnpm test:metrics:s2 --budgets <file>     # judge against another calibration
 //
-// Measures issue detail (warm and cold) and board cold open, 20 samples each,
-// unthrottled, on a fresh seeded instance whose data lives in ./tmp/s2-check-*
+// Measures issue detail (warm, early click and cold) and board cold open, 20
+// samples each, unthrottled, on a fresh seeded instance whose data lives in ./tmp/s2-check-*
 // and is removed afterwards. Exits 1 with a one-line reason when over budget,
 // or when the report is over 6 hours old or undated (GRE-837).
 // Budgets default to budgets.keystone-host.json, calibrated on the machine
@@ -27,6 +27,7 @@ const DEFAULT_BUDGETS = "tests/metrics-budgets/budgets.keystone-host.json";
 const LABELS = {
   "s2-issue-cold-p95-unthrottled": "issue detail cold open p95",
   "s2-issue-warm-p95-unthrottled": "issue detail warm open p95",
+  "s2-issue-early-click-p95-unthrottled": "issue detail early-click open p95",
   "s2-board-cold-p95-unthrottled": "board cold open p95",
   "s2-issue-cold-median-unthrottled": "issue detail cold open median",
   "s2-issue-warm-median-unthrottled": "issue detail warm open median",

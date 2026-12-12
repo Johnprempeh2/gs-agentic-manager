@@ -59,12 +59,13 @@ test("a PR answer is yes when any one file matches, and lists why", () => {
 test("the S2 check judges only the S2 CI budgets and names what broke", () => {
   const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8"));
   const selected = s2Budgets(config).budgets;
-  assert.equal(selected.length, 7);
+  assert.equal(selected.length, 8);
   assert.ok(selected.every((budget) => budget.number === "S2" && budget.input === "s2"));
 
   const stats = (medianMs, p95Ms) => ({ n: 20, medianMs, p95Ms });
   const report = (boardP95) => ({ measuredAt: new Date().toISOString(), s2: { unthrottled: {
     issueDetailWarmContentPaint: stats(170, 210),
+    issueDetailWarmEarlyClickContentPaint: stats(320, 400),
     issueDetailColdContentPaint: stats(490, 600),
     boardColdReady: stats(470, boardP95),
     issueDetailWarmPageCodeRequests: { n: 20, median: 0, max: 0 },
@@ -86,6 +87,13 @@ test("the S2 check judges only the S2 CI budgets and names what broke", () => {
   const onClick = check(fetchedOnClick);
   assert.equal(onClick.ok, false);
   assert.match(summarize(onClick), /OVER issue detail warm open page-code requests: 121 \(limit 5; 121 > max 5\)/);
+
+  // An early click (GRE-8409) slower than its limit fails on its own row.
+  const slowEarlyClick = report(560);
+  slowEarlyClick.s2.unthrottled.issueDetailWarmEarlyClickContentPaint = stats(500, 700);
+  const early = check(slowEarlyClick);
+  assert.equal(early.ok, false);
+  assert.match(summarize(early), /OVER issue detail early-click open p95: 700 ms \(limit 670 ms; 700 > max 670\)/);
 
   const missing = check({});
   assert.equal(missing.ok, false);
