@@ -88,6 +88,24 @@ describe("buildTeamChatRows", () => {
     ]);
   });
 
+  it("shows a WhatsApp guest as a person, one run per guest, and notices as notices", () => {
+    const rows = buildTeamChatRows(
+      [
+        message({ system: true }, "2026-10-15T09:00:00", "**Kofi** · WhatsApp\n\nMorning all"),
+        message({ system: true }, "2026-10-15T09:01:00", "**Kofi** · WhatsApp\n\nAny news?"),
+        message({ system: true }, "2026-10-15T09:02:00", "**Ama** · WhatsApp\n\nNot yet"),
+        message({ system: true }, "2026-10-15T09:03:00", "Ben joined"),
+      ],
+      ME,
+    );
+    expect(rows.map((row) => (row.kind === "group" ? `${row.sender.key}x${row.messages.length}` : row.kind))).toEqual([
+      "date",
+      "guest:Kofix2",
+      "guest:Amax1",
+      "systemx1",
+    ]);
+  });
+
   it("starts a new day with a date separator and breaks the group there", () => {
     const rows = buildTeamChatRows(
       [message({ user: ME }, "2026-10-14T23:58:00"), message({ user: ME }, "2026-10-15T00:01:00")],

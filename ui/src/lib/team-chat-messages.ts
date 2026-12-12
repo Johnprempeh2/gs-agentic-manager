@@ -1,4 +1,4 @@
-import type { IssueComment, IssueThreadInteraction } from "@greatstone/shared";
+import { parseTeamChatGuest, type IssueComment, type IssueThreadInteraction } from "@greatstone/shared";
 import { formatClockTime, formatDate, formatWeekdayShortDate } from "./utils";
 
 /** Consecutive messages from one sender join a group when they are this close together. */
@@ -21,7 +21,11 @@ export type TeamChatRow =
 
 export function teamChatSender(comment: IssueComment, currentUserId: string | null | undefined): TeamChatSender {
   if (comment.authorAgentId) return { key: `agent:${comment.authorAgentId}`, kind: "agent", agentId: comment.authorAgentId };
-  if (comment.authorType === "system" && !comment.authorUserId) return { key: "system", kind: "system", agentId: null };
+  if (comment.authorType === "system" && !comment.authorUserId) {
+    // A guest in a linked WhatsApp group reads like any other person in the chat.
+    const guest = parseTeamChatGuest(comment.body);
+    return guest ? { key: `guest:${guest.name}`, kind: "user", agentId: null } : { key: "system", kind: "system", agentId: null };
+  }
   if (currentUserId && comment.authorUserId === currentUserId) return { key: "self", kind: "self", agentId: null };
   return { key: `user:${comment.authorUserId ?? "unknown"}`, kind: "user", agentId: null };
 }

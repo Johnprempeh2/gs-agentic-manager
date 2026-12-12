@@ -319,3 +319,37 @@ export function parseTeamChatReply(body: string): TeamChatReply | null {
   if (!match) return null;
   return { name: match[1]!.trim(), commentId: match[2]!.toLowerCase(), snippet: match[3]!.trim(), text: match[4]!.trim() };
 }
+
+/**
+ * A message from someone outside GSAM, in a WhatsApp group linked to this chat.
+ * It is saved as a system message that starts with the guest's name:
+ * `**Kofi** · WhatsApp` then a blank line and their words.
+ */
+const TEAM_CHAT_GUEST_RE = /^\*\*([^*\n]{1,80})\*\* · WhatsApp\n\n([\s\S]*)$/;
+
+export function teamChatGuestBody(name: string, text: string): string {
+  const clean = name.replace(/[*\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Someone";
+  return `**${clean}** · WhatsApp\n\n${text.trim()}`;
+}
+
+export function parseTeamChatGuest(body: string): { name: string; text: string } | null {
+  const match = TEAM_CHAT_GUEST_RE.exec(body ?? "");
+  return match ? { name: match[1]!.trim(), text: match[2]!.trim() } : null;
+}
+
+/**
+ * A chat message as WhatsApp shows it: *bold*, links as "text (url)", a reply
+ * as a "↩ Name: snippet" line, and @mentions as plain names.
+ */
+export function teamChatWhatsAppText(body: string): string {
+  const reply = parseTeamChatReply(body);
+  const main = reply ? reply.text : body;
+  const text = main
+    .replace(/\[@([^\]\n]+)]\((?:user|agent):\/\/[^)\s]+\)/g, "@$1")
+    .replace(/\[([^\]\n]+)]\((https?:\/\/[^)\s]+)\)/g, (_all, label: string, url: string) => (label === url ? url : `${label} (${url})`))
+    .replace(/\[([^\]\n]+)]\(#comment-[0-9a-f-]{36}\)/gi, "$1")
+    .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
+    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
+    .trim();
+  return reply ? `↩ ${reply.name}${reply.snippet ? `: ${reply.snippet}` : ""}\n${text}` : text;
+}
