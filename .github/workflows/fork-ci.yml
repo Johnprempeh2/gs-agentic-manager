@@ -189,6 +189,10 @@ jobs:
       - name: Sandbox wait helper
         run: node --test scripts/sandbox-wait.test.mjs
 
+      # The WhatsApp groups relay against a fake WhatsApp socket (about a second).
+      - name: WhatsApp groups relay
+        run: node --test scripts/whatsapp-groups-relay.test.mjs
+
       # GRE-7892 (register row 433, slice 3): the CI helper scripts' own tests
       # (check-pr-*, fetch-pr-files, get-bot-token, run-quality-gates; 12 files,
       # under a second). GitHub API calls are stubbed; no token or network.
