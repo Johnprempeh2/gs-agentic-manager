@@ -48,6 +48,19 @@
       "max": 420
     },
     {
+      "id": "s2-issue-early-click-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.p95Ms",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.n",
+      "minSamples": 20,
+      "baseline": 333,
+      "baselineWindow": "Derived, not measured on Apple silicon: the Keystone-host reading on `06c220ed07` (p95 489 ms, n=60, GRE-8209) x 0.68, the ratio of the two files' warm p95 baselines (209 / 307). Replace it with a measured baseline on the first Apple-silicon run (GRE-8409).",
+      "margin": "+100% (333 -> 670 ms), the same margin as the warm p95 row: an early click is a warm open made before the Issues list settles.",
+      "max": 670
+    },
+    {
       "id": "s2-board-cold-p95-unthrottled",
       "number": "S2",
       "group": "ci",

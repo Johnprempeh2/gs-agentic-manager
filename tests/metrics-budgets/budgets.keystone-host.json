@@ -39,6 +39,20 @@
       "max": 610
     },
     {
+      "id": "s2-issue-early-click-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.p95Ms",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.n",
+      "minSamples": 20,
+      "baseline": 489,
+      "baselineSamples": 60,
+      "baselineWindow": "3 rounds of `pnpm test:metrics:s2 --skip-build` on `06c220ed07`, 2026-12-11 03:07-03:24 UTC, this host, load 3.5-5.7; 20 samples per round, pooled (GRE-8209). Added by GRE-8409.",
+      "margin": "+100% (489 -> 980 ms), the same margin as the warm p95 row: an early click is a warm open made before the Issues list settles. Pooled p95 rose 408 -> 489 ms between `aa5d2db5a7` and `06c220ed07` and no budget read it; this row makes the next rise of that kind visible before it doubles.",
+      "max": 980
+    },
+    {
       "id": "s2-board-cold-p95-unthrottled",
       "number": "S2",
       "group": "ci",
