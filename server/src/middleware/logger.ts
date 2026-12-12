@@ -1,7 +1,7 @@
 import pino from "pino";
 import type { Logger } from "pino";
 import { pinoHttp } from "pino-http";
-import { HTTP_LOG_REDACT_PATHS } from "./http-log-redaction.js";
+import { HTTP_LOG_REDACT_PATHS, redactCredentialHeaders } from "./http-log-redaction.js";
 import {
   isAuthenticationHttpRequest,
   isMcpSseStreamRefusal,
@@ -149,7 +149,7 @@ export function createHttpLogger(baseLogger: Logger) {
         return {
           ...req,
           ...(headers ? { headers: {
-            ...headers,
+            ...redactCredentialHeaders(headers),
             ...Object.fromEntries(["referer", "referrer"].filter(key => typeof headers[key] === "string")
               .map(key => [key, stripSecretBearingUrlParts(headers[key] as string)])),
           } } : {}),
@@ -174,7 +174,9 @@ export function createHttpLogger(baseLogger: Logger) {
         // same content-free contract on both sides of a webhook request.
         return res.raw?.req && (isAuthenticationHttpRequest(requestClassificationUrl(res.raw.req)) || isPrivateWebhook(res.raw.req))
           ? { statusCode: res.statusCode }
-          : res;
+          : res.headers && typeof res.headers === "object"
+            ? { ...res, headers: redactCredentialHeaders(res.headers as Record<string, unknown>) }
+            : res;
       },
     },
     customLogLevel(_req, res, err) {

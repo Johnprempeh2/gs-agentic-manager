@@ -59,6 +59,8 @@ import os from "node:os";
 import { readBuildCommit } from "./build-commit.js";
 import { checkExactPeerVersions } from "./peer-version-check.js";
 import { resolveSentryDsns } from "./sentry-dsn.js";
+import { redactSensitiveText } from "./redaction.js";
+import { redactCredentialQueryParameters, stripSecretBearingUrlParts } from "./credential-names.js";
 
 const { backend: dsn, legacyFallbackUsed } = resolveSentryDsns();
 
@@ -218,6 +220,49 @@ export interface SentryInitOptions {
   sendDefaultPii: boolean;
   serverName: string;
   integrations: (defaults: Array<{ name: string }>) => Array<{ name: string }>;
+  beforeSend: typeof scrubServerEventCredentials;
+}
+
+const MAX_SCRUB_DEPTH = 8;
+
+export function scrubSentryText(text: string): string {
+  return redactCredentialQueryParameters(redactSensitiveText(text));
+}
+
+function scrubStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return scrubSentryText(value);
+  if (!value || typeof value !== "object" || depth >= MAX_SCRUB_DEPTH) return value;
+  if (Array.isArray(value)) return value.map((entry) => scrubStrings(entry, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrubStrings(entry, depth + 1)]));
+}
+
+interface ScrubbableEvent {
+  message?: unknown;
+  exception?: { values?: Array<{ value?: unknown }> };
+  request?: { url?: unknown; query_string?: unknown };
+  contexts?: unknown;
+  extra?: unknown;
+  tags?: unknown;
+  breadcrumbs?: unknown;
+}
+
+export function scrubServerEventCredentials<T>(event: T): T {
+  if (!event || typeof event !== "object") return event;
+  const scrubbable = event as T & ScrubbableEvent;
+  if (typeof scrubbable.message === "string") scrubbable.message = scrubSentryText(scrubbable.message);
+  for (const value of scrubbable.exception?.values ?? []) {
+    if (typeof value.value === "string") value.value = scrubSentryText(value.value);
+  }
+  if (scrubbable.request) {
+    if (typeof scrubbable.request.url === "string") {
+      scrubbable.request.url = stripSecretBearingUrlParts(scrubbable.request.url);
+    }
+    if (scrubbable.request.query_string !== undefined) delete scrubbable.request.query_string;
+  }
+  for (const key of ["contexts", "extra", "tags", "breadcrumbs"] as const) {
+    if (scrubbable[key] !== undefined) scrubbable[key] = scrubStrings(scrubbable[key]);
+  }
+  return event;
 }
 
 /**
@@ -255,6 +300,9 @@ export function buildSentryInitOptions(
         Sentry.onUnhandledRejectionIntegration({ mode: "strict" }),
       ];
     },
+    // Provider and SDK error text can echo a bearer value or a URL with an
+    // OAuth code in its query string. Scrub them before the event leaves.
+    beforeSend: scrubServerEventCredentials,
   };
 }
 
