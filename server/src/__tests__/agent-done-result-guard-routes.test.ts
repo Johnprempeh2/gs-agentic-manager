@@ -290,6 +290,66 @@ describeEmbeddedPostgres("agent done needs a result in the run (GRE-573)", () =>
     expect(await statusOf(s.issueId)).toBe("done");
   });
 
+  // GRE-8332: the hourly blocker check (run 152eca58) closed blocked GRE-7841
+  // from a run whose own task was another issue. Its one comment there was the
+  // result, but the close got 422.
+  async function seedBlockedTargetWithRun(ownTask: "other" | "same") {
+    const s = await seed();
+    await db.update(issues).set({ status: "blocked", checkoutRunId: null, executionRunId: null })
+      .where(eq(issues.id, s.issueId));
+    const ownIssueId = ownTask === "same" ? s.issueId : randomUUID();
+    if (ownTask === "other") {
+      await db.insert(issues).values({
+        id: ownIssueId,
+        companyId: s.companyId,
+        identifier: "DG-2",
+        title: "Hourly blocker check",
+        status: "in_progress",
+        priority: "medium",
+        assigneeAgentId: s.assigneeAgentId,
+      });
+    }
+    const runId = await seedRun(s.companyId, s.assigneeAgentId, ownIssueId);
+    return { ...s, runId };
+  }
+
+  it("allows a cross-task done with one result comment from the run", async () => {
+    const s = await seedBlockedTargetWithRun("other");
+    await addComment({ ...s, agentId: s.assigneeAgentId, body: "Unblocked: John answered. Closing." });
+
+    const res = await request(app(agentActor(s.companyId, s.assigneeAgentId, s.runId)))
+      .patch(`/api/issues/${s.issueId}`)
+      .send({ status: "done" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await statusOf(s.issueId)).toBe("done");
+  });
+
+  it("still refuses a same-task done with one comment from the run", async () => {
+    const s = await seedBlockedTargetWithRun("same");
+    await addComment({ ...s, agentId: s.assigneeAgentId, body: "Looking at this now." });
+
+    const res = await request(app(agentActor(s.companyId, s.assigneeAgentId, s.runId)))
+      .patch(`/api/issues/${s.issueId}`)
+      .send({ status: "done" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(res.body.code).toBe(AGENT_DONE_WITHOUT_RESULT_CODE);
+    expect(await statusOf(s.issueId)).toBe("blocked");
+  });
+
+  it("still refuses a cross-task done with no comment from the run", async () => {
+    const s = await seedBlockedTargetWithRun("other");
+
+    const res = await request(app(agentActor(s.companyId, s.assigneeAgentId, s.runId)))
+      .patch(`/api/issues/${s.issueId}`)
+      .send({ status: "done" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(res.body.code).toBe(AGENT_DONE_WITHOUT_RESULT_CODE);
+    expect(await statusOf(s.issueId)).toBe("blocked");
+  });
+
   it("does not apply to another agent closing the task", async () => {
     const s = await seed();
     await db.update(issues).set({ status: "todo", checkoutRunId: null, executionRunId: null })
