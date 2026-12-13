@@ -18,7 +18,7 @@ test("extractImportSpecifiers recognizes supported TypeScript dependency forms",
   );
 });
 
-test("scanModuleBoundaries rejects outward dependencies and module-internal imports", () => {
+test("scanModuleBoundaries rejects outward dependencies and module-internal imports but allows pure domain imports", () => {
   const serverSrc = mkdtempSync(join(tmpdir(), "paperclip-module-boundaries-"));
   const modulesRoot = join(serverSrc, "modules");
 
@@ -48,6 +48,7 @@ test("scanModuleBoundaries rejects outward dependencies and module-internal impo
     write("modules/watchdog/adapters/postgres.ts", 'import { eq } from "drizzle-orm";\n');
     write("modules/watchdog/index.ts", 'export { run } from "./application/run.js";\n');
     write("services/example.ts", 'import { run } from "../modules/watchdog/application/run.js";\n');
+    write("services/pure-rule.ts", 'import { rule } from "../modules/watchdog/domain/policy.js";\n');
 
     const violations = scanModuleBoundaries({ serverSrc, modulesRoot });
     assert.deepEqual(
