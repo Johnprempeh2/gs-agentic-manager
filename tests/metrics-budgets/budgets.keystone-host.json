@@ -111,6 +111,18 @@
       "baseline": 0,
       "margin": "Same guard as budgets.json; a count, so the host does not change it. Script requests a warm open from a list starts before its content paint. The list fetches the task page first, so the open starts none (GRE-2761). On bd15c6610 every open started about 121 and the warm median went from about 260 to 553 ms. A few are allowed for a small chunk a later change adds; a page fetched on click again fails.",
       "max": 5
+    },
+    {
+      "id": "s2-issue-early-click-page-code-requests-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.median",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.n",
+      "minSamples": 20,
+      "baseline": 0,
+      "margin": "Same guard as budgets.json and the warm-open page-code row; a count, so the host does not change it. An early click is a warm open made before the Issues list settles, and it must not fetch the task page on click either (GRE-8437).",
+      "max": 5
     }
   ]
 }
