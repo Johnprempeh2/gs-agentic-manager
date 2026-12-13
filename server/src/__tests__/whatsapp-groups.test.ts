@@ -38,6 +38,7 @@ vi.mock("../services/heartbeat.js", async (importOriginal) => {
   };
 });
 
+const { actorMiddleware } = await import("../middleware/auth.js");
 const { issueRoutes } = await import("../routes/issues.js");
 const { teamChatRoutes } = await import("../routes/team-chats.js");
 const { whatsappGroupRoutes, whatsappGroupWake } = await import("../routes/whatsapp-groups.js");
@@ -117,6 +118,8 @@ describeEmbeddedPostgres("WhatsApp groups", () => {
     const server = express();
     server.set("trust proxy", true);
     server.use(express.json());
+    // Same order as app.ts: the global actor check runs before the route (GRE-8480).
+    server.use(actorMiddleware(ctx.db, { deploymentMode: "authenticated" }));
     server.use(whatsappGroupRoutes(groups, config));
     const post = (body: unknown, key = INGRESS_KEY, host = "gsam.example-tail.ts.net") =>
       request(server).post("/api/private-chat/whatsapp-groups/messages").set("Host", host).set("X-Forwarded-Proto", "https").set("Authorization", `Bearer ${key}`).send(body);
@@ -126,6 +129,7 @@ describeEmbeddedPostgres("WhatsApp groups", () => {
     expect((await post(message, INGRESS_KEY, "evil.example-tail.ts.net")).status).toBe(401);
     expect((await post({ ...message, group: "120363000000000000@g.us" })).status).toBe(403);
     expect((await post({ ...message, extra: 1 })).status).toBe(400);
+    expect((await request(server).post("/api/private-chat/whatsapp-groups/messages/extra").set("Authorization", `Bearer ${INGRESS_KEY}`).send(message)).status).toBe(401);
     expect((await post(message)).status).toBe(204);
     expect((await post(message)).status).toBe(204);
 
