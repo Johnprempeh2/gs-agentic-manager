@@ -336,6 +336,44 @@ jobs:
       - name: Release gate script tests
         run: node --test scripts/greatstone-*.test.mjs
 
+      # GRE-8465 (register row 615 A): the 29 repository script tests that
+      # sat on scripts/test-reach-allow.txt as "no Fork CI step" and pass today,
+      # 304 tests, about 5 seconds. Here, after Setup, so any script that
+      # imports an installed package finds node_modules. The 9 red files of
+      # that group stay on the allow list (row 615 B).
+      - name: Repository script tests
+        run: |
+          node --test \
+            scripts/__tests__/build-standalone-concurrency.test.mjs \
+            scripts/__tests__/e2e-update-migrations.test.mjs \
+            scripts/__tests__/ensure-plugin-build-deps.test.mjs \
+            scripts/__tests__/git-hooks-pre-commit.test.mjs \
+            scripts/__tests__/provision-worktree-self-heal.test.mjs \
+            scripts/__tests__/run-typecheck-build-gaps.test.mjs \
+            scripts/__tests__/serve-storybook-static.test.mjs \
+            scripts/__tests__/storybook-visual-baseline.test.mjs \
+            scripts/app-brand-validation.test.mjs \
+            scripts/beta-switch-age.test.mjs \
+            scripts/blocking-cycles-lib.test.mjs \
+            scripts/chat-adapter-patch-packaging.test.mjs \
+            scripts/chromium-libs.test.mjs \
+            scripts/cloud-source-verification.test.mjs \
+            scripts/codex-acp-network-policy.test.mjs \
+            scripts/fetch-runner-binary.test.mjs \
+            scripts/import-animation-lab.test.mjs \
+            scripts/import-leaderboard-history.test.mjs \
+            scripts/prepare-npm-readme.test.mjs \
+            scripts/preview-browser-fix.test.mjs \
+            scripts/sandbox-screenshots-lib.test.mjs \
+            scripts/shared-memory/shared-memory.test.mjs \
+            scripts/smoke/chat-webhook-ingress.test.mjs \
+            scripts/smoke/hermes-gateway-smoke.test.mjs \
+            scripts/smoke/notion-generic-live.test.mjs \
+            scripts/smoke/posthog-live.test.mjs \
+            scripts/standard-image-contract.test.mjs \
+            scripts/tests/chat-webhook-proxy-diagnostics.test.mjs \
+            scripts/whatsapp-web-relay.test.mjs
+
   build:
     name: Build
     needs: dedupe

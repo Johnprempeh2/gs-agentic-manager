@@ -80,58 +80,29 @@ packages/tailscale-https-broker/src/strict-json.test.ts  # package with its own 
 packages/tailscale-https-broker/src/tailscale-cli.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/teams-catalog/src/catalog-builder.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/teams-catalog/src/shipped-catalog.test.ts  # package with its own vitest config, not a vitest.config.ts project
-scripts/__tests__/build-standalone-concurrency.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/e2e-shard.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/e2e-update-migrations.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/ensure-plugin-build-deps.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/git-hooks-pre-commit.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/provision-worktree-self-heal.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/release-dry-run-notes.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/release-verify-workflow.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/run-typecheck-build-gaps.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/run-vitest-stable-shard.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/serve-storybook-static.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/storybook-deploy.test.mjs  # repository script test with no Fork CI step
 scripts/__tests__/storybook-viewport-config.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/storybook-visual-baseline.test.mjs  # repository script test with no Fork CI step
 scripts/acpx-patch-packaging.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/app-brand-validation.test.mjs  # repository script test with no Fork CI step
-scripts/beta-switch-age.test.mjs  # repository script test with no Fork CI step
-scripts/blocking-cycles-lib.test.mjs  # repository script test with no Fork CI step
 scripts/bootstrap-npm-package.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/chat-adapter-patch-packaging.test.mjs  # repository script test with no Fork CI step
 scripts/check-clickable-divs.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
 scripts/check-locale-format.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
 scripts/check-named-colors.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
 scripts/check-no-git-push.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/check-release-package-bootstrap.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/chromium-libs.test.mjs  # repository script test with no Fork CI step
 scripts/cloud-migrator-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/cloud-source-verification.test.mjs  # repository script test with no Fork CI step
-scripts/codex-acp-network-policy.test.mjs  # repository script test with no Fork CI step
 scripts/docker-onboard-smoke.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/draft-stable-notes.test.mjs  # repository script test with no Fork CI step
 scripts/extract-proposed-events.test.mjs  # repository script test with no Fork CI step
-scripts/fetch-runner-binary.test.mjs  # repository script test with no Fork CI step
-scripts/import-animation-lab.test.mjs  # repository script test with no Fork CI step
-scripts/import-leaderboard-history.test.mjs  # repository script test with no Fork CI step
-scripts/prepare-npm-readme.test.mjs  # repository script test with no Fork CI step
 scripts/preview-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/preview-browser-fix.test.mjs  # repository script test with no Fork CI step
 scripts/release-lib.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/release-package-map.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/release-registry-versions.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/sandbox-screenshots-lib.test.mjs  # repository script test with no Fork CI step
 scripts/service-onboard-smoke.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/shared-memory/shared-memory.test.mjs  # repository script test with no Fork CI step
-scripts/smoke/chat-webhook-ingress.test.mjs  # smoke harness test, no Fork CI step
-scripts/smoke/hermes-gateway-smoke.test.mjs  # smoke harness test, no Fork CI step
-scripts/smoke/notion-generic-live.test.mjs  # smoke harness test, no Fork CI step
-scripts/smoke/posthog-live.test.mjs  # smoke harness test, no Fork CI step
-scripts/standard-image-contract.test.mjs  # repository script test with no Fork CI step
-scripts/tests/chat-webhook-proxy-diagnostics.test.mjs  # repository script test with no Fork CI step
 scripts/verify-release-registry-state.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/whatsapp-web-relay.test.mjs  # repository script test with no Fork CI step
 server/scripts/memory-egress-check.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
 server/scripts/verify-runner-vendor-dependencies.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
 server/test-baselines/lifecycle-heartbeat.test.ts  # outside the server vitest include (src, scripts), no Fork CI step
