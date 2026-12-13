@@ -95,7 +95,7 @@ test("one line per merge, GRE id and Done when, flags missing ids", () => {
     const refsBefore = git(fx.repo, "for-each-ref");
     const headBefore = git(fx.repo, "rev-parse", "HEAD");
     const r = run(fx, ["live-2026-09-01.1", "main"]);
-    assert.equal(r.status, 1, r.stderr); // GRE-8452: broken on purpose, reverted next commit
+    assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout.trimEnd().split("\n");
     assert.deepEqual(lines, [
       "Other merges:",
