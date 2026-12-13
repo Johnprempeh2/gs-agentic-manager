@@ -133,7 +133,16 @@ export function scanModuleBoundaries({
         }
       }
 
-      if (targetLocation && sourceLocation?.moduleName !== targetLocation.moduleName) {
+      // A module's domain/ files may be imported directly: the domain rules
+      // above keep them pure (no database, Node.js I/O, services, adapters or
+      // outer layers), so they cannot pull a caller into the module's
+      // adapters. Going through index.ts instead would load the Postgres
+      // adapters, which import services that import these rules (a cycle).
+      if (
+        targetLocation &&
+        targetLocation.layer !== "domain" &&
+        sourceLocation?.moduleName !== targetLocation.moduleName
+      ) {
         const targetRelative = normalizedRelative(resolve(modulesRoot, targetLocation.moduleName), target);
         if (targetRelative !== "index.js" && targetRelative !== "index.ts") {
           addViolation(
