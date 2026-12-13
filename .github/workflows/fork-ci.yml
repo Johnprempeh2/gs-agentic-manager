@@ -181,9 +181,12 @@ jobs:
       - name: Slowest tests table script
         run: node --test scripts/vitest-slowest.test.mjs
 
-      # GRE-7928: the flaky test report's own tests, on fixture run data (no gh, no network).
-      - name: Flaky test report script
-        run: node --test scripts/greatstone-flaky-tests.test.mjs
+      # GRE-8452 (register row 609): the release gate scripts' own tests, all
+      # 13 scripts/greatstone-*.test.mjs files (the flaky test report from
+      # GRE-7928 included, so it runs once). docker, gh, curl and pnpm are
+      # fakes on PATH; tags go to local bare repositories (no network).
+      - name: Release gate script tests
+        run: node --test scripts/greatstone-*.test.mjs
 
       # GRE-7523: the sandbox wait helper's ready, timeout and dead-start
       # exits, against a stub server (about 5 seconds).
