@@ -96,7 +96,6 @@ scripts/bootstrap-npm-package.test.mjs  # release script test (pnpm test:release
 scripts/chat-adapter-patch-packaging.test.mjs  # repository script test with no Fork CI step
 scripts/check-clickable-divs.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
 scripts/check-locale-format.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
-scripts/check-module-boundaries.test.mjs  # the boundary check fails on 4 deep imports in server/src/services; GRE-8468 fixes them and adds the test to Fork CI
 scripts/check-named-colors.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
 scripts/check-no-git-push.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/check-release-package-bootstrap.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI

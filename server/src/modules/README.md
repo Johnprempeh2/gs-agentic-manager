@@ -24,8 +24,11 @@ adapters  →  application  →  domain
 
 A module exposes one entry point, `index.ts`, which composes the adapters
 and the use cases behind a factory function. Code outside the module imports
-only that entry point, never a file inside `domain/`, `application/`, or
-`adapters/` directly.
+only that entry point, never a file inside `application/` or `adapters/`
+directly. It may import a pure rule or constant from `domain/` directly:
+the domain rules keep those files free of the database, services and
+adapters, and going through `index.ts` would load the Postgres adapters,
+which import services that import those same rules (an import cycle).
 
 `pnpm check:module-boundaries` enforces these rules for production source
 files. It also rejects imports that bypass another module's `index.ts`.

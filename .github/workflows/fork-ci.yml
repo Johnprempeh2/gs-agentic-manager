@@ -211,6 +211,12 @@ jobs:
           scripts/__tests__/storybook-viewport-config.test.mjs
           scripts/draft-stable-notes.test.mjs
 
+      # GRE-8468 (register row 615 B): feature modules keep their layers and
+      # code outside a module goes through its index.ts (or a pure domain/
+      # file). The check and its own tests, under a second.
+      - name: Feature module boundaries
+        run: node scripts/check-module-boundaries.mjs && node --test scripts/check-module-boundaries.test.mjs
+
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The
       # ui-budgets job in metric-budgets.yml stays manual.
