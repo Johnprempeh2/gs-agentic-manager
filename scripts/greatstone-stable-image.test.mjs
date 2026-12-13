@@ -24,7 +24,7 @@ case "$1" in
     exit "\${FAKE_BUILD_EXIT:-0}" ;;
   image) [ -f "$FAKE_DIR/image-commit" ] || exit 1; cat "$FAKE_DIR/image-commit"; echo ;;
   run)
-    while [ $# -gt 0 ]; do [ "$1" = --env-file ] && cp "$2" "$FAKE_DIR/env-file-copy" && stat -f %Lp "$2" >"$FAKE_DIR/env-file-mode"; shift; done
+    while [ $# -gt 0 ]; do [ "$1" = --env-file ] && cp "$2" "$FAKE_DIR/env-file-copy" && { stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2"; } >"$FAKE_DIR/env-file-mode"; shift; done
     echo container-id ;;
   inspect) echo "\${FAKE_RUNNING:-true}" ;;
   logs) echo "fake log line" ;;
