@@ -143,7 +143,6 @@ scripts/smoke/notion-generic-live.test.mjs  # smoke harness test, no Fork CI ste
 scripts/smoke/posthog-live.test.mjs  # smoke harness test, no Fork CI step
 scripts/standard-image-contract.test.mjs  # repository script test with no Fork CI step
 scripts/tests/chat-webhook-proxy-diagnostics.test.mjs  # repository script test with no Fork CI step
-scripts/upstream-pending.test.mjs  # repository script test with no Fork CI step
 scripts/verify-release-registry-state.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/whatsapp-web-relay.test.mjs  # repository script test with no Fork CI step
 server/scripts/memory-egress-check.test.mjs  # server vitest include has scripts/**/*.test.mjs, but run-vitest-stable.mjs only runs server/src suites
