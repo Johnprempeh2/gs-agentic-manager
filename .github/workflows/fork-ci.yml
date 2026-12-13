@@ -10,8 +10,9 @@
 #   guard      the rebrand is complete, no upstream workflow came back and the
 #              ui token gates pass, the metric tests (pnpm test:metrics), and
 #              every test file is run by CI or allowed (check-test-reach.mjs),
-#              the .github/scripts helper tests (GRE-7892) and the upstream
-#              check tests (pnpm test:upstream-pending, GRE-8445)
+#              the .github/scripts helper tests (GRE-7892), the upstream
+#              check tests (pnpm test:upstream-pending, GRE-8445) and four
+#              release, shard and Storybook script tests (GRE-8466)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -197,6 +198,18 @@ jobs:
       # no network).
       - name: Upstream check script tests
         run: npm run --silent test:upstream-pending
+
+      # GRE-8466 (register row 615 B): four script tests that were red or
+      # unreached on the test-reach allow list (release.sh dry run, stable
+      # notes draft, the vitest shard runner, Storybook 10 viewport keys).
+      # 48 tests, about 10 seconds; git, gh and pnpm are fakes on PATH (no network).
+      - name: Release notes, vitest shard and Storybook script tests
+        run: >-
+          node --test
+          scripts/__tests__/release-dry-run-notes.test.mjs
+          scripts/__tests__/run-vitest-stable-shard.test.mjs
+          scripts/__tests__/storybook-viewport-config.test.mjs
+          scripts/draft-stable-notes.test.mjs
 
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The

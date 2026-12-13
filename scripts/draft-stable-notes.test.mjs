@@ -25,6 +25,12 @@ function commit(dir, subject) {
   git(dir, "commit", "--allow-empty", "-m", subject);
 }
 
+// The fake gh must win on PATH. BASH_ENV (set by some agent runtimes) runs a
+// startup file in every bash that puts its own gh first, so drop it.
+function fakeGhEnv(binDir) {
+  return { ...process.env, PATH: `${binDir}:${process.env.PATH}`, BASH_ENV: undefined };
+}
+
 function makeFixtureRepo() {
   const dir = mkdtempSync(join(tmpdir(), "draft-stable-notes-"));
   git(dir, "init", "-q", "-b", "master");
@@ -163,7 +169,7 @@ echo "## Risks"
   execFileSync(
     "bash",
     [script, "2026.100.0-beta.0", "--repo-dir", dir, "--out", out],
-    { encoding: "utf8", env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } }
+    { encoding: "utf8", env: fakeGhEnv(binDir) }
   );
   const body = readFileSync(out, "utf8");
   assert.match(body, /- feat: enriched work \(#42\)\n  > - Adds the enriched thing\n  > - Covers it with tests/);
@@ -190,7 +196,7 @@ echo "## Risks"
   execFileSync(
     "bash",
     [script, "2026.100.0-beta.0", "--repo-dir", dir, "--out", out],
-    { encoding: "utf8", env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } }
+    { encoding: "utf8", env: fakeGhEnv(binDir) }
   );
   const body = readFileSync(out, "utf8");
   assert.match(body, /- feat: sparse body \(#9\)\n/);

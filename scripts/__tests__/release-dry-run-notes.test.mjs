@@ -153,6 +153,9 @@ function runRelease(args, extraEnv = {}, prepare = null) {
     env: {
       ...process.env,
       PATH: `${fixture.binDir}:${process.env.PATH}`,
+      // The fakes must win on PATH; BASH_ENV (set by some agent runtimes) can
+      // put a real gh or git first in every bash.
+      BASH_ENV: undefined,
       FAKE_CALL_LOG: fixture.callLog,
       ...extraEnv,
     },
