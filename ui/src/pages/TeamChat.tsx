@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Bot, Sparkles, User, UserPlus, Vote, X } from "lucide-react";
-import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, parseTeamChatPollCommand, parseTeamChatReply, teamChatReplyBody, teamChatSnippet, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
+import { TEAM_CHAT_CATCH_UP_MIN_UNREAD, parseTeamChatGuest, parseTeamChatPollCommand, parseTeamChatReply, teamChatReplyBody, teamChatSnippet, teamChatCatchUpMessage, type IssueComment, type TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
@@ -185,7 +185,7 @@ export function TeamChat() {
       comment.authorAgentId
         ? names.get(comment.authorAgentId) ?? agentMap.get(comment.authorAgentId)?.name ?? "Agent"
         : comment.authorType === "system" && !comment.authorUserId
-          ? "System"
+          ? (() => { const guest = parseTeamChatGuest(comment.body); return guest ? `${guest.name} (WhatsApp)` : "System"; })()
           : comment.authorUserId === userId
             ? "You"
             : names.get(comment.authorUserId ?? "") ?? "Former member",
@@ -431,7 +431,7 @@ export function TeamChat() {
             );
           }}
           renderMessageFooter={(message, own) => {
-            if (message.authorType === "system" && !message.authorUserId && !message.authorAgentId) return null;
+            if (message.authorType === "system" && !message.authorUserId && !message.authorAgentId && !parseTeamChatGuest(message.body)) return null;
             return (
               <TeamChatReactions
                 reactions={reactionsById.get(message.id)}
@@ -441,7 +441,8 @@ export function TeamChat() {
                   agentName: helperAgent.name,
                   onAsk: () => {
                     if (!selectedCompanyId || !userId) return;
-                    const quoted = parseTeamChatReply(message.body)?.text ?? message.body;
+                    const said = parseTeamChatGuest(message.body)?.text ?? message.body;
+                    const quoted = parseTeamChatReply(said)?.text ?? said;
                     saveDraft(
                       `paperclip:agent-chat-draft:${selectedCompanyId}:${userId}:${helperAgent.id}`,
                       teamChatAskPrivatelyDraft({ name: senderName(message), chatTitle: summary.title, href: `${location.pathname}#comment-${message.id}`, body: quoted }),
@@ -450,7 +451,7 @@ export function TeamChat() {
                   },
                 } : undefined}
                 pin={group ? { pinned: pinnedIds.has(message.id), onToggle: () => setPinned(message.id, !pinnedIds.has(message.id)) } : undefined}
-                onReply={() => setReplyTo({ commentId: message.id, name: senderName(message), body: parseTeamChatReply(message.body)?.text ?? message.body })}
+                onReply={() => { const said = parseTeamChatGuest(message.body)?.text ?? message.body; setReplyTo({ commentId: message.id, name: senderName(message), body: parseTeamChatReply(said)?.text ?? said }); }}
                 onToggle={(emoji) => {
                   void teamChatsApi.react(summary.id, message.id, emoji)
                     .then((next) => client.setQueryData(reactionsKey, next))
