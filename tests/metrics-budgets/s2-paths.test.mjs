@@ -59,7 +59,7 @@ test("a PR answer is yes when any one file matches, and lists why", () => {
 test("the S2 check judges only the S2 CI budgets and names what broke", () => {
   const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8"));
   const selected = s2Budgets(config).budgets;
-  assert.equal(selected.length, 8);
+  assert.equal(selected.length, 9);
   assert.ok(selected.every((budget) => budget.number === "S2" && budget.input === "s2"));
 
   const stats = (medianMs, p95Ms) => ({ n: 20, medianMs, p95Ms });
@@ -69,6 +69,7 @@ test("the S2 check judges only the S2 CI budgets and names what broke", () => {
     issueDetailColdContentPaint: stats(490, 600),
     boardColdReady: stats(470, boardP95),
     issueDetailWarmPageCodeRequests: { n: 20, median: 0, max: 0 },
+    issueDetailWarmEarlyClickPageCodeRequests: { n: 20, median: 0, max: 0 },
   } } });
   const check = (data) => checkBudgets(s2Budgets(config), { group: "ci", readReport: () => data });
 
@@ -95,8 +96,45 @@ test("the S2 check judges only the S2 CI budgets and names what broke", () => {
   assert.equal(early.ok, false);
   assert.match(summarize(early), /OVER issue detail early-click open p95: 700 ms \(limit 670 ms; 700 > max 670\)/);
 
+  // An early click that fetches the task page on click (GRE-8437) fails on its own row.
+  const earlyFetched = report(560);
+  earlyFetched.s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests = { n: 20, median: 6, max: 121 };
+  const earlyOnClick = check(earlyFetched);
+  assert.equal(earlyOnClick.ok, false);
+  assert.match(summarize(earlyOnClick), /OVER issue detail early-click open page-code requests: 6 \(limit 5; 6 > max 5\)/);
+
   const missing = check({});
   assert.equal(missing.ok, false);
+});
+
+// Measures the S2 harness writes that no budget reads, each with the reason (GRE-8437).
+const diagnosticOnly = {
+  issueDetailWarmSettle: "How long the Issues list took to settle before the warm click; explains a slow warm open, is not one.",
+  issueDetailWarmSettleCapped: "How many warm samples hit the settle cap; flags a harness wait, not a user-facing number.",
+};
+
+// Every key `buildMetricsSummary` writes per profile, read from the harness source
+// so a new measure fails here until it gets a budget or a reason.
+function harnessMeasureKeys() {
+  const source = readFileSync(resolve(import.meta.dirname, "../perf/issue-detail/issue-detail.perf.spec.ts"), "utf8");
+  const body = source.match(/function buildMetricsSummary[\s\S]*?return \[profile\.name, \{([\s\S]*?)\}\];/);
+  assert.ok(body, "buildMetricsSummary shape changed; update harnessMeasureKeys");
+  return [...body[1].matchAll(/^\s*(\w+):/gm)].map((m) => m[1]);
+}
+
+test("every unthrottled S2 measure has a budget in both files or a diagnostic-only reason", () => {
+  const keys = harnessMeasureKeys();
+  assert.ok(keys.includes("issueDetailWarmEarlyClickPageCodeRequests") && keys.length >= 8, `read ${keys.join(", ")}`);
+  for (const file of ["budgets.json", "budgets.keystone-host.json"]) {
+    const read = new Set(s2Budgets(JSON.parse(readFileSync(resolve(import.meta.dirname, file), "utf8"))).budgets
+      .map((b) => b.path.match(/^s2\.unthrottled\.(\w+)\./)?.[1]));
+    const unbudgeted = keys.filter((key) => !read.has(key) && !diagnosticOnly[key]);
+    assert.deepEqual(unbudgeted, [], `${file}: measures with no budget path and no diagnosticOnly reason`);
+  }
+  for (const [key, reason] of Object.entries(diagnosticOnly)) {
+    assert.ok(keys.includes(key), `diagnosticOnly lists ${key}, which the harness no longer writes`);
+    assert.ok(reason.length > 0, `${key} needs a one-line reason`);
+  }
 });
 
 test("the Keystone host calibration covers the same S2 budgets with written margins", () => {

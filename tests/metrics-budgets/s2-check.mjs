@@ -33,8 +33,9 @@ const LABELS = {
   "s2-issue-warm-median-unthrottled": "issue detail warm open median",
   "s2-board-cold-median-unthrottled": "board cold open median",
   "s2-issue-warm-page-code-requests-unthrottled": "issue detail warm open page-code requests",
+  "s2-issue-early-click-page-code-requests-unthrottled": "issue detail early-click open page-code requests",
 };
-const COUNTS = new Set(["s2-issue-warm-page-code-requests-unthrottled"]);
+const COUNTS = new Set(["s2-issue-warm-page-code-requests-unthrottled", "s2-issue-early-click-page-code-requests-unthrottled"]);
 
 export function s2Budgets(config) {
   return { ...config, budgets: config.budgets.filter((budget) => budget.group === "ci" && budget.input === "s2") };

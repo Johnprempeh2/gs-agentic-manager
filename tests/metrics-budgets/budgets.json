@@ -121,6 +121,19 @@
       "max": 5
     },
     {
+      "id": "s2-issue-early-click-page-code-requests-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.median",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.n",
+      "minSamples": 20,
+      "baseline": 0,
+      "baselineWindow": "Measured: 1 round of `pnpm test:metrics:s2` on `3851888d01`, 2026-12-13 00:07 UTC, Keystone host (Linux x64 WSL2, load 8.7-12.2), n=20: median 0, max 1 (GRE-8437). A count, so the host does not change it.",
+      "margin": "Same guard as the warm-open page-code row (max 5): an early click is a warm open made before the Issues list settles, and it must not fetch the task page on click either. The harness wrote this count with no budget reading it until GRE-8437.",
+      "max": 5
+    },
+    {
       "id": "task-chat-busy-tail-only",
       "number": "S2",
       "group": "ci",
