@@ -80,12 +80,6 @@ packages/tailscale-https-broker/src/strict-json.test.ts  # package with its own 
 packages/tailscale-https-broker/src/tailscale-cli.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/teams-catalog/src/catalog-builder.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/teams-catalog/src/shipped-catalog.test.ts  # package with its own vitest config, not a vitest.config.ts project
-scripts/__tests__/e2e-shard.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/release-dry-run-notes.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/release-verify-workflow.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/run-vitest-stable-shard.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/storybook-deploy.test.mjs  # repository script test with no Fork CI step
-scripts/__tests__/storybook-viewport-config.test.mjs  # repository script test with no Fork CI step
 scripts/acpx-patch-packaging.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/bootstrap-npm-package.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/check-clickable-divs.test.mjs  # token gate self test (pnpm test:check-*), not in Fork CI; the gate itself runs in guard
@@ -95,8 +89,6 @@ scripts/check-no-git-push.test.mjs  # release script test (pnpm test:release-reg
 scripts/check-release-package-bootstrap.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/cloud-migrator-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/docker-onboard-smoke.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
-scripts/draft-stable-notes.test.mjs  # repository script test with no Fork CI step
-scripts/extract-proposed-events.test.mjs  # repository script test with no Fork CI step
 scripts/preview-artifacts.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/release-lib.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI
 scripts/release-package-map.test.mjs  # release script test (pnpm test:release-registry and friends), not in Fork CI

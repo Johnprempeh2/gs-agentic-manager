@@ -36,21 +36,17 @@ The suffix format is:
 -- proposed-telemetry(<issue>): <rationale>
 ```
 
-`<issue>` should be a public `https://github.com/paperclipai/paperclip/issues/123` URL. The rationale should be a short product reason for collecting the event. Missing issue or rationale text is tolerated at the call site and flagged by `scripts/extract-proposed-events.mjs`; it is not an OSS CI failure.
+`<issue>` should be a public `https://github.com/paperclipai/paperclip/issues/123` URL. The rationale should be a short product reason for collecting the event. Missing issue or rationale text is tolerated at the call site; it is not an OSS CI failure.
 
 These formatting conventions are documentation-only. Do not add repo-wide bans for `@ts-expect-error`, casts, or single-line calls as part of this workflow.
 
 ## Extracting Proposals
 
-Run the extractor from the repo root:
+This fork has no extractor. Upstream's `scripts/extract-proposed-events.mjs` needed the TypeScript 5 compiler API, which TypeScript 7 does not ship, so it could not run here and was removed (GRE-8466). To list open proposals, search for the marker:
 
 ```sh
-node scripts/extract-proposed-events.mjs --ref $(git rev-parse HEAD)
+git grep -n "proposed-telemetry(" packages/shared/src/telemetry/events.ts
 ```
-
-The extractor scans `packages/shared/src/telemetry/events.ts` for `@ts-expect-error` directives attached to `<identifier>.track()` event-name arguments inside telemetry wrapper functions, including function declarations and variable-assigned arrow/function expressions. It emits `proposed-telemetry-extractor.v2` JSON with event names, primitive dimension names/types from the wrapper `dims` parameter type, rationale fields and missing-field flags, plus repo-relative file/line/column provenance.
-
-Extractor provenance is deliberately repo-relative. Absolute paths, `..` segments, Windows drive-letter paths, and backslash-separated paths are rejected so developer host paths cannot enter proposal inventory records.
 
 ## Adoption
 
