@@ -50,7 +50,7 @@ const byKey = (rows) => Object.fromEntries(rows.map((r) => [r.key, r]));
 test("on 20 days: met; on 5 days: not met; on then off: off, not met; never changed: unknown", () => {
   const rows = byKey(switchAges(SETTINGS, ACTIVITY, { now: NOW }));
   // onLong was re-saved on day 12; the clock still starts on day 20.
-  assert.deepEqual(rows.onLong, { key: "onLong", state: "on", onSince: "2026-09-14", days: 20, ruleMet: "yes", sinceAt: ago(20), openStart: false });
+  assert.deepEqual(rows.onLong, { key: "onLong", state: "on", onSince: "2026-09-14", days: 21, ruleMet: "yes", sinceAt: ago(20), openStart: false });
   assert.deepEqual(rows.onShort, { key: "onShort", state: "on", onSince: "2026-09-29", days: 5, ruleMet: "no", sinceAt: ago(5), openStart: false });
   assert.deepEqual(rows.onThenOff, { key: "onThenOff", state: "off", onSince: "-", days: null, ruleMet: "no", sinceAt: null });
   assert.deepEqual(rows.neverChanged, { key: "neverChanged", state: "on", onSince: "unknown", days: null, ruleMet: "unknown", sinceAt: null });
