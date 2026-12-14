@@ -534,6 +534,45 @@ test("S1-work: a comment first stops S1; the first non-comment action stops S1-w
   assert.equal(s1.work.p95Ms, 40_000);
 });
 
+test("S1-work before close: the run's closing status write does not count; a real work action before it does", () => {
+  const at = (hours, seconds) => new Date(Date.parse(hoursAgo(hours)) + seconds * 1000).toISOString();
+  const runs = [
+    // r1: only non-comment action is the closing status write, 5 s before finish.
+    { id: "r1", status: "succeeded", wakeRequestedAt: hoursAgo(3), createdAt: hoursAgo(3), finishedAt: at(3, 125) },
+    // r2: creates a child issue at 30 s, then closes with a status write.
+    { id: "r2", status: "succeeded", wakeRequestedAt: hoursAgo(2), createdAt: hoursAgo(2), finishedAt: at(2, 200) },
+    // r3: a status write mid-run (60 s before finish) is real work, not the close.
+    { id: "r3", status: "succeeded", wakeRequestedAt: hoursAgo(1), createdAt: hoursAgo(1), finishedAt: at(1, 100) },
+    // r4: a non-status issue.updated at the end still counts.
+    { id: "r4", status: "succeeded", wakeRequestedAt: hoursAgo(4), createdAt: hoursAgo(4), finishedAt: at(4, 50) },
+  ];
+  const activity = [
+    { runId: "r1", actorType: "agent", action: "issue.comment_added", createdAt: at(3, 4) },
+    { runId: "r1", actorType: "agent", action: "issue.updated", statusWrite: true, createdAt: at(3, 120) },
+    { runId: "r2", actorType: "agent", action: "issue.comment_added", createdAt: at(2, 3) },
+    { runId: "r2", actorType: "agent", action: "issue.created", createdAt: at(2, 30) },
+    { runId: "r2", actorType: "agent", action: "issue.updated", statusWrite: true, createdAt: at(2, 195) },
+    { runId: "r3", actorType: "agent", action: "issue.updated", statusWrite: true, createdAt: at(1, 40) },
+    { runId: "r4", actorType: "agent", action: "issue.updated", statusWrite: false, createdAt: at(4, 48) },
+  ];
+  const s1 = computeWakeLatency(base({ runs, activity }));
+  assert.equal(s1.work.sampleSize, 4, "old S1-work times every run, the closing write included");
+  assert.equal(s1.work.medianMs, 44_000, "30, 40, 48 and r1's 120 s close");
+  assert.equal(s1.workBeforeClose.sampleSize, 3, "r1's only work action was the closing write");
+  assert.equal(s1.workBeforeClose.runsOnlyClosed, 1);
+  assert.equal(s1.workBeforeClose.medianMs, 40_000, "r2 at 30 s (issue.created), r3 at 40 s, r4 at 48 s");
+  assert.equal(s1.workBeforeClose.p95Ms, 48_000);
+});
+
+test("S1-work before close: without a finish time or status flag nothing is dropped", () => {
+  const at = (hours, seconds) => new Date(Date.parse(hoursAgo(hours)) + seconds * 1000).toISOString();
+  const runs = [{ id: "r1", status: "succeeded", wakeRequestedAt: hoursAgo(3), createdAt: hoursAgo(3) }];
+  const activity = [{ runId: "r1", actorType: "agent", action: "issue.updated", statusWrite: true, createdAt: at(3, 40) }];
+  const s1 = computeWakeLatency(base({ runs, activity }));
+  assert.equal(s1.workBeforeClose.sampleSize, 1);
+  assert.equal(s1.workBeforeClose.medianMs, s1.work.medianMs);
+});
+
 test("S1 by wake: same per-run times with a different mix move the pooled median but not the same-mix median", () => {
   // Per-run times never change: an assignment wake takes 10 s, a review wake 60 s.
   const agents = [{ id: "a1", adapterType: "claude_local" }, { id: "a2", adapterType: "codex_local" }];
