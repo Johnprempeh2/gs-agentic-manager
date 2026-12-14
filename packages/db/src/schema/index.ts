@@ -123,6 +123,7 @@ export { crmProducts, crmDealProducts, type CrmProductPrice, type CrmProductFiel
 export { crmFiles } from "./crm_files.js";
 export { inboundTaskHooks } from "./inbound_task_hooks.js";
 export { outboundWebhooks, outboundWebhookDeliveries } from "./outbound_webhooks.js";
+export { alertRules, type AlertRulePendingEvent } from "./alert_rules.js";
 export { calendarFeeds } from "./calendar_feeds.js";
 export { issueWorkProducts } from "./issue_work_products.js";
 export { deliverableComments } from "./deliverable_comments.js";

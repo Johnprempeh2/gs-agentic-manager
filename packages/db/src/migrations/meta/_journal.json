@@ -3074,6 +3074,13 @@
       "when": 1796980753663,
       "tag": "0440_team_chat_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 441,
+      "version": "7",
+      "when": 1797284081091,
+      "tag": "0441_alert_rules",
+      "breakpoints": true
     }
   ]
 }

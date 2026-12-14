@@ -518,6 +518,8 @@ import {
   createInboundTaskHookSchema,
   createOutboundWebhookSchema,
   updateOutboundWebhookSchema,
+  createAlertRuleSchema,
+  updateAlertRuleSchema,
   inboundTaskSchema,
   updateInboundTaskHookSchema,
   importHubspotExportSchema,
@@ -1729,6 +1731,10 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/outbound-webhooks/{webhookId}/test",
   "GET /api/companies/{companyId}/outbound-webhooks/{webhookId}/deliveries",
   "DELETE /api/companies/{companyId}/outbound-webhooks/{webhookId}",
+  "GET /api/companies/{companyId}/alert-rules",
+  "POST /api/companies/{companyId}/alert-rules",
+  "PATCH /api/companies/{companyId}/alert-rules/{ruleId}",
+  "DELETE /api/companies/{companyId}/alert-rules/{ruleId}",
   "PUT /api/companies/{companyId}/pipeline-access/agents/{agentId}",
   "POST /api/companies/{companyId}/website/properties",
   "PATCH /api/companies/{companyId}/website/properties/{propertyId}",
@@ -17303,6 +17309,42 @@ registerCurrentRoute({
   tags: ["outbound-webhooks"],
   summary: "Remove an outbound webhook and its delivery log (connection managers)",
   responses: outboundWebhookResponses,
+});
+
+const alertRuleResponses = { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable };
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/alert-rules",
+  tags: ["alert-rules"],
+  summary: "List the company's alert rules: whose big actions are watched, which kinds, and who is told (people managers)",
+  responses: alertRuleResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/alert-rules",
+  tags: ["alert-rules"],
+  summary: "Add an alert rule: when this person does one of these kinds of action, message that person at once (people managers)",
+  body: createAlertRuleSchema,
+  responses: alertRuleResponses,
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/companies/{companyId}/alert-rules/{ruleId}",
+  tags: ["alert-rules"],
+  summary: "Change an alert rule, or turn it on or off (people managers)",
+  body: updateAlertRuleSchema,
+  responses: alertRuleResponses,
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/alert-rules/{ruleId}",
+  tags: ["alert-rules"],
+  summary: "Remove an alert rule (people managers)",
+  responses: alertRuleResponses,
 });
 
 registerCurrentRoute({
