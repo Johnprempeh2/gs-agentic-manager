@@ -1573,9 +1573,9 @@ function OnboardingWizardInner({
   // key nothing ever tested.
   useEffect(() => {
     if (step !== 4) return;
-    setAdapterEnvResult(null);
+    if (adapterEnvResult !== null) setAdapterEnvResult(null);
     adapterEnvResultAppliedStoredLoginRef.current = false;
-    setAdapterEnvError(null);
+    if (adapterEnvError !== null) setAdapterEnvError(null);
   }, [step, adapterType, model, command, args, url, credentialMode, apiKey, selectedSavedKey, selectedApiKey?.id, savedSubscription?.id]);
 
   /**
