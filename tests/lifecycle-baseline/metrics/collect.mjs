@@ -94,7 +94,8 @@ const snapshot = await sql.begin("read only", async (tx) => {
     where created_at >= ${priorSince} and actor_type = 'agent' and run_id is not null ${scope("company_id")}`;
   const activity = await tx`
     select actor_type as "actorType", action, entity_type as "entityType", entity_id as "entityId",
-      run_id as "runId", created_at as "createdAt"
+      run_id as "runId", created_at as "createdAt",
+      (action = 'issue.updated' and details ? 'status') as "statusWrite"
     from activity_log where created_at >= ${since} ${scope("company_id")}`;
   const wakeRequests = await tx`
     select status, reason, requested_at as "requestedAt", payload->>'issueId' as "issueId", payload->>'taskId' as "taskId",
@@ -225,6 +226,8 @@ const markdown = [
   `| S1 | Wake → first useful action, p95 | ${fmt(metrics.s1.p95Ms, " ms")} | n=${metrics.s1.sampleSize}; queue delay median ${fmt(metrics.s1.queueDelayMedianMs, " ms")} |`,
   `| S1-work | Wake → first useful non-comment action, median | ${fmt(metrics.s1.work.medianMs, " ms")} | n=${metrics.s1.work.sampleSize} (${metrics.s1.work.runsWithCommentsOnly} timed runs only commented) |`,
   `| S1-work | Wake → first useful non-comment action, p95 | ${fmt(metrics.s1.work.p95Ms, " ms")} | n=${metrics.s1.work.sampleSize} |`,
+  `| S1-work before close | Same, not counting the run's closing status write, median (report only, GRE-8569) | ${fmt(metrics.s1.workBeforeClose.medianMs, " ms")} | n=${metrics.s1.workBeforeClose.sampleSize} (${metrics.s1.workBeforeClose.runsOnlyClosed} timed runs whose only work action was the closing write); no budget reads it until John signs off a baseline |`,
+  `| S1-work before close | Same, p95 (report only) | ${fmt(metrics.s1.workBeforeClose.p95Ms, " ms")} | n=${metrics.s1.workBeforeClose.sampleSize} |`,
   `| S1 | of which setup (wake → prompt sent), median | ${fmt(metrics.s1.split.setupMedianMs, " ms")} | n=${metrics.s1.split.sampleSize}; p95 ${fmt(metrics.s1.split.setupP95Ms, " ms")} |`,
   `| S1 | of which agent (prompt sent → first useful action), median | ${fmt(metrics.s1.split.agentMedianMs, " ms")} | n=${metrics.s1.split.sampleSize}; p95 ${fmt(metrics.s1.split.agentP95Ms, " ms")} |`,
   "",
