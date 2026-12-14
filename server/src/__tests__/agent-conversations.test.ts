@@ -871,10 +871,11 @@ const support = await getEmbeddedPostgresTestSupport();
         eventType: "session.capabilities.updated", sourceRunId: run.id, sourceSeq: 500, payload: {},
       })).toBeNull();
     });
-    it("lets the chat's own agent deliver into its chat from another task's run (GRE-8420)", async () => {
+    it("lets the chat's own agent deliver from another task's run (GRE-8420); fences stale turns and other agents (GRE-8618)", async () => {
       const chat = await create();
       const message = await issueService(db).addComment(chat.id, "Send me the screenshot", { userId: "local-board" });
-      await prepareConversationTurn(db, await runFor(chat.id, message.id));
+      const staleRun = await runFor(chat.id, message.id);
+      await prepareConversationTurn(db, staleRun);
       const reset = await issueService(db).addComment(chat.id, "/new", { userId: "local-board" });
       await prepareConversationTurn(db, await runFor(chat.id, reset.id));
       const task = await issueService(db).create(companyId, {
@@ -883,28 +884,40 @@ const support = await getEmbeddedPostgresTestSupport();
       const [taskRun] = await db.insert(heartbeatRuns).values({
         companyId, agentId, status: "running", contextSnapshot: { issueId: task.id, taskKey: task.id },
       }).returning();
-      const app = express();
-      app.use(express.json());
-      app.use((req, _res, next) => {
-        req.actor = { type: "agent", agentId, companyId, runId: taskRun.id, source: "agent_jwt" } as never;
-        next();
-      });
-      app.use("/api", issueRoutes(db, { wakeup: async () => null } as never));
-      app.use(errorHandler);
-      const res = await request(app).post(`/api/issues/${chat.id}/comments`).send({ body: "Here is the screenshot" });
+      const post = (actorAgentId: string, runId: string, body: string) => {
+        const app = express();
+        app.use(express.json());
+        app.use((req, _res, next) => {
+          req.actor = { type: "agent", agentId: actorAgentId, companyId, runId, source: "agent_jwt" } as never;
+          next();
+        });
+        app.use("/api", issueRoutes(db, { wakeup: async () => null } as never));
+        app.use(errorHandler);
+        return request(app).post(`/api/issues/${chat.id}/comments`).send({ body });
+      };
+      const res = await post(agentId, taskRun.id, "Here is the screenshot");
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, chat.id));
       expect(comments.find((row) => row.id === res.body.id)).toMatchObject({
         authorAgentId: agentId, body: "Here is the screenshot", createdByRunId: taskRun.id,
       });
-      // A different agent's run from another task is still fenced.
+      // The chat's own agent on a turn from before /new is a stale session.
+      const stale = await post(agentId, staleRun.id, "Late old reply");
+      expect(stale.status, JSON.stringify(stale.body)).toBe(409);
+      expect(stale.body.error).toMatch(/earlier session/);
+      // A different agent's run is not a turn of this chat; say so plainly.
       const otherAgentId = randomUUID();
       await db.insert(agents).values({ id: otherAgentId, companyId, name: "Other", role: "engineer", status: "idle", adapterType: "process" });
       const [otherRun] = await db.insert(heartbeatRuns).values({
         companyId, agentId: otherAgentId, status: "running", contextSnapshot: { issueId: task.id },
       }).returning();
-      await expect(issueService(db).addComment(chat.id, "Not my chat", { agentId: otherAgentId, runId: otherRun.id }))
-        .rejects.toThrow(/earlier session/);
+      const notMine = await post(otherAgentId, otherRun.id, "Not my chat");
+      expect(notMine.status, JSON.stringify(notMine.body)).toBe(403);
+      expect(notMine.body.error).toBe(
+        "This is Planner's chat; only Planner can post here. Hand the message to Planner on one of their tasks.",
+      );
+      expect((await db.select().from(issueComments).where(eq(issueComments.issueId, chat.id)))
+        .some((row) => row.body === "Not my chat" || row.body === "Late old reply")).toBe(false);
     });
     it("ignores execution dependency wakes during active and idle chat turns", async () => {
       const chat = await create();
