@@ -13,6 +13,7 @@ import { notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity, type ActivityPublication } from "./activity-log.js";
 import { agentMessageService, resolveExecutives } from "./agent-messages.js";
+import { publicChatBaseUrl } from "./chat-task-url.js";
 import { notificationPreferencesService } from "./notification-preferences.js";
 import { pushNotificationService } from "./push-notifications.js";
 
@@ -153,7 +154,8 @@ export interface AlertRuleDeps {
 
 export function alertRuleService(db: Db, deps: AlertRuleDeps = {}) {
   const now = deps.now ?? (() => new Date());
-  const origin = deps.publicBaseUrl?.trim().replace(/\/+$/, "") || null;
+  // Resolved at use time, like chat task links; a relative link is no use on a phone.
+  const origin = () => (deps.publicBaseUrl || publicChatBaseUrl())?.trim().replace(/\/+$/, "") || null;
   const schedule = deps.schedule ?? ((ms: number, flush: () => void) => {
     setTimeout(flush, ms).unref?.();
   });
@@ -262,7 +264,7 @@ export function alertRuleService(db: Db, deps: AlertRuleDeps = {}) {
       action,
       group: alertGroupForActivity(payload) ?? "unknown",
       line: subject ? `${words} ${subject}` : words,
-      link: path ? (origin ? `${origin}${path}` : path) : null,
+      link: path && origin() ? `${origin()}${path}` : null,
       at,
     };
   }

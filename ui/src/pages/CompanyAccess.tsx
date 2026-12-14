@@ -72,12 +72,12 @@ export function CompanyAccess() {
   const { hidden: hiddenSettings } = useHiddenSettings();
   const hideInvitesTab = hidesCompanyPage(hiddenSettings, "company.invites");
   const tabParam = searchParams.get("tab");
-  const requestedTab = tabParam === "invites" || tabParam === "ai-access" ? tabParam : "members";
+  const requestedTab = tabParam === "invites" || tabParam === "ai-access" || tabParam === "alerts" ? tabParam : "members";
   const handleTabChange = (value: string) => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (value === "invites" || value === "ai-access") {
+        if (value === "invites" || value === "ai-access" || value === "alerts") {
           next.set("tab", value);
         } else {
           next.delete("tab");
