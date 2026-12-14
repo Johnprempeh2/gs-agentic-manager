@@ -21,10 +21,7 @@ export function alertRuleRoutes(db: Db) {
     assertBoard(req);
     assertCompanyAccess(req, companyId);
     if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return;
-    if (
-      !req.actor.userId ||
-      !(await accessService(db).hasPermission(companyId, "user", req.actor.userId, "users:manage_permissions"))
-    ) {
+    if (!req.actor.userId || !(await accessService(db).canUser(companyId, req.actor.userId, "users:manage_permissions"))) {
       throw forbidden("Missing permission: users:manage_permissions");
     }
   }

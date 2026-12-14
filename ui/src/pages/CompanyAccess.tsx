@@ -38,6 +38,7 @@ import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { InvitesSection } from "@/components/access/InvitesSection";
 import { AiAccessSection } from "@/components/access/AiAccessSection";
+import { AlertRulesSection } from "@/components/access/AlertRulesSection";
 import { MemberHandoverDialog } from "@/components/access/MemberHandoverDialog";
 import { MemberOnboardingProgress } from "@/components/access/MemberOnboardingProgress";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
@@ -304,6 +305,7 @@ export function CompanyAccess() {
     { value: "members", label: "Members" },
     ...(!hideInvitesTab ? [{ value: "invites", label: "Invites" }] : []),
     ...(canManageAiAccess ? [{ value: "ai-access", label: "Teams and AI access" }] : []),
+    ...(access?.canManageMembers ? [{ value: "alerts", label: "Alerts" }] : []),
   ];
   const activeTab = tabItems.some((item) => item.value === requestedTab) ? requestedTab : "members";
 
@@ -682,6 +684,11 @@ export function CompanyAccess() {
         {canManageAiAccess && selectedCompanyId && (
           <TabsContent value="ai-access">
             <AiAccessSection companyId={selectedCompanyId} />
+          </TabsContent>
+        )}
+        {access?.canManageMembers && selectedCompanyId && (
+          <TabsContent value="alerts">
+            <AlertRulesSection companyId={selectedCompanyId} members={members} />
           </TabsContent>
         )}
       </Tabs>

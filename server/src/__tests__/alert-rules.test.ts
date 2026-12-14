@@ -13,6 +13,7 @@ import {
   heartbeatRuns,
   issues,
   notificationPreferences,
+  principalPermissionGrants,
 } from "@greatstone/db";
 import {
   getEmbeddedPostgresTestSupport,
@@ -84,6 +85,7 @@ describeEmbeddedPostgres("alert rules", () => {
     clock = new Date("2026-12-14T14:00:00Z");
     await db.delete(activityLog);
     await db.delete(alertRules);
+    await db.delete(principalPermissionGrants);
     await db.delete(issues);
     await db.delete(notificationPreferences);
     await db.delete(companyMemberships);
@@ -185,6 +187,11 @@ describeEmbeddedPostgres("alert rules", () => {
       isInstanceAdmin: false,
     } as unknown as Express.Request["actor"];
     await request(app(member)).post(`/api/companies/${companyId}/alert-rules`).send(body).expect(403);
+
+    // Owners hold users:manage_permissions through their role's default grants.
+    await db.insert(principalPermissionGrants).values({ companyId, principalType: "user", principalId: john, permissionKey: "users:manage_permissions", scope: null });
+    const owner = { ...member, userId: john, memberships: [{ companyId, membershipRole: "owner", status: "active" }] } as unknown as Express.Request["actor"];
+    await request(app(owner)).get(`/api/companies/${companyId}/alert-rules`).expect(200);
 
     await request(app(board))
       .post(`/api/companies/${companyId}/alert-rules`)
