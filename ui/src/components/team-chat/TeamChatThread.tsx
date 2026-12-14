@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { ArrowDown, Bot, Loader2, PaperclipIcon, SendHorizontal, X } from "lucide-react";
-import { parseTeamChatReply, type Agent, type IssueComment, type IssueThreadInteraction } from "@greatstone/shared";
+import { parseTeamChatGuest, parseTeamChatReply, type Agent, type IssueComment, type IssueThreadInteraction } from "@greatstone/shared";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { TypingDots } from "@/components/ConversationList";
 import { deriveInitials } from "@/components/Identity";
@@ -462,7 +462,9 @@ function MessageBubble({
 }
 
 /** A reply shows the message it answers as a small quote that jumps to it. */
-function ReplyAwareBody({ body, own }: { body: string; own: boolean }) {
+function ReplyAwareBody({ body: saved, own }: { body: string; own: boolean }) {
+  // A WhatsApp guest's message carries their name first; the bubble already shows it.
+  const body = parseTeamChatGuest(saved)?.text ?? saved;
   const reply = parseTeamChatReply(body);
   const text = (
     <MarkdownBody className={cn("text-sm", own && "paperclip-markdown-on-accent")} softBreaks linkIssueReferences>

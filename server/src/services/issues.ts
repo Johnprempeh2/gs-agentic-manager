@@ -13043,7 +13043,15 @@ export function issueService(db: Db) {
         const [run] = await dbOrTx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, actor.runId));
         const [current] = await dbOrTx.select().from(issues).where(eq(issues.id, issueId));
         if (run?.status === "cancelled") throw conflict("This conversation turn was cancelled; it cannot post a reply");
-        if (run?.contextSnapshot?.conversationSessionGeneration !== current.conversationSessionGeneration) {
+        // The session fence is for turns of this chat. The chat's own agent may
+        // deliver from a run woken on another task (GRE-8420); such a run has
+        // no generation, so fencing it would strand the finished work.
+        const runIssueId = run?.contextSnapshot?.issueId ?? run?.contextSnapshot?.taskId;
+        const fromOtherTask = actor.agentId === issue.conversationAgentId &&
+          run?.agentId === issue.conversationAgentId &&
+          typeof runIssueId === "string" && runIssueId !== issueId;
+        if (!fromOtherTask &&
+          run?.contextSnapshot?.conversationSessionGeneration !== current.conversationSessionGeneration) {
           throw conflict("Conversation session changed; this reply belongs to an earlier session");
         }
       }

@@ -1216,6 +1216,8 @@ export interface IssueCommentMetadata {
   poll?: { question: string; options: Array<{ id: string; label: string }>; multiple: boolean; completedAt?: string | null };
   /** Server-set when a team chat member pins the message to the top of the chat. */
   pinned?: { byType: "user" | "agent"; byId: string; at: string };
+  /** Server-set on a message that came in from a linked WhatsApp group (a guest, outside GSAM). */
+  whatsappGroup?: { messageId: string; group: string; from: string };
   /** Display snapshot only. Retry authority comes from the current recovery action. */
   recovery?: {
     kind: "disposition_repair_escalated";

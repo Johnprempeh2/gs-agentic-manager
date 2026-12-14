@@ -1861,6 +1861,29 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     expect(speakVoiceReply).toHaveBeenCalledTimes(1);
     expect(await db.select({ id: chatPublications.id }).from(chatPublications).where(eq(chatPublications.commentId, typedReply.id))).toHaveLength(1);
 
+    // A new approval raised anywhere reaches the approver's phone straight
+    // away, once, with its reply code (John, 12 Dec 2026).
+    const [raised] = await db.insert(approvals).values({
+      companyId: fixture.companyId, type: "website_publish", approverUserId: "owner-user",
+      requestedByAgentId: fixture.assignedAgentId, payload: { title: "Publish the Northwind case study" },
+      createdAt: new Date(Date.now() - 2 * 60_000),
+    }).returning();
+    // Too fresh: the agent's own card gets a minute to go first.
+    await db.insert(approvals).values({
+      companyId: fixture.companyId, type: "website_publish", approverUserId: "owner-user",
+      payload: { title: "Too new to send" },
+    });
+    const phoneApprovals = agentMessageService(db, { push: { sendToUser: async () => ({ targets: 0, delivered: 0 }) } });
+    expect(await phoneApprovals.sendNewApprovalsToPhones()).toBe(1);
+    expect(await phoneApprovals.sendNewApprovalsToPhones()).toBe(0);
+    await service.processPendingPublications();
+    const raisedCode = approvalReplyCode(raised!.id);
+    expect(outbound.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).text)).toContainEqual(
+      expect.stringContaining(`needs your go-ahead on this one.\n\nApproval needed: Publish the Northwind case study. Reply APPROVE ${raisedCode}`),
+    );
+    // Another sweeper (a restart) does not send it twice: it is already in the chat.
+    expect(await agentMessageService(db, { push: { sendToUser: async () => ({ targets: 0, delivered: 0 }) } }).sendNewApprovalsToPhones()).toBe(0);
+
     // A DM that began before mirroring stays on its own task; the next text
     // moves it to the person's Messages chat.
     const older = await issuesSvc.create(fixture.companyId, {

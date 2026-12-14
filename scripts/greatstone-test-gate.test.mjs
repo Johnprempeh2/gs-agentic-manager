@@ -200,8 +200,9 @@ test("started from an agent run, the gate drops the run marker and lanes never u
   mkdirSync(runScratch);
   box.candidate("rc-2026-10-17.1", [
     `tmp: test "$TMPDIR" = "${box.gateTmp}"`,
-    // Walk up to the gate's own process and read its start environment.
-    "no-marker: p=$PPID; while [ \"$p\" -gt 1 ]; do if grep -qa greatstone-test-gate.sh /proc/$p/cmdline; then tr '\\0' '\\n' </proc/$p/environ | grep -q '_RUN_ID=' && exit 1; exit 0; fi; p=$(cut -d' ' -f4 /proc/$p/stat); done; exit 2",
+    // Walk up to the gate's own process and read its start environment. Only
+    // this run's id counts: CI has its own GITHUB_RUN_ID (GRE-8452).
+    "no-marker: p=$PPID; while [ \"$p\" -gt 1 ]; do if grep -qa greatstone-test-gate.sh /proc/$p/cmdline; then tr '\\0' '\\n' </proc/$p/environ | grep -q '_RUN_ID=run-1$' && exit 1; exit 0; fi; p=$(cut -d' ' -f4 /proc/$p/stat); done; exit 2",
     "",
   ].join("\n"));
   // Agents also get the run id under its legacy alias (spelt in two parts for the rebrand guard).

@@ -260,6 +260,8 @@ import {
 } from "./services/chat-publication-reconciliation.js";
 import { subscribeAllCompanyLiveEvents } from "./services/live-events.js";
 import { heartbeatService } from "./services/heartbeat.js";
+import { whatsappGroupService, whatsappGroupsConfig } from "./services/whatsapp-groups.js";
+import { startWhatsAppGroupSweeper, whatsappGroupRoutes, whatsappGroupWake } from "./routes/whatsapp-groups.js";
 import { pluginLifecycleManager } from "./services/plugin-lifecycle.js";
 import { createPluginJobCoordinator } from "./services/plugin-job-coordinator.js";
 import {
@@ -776,6 +778,13 @@ export async function createApp(
   // Stripe events for GSAM for Mac (P3), signed with the shared billing secret; no session.
   app.use(fleetBillingEventRoutes(db));
   app.use(chatWebhookRoutes(chatChannels, { enablePrivateWhatsAppWeb: opts.deploymentExposure === "private" }));
+  // Everest in real WhatsApp groups (John, 12 Dec 2026): only on private deployments with the owner's config file.
+  const whatsappGroups = opts.deploymentExposure === "private" ? whatsappGroupsConfig() : null;
+  if (whatsappGroups) {
+    const groups = whatsappGroupService(db, whatsappGroups, { wake: whatsappGroupWake(connectionIntentHeartbeat as never) });
+    app.use(whatsappGroupRoutes(groups, whatsappGroups));
+    startWhatsAppGroupSweeper(groups);
+  }
   // The website pings when an enquiry arrives (no data, no key); the pull itself uses GSAM's signed bridge.
   let websitePing = (_siteId: string) => {};
   app.use("/api", websitePingRoutes((siteId) => websitePing(siteId)));

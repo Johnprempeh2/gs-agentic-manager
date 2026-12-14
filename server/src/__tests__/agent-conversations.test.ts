@@ -871,6 +871,41 @@ const support = await getEmbeddedPostgresTestSupport();
         eventType: "session.capabilities.updated", sourceRunId: run.id, sourceSeq: 500, payload: {},
       })).toBeNull();
     });
+    it("lets the chat's own agent deliver into its chat from another task's run (GRE-8420)", async () => {
+      const chat = await create();
+      const message = await issueService(db).addComment(chat.id, "Send me the screenshot", { userId: "local-board" });
+      await prepareConversationTurn(db, await runFor(chat.id, message.id));
+      const reset = await issueService(db).addComment(chat.id, "/new", { userId: "local-board" });
+      await prepareConversationTurn(db, await runFor(chat.id, reset.id));
+      const task = await issueService(db).create(companyId, {
+        title: "Take the screenshot", status: "in_progress", assigneeAgentId: agentId,
+      });
+      const [taskRun] = await db.insert(heartbeatRuns).values({
+        companyId, agentId, status: "running", contextSnapshot: { issueId: task.id, taskKey: task.id },
+      }).returning();
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => {
+        req.actor = { type: "agent", agentId, companyId, runId: taskRun.id, source: "agent_jwt" } as never;
+        next();
+      });
+      app.use("/api", issueRoutes(db, { wakeup: async () => null } as never));
+      app.use(errorHandler);
+      const res = await request(app).post(`/api/issues/${chat.id}/comments`).send({ body: "Here is the screenshot" });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, chat.id));
+      expect(comments.find((row) => row.id === res.body.id)).toMatchObject({
+        authorAgentId: agentId, body: "Here is the screenshot", createdByRunId: taskRun.id,
+      });
+      // A different agent's run from another task is still fenced.
+      const otherAgentId = randomUUID();
+      await db.insert(agents).values({ id: otherAgentId, companyId, name: "Other", role: "engineer", status: "idle", adapterType: "process" });
+      const [otherRun] = await db.insert(heartbeatRuns).values({
+        companyId, agentId: otherAgentId, status: "running", contextSnapshot: { issueId: task.id },
+      }).returning();
+      await expect(issueService(db).addComment(chat.id, "Not my chat", { agentId: otherAgentId, runId: otherRun.id }))
+        .rejects.toThrow(/earlier session/);
+    });
     it("ignores execution dependency wakes during active and idle chat turns", async () => {
       const chat = await create();
       const heartbeat = heartbeatService(db);

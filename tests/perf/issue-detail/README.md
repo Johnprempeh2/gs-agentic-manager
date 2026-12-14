@@ -17,8 +17,8 @@ Scenarios:
   the cap, which should stay 0.
 - S1e warm early click: the same, but clicks the moment the link is visible
   while the shell is still loading. Reported as
-  `issueDetailWarmEarlyClick*` so the cost of an early click stays visible; no
-  budget (GRE-8196).
+  `issueDetailWarmEarlyClick*` so the cost of an early click stays visible
+  (GRE-8196). Its content-paint p95 has a budget (GRE-8409).
 - S2 cold open: creates a fresh browser context and deep-links to the seeded issue.
 
 Profiles:

@@ -84,6 +84,7 @@ const apiPrefixes: Record<string, string> = {
   "board-chat.ts": "/api",
   "built-in-agents.ts": "/api",
   "chat-channels.ts": "/api",
+  "whatsapp-groups.ts": "/api",
   "slack-tools.ts": "/api",
   "email.ts": "/api",
   "website-ping.ts": "/api",
@@ -184,6 +185,8 @@ const explicitOpenApiOperationCoverageExclusions = new Set([
   "POST /api/chat-webhooks/agentmail/{publicId}",
   "POST /api/chat-webhooks/{publicId}/{provider}",
   "POST /api/private-chat/whatsapp-web/{publicId}",
+  // The WhatsApp groups relay signs with its own key, tailnet only.
+  "POST /api/private-chat/whatsapp-groups/messages",
 ]);
 
 // The set of contract-first routes whose OpenAPI document leads the mounted
@@ -277,7 +280,7 @@ function normalizeExpressPath(routePath: string) {
 function resolveMountedPath(file: string, prefix: string, routePath: string) {
   if (
     ((file === "chat-channels.ts" || file === "email.ts") && routePath.startsWith("/api/chat-webhooks/")) ||
-    (file === "chat-channels.ts" && routePath.startsWith("/api/private-chat/"))
+    ((file === "chat-channels.ts" || file === "whatsapp-groups.ts") && routePath.startsWith("/api/private-chat/"))
   ) {
     return routePath;
   }

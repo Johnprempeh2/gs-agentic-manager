@@ -10,7 +10,8 @@
 #   guard      the rebrand is complete, no upstream workflow came back and the
 #              ui token gates pass, the metric tests (pnpm test:metrics), and
 #              every test file is run by CI or allowed (check-test-reach.mjs),
-#              and the .github/scripts helper tests (GRE-7892)
+#              the .github/scripts helper tests (GRE-7892) and the upstream
+#              check tests (pnpm test:upstream-pending, GRE-8445)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -180,20 +181,32 @@ jobs:
       - name: Slowest tests table script
         run: node --test scripts/vitest-slowest.test.mjs
 
-      # GRE-7928: the flaky test report's own tests, on fixture run data (no gh, no network).
-      - name: Flaky test report script
-        run: node --test scripts/greatstone-flaky-tests.test.mjs
-
       # GRE-7523: the sandbox wait helper's ready, timeout and dead-start
       # exits, against a stub server (about 5 seconds).
       - name: Sandbox wait helper
         run: node --test scripts/sandbox-wait.test.mjs
+
+      # The WhatsApp groups relay against a fake WhatsApp socket (about a second).
+      - name: WhatsApp groups relay
+        run: node --test scripts/whatsapp-groups-relay.test.mjs
 
       # GRE-7892 (register row 433, slice 3): the CI helper scripts' own tests
       # (check-pr-*, fetch-pr-files, get-bot-token, run-quality-gates; 12 files,
       # under a second). GitHub API calls are stubbed; no token or network.
       - name: CI helper script tests
         run: node --test .github/scripts/tests/*.test.mjs
+
+      # GRE-8445 (register row 607): scripts/upstream-pending.sh, the daily
+      # upstream check, on fake repositories (7 files run in parallel, no gh,
+      # no network).
+      - name: Upstream check script tests
+        run: npm run --silent test:upstream-pending
+
+      # GRE-8468 (register row 615 B): feature modules keep their layers and
+      # code outside a module goes through its index.ts (or a pure domain/
+      # file). The check and its own tests, under a second.
+      - name: Feature module boundaries
+        run: node scripts/check-module-boundaries.mjs && node --test scripts/check-module-boundaries.test.mjs
 
       # GRE-7243: the R1/R2/S1/S2 calculators and the budget checker
       # (pnpm test:metrics, node builtins only, under a second). The
@@ -313,6 +326,59 @@ jobs:
       # *.sandbox-test.sh files start Postgres and stay manual.
       - name: Client instance setup script tests
         run: node cli/node_modules/tsx/dist/cli.mjs --test scripts/client-instance/*.test.ts
+
+      # GRE-8452 (register row 609): the release gate scripts' own tests, all
+      # 13 scripts/greatstone-*.test.mjs files (the flaky test report from
+      # GRE-7928 included, so it runs once), about 75 seconds. Here, not in
+      # guard, because the stable image tests run the real client-instance.sh
+      # (tsx). docker, gh, curl and pnpm are fakes on PATH; tags go to local
+      # bare repositories (no network).
+      - name: Release gate script tests
+        run: node --test scripts/greatstone-*.test.mjs
+
+      # GRE-8465 (register row 615 A): the 29 repository script tests that
+      # sat on scripts/test-reach-allow.txt as "no Fork CI step" and passed,
+      # 304 tests, about 5 seconds. Here, after Setup, so any script that
+      # imports an installed package finds node_modules. GRE-8466 (row 615 B)
+      # added 4 of that group's 9 red files once fixed (release.sh dry run,
+      # stable notes draft, the vitest shard runner, Storybook 10 viewport
+      # keys; 48 tests, git, gh and pnpm are fakes on PATH, no network).
+      - name: Repository script tests
+        run: |
+          node --test \
+            scripts/__tests__/build-standalone-concurrency.test.mjs \
+            scripts/__tests__/e2e-update-migrations.test.mjs \
+            scripts/__tests__/ensure-plugin-build-deps.test.mjs \
+            scripts/__tests__/git-hooks-pre-commit.test.mjs \
+            scripts/__tests__/provision-worktree-self-heal.test.mjs \
+            scripts/__tests__/release-dry-run-notes.test.mjs \
+            scripts/__tests__/run-typecheck-build-gaps.test.mjs \
+            scripts/__tests__/run-vitest-stable-shard.test.mjs \
+            scripts/__tests__/serve-storybook-static.test.mjs \
+            scripts/__tests__/storybook-viewport-config.test.mjs \
+            scripts/__tests__/storybook-visual-baseline.test.mjs \
+            scripts/app-brand-validation.test.mjs \
+            scripts/beta-switch-age.test.mjs \
+            scripts/blocking-cycles-lib.test.mjs \
+            scripts/chat-adapter-patch-packaging.test.mjs \
+            scripts/chromium-libs.test.mjs \
+            scripts/cloud-source-verification.test.mjs \
+            scripts/codex-acp-network-policy.test.mjs \
+            scripts/draft-stable-notes.test.mjs \
+            scripts/fetch-runner-binary.test.mjs \
+            scripts/import-animation-lab.test.mjs \
+            scripts/import-leaderboard-history.test.mjs \
+            scripts/prepare-npm-readme.test.mjs \
+            scripts/preview-browser-fix.test.mjs \
+            scripts/sandbox-screenshots-lib.test.mjs \
+            scripts/shared-memory/shared-memory.test.mjs \
+            scripts/smoke/chat-webhook-ingress.test.mjs \
+            scripts/smoke/hermes-gateway-smoke.test.mjs \
+            scripts/smoke/notion-generic-live.test.mjs \
+            scripts/smoke/posthog-live.test.mjs \
+            scripts/standard-image-contract.test.mjs \
+            scripts/tests/chat-webhook-proxy-diagnostics.test.mjs \
+            scripts/whatsapp-web-relay.test.mjs
 
   build:
     name: Build

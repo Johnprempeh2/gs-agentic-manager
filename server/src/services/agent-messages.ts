@@ -106,6 +106,8 @@ export function agentMessageService(
   } = {},
 ) {
   const issuesSvc = issueService(db);
+  // Approvals already tried on the phone in this process, so a refused send is not retried every sweep.
+  const phoneApprovalAttempts = new Set<string>();
   const voiceNote = options.voiceNote ?? (async (text: string) => {
     const speech = speechClientFor(resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls));
     if (!speech) throw new Error("speech is not set up (Settings > Organisation > Voice calls)");
@@ -553,8 +555,68 @@ export function agentMessageService(
       }
       return sent;
     },
+
+    /**
+     * Approvals reach the phone as soon as they are raised (John, 12 Dec 2026),
+     * not only on the next round-up: each new pending approval for a person
+     * whose Messages chat is mirrored to iMessage or WhatsApp is sent there by
+     * the agent on that phone line, with its APPROVE/REJECT code. An approval
+     * already sent to them (a mission card, a round-up) is not sent again.
+     */
+    async sendNewApprovalsToPhones(limit = 5): Promise<number> {
+      const at = now();
+      const rows = await db.execute<{
+        approval_id: string; company_id: string; user_id: string; agent_id: string;
+        title: string; requester: string | null;
+      }>(sql`
+        select a.id as approval_id, a.company_id, a.approver_user_id as user_id, e.assigned_agent_id as agent_id,
+          coalesce(nullif(a.payload->>'title', ''), nullif(a.payload->>'summary', ''), nullif(a.payload->>'name', ''), replace(a.type, '_', ' ')) as title,
+          req.name as requester
+        from approvals a
+        join issues i on i.company_id = a.company_id and i.conversation_user_id = a.approver_user_id
+        join chat_conversations conv on conv.issue_id = i.id and conv.company_id = i.company_id
+          and conv.state in ('active', 'waiting')
+        join chat_endpoints e on e.id = conv.endpoint_id and e.company_id = conv.company_id
+          and e.status in ('active', 'verifying') and e.provider in ('imessage-photon', 'whatsapp-web')
+          and e.publication_mode = 'automatic' and i.conversation_agent_id = e.assigned_agent_id
+        left join agents req on req.id = a.requested_by_agent_id
+        where a.status = 'pending' and a.approver_user_id is not null
+          and a.created_at > ${new Date(at.getTime() - PHONE_APPROVAL_WINDOW_MS).toISOString()}::timestamptz
+          and a.created_at < ${new Date(at.getTime() - PHONE_APPROVAL_GRACE_MS).toISOString()}::timestamptz
+          and not exists (select 1 from issue_comments c where c.company_id = a.company_id
+            and c.metadata->'outreach'->>'approvalId' = a.id::text)
+        order by a.created_at asc
+        limit ${limit * 4}
+      `);
+      let sent = 0;
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (sent >= limit) break;
+        if (seen.has(row.approval_id) || phoneApprovalAttempts.has(row.approval_id)) continue;
+        seen.add(row.approval_id);
+        phoneApprovalAttempts.add(row.approval_id);
+        try {
+          await this.send(row.company_id, row.agent_id, {
+            userId: row.user_id,
+            // The phone adds "Approval needed: <title>" and the reply code; the card in Messages shows the title.
+            body: row.requester ? `${row.requester} needs your go-ahead on this one.` : "This one needs your go-ahead.",
+            priority: "normal",
+            approvalId: row.approval_id,
+            subjectKey: `approval-${row.approval_id}`,
+          });
+          sent += 1;
+        } catch (err) {
+          logger.warn({ err, approvalId: row.approval_id }, "approval could not be sent to the phone");
+        }
+      }
+      return sent;
+    },
   };
 }
+
+/** New approvals sent to the phone: raised in the last day, and over a minute ago so the agent's own card goes first. */
+const PHONE_APPROVAL_WINDOW_MS = 24 * 60 * 60_000;
+const PHONE_APPROVAL_GRACE_MS = 60_000;
 
 const SCHEDULE_MIN_AHEAD_MS = 60_000;
 const SCHEDULE_MAX_AHEAD_MS = 366 * 24 * 60 * 60_000;

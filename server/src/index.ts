@@ -2503,6 +2503,11 @@ async function startServerWithDatabaseTeardown(
         .then((sent) => {
           if (sent > 0) logger.info({ sent }, "sent scheduled agent messages");
         })
+        // New approvals go to the approver's phone straight away (John, 12 Dec 2026).
+        .then(() => scheduledAgentMessages!.sendNewApprovalsToPhones())
+        .then((sent) => {
+          if (sent > 0) logger.info({ sent }, "sent new approvals to phones");
+        })
         .catch((err) => logger.warn({ err }, "could not send scheduled agent messages"))
         .finally(sendScheduledAgentMessages);
     }, 30_000);

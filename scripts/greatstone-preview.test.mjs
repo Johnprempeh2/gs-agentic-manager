@@ -1062,7 +1062,8 @@ test("wait exits 1 at --timeout-seconds and names the timeout; the start goes on
     assert.match(out, /^preview: the preview of rc-1 was not up within the timeout of 1 seconds \(--timeout-seconds\); it is still starting\./m);
     assert.match(run("status").out, /^Start: +starting /m);
     openGate();
-    assert.equal((await startWait(env, script, "--timeout-seconds=60").done).code, 0);
+    const after = await startWait(env, script, "--timeout-seconds=60").done;
+    assert.equal(after.code, 0, `${after.out}\n${run("status").out}`);
   });
 });
 
