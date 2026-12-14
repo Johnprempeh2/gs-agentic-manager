@@ -116,7 +116,7 @@ import {
   utcCalendarDay,
   type IssueWorkFilter,
 } from "@greatstone/shared";
-import { conflict, HttpError, notFound, unprocessable } from "../errors.js";
+import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { isForeignKeyViolation } from "../db-errors.js";
 import { bindLegacyBoardUserId } from "./board-identity.js";
 import { REFERENCED_ROW_LOCK } from "../row-locks.js";
@@ -13052,6 +13052,15 @@ export function issueService(db: Db) {
           typeof runIssueId === "string" && runIssueId !== issueId;
         if (!fromOtherTask &&
           run?.contextSnapshot?.conversationSessionGeneration !== current.conversationSessionGeneration) {
+          // Another agent's run is not a turn of this chat, so "session changed"
+          // would send it retrying (GRE-8618). Same rejection, plainer reason.
+          if (actor.agentId && actor.agentId !== issue.conversationAgentId) {
+            const [owner] = await dbOrTx.select({ name: agents.name }).from(agents)
+              .where(eq(agents.id, issue.conversationAgentId));
+            const name = owner?.name ?? "another agent";
+            throw forbidden(`This is ${name}'s chat; only ${name} can post here. ` +
+              `Hand the message to ${name} on one of their tasks.`);
+          }
           throw conflict("Conversation session changed; this reply belongs to an earlier session");
         }
       }
