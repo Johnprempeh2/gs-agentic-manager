@@ -13874,6 +13874,7 @@ export function issueRoutes(
         issue = await svc.create(companyId, ordinaryCreateInput);
       }
       if (deduplicationReason) {
+        if (!(await assertIssueReadAllowed(req, res, issue))) return;
         const referenceSummary =
           await issueReferencesSvc.listIssueReferenceSummary(issue.id);
         res.status(200).json({
