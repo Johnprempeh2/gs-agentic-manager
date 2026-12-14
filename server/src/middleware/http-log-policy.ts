@@ -38,6 +38,11 @@ function normalizePath(url: string): string {
 }
 
 const SECRET_SENSITIVE_HTTP_PATHS = [
+  // App connect and reconnect carry provider credentials; a pasted MCP JSON
+  // config can carry env secrets (upstream #23931).
+  /^\/api\/companies\/[^/]+\/tools\/apps\/connect\/?$/i,
+  /^\/api\/(?:agents\/me\/)?tool-connections\/[^/]+\/reconnect\/?$/i,
+  /^\/api\/companies\/[^/]+\/tools\/mcp\/import-json\/?$/i,
   /^\/api\/chat-endpoints\/[^/]+\/setup(?:-secret)?(?:\/|$)/,
   // Adding a mailbox carries its IMAP password (GRE-1343).
   /^\/api\/companies\/[^/]+\/mailboxes\/?$/,
@@ -123,7 +128,7 @@ export function isSecretSensitiveHttpRequest(
   if (isPrivateWebhookHttpRequest(method, url)) return true;
   if (!method || !url) return false;
   if (!SECRET_SENSITIVE_HTTP_METHODS.has(method.toUpperCase())) return false;
-  const pathname = normalizePath(url);
+  const pathname = normalizePath(url).replace(/^https?:\/\/[^/]*/i, "");
   return SECRET_SENSITIVE_HTTP_PATHS.some((pattern) => pattern.test(pathname));
 }
 
