@@ -52,8 +52,11 @@ export interface MoneyRadarCase {
   stageKind: string;
   stagePosition: number;
   organisation: string | null;
+  caseKey: string;
   fields: Record<string, unknown>;
   ndaStatus: string;
+  /** Set when a person changes the NDA; null means it still holds its starting value. */
+  ndaStatusChangedAt: Date | null;
   engagementStatus: string;
   engagementSentAt: Date | null;
   createdAt: Date;
@@ -107,6 +110,17 @@ function dayOnly(value: unknown): Date | null {
 function dealIsClosed(fields: Record<string, unknown>) {
   const status = text(fields.dealStatus)?.toLowerCase();
   return status === "won" || status === "lost";
+}
+
+/**
+ * The Pipedrive import (18 Oct) left every deal on the column default, NDA
+ * "required", so hundreds of licence renewals that need no NDA looked like
+ * NDAs waiting (GRE-8562). An imported case only counts once a person has
+ * set its NDA status.
+ */
+function ndaIsImportDefault(row: MoneyRadarCase) {
+  const imported = row.caseKey.startsWith("pipedrive-") || text(row.fields.pipedriveDealId) !== null;
+  return imported && row.ndaStatusChangedAt === null;
 }
 
 const KIND_WEIGHT: Record<MoneyRadarKind, number> = {
@@ -203,7 +217,7 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
         continue;
       }
     }
-    if (row.ndaStatus === "required" && row.stagePosition > 0 && quietDays >= MONEY_RADAR_THRESHOLDS.ndaDays) {
+    if (row.ndaStatus === "required" && !ndaIsImportDefault(row) && row.stagePosition > 0 && quietDays >= MONEY_RADAR_THRESHOLDS.ndaDays) {
       add(
         "nda_waiting",
         `NDA still not signed after ${quietDays} quiet days, which blocks client detail.`,
@@ -259,8 +273,10 @@ export function moneyRadarService(db: Db) {
           stagePosition: pipelineStages.position,
           organisation: organisations.name,
           organisationId: pipelineCases.organisationId,
+          caseKey: pipelineCases.caseKey,
           fields: pipelineCases.fields,
           ndaStatus: pipelineCases.ndaStatus,
+          ndaStatusChangedAt: pipelineCases.ndaStatusChangedAt,
           engagementStatus: pipelineCases.engagementStatus,
           engagementSentAt: pipelineCases.engagementSentAt,
           createdAt: pipelineCases.createdAt,
