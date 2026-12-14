@@ -29,7 +29,7 @@ vi.mock("../api/auth", () => ({
 function makeCompany(id: string): Company {
   return {
     id,
-    name: "Paperclip",
+    name: "GS Agentic Manager",
     description: null,
     status: "active",
     pauseReason: null,
@@ -38,9 +38,8 @@ function makeCompany(id: string): Company {
     issueCounter: 1,
     budgetMonthlyCents: 0,
     spentMonthlyCents: 0,
+    minimumWageHourlyCents: null,
     defaultResponsibleUserId: null,
-    defaultDecisionOwnerUserId: null,
-    budgetOwnerUserId: null,
     requireBoardApprovalForNewAgents: false,
     interactionResolverGovernance: {},
     feedbackDataSharingEnabled: false,
