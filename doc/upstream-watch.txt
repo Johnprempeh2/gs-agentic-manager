@@ -43,3 +43,20 @@ decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-08 wait GRE-7784 wide env refactor; take it when it merges
 decided #23722 2026-12-12 port GRE-8386 netstat fail-open grants board access in local-agent-process-boundary.ts, same hole upstream closes; fix to Ridge on GRE-8388
 decided #23727 2026-12-12 port GRE-8386 cross-spawn/ws/react-router already at or above the floor via today's GRE-8365 sync (upstream #24548); tar is not a dependency in our tree
+decided #23407 2026-12-10 port GRE-8130 docker-compose.yml still binds 5432:5432 on all interfaces
+decided #23451 2026-12-10 port GRE-8130 run-secret-redaction.ts has no GitHub-token pattern
+decided #23452 2026-12-10 not-ours GRE-8130 no managed-repository-checkout.ts or repository-git-env.ts in our tree
+decided #23454 2026-12-10 port GRE-8130 git-workspace-sync.ts, sandbox-managed-runtime.ts, ssh.ts, workspace-git-stream.ts spawn with raw process.env
+decided #23455 2026-12-10 port GRE-8130 run-secret-redaction.ts exact-matches only; reformatted PEM blocks in old transcripts not scrubbed
+decided #23456 2026-12-10 port GRE-8130 workspace-runtime.ts, smoke-lab.ts, board-chat.ts, execution-workspaces.ts, native-codex-runner.ts, quota.ts spawn with raw process.env
+decided #23457 2026-12-10 port GRE-8130 local-process-sandbox.ts/execute.ts have no server-private path guard
+decided #23459 2026-12-10 port GRE-8130 ssh.ts has only a stdin error handler and no supervisor
+decided #23460 2026-12-10 port GRE-8130 ssh.ts has no verified cleanup after a remote run stops
+decided #23461 2026-12-10 port GRE-8130 backup-lib.ts puts the Postgres URL in pg_dump argv and spawns with raw process.env
+decided #23462 2026-12-10 port GRE-8130 codex-home.ts writes the MCP bearer token into the on-disk TOML config
+decided #23463 2026-12-10 not-ours GRE-8130 no staff-secret-operations route or service in our tree
+decided #23464 2026-12-10 port GRE-8130 http-log-policy.ts/logger.ts do not exclude /api/auth request content
+decided #23465 2026-12-10 not-ours GRE-8130 no connector oauth-callback or diagnostic files in our tree
+decided #23466 2026-12-10 port GRE-8130 approvals.ts requestRevision/resubmit update by id with no status guard
+decided #23467 2026-12-10 not-ours GRE-8130 slack-board-messages.ts never carries raw provider error prose
+decided #23468 2026-12-10 not-ours GRE-8130 runner-api-client.ts already enforces runnerApiRestriction
