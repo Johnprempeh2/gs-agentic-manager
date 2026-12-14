@@ -46,6 +46,31 @@ interface CompanyContextValue {
 
 const STORAGE_KEY = "paperclip.selectedCompanyId";
 
+// The remembered company is a convenience. Safari can report
+// `window.localStorage` as `null` (storage blocked, or the document is no
+// longer active) and other browsers throw when storage is denied, so every
+// access here is best-effort: a failure reads as "nothing remembered" and a
+// failed write is skipped. The bootstrap effect below runs on every boot, and
+// an exception there reaches the app error boundary.
+function readStoredCompanyId(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCompanyId(companyId: string | null): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    if (companyId === null) storage.removeItem(STORAGE_KEY);
+    else storage.setItem(STORAGE_KEY, companyId);
+  } catch {
+    // Storage is unavailable or full; the in-memory selection still applies.
+  }
+}
+
 const CompanyContext = createContext<CompanyContextValue | null>(null);
 
 export function resolveBootstrapCompanySelection(input: {
@@ -167,7 +192,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
         if (selectedCompanyId !== null) {
           setSelectedCompanyIdState(null);
         }
-        localStorage.removeItem(STORAGE_KEY);
+        writeStoredCompanyId(null);
       }
       return;
     }
@@ -176,12 +201,12 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       companies,
       sidebarCompanies,
       selectedCompanyId,
-      storedCompanyId: localStorage.getItem(STORAGE_KEY),
+      storedCompanyId: readStoredCompanyId(),
     });
     if (next === null || next === selectedCompanyId) return;
     setSelectedCompanyIdState(next);
     setSelectionSource("bootstrap");
-    localStorage.setItem(STORAGE_KEY, next);
+    writeStoredCompanyId(next);
   }, [
     companies,
     companyListUnauthorized,
@@ -194,7 +219,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const setSelectedCompanyId = useCallback((companyId: string, options?: CompanySelectionOptions) => {
     setSelectedCompanyIdState(companyId);
     setSelectionSource(options?.source ?? "manual");
-    localStorage.setItem(STORAGE_KEY, companyId);
+    writeStoredCompanyId(companyId);
   }, []);
 
   const reloadCompanies = useCallback(async () => {
