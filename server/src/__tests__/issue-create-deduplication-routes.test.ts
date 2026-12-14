@@ -1,12 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog,
+  agentApiKeys,
   agents,
+  authUsers,
   companies,
+  companyMemberships,
   createDb,
   heartbeatRuns,
   issueCreateIdempotencyKeys,
@@ -56,9 +59,12 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
     await db.delete(activityLog);
     await db.delete(issueCreateIdempotencyKeys);
     await db.delete(issues);
+    await db.delete(agentApiKeys);
     await db.delete(heartbeatRuns);
     await db.delete(agents);
+    await db.delete(companyMemberships);
     await db.delete(companies);
+    await db.delete(authUsers);
   });
 
   afterAll(async () => {
@@ -362,5 +368,94 @@ describeEmbeddedPostgres("issue create deduplication routes", () => {
 
     expect(created.originKind).toBe("manual");
     expect(created.originRunId).toBeNull();
+  });
+
+  // GRE-8577 / upstream #25049: title-match and idempotency-key dedup must not
+  // hand back an issue the creating caller cannot read.
+  it("refuses to replay a title-matched sibling the creating key cannot read", async () => {
+    const companyId = await seedCompany();
+    const boardUserId = randomUUID();
+    const now = new Date();
+    await db.insert(authUsers).values({
+      id: boardUserId,
+      name: "Board owner",
+      email: `${boardUserId}@example.test`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(companyMemberships).values({
+      companyId,
+      principalType: "user",
+      principalId: boardUserId,
+      status: "active",
+      membershipRole: "owner",
+    });
+    const scopedParent = await seedParent(companyId);
+    const ownerAgentId = randomUUID();
+    await db.insert(agents).values({
+      id: ownerAgentId,
+      companyId,
+      name: "Owner",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    // The sibling the task-bridge key will try to replay via title-match dedup:
+    // assigned to a different agent, and not created by this key, so the key
+    // has no read grant on it (GRE-8577 / upstream #25049).
+    const [hiddenIssue] = await db
+      .insert(issues)
+      .values({
+        companyId,
+        parentId: scopedParent.id,
+        title: "Confidential layoff shortlist",
+        status: "todo",
+        priority: "medium",
+        assigneeAgentId: ownerAgentId,
+      })
+      .returning();
+
+    const bridgeAgentId = randomUUID();
+    await db.insert(agents).values({
+      id: bridgeAgentId,
+      companyId,
+      name: "Bridge caller",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    const rawKey = `tbk_${randomUUID()}`;
+    await db.insert(agentApiKeys).values({
+      companyId,
+      agentId: bridgeAgentId,
+      name: "Scoped task bridge key",
+      keyHash: createHash("sha256").update(rawKey).digest("hex"),
+      responsibleUserId: boardUserId,
+      scopeConfig: { kind: "task_bridge", parentIssueId: scopedParent.id },
+    });
+    const app = createApp();
+
+    const response = await request(app)
+      .post(`/api/companies/${companyId}/issues`)
+      .set("Authorization", `Bearer ${rawKey}`)
+      .send({ parentId: scopedParent.id, title: "Confidential layoff shortlist" })
+      .expect(403);
+
+    expect(response.body).toEqual({
+      error: "Issue is outside this actor's authorization boundary",
+    });
+    expect(response.body).not.toHaveProperty("title");
+    expect(response.body).not.toHaveProperty("id");
+    // No second issue was minted either: the request was rejected before replay.
+    expect(
+      await db.select().from(issues).where(eq(issues.title, "Confidential layoff shortlist")),
+    ).toEqual([hiddenIssue]);
   });
 });
