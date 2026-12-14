@@ -22,8 +22,10 @@ function row(extra: Partial<MoneyRadarCase>): MoneyRadarCase {
     stageKind: "working",
     stagePosition: 2,
     organisation: "Acme",
+    caseKey: extra.id ?? "case",
     fields: {},
     ndaStatus: "accepted",
+    ndaStatusChangedAt: null,
     engagementStatus: "not_sent",
     engagementSentAt: null,
     createdAt: daysAgo(60),
@@ -66,6 +68,23 @@ describe("money radar", () => {
     ], NOW);
     const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
     expect(kinds).toEqual({ slipped: "close_date_passed", pack: "engagement_pack_waiting", nda: "nda_waiting" });
+  });
+
+  it("ignores the NDA default left by the Pipedrive import until a person sets it (GRE-8562)", () => {
+    const imported = { ndaStatus: "required", fields: { pipedriveDealId: "4512", dealValue: 130000, dealCurrency: "GBP" } };
+    const radar = classifyMoneyRadar([
+      // Imported renewal, NDA untouched since the import: not an NDA wait.
+      row({ ...imported, id: "renewal", caseKey: "pipedrive-4512", lastActivityAt: daysAgo(10) }),
+      // Imported and quiet long enough: still shows, as a quiet deal.
+      row({ ...imported, id: "cold-import", caseKey: "pipedrive-4513", lastActivityAt: daysAgo(20) }),
+      // Imported, then a person set the NDA to required, and it is not signed.
+      row({ ...imported, id: "person-set", caseKey: "pipedrive-4514", ndaStatusChangedAt: daysAgo(12), lastActivityAt: daysAgo(10) }),
+      // A deal made in the app keeps the old rule.
+      row({ id: "native", ndaStatus: "required", lastActivityAt: daysAgo(8) }),
+    ], NOW);
+    const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
+    expect(kinds).toEqual({ "cold-import": "deal_gone_quiet", "person-set": "nda_waiting", native: "nda_waiting" });
+    expect(radar.counts.nda_waiting).toBe(2);
   });
 });
 
