@@ -222,6 +222,16 @@ clock stops at the first useful action that is not `issue.comment_added`: a
 status change, document, new issue, approval request and so on. Timed runs
 that only commented are counted (`runsWithCommentsOnly`) but not timed.
 
+**S1-work before close** (`s1.workBeforeClose`, report only, GRE-8569). Same
+as S1-work, but the run's closing disposition write does not count: an
+`issue.updated` whose details set `status`, logged within 15 s
+(`CLOSING_WRITE_WINDOW_MS`) of the run's `finished_at`. GRE-8568 found that
+in 70–77% of runs that write was S1-work's first action, so S1-work mostly
+measured how long the run lasted. Timed runs whose only work action was the
+closing write are counted (`runsOnlyClosed`) but not timed. The weekly report
+shows it next to S1-work for 21 and 28 Dec; the `s1-work-*` budgets keep
+reading `s1.work` until John signs off a baseline for the new number.
+
 **A speed claim needs both S1 and S1-work.** Since GRE-4 agents post a
 one-line comment first, which moves S1 without the real work getting any
 faster (S1 median 40.5 s → 12.1 s while wake → first non-comment action stayed

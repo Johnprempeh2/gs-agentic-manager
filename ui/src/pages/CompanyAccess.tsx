@@ -38,6 +38,7 @@ import { useHiddenSettings } from "@/hooks/useHiddenSettings";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { InvitesSection } from "@/components/access/InvitesSection";
 import { AiAccessSection } from "@/components/access/AiAccessSection";
+import { AlertRulesSection } from "@/components/access/AlertRulesSection";
 import { MemberHandoverDialog } from "@/components/access/MemberHandoverDialog";
 import { MemberOnboardingProgress } from "@/components/access/MemberOnboardingProgress";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
@@ -71,12 +72,12 @@ export function CompanyAccess() {
   const { hidden: hiddenSettings } = useHiddenSettings();
   const hideInvitesTab = hidesCompanyPage(hiddenSettings, "company.invites");
   const tabParam = searchParams.get("tab");
-  const requestedTab = tabParam === "invites" || tabParam === "ai-access" ? tabParam : "members";
+  const requestedTab = tabParam === "invites" || tabParam === "ai-access" || tabParam === "alerts" ? tabParam : "members";
   const handleTabChange = (value: string) => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (value === "invites" || value === "ai-access") {
+        if (value === "invites" || value === "ai-access" || value === "alerts") {
           next.set("tab", value);
         } else {
           next.delete("tab");
@@ -304,6 +305,7 @@ export function CompanyAccess() {
     { value: "members", label: "Members" },
     ...(!hideInvitesTab ? [{ value: "invites", label: "Invites" }] : []),
     ...(canManageAiAccess ? [{ value: "ai-access", label: "Teams and AI access" }] : []),
+    ...(access?.canManageMembers ? [{ value: "alerts", label: "Alerts" }] : []),
   ];
   const activeTab = tabItems.some((item) => item.value === requestedTab) ? requestedTab : "members";
 
@@ -682,6 +684,11 @@ export function CompanyAccess() {
         {canManageAiAccess && selectedCompanyId && (
           <TabsContent value="ai-access">
             <AiAccessSection companyId={selectedCompanyId} />
+          </TabsContent>
+        )}
+        {access?.canManageMembers && selectedCompanyId && (
+          <TabsContent value="alerts">
+            <AlertRulesSection companyId={selectedCompanyId} members={members} />
           </TabsContent>
         )}
       </Tabs>

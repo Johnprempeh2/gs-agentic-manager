@@ -689,11 +689,22 @@ export function formatRecoveryWindow(r2, minSamples) {
  * comment (`issue.comment_added`). An early "on it" comment moves S1 but not
  * S1-work, so a speed claim needs both (GRE-74).
  *
+ * S1-work before close (`workBeforeClose`, GRE-8569) also skips the run's
+ * closing disposition write: an `issue.updated` that sets a status within
+ * CLOSING_WRITE_WINDOW_MS of the run's finish. In ~3/4 of runs that write was
+ * S1-work's first action, so S1-work mostly measured run length (GRE-8568).
+ * Reported next to S1-work for two weekly runs; the budgets still read
+ * `work` until John signs off a new baseline (GRE-7051).
+ *
  * `byWake` is report only (GRE-7098): S1 per wake reason and per adapter, plus
  * this window's median reweighted to the previous window's wake-reason shares.
  * When the pooled median moves but the same-mix median does not, the change is
  * in which runs were counted, not in how fast they were. No budget reads it.
  */
+// A status write this close to the run's finish is the closing disposition
+// write (GRE-8568: in 70-77% of runs S1-work's first action was within 15 s of the end).
+export const CLOSING_WRITE_WINDOW_MS = 15_000;
+
 export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
   const nowMs = ms(now ?? snapshot.now);
   const windowStart = nowMs - windowDays * 86_400_000;
@@ -701,6 +712,7 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
   const timed = [];
   const firstUseful = new Map();
   const firstWork = new Map();
+  const workRows = new Map();
   const keepEarliest = (map, runId, at) => {
     if (!map.has(runId) || at < map.get(runId)) map.set(runId, at);
   };
@@ -708,13 +720,17 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
     if (!row.runId || row.actorType !== "agent" || !isUsefulAgentAction(row.action)) continue;
     const at = ms(row.createdAt);
     keepEarliest(firstUseful, row.runId, at);
-    if (row.action !== "issue.comment_added") keepEarliest(firstWork, row.runId, at);
+    if (row.action === "issue.comment_added") continue;
+    keepEarliest(firstWork, row.runId, at);
+    if (!workRows.has(row.runId)) workRows.set(row.runId, []);
+    workRows.get(row.runId).push({ at, closing: row.action === "issue.updated" && row.statusWrite === true });
   }
   const samples = [];
   const queueDelays = [];
   const setups = [];
   const agentTimes = [];
   const workSamples = [];
+  const beforeCloseSamples = [];
   let withoutUsefulAction = 0;
   let considered = 0;
   for (const run of snapshot.runs) {
@@ -729,6 +745,11 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
     timed.push({ ms: first - wake, wakeReason: run.wakeReason ?? "unknown", adapterType: adapters.get(run.agentId) ?? "unknown" });
     const work = firstWork.get(run.id);
     if (work != null) workSamples.push(work - wake);
+    const finished = ms(run.finishedAt);
+    const beforeClose = (workRows.get(run.id) ?? [])
+      .filter((row) => !(row.closing && finished != null && finished - row.at <= CLOSING_WRITE_WINDOW_MS))
+      .reduce((earliest, row) => (earliest == null || row.at < earliest ? row.at : earliest), null);
+    if (beforeClose != null) beforeCloseSamples.push(beforeClose - wake);
     const promptSent = ms(run.promptSentAt);
     if (promptSent != null && promptSent >= wake && promptSent <= first) {
       setups.push(promptSent - wake);
@@ -756,6 +777,12 @@ export function computeWakeLatency(snapshot, { now, windowDays = 7 } = {}) {
       runsWithCommentsOnly: samples.length - workSamples.length,
       medianMs: median(workSamples),
       p95Ms: percentile(workSamples, 95),
+    },
+    workBeforeClose: {
+      sampleSize: beforeCloseSamples.length,
+      runsOnlyClosed: workSamples.length - beforeCloseSamples.length,
+      medianMs: median(beforeCloseSamples),
+      p95Ms: percentile(beforeCloseSamples, 95),
     },
     byWake: wakeLatencyByMix(timed, priorWakeLatencySamples(snapshot, { windowStart, windowDays, adapters })),
     samplesMs: [...samples].sort((a, b) => a - b),

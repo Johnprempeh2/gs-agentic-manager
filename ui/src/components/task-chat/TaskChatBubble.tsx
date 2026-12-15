@@ -446,7 +446,7 @@ function TaskChatBubbleContent({
         </div>
       ) : null}
       {item.optimistic ? (
-        <span className="flex items-center gap-1 px-1 text-(length:--text-micro) text-muted-foreground">
+        <span className="flex min-h-7 items-center gap-1 px-1 text-(length:--text-micro) text-muted-foreground">
           <span>{item.optimistic === "queued" ? "Queued" : "Sending…"}</span>
           {item.optimistic === "queued" ? queuedAction : null}
         </span>

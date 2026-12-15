@@ -3290,6 +3290,7 @@ export * from "./validators/email.js";
 export * from "./validators/mailbox.js";
 export * from "./validators/inbound-task-hooks.js";
 export * from "./validators/outbound-webhooks.js";
+export * from "./validators/alert-rules.js";
 export * from "./validators/notion-import.js";
 export * from "./validators/integration-keys.js";
 export { configureRailwaySshSchema, type ConfigureRailwaySsh, type RailwaySshSetup } from "./railway-connection.js";

@@ -9,6 +9,7 @@ import { emailRoutes, emailWebhookRoutes } from "./routes/email.js";
 import { mailboxRoutes } from "./routes/mailboxes.js";
 import { inboundTaskHookRoutes } from "./routes/inbound-task-hooks.js";
 import { outboundWebhookRoutes } from "./routes/outbound-webhooks.js";
+import { alertRuleRoutes } from "./routes/alert-rules.js";
 import { integrationKeyRoutes } from "./routes/integration-keys.js";
 import { toolActionDeliveryService } from "./services/tool-action-delivery.js";
 import { registerAssignedMcpGateway } from "./services/native-runtime/assigned-mcp-tools.js";
@@ -271,6 +272,7 @@ import {
 import { createPluginEventBus } from "./services/plugin-event-bus.js";
 import { addActivityListener, setPluginEventBus } from "./services/activity-log.js";
 import { startOutboundWebhookDispatch } from "./services/outbound-webhooks.js";
+import { startAlertRuleDispatch } from "./services/alert-rules.js";
 import { createPluginDevWatcher } from "./services/plugin-dev-watcher.js";
 import { createPluginHostServiceCleanup } from "./services/plugin-host-service-cleanup.js";
 import { pluginRegistryService } from "./services/plugin-registry.js";
@@ -1027,6 +1029,8 @@ export async function createApp(
   api.use(outboundWebhookRoutes(db, { publicBaseUrl: opts.authPublicBaseUrl }));
   api.use(integrationKeyRoutes(db));
   startOutboundWebhookDispatch(db, addActivityListener, { publicBaseUrl: opts.authPublicBaseUrl });
+  api.use(alertRuleRoutes(db));
+  startAlertRuleDispatch(db, addActivityListener, { publicBaseUrl: opts.authPublicBaseUrl });
   api.use(goalRoutes(db));
   api.use(strategyBoardRoutes(db));
   api.use(workflowTemplateRoutes(db, { pluginWorkerManager: workerManager }));
