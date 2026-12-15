@@ -24,37 +24,55 @@ describeEmbeddedPostgres("issue list excludeGoalKind and excludeOriginKindPrefix
 
   async function seed() {
     const { companyId, actor } = await seedCompanyWithBoardAccess(ctx.db, "Exclude goal kind");
-    const [goal] = await ctx.db.insert(goals).values({
-      companyId, title: "Grow revenue", level: "company", status: "active", kind: "objective",
+    // The company default goal: unfiled tasks land on it, as in live.
+    const [vision] = await ctx.db.insert(goals).values({
+      companyId, title: "Vision", level: "company", status: "active", kind: "vision",
     }).returning();
-    const [goalTask, kpiAlert, normal, defaultOrigin, otherOrigin] = await ctx.db.insert(issues).values([
-      { companyId, title: "Goal task", status: "todo", goalId: goal!.id },
+    const [objective, kpi, plain] = await ctx.db.insert(goals).values([
+      { companyId, title: "Grow revenue", level: "team", status: "active", kind: "objective", parentId: vision!.id },
+      { companyId, title: "Revenue KPI", level: "team", status: "active", kind: "kpi", parentId: vision!.id },
+      { companyId, title: "Plain goal", level: "team", status: "active", parentId: vision!.id },
+    ]).returning();
+    const svc = issueService(ctx.db);
+    const normal = await svc.create(companyId, { title: "Normal unfiled", status: "todo" });
+    expect(normal.goalId).toBe(vision!.id);
+    const [goalTask, kpiAlert, plainGoalTask, otherOrigin] = await ctx.db.insert(issues).values([
+      { companyId, title: "Goal task", status: "todo", goalId: objective!.id },
       {
-        companyId, title: "KPI alert", status: "todo", goalId: goal!.id,
+        companyId, title: "KPI alert", status: "todo", goalId: kpi!.id,
         originKind: "strategy_board_chair_alert",
       },
-      { companyId, title: "Normal unfiled", status: "todo", originKind: "manual" },
-      { companyId, title: "Default origin", status: "todo" },
+      { companyId, title: "Plain goal task", status: "todo", goalId: plain!.id },
       { companyId, title: "Board alert without goal", status: "todo", originKind: "strategy_board_chair_alert" },
     ]).returning();
     return {
       companyId,
       app: routeApp(ctx.db, actor, issueRoutes),
       ids: {
-        goalTask: goalTask!.id, kpiAlert: kpiAlert!.id, normal: normal!.id,
-        defaultOrigin: defaultOrigin!.id, otherOrigin: otherOrigin!.id,
+        normal: normal.id, goalTask: goalTask!.id, kpiAlert: kpiAlert!.id,
+        plainGoalTask: plainGoalTask!.id, otherOrigin: otherOrigin!.id,
       },
     };
   }
 
   const listIds = (body: Array<{ id: string }>) => body.map((issue) => issue.id).sort();
 
-  it("excludeGoalKind=true leaves out goal and KPI alert tasks and keeps normal unfiled tasks", async () => {
+  it("excludeGoalKind=objective,kpi leaves out goal and KPI alert tasks and keeps tasks on the default vision goal", async () => {
     const { companyId, app, ids } = await seed();
     const res = await request(app)
-      .get(`/api/companies/${companyId}/issues?projectId=none&excludeGoalKind=true`)
+      .get(`/api/companies/${companyId}/issues?projectId=none&excludeGoalKind=objective,kpi`)
       .expect(200);
-    expect(listIds(res.body)).toEqual([ids.normal, ids.defaultOrigin, ids.otherOrigin].sort());
+    expect(listIds(res.body)).toEqual([ids.normal, ids.plainGoalTask, ids.otherOrigin].sort());
+  });
+
+  it("rejects an unknown goal kind, including the old `true` form", async () => {
+    const { companyId, app } = await seed();
+    for (const value of ["true", "kpi,bogus"]) {
+      const res = await request(app)
+        .get(`/api/companies/${companyId}/issues?excludeGoalKind=${value}`)
+        .expect(400);
+      expect(res.body.error).toContain("excludeGoalKind");
+    }
   });
 
   it("excludeOriginKindPrefix leaves out matching origins and keeps default-origin tasks", async () => {
@@ -62,7 +80,7 @@ describeEmbeddedPostgres("issue list excludeGoalKind and excludeOriginKindPrefix
     const res = await request(app)
       .get(`/api/companies/${companyId}/issues?projectId=none&excludeOriginKindPrefix=strategy_board_`)
       .expect(200);
-    expect(listIds(res.body)).toEqual([ids.goalTask, ids.normal, ids.defaultOrigin].sort());
+    expect(listIds(res.body)).toEqual([ids.normal, ids.goalTask, ids.plainGoalTask].sort());
   });
 
   it("returns every task when the new params are absent", async () => {
@@ -72,12 +90,19 @@ describeEmbeddedPostgres("issue list excludeGoalKind and excludeOriginKindPrefix
   });
 
   it("count applies both filters", async () => {
-    const { companyId } = await seed();
+    const { companyId, app } = await seed();
     const svc = issueService(ctx.db);
-    expect(await svc.count(companyId, { projectId: null, excludeGoalKind: true })).toBe(3);
+    expect(await svc.count(companyId, { projectId: null, excludeGoalKinds: ["objective", "kpi"] })).toBe(3);
     expect(await svc.count(companyId, {
-      projectId: null, excludeGoalKind: true, excludeOriginKindPrefix: "strategy_board_",
+      projectId: null, excludeGoalKinds: ["objective", "kpi"], excludeOriginKindPrefix: "strategy_board_",
     })).toBe(2);
+    // The count route only serves attention=blocked; it accepts and checks the param too.
+    await request(app)
+      .get(`/api/companies/${companyId}/issues/count?attention=blocked&excludeGoalKind=kpi`)
+      .expect(200);
+    await request(app)
+      .get(`/api/companies/${companyId}/issues/count?attention=blocked&excludeGoalKind=true`)
+      .expect(400);
   });
 
   it("lists both names in the 400 error's validQueryNames", async () => {

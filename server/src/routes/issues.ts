@@ -55,7 +55,7 @@ import {
 } from "../services/entitlements.js";
 import { buildSelfHandoffGraceStopNote, decideReassignmentRunStop } from "../services/reassignment-handover.js";
 import { blankScreenshotWarning } from "../services/screenshot-blank-check.js";
-import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
+import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, GOAL_KINDS, type GoalKind, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
 } from "@greatstone/shared";
 import {
   validateExecutionReconciliation,
@@ -3604,6 +3604,19 @@ function parseIssueWorkQuery(value: unknown): IssueWorkFilter | null | undefined
   if (value === undefined || value === "") return undefined;
   return typeof value === "string" && (ISSUE_WORK_FILTERS as readonly string[]).includes(value)
     ? (value as IssueWorkFilter)
+    : null;
+}
+
+const EXCLUDE_GOAL_KIND_QUERY_ERROR = `excludeGoalKind must be a comma-separated list of goal kinds: ${GOAL_KINDS.join(", ")}`;
+
+/** `undefined` when absent, `null` when any entry is not a goal kind. */
+function parseGoalKindListQuery(value: unknown): GoalKind[] | null | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  const kinds = value.split(",").map((kind) => kind.trim()).filter(Boolean);
+  if (kinds.length === 0) return undefined;
+  return kinds.every((kind) => (GOAL_KINDS as readonly string[]).includes(kind))
+    ? [...new Set(kinds)] as GoalKind[]
     : null;
 }
 
@@ -9234,6 +9247,7 @@ export function issueRoutes(
       req.query.hasPlanDocument,
     );
     const work = parseIssueWorkQuery(req.query.work);
+    const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
     const includeLiveDescendantSummary = parseOptionalBooleanQuery(
       req.query.includeLiveDescendantSummary,
     );
@@ -9357,6 +9371,10 @@ export function issueRoutes(
       res.status(400).json({ error: ISSUE_WORK_QUERY_ERROR });
       return;
     }
+    if (excludeGoalKinds === null) {
+      res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
+      return;
+    }
     if (includeLiveDescendantSummary === null) {
       res.status(400).json({
         error:
@@ -9424,9 +9442,7 @@ export function issueRoutes(
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
       excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
-      excludeGoalKind:
-        req.query.excludeGoalKind === "true" ||
-        req.query.excludeGoalKind === "1",
+      excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
         req.query.includeRoutineExecutions === "true" ||
@@ -9629,6 +9645,7 @@ export function issueRoutes(
       req.query.hasPlanDocument,
     );
     const work = parseIssueWorkQuery(req.query.work);
+    const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
     if (attention !== "blocked") {
       res
         .status(400)
@@ -9651,6 +9668,10 @@ export function issueRoutes(
       res.status(400).json({ error: ISSUE_WORK_QUERY_ERROR });
       return;
     }
+    if (excludeGoalKinds === null) {
+      res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
+      return;
+    }
 
     const blockedCountFilters = {
       attention: "blocked",
@@ -9669,9 +9690,7 @@ export function issueRoutes(
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
       excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
-      excludeGoalKind:
-        req.query.excludeGoalKind === "true" ||
-        req.query.excludeGoalKind === "1",
+      excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
         req.query.includeRoutineExecutions === "true" ||
