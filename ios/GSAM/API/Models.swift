@@ -178,3 +178,96 @@ struct ChatComment: Decodable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     let deletedAt: Date?
 }
+
+// MARK: Decisions
+// Shapes follow packages/shared/src/types/decisions-feed.ts.
+
+struct DecisionCardRequest: Decodable, Equatable, Sendable {
+    let method: String
+    let path: String
+    let body: [String: JSONValue]
+    let clientRequestId: Bool?
+}
+
+struct DecisionCardInput: Decodable, Equatable, Sendable {
+    struct Option: Decodable, Equatable, Sendable {
+        let value: String
+        let label: String
+    }
+
+    /// `agent`: pick from the feed's agents. `text`: free text. `choice`: pick from `options`.
+    let field: String
+    let type: String
+    let label: String
+    let required: Bool
+    let options: [Option]?
+}
+
+struct DecisionCardAction: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let description: String
+    let recommended: Bool?
+    let disabledReason: String?
+    /// `request`: run `requests` in order. `link`: open `href`.
+    let type: String
+    let requests: [DecisionCardRequest]
+    let href: String?
+    let input: DecisionCardInput?
+}
+
+struct DecisionAgentRef: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
+struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
+    struct Why: Decodable, Equatable, Sendable {
+        let text: String
+        let waitingSince: Date?
+    }
+
+    struct Recommendation: Decodable, Equatable, Sendable {
+        let by: DecisionAgentRef?
+        let text: String
+        let actionId: String?
+    }
+
+    struct Question: Decodable, Equatable, Sendable {
+        struct Option: Decodable, Equatable, Sendable {
+            let id: String
+            let label: String
+            let description: String?
+            let recommended: Bool
+        }
+
+        let prompt: String
+        let options: [Option]
+    }
+
+    struct AtDesk: Decodable, Equatable, Sendable {
+        let command: String?
+    }
+
+    let id: String
+    let kind: String
+    let task: Subject?
+    let title: String
+    let decision: String
+    let why: Why
+    let recommendation: Recommendation?
+    let questions: [Question]
+    let reason: String
+    let waiting: DecisionAgentRef?
+    let nextStep: String
+    let severity: AttentionItem.Severity
+    let activityAt: Date
+    let actions: [DecisionCardAction]
+    let atDesk: AtDesk?
+}
+
+struct DecisionsFeed: Decodable, Equatable, Sendable {
+    let count: Int
+    let assignableAgents: [DecisionAgentRef]
+    let cards: [DecisionCard]
+}

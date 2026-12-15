@@ -152,6 +152,20 @@ struct GSAMClient: Sendable {
         return data
     }
 
+    // MARK: Decisions
+
+    /// Every card that needs the board, one per task (the website's Decisions).
+    func decisionsFeed(companyId: String) async throws -> DecisionsFeed {
+        try await send("GET", "/api/companies/\(companyId)/decisions-feed")
+    }
+
+    /// Sends one request a card action names, with the body the server gave.
+    func perform(_ request: DecisionCardRequest, body: [String: JSONValue]) async throws {
+        let path = request.path.hasPrefix("/api/") ? request.path : "/api" + request.path
+        let data = try JSONEncoder().encode(body)
+        let _: Ignored = try await send(request.method, path, rawBody: data)
+    }
+
     // MARK: Writes
 
     /// Creates a task in one company, as the signed-in user. The server
@@ -179,7 +193,8 @@ struct GSAMClient: Sendable {
         _ method: String,
         _ path: String,
         query: [String: String] = [:],
-        body: [String: String]? = nil
+        body: [String: String]? = nil,
+        rawBody: Data? = nil
     ) async throws -> Response {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw GSAMError.cannotReach
@@ -196,7 +211,10 @@ struct GSAMClient: Sendable {
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
+        if let rawBody {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = rawBody
+        } else if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         } else if method == "POST" {

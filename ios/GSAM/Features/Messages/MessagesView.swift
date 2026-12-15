@@ -76,7 +76,11 @@ struct MessagesView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .searchable(text: $model.search, prompt: "Search names and messages")
+            .searchable(
+                text: $model.search,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search names and messages"
+            )
             .refreshable { await model.load() }
             .overlay {
                 if model.visible.isEmpty {
@@ -104,6 +108,8 @@ struct MessagesView: View {
                 .padding(.vertical, 14)
         }
         .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        // Grows with text size, but never into a wall over the list.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .padding(.trailing, 16)
         .padding(.bottom, 12)
@@ -114,8 +120,47 @@ struct MessagesView: View {
 struct ConversationRow: View {
     let conversation: Conversation
     var showsCompany = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            regular
+        }
+    }
+
+    /// At the largest text sizes: name, then message, then time, full width.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Avatar(name: conversation.name, symbol: conversation.kind == .group ? "person.2" : nil,
+                       imagePath: conversation.avatarPath, size: 44, live: conversation.isWorking)
+                    .dynamicTypeSize(.large)
+                if conversation.unreadCount > 0 {
+                    CountBadge(count: conversation.unreadCount)
+                }
+                if conversation.muted {
+                    Image(systemName: "bell.slash").foregroundStyle(GS.mutedForeground).accessibilityLabel("Muted")
+                }
+            }
+            Text(conversation.name)
+                .font(GS.font(.body, .bold))
+                .foregroundStyle(GS.foreground)
+            Text(conversation.subtitle)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                .lineLimit(3)
+            if let at = conversation.lastMessageAt {
+                Text(ChatTime.listLabel(for: at))
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var regular: some View {
         HStack(alignment: .center, spacing: 14) {
             Avatar(
                 name: conversation.name,
@@ -133,6 +178,8 @@ struct ConversationRow: View {
                     Spacer(minLength: 8)
                     if let at = conversation.lastMessageAt {
                         Text(ChatTime.listLabel(for: at))
+                            .lineLimit(1)
+                            .fixedSize()
                             .font(GS.font(.footnote))
                             .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
                     }
