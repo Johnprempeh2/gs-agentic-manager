@@ -95,6 +95,7 @@ import { voiceCallRoutes } from "./routes/voice-calls.js";
 import { instanceSettingsService } from "./services/instance-settings.js";
 import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-calls/calls.js";
 import { synthesizeVoiceNote } from "./services/voice-calls/voice-notes.js";
+import { claudeSpokenRewriteRunner, rewriteForSpeech } from "./services/voice-calls/spoken-rewrite.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { agentWatchRoutes } from "./routes/agent-watches.js";
@@ -757,7 +758,15 @@ export async function createApp(
       const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
       const speech = speechClientFor(settings);
       if (!speech || !(await speech.health()).ok) return null;
-      return synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
+      // Said the way a person would say it, not the text read out (GRE-8692).
+      const spoken = await rewriteForSpeech(text, {
+        run: process.env.GSAM_PHONE_VOICE_REWRITE === "off"
+          ? null
+          : claudeSpokenRewriteRunner({ command: settings.brainCommand, model: "haiku", allowApiKey: settings.allowHostApiKey }),
+        signal: AbortSignal.timeout(45_000),
+        onError: (error) => logger.warn({ error: error instanceof Error ? error.message : String(error) }, "spoken rewrite failed; speaking the tidied reply"),
+      });
+      return synthesizeVoiceNote(speech, spoken.text, AbortSignal.timeout(120_000));
     },
   });
   if (opts.connectivityWatch) {

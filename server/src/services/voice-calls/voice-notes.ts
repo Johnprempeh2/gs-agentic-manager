@@ -186,7 +186,7 @@ export async function synthesizeVoiceNote(
   }
   const clips: Pcm[] = [];
   for (const chunk of speechChunks(spoken)) {
-    const { audio } = await speech.synthesize(chunk, signal);
+    const { audio } = await speech.synthesize(chunk, signal, { style: "note" });
     clips.push(readWav(audio));
   }
   const pcm = joinPcm(clips);
