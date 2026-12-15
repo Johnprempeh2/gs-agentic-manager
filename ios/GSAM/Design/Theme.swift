@@ -44,8 +44,10 @@ enum GS {
     }
 
     /// Montserrat at a Dynamic Type style, so text still follows the person's text size.
+    /// The base size is Apple's default for the style; `relativeTo` scales it
+    /// once, from the SwiftUI environment, so `.dynamicTypeSize` caps work.
     static func font(_ style: Font.TextStyle, _ weight: Weight = .regular) -> Font {
-        .custom(weight.rawValue, size: UIFont.preferredFont(forTextStyle: style.uiStyle).pointSize, relativeTo: style)
+        .custom(weight.rawValue, size: style.defaultPointSize, relativeTo: style)
     }
 
     static func font(size: CGFloat, _ weight: Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
@@ -99,19 +101,20 @@ extension UIColor {
 }
 
 private extension Font.TextStyle {
-    var uiStyle: UIFont.TextStyle {
+    /// Sizes at the default (Large) text setting.
+    var defaultPointSize: CGFloat {
         switch self {
-        case .largeTitle: .largeTitle
-        case .title: .title1
-        case .title2: .title2
-        case .title3: .title3
-        case .headline: .headline
-        case .subheadline: .subheadline
-        case .callout: .callout
-        case .footnote: .footnote
-        case .caption: .caption1
-        case .caption2: .caption2
-        default: .body
+        case .largeTitle: 34
+        case .title: 28
+        case .title2: 22
+        case .title3: 20
+        case .headline: 17
+        case .callout: 16
+        case .subheadline: 15
+        case .footnote: 13
+        case .caption: 12
+        case .caption2: 11
+        default: 17
         }
     }
 }

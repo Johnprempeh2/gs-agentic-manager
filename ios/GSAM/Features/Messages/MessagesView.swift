@@ -14,6 +14,7 @@ struct MessagesView: View {
             content
                 .background(GS.background)
                 .navigationTitle("Messages")
+                .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
                 }
