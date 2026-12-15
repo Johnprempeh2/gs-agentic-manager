@@ -628,6 +628,15 @@ type PaperclipWakeComment = {
   createdAt: string | null;
   authorType: string | null;
   authorId: string | null;
+  /** The chat message this comment replies to, as a short quote. */
+  replyTo: PaperclipWakeCommentReplyTo | null;
+};
+
+type PaperclipWakeCommentReplyTo = {
+  commentId: string | null;
+  authorType: string | null;
+  authorId: string | null;
+  excerpt: string;
 };
 
 type PaperclipWakePlanReviewAuthor = {
@@ -1057,6 +1066,26 @@ function normalizePaperclipWakeComment(
     createdAt: asString(comment.createdAt, "").trim() || null,
     authorType: asString(author.type, "").trim() || null,
     authorId: asString(author.id, "").trim() || null,
+    replyTo: normalizePaperclipWakeCommentReplyTo(comment.replyTo),
+  };
+}
+
+function normalizePaperclipWakeCommentReplyTo(
+  value: unknown,
+): PaperclipWakeCommentReplyTo | null {
+  const replyTo = parseObject(value);
+  const excerpt = asString(replyTo.excerpt, "").replace(/\s+/g, " ").trim();
+  if (!excerpt) return null;
+  const authorType = asString(replyTo.authorType, "").trim() || null;
+  return {
+    commentId: asString(replyTo.commentId, "").trim() || null,
+    authorType,
+    authorId:
+      (authorType === "agent"
+        ? asString(replyTo.authorAgentId, "")
+        : asString(replyTo.authorUserId, "")
+      ).trim() || null,
+    excerpt,
   };
 }
 
@@ -3294,8 +3323,17 @@ function renderPaperclipWakePromptBody(
         : (comment.authorType ?? "unknown");
       lines.push(
         `${index + 1}. comment ${comment.id ?? "unknown"} at ${comment.createdAt ?? "unknown"} by ${authorLabel}`,
-        comment.body,
       );
+      if (comment.replyTo) {
+        const quoted = comment.replyTo;
+        const quotedAuthor = quoted.authorId
+          ? `${quoted.authorType ?? "unknown"} ${quoted.authorId}`
+          : (quoted.authorType ?? "unknown");
+        lines.push(
+          `Replying to: "${quoted.excerpt}" (comment ${quoted.commentId ?? "unknown"} by ${quotedAuthor})`,
+        );
+      }
+      lines.push(comment.body);
       if (comment.bodyTruncated) {
         lines.push("[comment body truncated]");
       }

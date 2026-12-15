@@ -20776,6 +20776,7 @@ export function issueRoutes(
           attachmentIds: req.body.attachmentIds,
           clientRequestId: actor.actorType === "user" ? req.body.clientRequestId : undefined,
           mirrorToSlack: actor.actorType === "user",
+          ...(req.body.replyToCommentId ? { replyToCommentId: req.body.replyToCommentId } : {}),
           sourceTrust,
         };
         let txResult: {
@@ -20889,6 +20890,7 @@ export function issueRoutes(
           attachmentIds: req.body.attachmentIds,
           clientRequestId: actor.actorType === "user" ? req.body.clientRequestId : undefined,
           mirrorToSlack: actor.actorType === "user",
+          ...(req.body.replyToCommentId ? { replyToCommentId: req.body.replyToCommentId } : {}),
           authorizationReason: commentAuthorizationReason,
           sourceTrust: await sourceTrustForActorWrite(currentIssue, actor),
         };

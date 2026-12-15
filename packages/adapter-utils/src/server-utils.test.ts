@@ -4153,3 +4153,54 @@ describe("runtime skill assignment boundaries", () => {
     }
   });
 });
+
+describe("renderPaperclipWakePrompt chat replies", () => {
+  const wake = (replyTo: unknown) => ({
+    reason: "issue_commented",
+    issue: { id: "issue-1", identifier: "GRE-1", title: "Chat", status: "in_progress", priority: "medium" },
+    commentIds: ["comment-2"],
+    latestCommentId: "comment-2",
+    comments: [
+      {
+        id: "comment-2",
+        issueId: "issue-1",
+        body: "What did you mean by this?",
+        bodyTruncated: false,
+        createdAt: "2026-12-15T12:00:00.000Z",
+        author: { type: "user", id: "user-1" },
+        replyTo,
+      },
+    ],
+    fallbackFetchNeeded: false,
+  });
+
+  it("shows the quoted message above the reply", () => {
+    const prompt = renderPaperclipWakePrompt(
+      wake({
+        commentId: "comment-1",
+        authorType: "agent",
+        authorAgentId: "agent-1",
+        authorUserId: null,
+        excerpt: "The first draft is ready.",
+      }),
+    );
+    expect(prompt).toContain(
+      'Replying to: "The first draft is ready." (comment comment-1 by agent agent-1)\nWhat did you mean by this?',
+    );
+    const normalized = JSON.parse(stringifyPaperclipWakePayload(wake({
+      commentId: "comment-1",
+      authorType: "agent",
+      authorAgentId: "agent-1",
+      excerpt: "The first draft is ready.",
+    })) ?? "{}");
+    expect(normalized.comments[0].replyTo).toMatchObject({ excerpt: "The first draft is ready." });
+  });
+
+  it("renders a plain message when there is no quote", () => {
+    for (const replyTo of [null, undefined, { commentId: "comment-1", excerpt: "  " }]) {
+      const prompt = renderPaperclipWakePrompt(wake(replyTo));
+      expect(prompt).toContain("What did you mean by this?");
+      expect(prompt).not.toContain("Replying to:");
+    }
+  });
+});

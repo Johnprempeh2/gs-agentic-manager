@@ -49,8 +49,14 @@ function stripActionSignals(response: string): string {
  * (history injection). Tagged turns with `</turn` neutralized keep each body
  * inside exactly one turn no matter what it contains.
  */
-function serializeTurn(role: "user" | "assistant", body: string): string {
-  const safeBody = body.replace(/<(\/?turn\b)/gi, "&lt;$1");
+export function serializeTurn(
+  role: "user" | "assistant",
+  body: string,
+  replyTo?: { excerpt: string } | null,
+): string {
+  // A reply to an earlier message carries a short quote of it first.
+  const text = replyTo?.excerpt ? `Replying to: "${replyTo.excerpt}"\n${body}` : body;
+  const safeBody = text.replace(/<(\/?turn\b)/gi, "&lt;$1");
   return `<turn role="${role}">\n${safeBody}\n</turn>`;
 }
 
@@ -183,11 +189,18 @@ export function boardChatRoutes(
       return;
     }
 
-    const { companyId, message, taskId, attachmentIds: rawAttachmentIds } = req.body as {
+    const {
+      companyId,
+      message,
+      taskId,
+      attachmentIds: rawAttachmentIds,
+      replyToCommentId: rawReplyToCommentId,
+    } = req.body as {
       companyId?: string;
       message?: string;
       taskId?: string;
       attachmentIds?: unknown;
+      replyToCommentId?: unknown;
     };
 
     if (!companyId || !message) {
@@ -286,17 +299,25 @@ export function boardChatRoutes(
     // Persist the user's message. Use the authenticated board/user actor so
     // attribution and author-type checks pass; "board" (the local fallback)
     // is distinct from the "board-concierge" sentinel used for replies.
-    await issueSvc.addComment(resolvedIssueId, storedMessage, {
-      agentId: actor.agentId ?? undefined,
-      userId: actor.agentId ? undefined : actor.actorId,
-      runId: actor.runId,
-    });
+    // A reply to a message that is gone or on another chat is saved as a plain message.
+    await issueSvc.addComment(
+      resolvedIssueId,
+      storedMessage,
+      {
+        agentId: actor.agentId ?? undefined,
+        userId: actor.agentId ? undefined : actor.actorId,
+        runId: actor.runId,
+      },
+      {
+        replyToCommentId: typeof rawReplyToCommentId === "string" ? rawReplyToCommentId : null,
+      },
+    );
 
     // Build conversation history from recent comments (oldest first).
     const comments = await issueSvc.listComments(resolvedIssueId, { order: "asc" });
     const recent = comments.slice(-20);
     const history = recent
-      .map((c) => serializeTurn(isConciergeReply(c) ? "assistant" : "user", c.body))
+      .map((c) => serializeTurn(isConciergeReply(c) ? "assistant" : "user", c.body, c.replyTo))
       .join("\n\n");
 
     const systemPrompt = loadBoardSkill();
