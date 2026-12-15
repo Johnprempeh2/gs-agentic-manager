@@ -202,12 +202,31 @@ export async function synthesizeVoiceNote(
 /** Marks a phone message's transcript so a retried delivery does not add it twice. */
 export const VOICE_NOTE_TRANSCRIPT_PREFIX = "Voice note, transcribed:";
 
+/** What the agent reads when a voice note arrived but no words came out of it (GRE-8691). */
+export const VOICE_NOTE_UNTRANSCRIBED_LINE = "Voice note received but could not be transcribed.";
+
+/**
+ * Messages puts U+FFFC (object replacement character) in the text where an
+ * attachment sits; on its own it reads as an empty box.
+ */
+function withoutAttachmentPlaceholders(body: string): string {
+  return body.replace(/￼/gu, "").replace(VOICE_NOTE_UNTRANSCRIBED_LINE, "").trim();
+}
+
 /** Adds a voice note's transcript to the message it came with. */
 export function withVoiceNoteTranscript(body: string, transcripts: string[]): string {
   const said = transcripts.map((text) => text.trim()).filter(Boolean);
   if (said.length === 0 || body.includes(VOICE_NOTE_TRANSCRIPT_PREFIX)) return body;
   const note = `${VOICE_NOTE_TRANSCRIPT_PREFIX} "${said.join(" ")}"`;
-  return body.trim() ? `${body.trim()}\n\n${note}` : note;
+  const text = withoutAttachmentPlaceholders(body);
+  return text ? `${text}\n\n${note}` : note;
+}
+
+/** Says plainly that a voice note came but could not be written out. */
+export function withUntranscribedVoiceNote(body: string): string {
+  if (body.includes(VOICE_NOTE_TRANSCRIPT_PREFIX) || body.includes(VOICE_NOTE_UNTRANSCRIBED_LINE)) return body;
+  const text = withoutAttachmentPlaceholders(body);
+  return text ? `${text}\n\n${VOICE_NOTE_UNTRANSCRIBED_LINE}` : VOICE_NOTE_UNTRANSCRIBED_LINE;
 }
 
 /** Longest reply, in characters, that is also sent as a voice note; longer ones stay text only. */

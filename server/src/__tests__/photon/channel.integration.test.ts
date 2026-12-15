@@ -933,7 +933,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const t = await setup(false, { transcribeVoiceNote });
     await t.start();
     await t.qualify();
-    const audio = Buffer.from("caf voice note bytes");
+    const audio = Buffer.concat([Buffer.from("caff\u0000\u0001\u0000\u0000", "latin1"), Buffer.from("caf voice note bytes")]);
     const event = photonEvent(3, t.f.chat, "");
     event.message.content.attachments.push({
       guid: "voice-guid",
@@ -966,6 +966,89 @@ describe.sequential("iMessage Photon channel control plane", () => {
       .from(issueComments)
       .where(eq(issueComments.id, link.commentId!));
     expect(comment.body).toContain('Voice note, transcribed: "Can you send me the Northwind deck?"');
+  }, 30_000);
+  // GRE-8691: the shape Photon really delivered for John's voice note on
+  // 15 Dec. Messages gives the .caf no MIME type, so Photon says
+  // application/octet-stream, and the text is only U+FFFC.
+  function realVoiceNote(t: Awaited<ReturnType<typeof setup>>, audio: Buffer) {
+    const event = photonEvent(3, t.f.chat, "\uFFFC");
+    event.message.content.attachments.push({
+      guid: "spc-att-3a67da90-80ae-48e4-be02-1ee7282facbf",
+      fileName: "Audio Message.caf",
+      mimeType: "application/octet-stream",
+      uti: "com.apple.coreaudio-format",
+      totalBytes: audio.length,
+      transferState: "finished",
+      isOutgoing: false,
+      isHidden: false,
+      isSticker: false,
+    } as any);
+    (event.message as any).isAudioMessage = true;
+    t.f.client.attachments.downloadStream.mockImplementation(() =>
+      stream([
+        { type: "header", info: { guid: "spc-att-3a67da90-80ae-48e4-be02-1ee7282facbf", totalBytes: audio.length } },
+        { type: "primaryChunk", data: audio },
+      ]),
+    );
+    return event;
+  }
+  async function voiceNoteComment(t: Awaited<ReturnType<typeof setup>>, messageGuid: string) {
+    const [link] = await db
+      .select()
+      .from(chatMessageLinks)
+      .where(and(eq(chatMessageLinks.endpointId, t.endpoint.id), eq(chatMessageLinks.providerMessageId, messageGuid)));
+    const [comment] = await db
+      .select({ body: issueComments.body })
+      .from(issueComments)
+      .where(eq(issueComments.id, link.commentId!));
+    const files = await db
+      .select({ contentType: assets.contentType, originalFilename: assets.originalFilename })
+      .from(issueAttachments)
+      .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+      .where(eq(issueAttachments.issueCommentId, link.commentId!));
+    return { body: comment.body, files };
+  }
+  const cafVoiceNote = Buffer.concat([
+    Buffer.from("caff\u0000\u0001\u0000\u0000desc", "latin1"),
+    Buffer.alloc(32),
+    Buffer.from("opus voice note frames"),
+  ]);
+  it("writes out an iMessage voice note that Photon sends as application/octet-stream", async () => {
+    const transcribeVoiceNote = vi.fn(async () => "Can you hear this one?");
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, cafVoiceNote);
+    await t.deliver(event);
+    expect(transcribeVoiceNote).toHaveBeenCalledWith(cafVoiceNote, "audio/x-caf");
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(body).toBe('Voice note, transcribed: "Can you hear this one?"');
+    expect(files).toEqual([{ contentType: "audio/x-caf", originalFilename: "Audio Message.caf" }]);
+  }, 30_000);
+  it("tells the agent a voice note could not be transcribed instead of leaving an empty box", async () => {
+    const transcribeVoiceNote = vi.fn(async () => {
+      throw new Error("Speech to text failed (500)");
+    });
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, cafVoiceNote);
+    await t.deliver(event);
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(body).toBe("Voice note received but could not be transcribed.");
+    expect(files).toEqual([{ contentType: "audio/x-caf", originalFilename: "Audio Message.caf" }]);
+  }, 30_000);
+  it("does not store bytes that only pretend to be a voice note", async () => {
+    const transcribeVoiceNote = vi.fn(async () => "never");
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, Buffer.from("<html>not audio</html>"));
+    await t.deliver(event);
+    expect(transcribeVoiceNote).not.toHaveBeenCalled();
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(files).toEqual([]);
+    expect(body).toBe("Voice note received but could not be transcribed.");
   }, 30_000);
   it("retries a delayed HEIC after restart without another comment or a premature wake", async () => {
     const t = await setup();

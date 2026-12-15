@@ -35,6 +35,7 @@ import {
   normalizeContentType,
 } from "../../attachment-types.js";
 import { markdownToPhoneText } from "./phone-text.js";
+import { photonAttachmentContentType } from "./media.js";
 
 export interface PhotonThread {
   lineId: string;
@@ -291,16 +292,17 @@ export class PhotonChatAdapter implements Adapter<PhotonThread, PhotonMessage> {
           messageGuid: raw.guid,
           attachmentGuid: a.guid,
         };
+        const mimeType = photonAttachmentContentType(a);
         return {
-          type: a.mimeType.startsWith("image/")
+          type: mimeType.startsWith("image/")
             ? "image"
-            : a.mimeType.startsWith("audio/")
+            : mimeType.startsWith("audio/")
               ? "audio"
-              : a.mimeType.startsWith("video/")
+              : mimeType.startsWith("video/")
                 ? "video"
                 : "file",
           name: a.fileName,
-          mimeType: a.mimeType,
+          mimeType,
           size: a.totalBytes,
           fetchMetadata: {
             kind: locator.kind,

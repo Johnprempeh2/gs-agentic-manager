@@ -12,7 +12,7 @@ vi.mock("sharp", async (importOriginal) => {
 });
 
 const { default: sharp } = await import("sharp");
-const { detectPhotonRasterFormat, validatePhotonImage } = await import(
+const { detectPhotonRasterFormat, photonAttachmentContentType, validatePhotonAudio, validatePhotonImage } = await import(
   "../../services/photon/media.js"
 );
 
@@ -91,5 +91,27 @@ describe("Photon image input validation", () => {
     await validatePhotonImage(png, "image/png");
     await validatePhotonImage(jpeg, "image/jpg");
     expect(sharpCalls.count).toBe(2);
+  });
+});
+
+describe("Photon voice notes (GRE-8691)", () => {
+  it("reads the audio type of a voice note Photon declares as octet-stream", () => {
+    const note = { fileName: "Audio Message.caf", mimeType: "application/octet-stream", uti: "com.apple.coreaudio-format" };
+    expect(photonAttachmentContentType(note)).toBe("audio/x-caf");
+    expect(photonAttachmentContentType({ ...note, uti: "" })).toBe("audio/x-caf");
+    expect(photonAttachmentContentType({ fileName: "Audio Message.amr", mimeType: "", uti: "org.3gpp.adaptive-multi-rate-audio" })).toBe("audio/amr");
+    expect(photonAttachmentContentType({ fileName: "Memo.m4a", mimeType: "application/octet-stream", uti: "" })).toBe("audio/mp4");
+    expect(photonAttachmentContentType({ fileName: "photo.jpg", mimeType: "image/jpeg", uti: "public.jpeg" })).toBe("image/jpeg");
+    expect(photonAttachmentContentType({ fileName: "data.bin", mimeType: "application/octet-stream", uti: "public.data" })).toBe("application/octet-stream");
+  });
+
+  it("accepts real audio signatures and refuses bytes that only claim to be audio", () => {
+    expect(() => validatePhotonAudio(Buffer.from("caff\u0000\u0001\u0000\u0000", "latin1"), "audio/x-caf")).not.toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("#!AMR\n\u0000", "latin1"), "audio/amr")).not.toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("\u0000\u0000\u0000\u0018ftypM4A ", "latin1"), "audio/mp4")).not.toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("<html></html>"), "audio/x-caf")).toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("<html></html>"), "audio/amr")).toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("<html></html>"), "audio/mp4")).toThrow();
+    expect(() => validatePhotonAudio(Buffer.from("<html></html>"), "text/plain")).not.toThrow();
   });
 });
