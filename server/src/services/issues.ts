@@ -216,6 +216,7 @@ import { buildIssueChanges } from "./issue-change-receipt.js";
 import { projectSafeChatPublication } from "./chat-publication-projection.js";
 import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-interaction-resolution.js";
 import { listOpenBlockedDependents } from "./issue-blocker-handoff.js";
+import { loadCommentReplyTargets, replyTargetFor, resolveReplyToCommentId } from "./issue-comment-replies.js";
 import { parseStatusFilter } from "../lib/status-filter.js";
 
 const ALL_ISSUE_STATUSES = [
@@ -12804,9 +12805,14 @@ export function issueService(db: Db) {
         comments[0]?.companyId ?? "",
         comments.map((comment) => comment.id),
       );
+      const replyTargets = await loadCommentReplyTargets(db, comments);
       return enrichedComments.map((comment) =>
         redactIssueComment(
-          { ...comment, chatDelivery: chatDeliveries.get(comment.id) ?? null },
+          {
+            ...comment,
+            chatDelivery: chatDeliveries.get(comment.id) ?? null,
+            replyTo: replyTargetFor(comment, replyTargets),
+          },
           censorUsernameInLogs,
         ),
       );
@@ -12959,6 +12965,8 @@ export function issueService(db: Db) {
         clientRequestId?: string;
         /** Server-only: authenticated GS Agentic Manager messages also belong in the Slack thread. */
         mirrorToSlack?: boolean;
+        /** Reply to this message on the same task; ignored when it is gone or elsewhere. */
+        replyToCommentId?: string | null;
       },
       dbOrTx: any = db,
     ): Promise<IssueComment> {
@@ -13182,6 +13190,11 @@ export function issueService(db: Db) {
               )
             : (options?.metadata ?? null),
         );
+      const replyToCommentId = await resolveReplyToCommentId(dbOrTx, {
+        companyId: issue.companyId,
+        issueId,
+        replyToCommentId: options?.replyToCommentId,
+      });
       let comment: typeof issueComments.$inferSelect | null = null;
       if (createdByRunId) {
         const existing = await dbOrTx
@@ -13299,6 +13312,7 @@ export function issueService(db: Db) {
             clientRequestId: options?.clientRequestId ?? null,
             presentation,
             metadata,
+            replyToCommentId,
             sourceTrust: resolvedSourceTrust ?? null,
             ...(createdAt && !Number.isNaN(createdAt.getTime())
               ? { createdAt }
@@ -13641,7 +13655,11 @@ export function issueService(db: Db) {
         }
       }
 
-      return redactIssueComment(comment, currentUserRedactionOptions.enabled);
+      const replyTargets = await loadCommentReplyTargets(dbOrTx, [comment]);
+      return redactIssueComment(
+        { ...comment, replyTo: replyTargetFor(comment, replyTargets) },
+        currentUserRedactionOptions.enabled,
+      );
     },
 
     createAttachment: async (input: {

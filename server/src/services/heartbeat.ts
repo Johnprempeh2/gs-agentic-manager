@@ -648,6 +648,7 @@ import {
   redactQuarantinedBodyForHigherTrust,
   sanitizeQuarantinedCommentForHigherTrust,
 } from "./source-trust.js";
+import { loadCommentReplyTargets, replyTargetFor } from "./issue-comment-replies.js";
 import {
   redactCurrentUserText,
   redactCurrentUserValue,
@@ -8106,6 +8107,8 @@ export async function buildPaperclipWakePayload(input: {
             authorUserId: issueComments.authorUserId,
             presentation: issueComments.presentation,
             metadata: issueComments.metadata,
+            companyId: issueComments.companyId,
+            replyToCommentId: issueComments.replyToCommentId,
             deletedAt: issueComments.deletedAt,
             deletedByType: issueComments.deletedByType,
             deletedByAgentId: issueComments.deletedByAgentId,
@@ -8122,6 +8125,9 @@ export async function buildPaperclipWakePayload(input: {
               inArray(issueComments.id, commentIds),
             ),
           );
+  const replyTargets = await loadCommentReplyTargets(input.db, commentRows, {
+    hideQuarantined: !input.exposeLowTrustRaw,
+  });
 
   const commentsById = new Map(
     commentRows.map((comment) => [comment.id, comment]),
@@ -8187,6 +8193,7 @@ export async function buildPaperclipWakePayload(input: {
       bodyTruncated,
       presentation: deletedAt ? null : (safeRow.presentation ?? null),
       metadata: deletedAt ? null : (safeRow.metadata ?? null),
+      replyTo: deletedAt ? null : replyTargetFor(row, replyTargets),
       deletedAt: deletedAt ? deletedAt.toISOString() : null,
       deletedByType: deletedAt ? (row.deletedByType ?? null) : null,
       deletedByAgentId: deletedAt ? (row.deletedByAgentId ?? null) : null,

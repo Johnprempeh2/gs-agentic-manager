@@ -4,7 +4,7 @@ import type {
 } from "@greatstone/shared";
 import { useCopyAction } from "@/lib/use-copy-action";
 import { IssueChatFeedbackButtons } from "@/components/AgentBubbleActionRow";
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, Reply, X } from "lucide-react";
 
 /** Feedback-vote wiring for an agent bubble, resolved per comment by the host. */
 export interface TaskChatBubbleFeedback {
@@ -28,9 +28,12 @@ export interface TaskChatBubbleFeedback {
 export function TaskChatBubbleActions({
   copyText,
   feedback,
+  onReply,
 }: {
   copyText: string;
   feedback?: TaskChatBubbleFeedback | null;
+  /** Reply to this message: the composer quotes it. */
+  onReply?: () => void;
 }) {
   const { copied, failed, copy } = useCopyAction(2000);
   const label = failed ? "Couldn’t copy message" : "Copy message";
@@ -54,6 +57,17 @@ export function TaskChatBubbleActions({
           <Copy className="h-3.5 w-3.5" />
         )}
       </button>
+      {onReply ? (
+        <button
+          type="button"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          title="Reply"
+          aria-label="Reply"
+          onClick={onReply}
+        >
+          <Reply className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
       {feedback ? (
         <IssueChatFeedbackButtons
           activeVote={feedback.activeVote}

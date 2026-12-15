@@ -33,6 +33,33 @@ describe("commentsToTaskChatItems", () => {
     expect(items[0]).toMatchObject({ author: "human", fromOtherUser: undefined });
   });
 
+  it("names the quoted message on a chat reply (GRE-8705)", () => {
+    const items = commentsToTaskChatItems([{
+      id: "c2",
+      body: "What did you mean?",
+      authorType: "user",
+      authorUserId: "john",
+      replyToCommentId: "c1",
+      replyTo: { commentId: "c1", authorType: "agent", authorAgentId: "agent-1", authorUserId: null, excerpt: "The draft is ready." },
+      createdAt: "2026-12-15T12:00:00Z",
+    } as unknown as IssueChatComment, {
+      id: "c3",
+      body: "Plain message",
+      authorType: "user",
+      authorUserId: "john",
+      replyTo: null,
+      createdAt: "2026-12-15T12:01:00Z",
+    } as unknown as IssueChatComment], {
+      currentUserId: "john",
+      agentMap: new Map([["agent-1", { id: "agent-1", name: "Everest" } as never]]),
+    });
+    expect(items[0]).toMatchObject({
+      replyTo: { commentId: "c1", name: "Everest", excerpt: "The draft is ready." },
+    });
+    expect(items[1]).toMatchObject({ text: "Plain message" });
+    expect((items[1] as { replyTo?: unknown }).replyTo).toBeUndefined();
+  });
+
   it("carries inbound channel attribution into the human bubble", () => {
     expect(commentsToTaskChatItems([{
       id: "photon-comment",

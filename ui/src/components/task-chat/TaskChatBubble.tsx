@@ -40,6 +40,8 @@ import type { TaskChatMessageItem } from "./task-chat-model";
 import { attachmentThumbnailSrc } from "../../lib/issue-attachments";
 import { safeNavigableUrl } from "@/lib/safe-url";
 import { AttachmentThumbnail } from "../AttachmentThumbnail";
+import { ChatReplyButton, ChatReplyQuote } from "../ChatReplyQuote";
+import { useTaskChatReply } from "./task-chat-reply";
 
 interface TaskChatBubbleProps {
   item: TaskChatMessageItem;
@@ -168,6 +170,8 @@ function TaskChatBubbleContent({
   onTryAgainNoLiveExecutionPath,
   tryAgainNoLiveExecutionPathPending,
 }: TaskChatBubbleProps) {
+  // A person's message gets Reply here; agent bubbles carry it in their actions.
+  const pickReply = useTaskChatReply();
   const streamlined = useStreamlinedTaskChatPresentation();
   // Task attachments share the page gallery; standalone images retain the bubble viewer.
   const openIssueGallery = useContext(IssueGalleryContext);
@@ -203,6 +207,7 @@ function TaskChatBubbleContent({
   const isOtherHuman = isHuman && Boolean(item.fromOtherUser);
   const isOwnHuman = isHuman && !isOtherHuman;
   const sentFromIMessage = isHuman && item.sourceChannel === "imessage-photon";
+  const onReply = pickReply && isHuman && !item.optimistic ? () => pickReply(item) : undefined;
   const deliveryNotice = chatDeliveryNotice(item.chatDelivery);
   // Non-image file references ("[name](/api/attachments/…/content)") render as
   // attachment chips under the bubble; link-only lines leave the body text.
@@ -249,7 +254,7 @@ function TaskChatBubbleContent({
   return (
     <div
       className={cn(
-        "flex w-full flex-col gap-1",
+        "group/reply flex w-full flex-col gap-1",
         animateEntry && "tc-enter-bubble",
         isOwnHuman ? "items-end" : "items-start",
       )}
@@ -308,6 +313,7 @@ function TaskChatBubbleContent({
                 : "w-full bg-transparent px-1 text-foreground",
           )}
         >
+          {item.replyTo ? <ChatReplyQuote target={item.replyTo} own={isOwnHuman} /> : null}
           <MarkdownBody
             // The human bubble sits on the solid --liveness-blue accent, so the
             // prose body text must follow the bubble's `text-white` rather than
@@ -482,12 +488,16 @@ function TaskChatBubbleContent({
             ) : null}
           </div>
         )
-      ) : item.timestamp || sentFromIMessage ? (
+      ) : item.timestamp || sentFromIMessage || onReply ? (
         // Timestamps are always visible (round 9) — no longer hover-revealed.
-        <span className="px-1 text-(length:--text-micro) text-muted-foreground">
-          {sentFromIMessage ? "Sent from iMessage" : null}
-          {sentFromIMessage && item.timestamp ? " · " : null}
-          {item.timestamp}
+        <span className="flex items-center gap-1">
+          {onReply && isOwnHuman ? <ChatReplyButton onReply={onReply} /> : null}
+          <span className="px-1 text-(length:--text-micro) text-muted-foreground">
+            {sentFromIMessage ? "Sent from iMessage" : null}
+            {sentFromIMessage && item.timestamp ? " · " : null}
+            {item.timestamp}
+          </span>
+          {onReply && !isOwnHuman ? <ChatReplyButton onReply={onReply} /> : null}
         </span>
       ) : null}
       {deliveryNotice ? (

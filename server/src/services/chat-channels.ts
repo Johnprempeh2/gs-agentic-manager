@@ -17056,12 +17056,33 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             updatedAt: new Date(),
           })
           .where(eq(chatEndpoints.id, taskEndpoint.id));
+        // An iMessage swipe-reply names the message it answers by guid; link it
+        // to that message's comment in this conversation, if there is one.
+        const inboundReply =
+          endpoint.provider === "imessage-photon"
+            ? photonReplyReference(message.raw)
+            : null;
+        const replyToCommentId = inboundReply
+          ? await taskTx
+              .select({ commentId: chatMessageLinks.commentId })
+              .from(chatMessageLinks)
+              .where(
+                and(
+                  eq(chatMessageLinks.endpointId, endpoint.id),
+                  eq(chatMessageLinks.conversationId, conversation!.id),
+                  eq(chatMessageLinks.providerMessageId, inboundReply.guid),
+                ),
+              )
+              .limit(1)
+              .then((rows) => rows[0]?.commentId ?? null)
+          : null;
         comment = await issuesSvc.addComment(
           conversation!.issueId,
           body.slice(0, MAX_INBOUND_TEXT),
           taskUserId ? { userId: taskUserId } : {},
           {
             authorType: taskUserId ? "user" : "system",
+            replyToCommentId,
             metadata: {
               version: 1,
               ...(endpoint.provider === "imessage-photon"
@@ -34328,11 +34349,39 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       );
       let replyTo = reply?.guid ?? null;
       if (!reply) {
-        const sourceRunId = await receiptReactionCompletionRunId(
-          db,
-          input.publication,
-          input.payload,
-        );
+        // An agent message that replies to a specific chat message threads
+        // under that message (its first part) when it was sent in this chat.
+        const quoted = input.publication.commentId
+          ? await db
+              .select({ guid: chatMessageLinks.providerMessageId })
+              .from(issueComments)
+              .innerJoin(
+                chatMessageLinks,
+                and(
+                  eq(chatMessageLinks.companyId, input.endpoint.companyId),
+                  eq(chatMessageLinks.endpointId, input.endpoint.id),
+                  eq(chatMessageLinks.conversationId, input.conversation.id),
+                  eq(chatMessageLinks.commentId, issueComments.replyToCommentId),
+                ),
+              )
+              .where(
+                and(
+                  eq(issueComments.id, input.publication.commentId),
+                  eq(issueComments.companyId, input.endpoint.companyId),
+                ),
+              )
+              .orderBy(asc(chatMessageLinks.createdAt))
+              .limit(1)
+              .then((rows) => rows[0] ?? null)
+          : null;
+        const sourceRunId = quoted
+          ? null
+          : await receiptReactionCompletionRunId(
+              db,
+              input.publication,
+              input.payload,
+            );
+        if (quoted) replyTo = quoted.guid;
         if (sourceRunId) {
           const source = await db
             .select({ guid: chatMessageLinks.providerMessageId })

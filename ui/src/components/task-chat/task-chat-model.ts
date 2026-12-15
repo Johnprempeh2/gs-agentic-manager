@@ -117,6 +117,8 @@ export interface TaskChatMessageItem {
   /** False when the previous message came from the same other member (grouped). */
   showAuthorName?: boolean;
   text: string;
+  /** The message this one replies to, shown as a small quote above the text. */
+  replyTo?: { commentId: string; name: string; excerpt: string };
   /** Runner-authored output channel. Legacy adapters leave this unset. */
   channel?: "progress" | "final" | "unknown";
   /** Transport attribution for an inbound human comment. */

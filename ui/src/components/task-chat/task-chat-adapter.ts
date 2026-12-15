@@ -69,6 +69,21 @@ export function formatTaskChatCommentTimestamp(
   return formatTaskChatTimestamp(comment.createdAt);
 }
 
+/** Who wrote a quoted message, as the reply quote names them. */
+function replyAuthorName(
+  quoted: NonNullable<IssueChatComment["replyTo"]>,
+  ctx: TaskChatAdapterContext,
+): string {
+  if (quoted.authorAgentId) return ctx.agentMap?.get(quoted.authorAgentId)?.name || "Agent";
+  if (!quoted.authorUserId) return "System";
+  if (ctx.currentUserId && quoted.authorUserId === ctx.currentUserId) return "You";
+  return (
+    ctx.userProfileMap?.get(quoted.authorUserId)?.label?.trim() ||
+    ctx.userLabelMap?.get(quoted.authorUserId) ||
+    "Team member"
+  );
+}
+
 export function commentsToTaskChatItems(
   comments: IssueChatComment[],
   ctx: TaskChatAdapterContext = {},
@@ -152,6 +167,13 @@ export function commentsToTaskChatItems(
       showAuthorName,
       agent:effectiveAgentId(comment) ? ctx.agentMap?.get(effectiveAgentId(comment)!) ?? { id: effectiveAgentId(comment)! } : undefined,
       text: comment.body,
+      replyTo: comment.replyTo
+        ? {
+            commentId: comment.replyTo.commentId,
+            name: replyAuthorName(comment.replyTo, ctx),
+            excerpt: comment.replyTo.excerpt,
+          }
+        : undefined,
       sourceChannel: kind === "human" ? comment.metadata?.sourceChannel : undefined,
       chatDelivery: comment.chatDelivery ?? undefined,
       outreach: kind === "agent" ? comment.metadata?.outreach ?? undefined : undefined,
