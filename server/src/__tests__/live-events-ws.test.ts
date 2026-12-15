@@ -125,6 +125,7 @@ describe("setupLiveEventsWebSocketServer", () => {
     "/api/companies/company-1/events/ws?token=pk_agent_key",
     "/api/companies/company-1/events/ws?token=",
     "/api/companies/company-1/events/ws?other=1&token=pk_agent_key",
+    "/api/companies/company-1/events/ws?operator=v1.operator_token",
   ])("refuses a credential in the URL query string (%s)", async (url) => {
     const server = new EventEmitter();
     const select = vi.fn(() => {

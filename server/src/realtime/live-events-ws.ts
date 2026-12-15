@@ -1,6 +1,9 @@
 import { localAgentProcessBoundary } from "../middleware/local-agent-process-boundary.js";
 import { localOperatorCredential } from "../middleware/local-operator-credential.js";
-import { LOCAL_OPERATOR_SOCKET_PARAM } from "@greatstone/shared/local-operator-credential";
+import {
+  LOCAL_OPERATOR_SOCKET_PARAM,
+  LOCAL_OPERATOR_SOCKET_PROTOCOL,
+} from "@greatstone/shared/local-operator-credential";
 import { createHash } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import { createRequire } from "node:module";
@@ -41,7 +44,10 @@ interface WsServer {
 const require = createRequire(import.meta.url);
 const { WebSocket, WebSocketServer } = require("ws") as {
   WebSocket: { OPEN: number };
-  WebSocketServer: new (opts: { noServer: boolean }) => WsServer;
+  WebSocketServer: new (opts: {
+    noServer: boolean;
+    handleProtocols?: (protocols: Set<string>, req: IncomingMessage) => string | false;
+  }) => WsServer;
 };
 
 interface UpgradeContext {
@@ -112,6 +118,29 @@ function parseBearerToken(rawAuth: string | string[] | undefined) {
   return token.length > 0 ? token : null;
 }
 
+const OPERATOR_PROTOCOL_PREFIX = `${LOCAL_OPERATOR_SOCKET_PROTOCOL}.`;
+
+function offeredProtocols(req: IncomingMessage): string[] {
+  const raw = req.headers["sec-websocket-protocol"];
+  const values = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return values.flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
+}
+
+/** The board page's operator token, offered as a `Sec-WebSocket-Protocol` entry rather than in the URL. */
+function operatorTokenFromProtocols(req: IncomingMessage): string | null {
+  const offered = offeredProtocols(req).find((value) => value.startsWith(OPERATOR_PROTOCOL_PREFIX));
+  return offered ? offered.slice(OPERATOR_PROTOCOL_PREFIX.length) : null;
+}
+
+/** Selects a subprotocol for the handshake response without ever echoing the operator token. */
+function selectProtocol(protocols: Set<string>): string | false {
+  if (protocols.has(LOCAL_OPERATOR_SOCKET_PROTOCOL)) return LOCAL_OPERATOR_SOCKET_PROTOCOL;
+  for (const protocol of protocols) {
+    if (!protocol.startsWith(OPERATOR_PROTOCOL_PREFIX)) return protocol;
+  }
+  return false;
+}
+
 function headersFromIncomingMessage(req: IncomingMessage): Headers {
   const headers = new Headers();
   for (const [key, raw] of Object.entries(req.headers)) {
@@ -141,8 +170,7 @@ export async function authorizeUpgrade(
   if (!token) {
     if (opts.deploymentMode === "local_trusted") {
       const operator = localOperatorCredential();
-      const socketToken = new URL(req.url ?? "/", "http://localhost").searchParams.get(LOCAL_OPERATOR_SOCKET_PARAM);
-      if (operator.required && !operator.hasBrowserToken(socketToken)) return null;
+      if (operator.required && !operator.hasBrowserToken(operatorTokenFromProtocols(req))) return null;
       if (!(await localAgentProcessBoundary().grantsImplicitBoard(req.socket))) return null;
       return {
         companyId,
@@ -252,7 +280,7 @@ export function setupLiveEventsWebSocketServer(
     resolveCloudActor?: (req: IncomingMessage) => Promise<CloudUpgradeActor | null>;
   },
 ) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: selectProtocol });
   const cleanupByClient = new Map<WsSocket, () => void>();
   const aliveByClient = new Map<WsSocket, boolean>();
 
@@ -331,7 +359,7 @@ export function setupLiveEventsWebSocketServer(
       return;
     }
 
-    if (url.searchParams.has("token")) {
+    if (url.searchParams.has("token") || url.searchParams.has(LOCAL_OPERATOR_SOCKET_PARAM)) {
       rejectUpgrade(socket, "400 Bad Request", "credentials are not accepted in the URL");
       return;
     }
