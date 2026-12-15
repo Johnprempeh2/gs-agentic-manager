@@ -94,6 +94,8 @@
 # doc/upstream-taken.txt row names <our commit>. --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
+# Any other run that prints a "no taken|partial word" or "port with no
+# trailer" warning exits 2 when it would exit 0, so a sync cannot ship with one.
 # --not-live prints one line for the daily note: the merged "Security sync" pull
 # requests on <main> (first-parent commits whose message says "security sync")
 # that the newest live-* tag (by version sort) does not contain, as
@@ -524,6 +526,12 @@ if [ "$CHECK" -eq 1 ]; then
   exit 1
 fi
 [ "${#OVERLAP[@]}" -eq 0 ] || printf 'warning: %s\n' "${OVERLAP[@]}" >&2
+# Exit 2 instead of 0 when a trailer warning was printed.
+TRAILER_WARN=0
+case "$NL$(printf '%s\n' ${OVERLAP[@]+"${OVERLAP[@]}"})" in
+  *"${NL}no taken|partial word: "*|*"${NL}port with no trailer: "*) TRAILER_WARN=1 ;;
+esac
+finish() { exit $((TRAILER_WARN ? 2 : 0)); }
 
 # For --clash and --revisit: "<full sha> <sha> <file>" for each file a skipped
 # commit touched. Built here, not in clash(), which runs in $(...).
@@ -666,7 +674,7 @@ if [ "$ADAPT_ONLY" -eq 1 ]; then
   carried_line
   orphan_line
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
-  exit 0
+  finish
 fi
 
 # Identical patches already on main (plain cherry-picks).
@@ -785,7 +793,7 @@ if [ "$REVISIT" -eq 1 ]; then
     lines="$(printf '%s\n' "$shared" | awk -F"$tab" -v s="$sha" '$1 == s { print $2 }')"
     if [ -n "$lines" ]; then printf '%s\n' "$lines"; else echo "  no pending commit touches its files"; fi
   done <<< "$revisit"
-  exit 0
+  finish
 fi
 
 # "X <full sha>" (taken or skipped) and "P <full sha>" (partial) lines, for the
@@ -799,7 +807,7 @@ if [ "$COUNT_ONLY" -eq 1 ]; then
     NR == FNR { if ($1 == "X") drop[$2] = 1; else if ($1 == "P") part[$2] = 1; next }
     !($1 in drop) && !($1 in part) { n++ }
     END { print n + 0 }' <(printf '#\n%s\n' "$DECIDED_FACTS") -
-  exit 0
+  finish
 fi
 
 MIGRATIONS_DIR="packages/db/src/migrations"
@@ -915,3 +923,4 @@ if [ "$ADVISORIES" -eq 1 ]; then
   echo
   printf '%s\n' "${ADVISORY_REPORT[@]}"
 fi
+finish
