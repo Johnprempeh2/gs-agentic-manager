@@ -33,6 +33,7 @@ import type { StorageService } from "./storage/types.js";
 import { httpLogger, errorHandler } from "./middleware/index.js";
 import { qaLoginGuard } from "./middleware/qa-login-guard.js";
 import { actorMiddleware } from "./middleware/auth.js";
+import { localOperatorCredential } from "./middleware/local-operator-credential.js";
 import { twoStepRequiredGuard } from "./auth/two-step-requirement.js";
 import { boardMutationGuard } from "./middleware/board-mutation-guard.js";
 import { boardQuestionRunGuard } from "./middleware/board-question-run-guard.js";
@@ -677,6 +678,7 @@ export async function createApp(
   // must be reachable by remote adapters that intentionally do not receive an
   // agent API key. Every request revalidates the active heartbeat row.
   app.use(runtimeConnectionIntentRoutes(db));
+  if (opts.deploymentMode === "local_trusted") app.use("/api", localOperatorCredential().signInRoutes());
   app.use(
     actorMiddleware(db, {
       deploymentMode: opts.deploymentMode,
