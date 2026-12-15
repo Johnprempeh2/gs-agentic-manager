@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SCRIPT, git, fixture, run, mergeUpstreamPrs } from "./upstream-pending.fixture.mjs";
+import { SCRIPT, BASE_ENV, git, fixture, run, mergeUpstreamPrs } from "./upstream-pending.fixture.mjs";
 
 test("counts an Upstream-PR line or a #<PR> taken-file row against the upstream commit ending in (#<PR>)", () => {
   const { dir, base } = fixture();
@@ -51,7 +51,7 @@ test("--check warns on an Upstream-Commit or Upstream-PR line with no taken|part
       ].join("\n"),
     );
     const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8" });
-    assert.equal(full.status, 0, full.stderr);
+    assert.equal(full.status, 2, full.stderr);
     assert.match(full.stderr, /^warning: no taken\|partial word: \S+ Upstream-PR: #40$/m);
     // The bare lines do not count: both commits are still pending.
     assert.match(full.stdout, /Pending: 2\./);
@@ -86,6 +86,25 @@ test("--check lists a port that names an upstream PR URL with no Upstream line u
     const ok = check();
     assert.equal(ok.status, 0, ok.stdout);
     assert.match(ok.stdout, /^ok: /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a trailer warning makes every run exit 2; a clean fixture exits 0", () => {
+  const { dir, base } = fixture();
+  try {
+    const exit = (...args) => spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", ...args], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+    for (const args of [[], ["--count"], ["--adapt-only"]]) assert.equal(exit(...args).status, 0, `clean ${args}`);
+    writeFileSync(join(dir, "ours-u"), "ours-u\n");
+    git(dir, "add", "ours-u");
+    git(dir, "commit", "--quiet", "-m", "fix: port upstream #50\n\nUpstream: https://github.com/paperclipai/paperclip/pull/50");
+    for (const args of [[], ["--count"], ["--adapt-only"]]) {
+      const r = exit(...args);
+      assert.equal(r.status, 2, `warned ${args}`);
+      assert.match(r.stderr, /^warning: port with no trailer: \S+ #50$/m);
+      assert.ok(r.stdout.length > 0, `output still printed for ${args}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
