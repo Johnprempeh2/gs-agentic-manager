@@ -48,6 +48,18 @@ function contrastRatio(l1: number, l2: number): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+/**
+ * WCAG 2.1 contrast ratio between two opaque hex colours (1 to 21), or null
+ * when either is not a parseable hex. Used by tests that pin chart marks to
+ * the 3:1 non-text floor (WCAG 1.4.11).
+ */
+export function hexContrastRatio(aHex: string, bHex: string): number | null {
+  const a = hexToRgb(aHex);
+  const b = hexToRgb(bHex);
+  if (!a || !b) return null;
+  return contrastRatio(relativeLuminance(a.r, a.g, a.b), relativeLuminance(b.r, b.g, b.b));
+}
+
 function isDarkMode(): boolean {
   if (typeof document === "undefined") return true;
   return document.documentElement.classList.contains("dark");
