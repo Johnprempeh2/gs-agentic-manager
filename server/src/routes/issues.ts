@@ -818,6 +818,8 @@ const ISSUE_LIST_QUERY_NAMES = [
   "createdFromIssueId",
   "descendantOf",
   "dueBefore",
+  "excludeGoalKind",
+  "excludeOriginKindPrefix",
   "excludeParked",
   "excludeRoutineExecutions",
   "executionWorkspaceId",
@@ -9421,6 +9423,10 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
+      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeGoalKind:
+        req.query.excludeGoalKind === "true" ||
+        req.query.excludeGoalKind === "1",
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
         req.query.includeRoutineExecutions === "true" ||
@@ -9662,6 +9668,10 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
+      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeGoalKind:
+        req.query.excludeGoalKind === "true" ||
+        req.query.excludeGoalKind === "1",
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
         req.query.includeRoutineExecutions === "true" ||
