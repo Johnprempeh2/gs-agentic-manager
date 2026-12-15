@@ -127,6 +127,24 @@ describe("voice notes", () => {
     expect(withVoiceNoteTranscript("See this", ["  "])).toBe("See this");
     expect(withVoiceNoteTranscript("See this", ["hello"])).toBe(`See this\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
   });
+
+  it("replaces the empty attachment box Messages sends with the transcript (GRE-8691)", () => {
+    expect(withVoiceNoteTranscript("\uFFFC", ["hello"])).toBe(`${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+    expect(withVoiceNoteTranscript("Listen \uFFFC", ["hello"])).toBe(`Listen\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+  });
+});
+
+describe("withUntranscribedVoiceNote", () => {
+  it("says a voice note came but has no words, once, and gives way to a later transcript", async () => {
+    const { withUntranscribedVoiceNote, VOICE_NOTE_UNTRANSCRIBED_LINE } = await import("./voice-notes.js");
+    const failed = withUntranscribedVoiceNote("\uFFFC");
+    expect(failed).toBe(VOICE_NOTE_UNTRANSCRIBED_LINE);
+    expect(withUntranscribedVoiceNote(failed)).toBe(failed);
+    expect(withUntranscribedVoiceNote("Quick one")).toBe(`Quick one\n\n${VOICE_NOTE_UNTRANSCRIBED_LINE}`);
+    expect(withVoiceNoteTranscript(failed, ["hello"])).toBe(`${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+    const heard = withVoiceNoteTranscript("", ["hello"]);
+    expect(withUntranscribedVoiceNote(heard)).toBe(heard);
+  });
 });
 
 describe("spokenReplyText", () => {

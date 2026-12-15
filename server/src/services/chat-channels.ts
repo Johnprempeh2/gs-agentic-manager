@@ -29,7 +29,7 @@ import { takePhotonCompanion } from "./photon/attachments.js";
 import { writePhotonCheckpoint } from "./photon/receiver.js";
 import { PhotonState } from "./photon/state.js";
 import { nativeSha256 } from "./native-runtime/canonical.js";
-import { HEIF_CONTENT_TYPES, photonHeifPreview, validatePhotonImage } from "./photon/media.js";
+import { HEIF_CONTENT_TYPES, photonHeifPreview, validatePhotonAudio, validatePhotonImage } from "./photon/media.js";
 import { projectSafeChatPublicationText } from "./chat-publication-projection.js";
 import { PhotonAnswerValidationError, nativePhotonInteraction, publishPhotonPrompt, photonResponseCommand, parsePhotonQuestionAnswer, type PhotonPromptReceipt, type PhotonInteractionBinding, type PhotonDraft } from "./photon/interactions.js";
 import { validateNativeQuestionResponseInput } from "./native-runtime/native-question-bridge.js";
@@ -232,7 +232,7 @@ import { logger } from "../middleware/logger.js";
 import { providerSetupJson } from "./provider-setup-errors.js";
 import { redactSensitiveText } from "../redaction.js";
 import type { StorageService } from "../storage/types.js";
-import { spokenReplyText, VOICE_NOTE_TRANSCRIPT_PREFIX, withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
+import { spokenReplyText, VOICE_NOTE_TRANSCRIPT_PREFIX, withUntranscribedVoiceNote, withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
 import {
   createChatSdkRuntime,
   DiscordAdapterCompatibilityError,
@@ -11493,6 +11493,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           .digest("hex");
         if (input.endpoint.provider === "imessage-photon") {
           await validatePhotonImage(body, contentType);
+          validatePhotonAudio(body, contentType);
           const companion = takePhotonCompanion(body);
           if (companion?.unavailable) omit("companion_unavailable");
           else if (companion) {
@@ -11653,25 +11654,31 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         );
       }
     }
-    await transcribePhoneVoiceNotes(input, storedIds);
+    const audioSent = boundedAttachments.filter(
+      (attachment) => attachment.type === "audio" || normalizeContentType(attachment.mimeType).startsWith("audio/"),
+    ).length;
+    await transcribePhoneVoiceNotes(input, storedIds, audioSent);
     return { storedIds, omissionReasons };
   }
 
   /**
    * Agents cannot listen to audio, so a voice note from a phone chat is
-   * written out into the message it came with (John, 10 Dec 2026). A failed
-   * transcription leaves the message and the audio as they were.
+   * written out into the message it came with (John, 10 Dec 2026). When no
+   * words come out, or the audio never arrived, the message says so instead
+   * of being left as an empty box (GRE-8691). The audio stays attached.
    */
   async function transcribePhoneVoiceNotes(
     input: { endpoint: EndpointRow; issueCommentId: string },
     storedIds: string[],
+    audioSent: number,
   ) {
+    if (!["imessage-photon", "whatsapp-web"].includes(input.endpoint.provider)) return;
     const transcribe = options.transcribeVoiceNote;
     const storage = options.storage;
-    if (!transcribe || !storage || storedIds.length === 0) return;
-    if (!["imessage-photon", "whatsapp-web"].includes(input.endpoint.provider)) return;
+    const transcripts: string[] = [];
+    let heard = audioSent > 0;
     try {
-      const audio = await db
+      const audio = storedIds.length === 0 ? [] : await db
         .select({ objectKey: assets.objectKey, contentType: assets.contentType })
         .from(issueAttachments)
         .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
@@ -11682,22 +11689,35 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           like(assets.contentType, "audio/%"),
         ))
         .orderBy(asc(issueAttachments.createdAt), asc(issueAttachments.id));
-      if (audio.length === 0) return;
-      const transcripts: string[] = [];
-      for (const file of audio.slice(0, 3)) {
-        const object = await storage.getObject(input.endpoint.companyId, file.objectKey);
-        const chunks: Buffer[] = [];
-        for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        const text = await transcribe(Buffer.concat(chunks), file.contentType);
-        if (text?.trim()) transcripts.push(text.trim());
+      if (audio.length > 0) heard = true;
+      if (!heard) return;
+      for (const file of transcribe && storage ? audio.slice(0, 3) : []) {
+        try {
+          const object = await storage!.getObject(input.endpoint.companyId, file.objectKey);
+          const chunks: Buffer[] = [];
+          for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          const text = await transcribe!(Buffer.concat(chunks), file.contentType);
+          if (text?.trim()) transcripts.push(text.trim());
+        } catch (error) {
+          logger.warn(
+            { endpointId: input.endpoint.id, commentId: input.issueCommentId, contentType: file.contentType, error: redactError(error) },
+            "phone voice note could not be transcribed",
+          );
+        }
       }
-      if (transcripts.length === 0) return;
+      if (transcripts.length === 0)
+        logger.warn(
+          { endpointId: input.endpoint.id, commentId: input.issueCommentId, audioSent, audioStored: audio.length, transcriber: Boolean(transcribe) },
+          "phone voice note has no transcript",
+        );
       const [comment] = await db
         .select({ body: issueComments.body })
         .from(issueComments)
         .where(and(eq(issueComments.id, input.issueCommentId), eq(issueComments.companyId, input.endpoint.companyId)));
       if (!comment) return;
-      const body = withVoiceNoteTranscript(comment.body, transcripts);
+      const body = transcripts.length > 0
+        ? withVoiceNoteTranscript(comment.body, transcripts)
+        : withUntranscribedVoiceNote(comment.body);
       if (body !== comment.body) {
         await db
           .update(issueComments)
@@ -11707,7 +11727,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     } catch (error) {
       logger.warn(
         { endpointId: input.endpoint.id, commentId: input.issueCommentId, error: redactError(error) },
-        "phone voice note could not be transcribed",
+        "phone voice note could not be written out",
       );
     }
   }

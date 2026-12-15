@@ -31,6 +31,7 @@ export const DEFAULT_ALLOWED_TYPES: readonly string[] = [
   "audio/wav",
   "audio/webm",
   "audio/x-caf",
+  "audio/amr",
   "application/pdf",
   "application/zip",
   "text/markdown",
