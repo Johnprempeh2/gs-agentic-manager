@@ -64,8 +64,14 @@ enum GS {
         nav.shadowColor = .clear
         nav.titleTextAttributes = [.font: titleFont, .foregroundColor: foregroundUI]
         nav.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: foregroundUI]
+        // At the top of a list the bar is see-through so the large title sits
+        // straight on the page; a tinted bar there washed the title out.
+        let edge = UINavigationBarAppearance()
+        edge.configureWithTransparentBackground()
+        edge.titleTextAttributes = nav.titleTextAttributes
+        edge.largeTitleTextAttributes = nav.largeTitleTextAttributes
         UINavigationBar.appearance().standardAppearance = nav
-        UINavigationBar.appearance().scrollEdgeAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = edge
         UINavigationBar.appearance().compactAppearance = nav
 
         let tabFont = UIFont(name: Weight.medium.rawValue, size: 10) ?? .systemFont(ofSize: 10)
