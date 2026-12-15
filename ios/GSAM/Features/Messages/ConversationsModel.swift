@@ -26,6 +26,10 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var muted: Bool
     /// Who wrote what: agent and user ids to names, for group messages.
     let names: [String: String]
+    /// The agent's gem (agent chats).
+    var avatarPath: String? = nil
+    /// The agent is running right now: the live dot.
+    var isWorking = false
 
     var subtitle: String {
         guard let preview = lastMessagePreview, !preview.isEmpty else {
@@ -127,7 +131,8 @@ final class ConversationsModel {
         return Conversation(
             id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
             issueId: nil, lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false,
-            unreadCount: 0, muted: false, names: [agent.id: agent.name]
+            unreadCount: 0, muted: false, names: [agent.id: agent.name],
+            avatarPath: agent.avatarPath, isWorking: agent.isWorking
         )
     }
 
@@ -149,7 +154,8 @@ final class ConversationsModel {
                     id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
                     issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
                     lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
-                    unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name]
+                    unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name],
+                    avatarPath: agent.avatarPath, isWorking: agent.isWorking
                 )
             }
         let teamRows = teamChats.map { chat -> Conversation in

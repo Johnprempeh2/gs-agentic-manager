@@ -73,7 +73,12 @@ struct ChatView: View {
 
     private var emptyChat: some View {
         VStack(spacing: 12) {
-            Avatar(name: model.conversation.name, symbol: model.conversation.kind == .group ? "person.2" : nil, size: 72)
+            Avatar(
+                name: model.conversation.name,
+                symbol: model.conversation.kind == .group ? "person.2" : nil,
+                imagePath: model.conversation.avatarPath,
+                size: 80
+            )
             Text(model.conversation.name)
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)

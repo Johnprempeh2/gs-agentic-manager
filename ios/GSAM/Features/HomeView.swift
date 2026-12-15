@@ -61,6 +61,7 @@ struct HomeView: View {
             .tag(Tab.blocked)
         }
         .tint(GS.primary)
+        .environment(\.gsamClient, session.client)
     }
 
     private func issuePath(company: Company, issue: IssueRef) -> String? {

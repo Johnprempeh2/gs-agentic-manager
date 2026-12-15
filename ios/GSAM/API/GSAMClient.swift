@@ -142,6 +142,16 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send("POST", "/api/issues/\(issueId)/read")
     }
 
+    /// Image bytes from a GSAM path, such as an agent's gem.
+    func imageData(path: String) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else { throw GSAMError.cannotReach }
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await transport.send(request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GSAMError.unreadableResponse }
+        return data
+    }
+
     // MARK: Writes
 
     /// Creates a task in one company, as the signed-in user. The server

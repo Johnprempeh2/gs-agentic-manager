@@ -123,6 +123,17 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     let role: String?
     let status: String?
     let reportsTo: String?
+    /// The agent's gem, a PNG on the server (`/api/agent-avatars/...`).
+    var avatarUrl: String? = nil
+
+    /// The gem at a phone-friendly size; the API's URL asks for 512px.
+    var avatarPath: String? {
+        guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
+        return parts.string
+    }
+
+    var isWorking: Bool { status == "running" }
 }
 
 struct AgentChatSummary: Decodable, Equatable, Sendable {

@@ -9,6 +9,16 @@ struct SignInView: View {
         NavigationStack {
             Form {
                 Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        GreatstoneMark(height: 44)
+                        Text("Your agents, decisions and messages, on your phone.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
+                }
+                Section {
                     TextField("Your GSAM address", text: $store.serverAddress)
                         .font(GS.font(.body))
                         .keyboardType(.URL)

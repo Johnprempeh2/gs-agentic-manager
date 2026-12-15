@@ -122,14 +122,23 @@ private extension Font.TextStyle {
 struct Avatar: View {
     let name: String
     var symbol: String?
+    /// An agent's gem on the server; initials show until it loads.
+    var imagePath: String?
     var size: CGFloat = 48
     var live = false
+    @Environment(\.gsamClient) private var client
+    @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             Circle().fill(GS.muted)
             Circle().strokeBorder(GS.border)
-            if let symbol {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.1)
+            } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: size * 0.4, weight: .medium))
                     .foregroundStyle(GS.foreground)
@@ -150,6 +159,10 @@ struct Avatar: View {
             }
         }
         .accessibilityHidden(!live)
+        .task(id: imagePath) {
+            guard let imagePath, let client else { return }
+            image = await AvatarCache.shared.image(path: imagePath, client: client)
+        }
     }
 
     private var initials: String {
@@ -172,5 +185,45 @@ struct CountBadge: View {
             .frame(minWidth: 22, minHeight: 22)
             .background(Capsule().fill(GS.primary))
             .accessibilityLabel("\(count) unread")
+    }
+}
+
+/// Gems are the same for every agent with the same look: keep each once.
+actor AvatarCache {
+    static let shared = AvatarCache()
+    private var images: [String: UIImage] = [:]
+
+    func image(path: String, client: GSAMClient) async -> UIImage? {
+        if let cached = images[path] { return cached }
+        guard let data = try? await client.imageData(path: path), let image = UIImage(data: data) else { return nil }
+        images[path] = image
+        return image
+    }
+}
+
+private struct GSAMClientKey: EnvironmentKey {
+    static let defaultValue: GSAMClient? = nil
+}
+
+extension EnvironmentValues {
+    /// The signed-in client, for views that load images from GSAM.
+    var gsamClient: GSAMClient? {
+        get { self[GSAMClientKey.self] }
+        set { self[GSAMClientKey.self] = newValue }
+    }
+}
+
+/// The Greatstone stone, in the brand colour (emerald by day, lime at night).
+struct GreatstoneMark: View {
+    var height: CGFloat = 22
+
+    var body: some View {
+        Image("GreatstoneMark")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(height: height)
+            .foregroundStyle(GS.primary)
+            .accessibilityHidden(true)
     }
 }

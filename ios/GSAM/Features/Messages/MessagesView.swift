@@ -14,6 +14,9 @@ struct MessagesView: View {
             content
                 .background(GS.background)
                 .navigationTitle("Messages")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                }
                 .navigationDestination(for: Conversation.self) { conversation in
                     ChatView(
                         model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
@@ -114,7 +117,13 @@ struct ConversationRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            Avatar(name: conversation.name, symbol: conversation.kind == .group ? "person.2" : nil, size: 52)
+            Avatar(
+                name: conversation.name,
+                symbol: conversation.kind == .group ? "person.2" : nil,
+                imagePath: conversation.avatarPath,
+                size: 52,
+                live: conversation.isWorking
+            )
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(conversation.name)
@@ -172,7 +181,7 @@ struct NewMessageSheet: View {
                                 onPick(model.conversation(for: agent, in: entry.company))
                             } label: {
                                 HStack(spacing: 12) {
-                                    Avatar(name: agent.name, size: 40)
+                                    Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(agent.name)
                                             .font(GS.font(.body, .semibold))
