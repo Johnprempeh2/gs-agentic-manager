@@ -1,0 +1,243 @@
+import SwiftUI
+
+/// Messages: every chat with agents and people, newest first. Built for one
+/// hand: search pulls down from the top, New message sits by the thumb.
+struct MessagesView: View {
+    @Bindable var model: ConversationsModel
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var path: [Conversation] = []
+    @State private var showingNewMessage = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .background(GS.background)
+                .navigationTitle("Messages")
+                .navigationDestination(for: Conversation.self) { conversation in
+                    ChatView(
+                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                        showsCompany: session.companies.count > 1
+                    )
+                    .onAppear { model.markOpened(conversation.id) }
+                    .onDisappear { Task { await model.load() } }
+                }
+                .overlay(alignment: .bottomTrailing) { newMessageButton }
+                .sheet(isPresented: $showingNewMessage) {
+                    NewMessageSheet(model: model) { conversation in
+                        showingNewMessage = false
+                        path.append(conversation)
+                    }
+                }
+        }
+        .task {
+            await model.load()
+            #if DEBUG
+            if DemoMode.opensFirstChat, let first = model.visible.first {
+                DemoMode.opensFirstChat = false
+                path.append(first)
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.state {
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case let .failed(message):
+            ContentUnavailableView {
+                Label("Could not load messages", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try again") { Task { await model.load() } }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+        case .loaded:
+            List {
+                ForEach(model.visible) { conversation in
+                    NavigationLink(value: conversation) {
+                        ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+                    }
+                    .listRowBackground(GS.background)
+                    .listRowSeparatorTint(GS.border)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                }
+                // Room so the last row clears the New message button.
+                Color.clear.frame(height: 72)
+                    .listRowBackground(GS.background)
+                    .listRowSeparator(.hidden)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .searchable(text: $model.search, prompt: "Search names and messages")
+            .refreshable { await model.load() }
+            .overlay {
+                if model.visible.isEmpty {
+                    if model.search.isEmpty {
+                        ContentUnavailableView(
+                            "No messages yet",
+                            systemImage: "bubble.left.and.bubble.right",
+                            description: Text("Tap New message to ask an agent for something.")
+                        )
+                    } else {
+                        ContentUnavailableView.search(text: model.search)
+                    }
+                }
+            }
+        }
+    }
+
+    private var newMessageButton: some View {
+        Button {
+            showingNewMessage = true
+        } label: {
+            Label("New message", systemImage: "plus")
+                .font(GS.font(.body, .semibold))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
+        .disabled(model.agents.isEmpty)
+    }
+}
+
+struct ConversationRow: View {
+    let conversation: Conversation
+    var showsCompany = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Avatar(name: conversation.name, symbol: conversation.kind == .group ? "person.2" : nil, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(conversation.name)
+                        .font(GS.font(.body, conversation.unreadCount > 0 ? .bold : .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let at = conversation.lastMessageAt {
+                        Text(ChatTime.listLabel(for: at))
+                            .font(GS.font(.footnote))
+                            .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                    }
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    Text(conversation.subtitle)
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if conversation.muted {
+                        Image(systemName: "bell.slash")
+                            .font(.footnote)
+                            .foregroundStyle(GS.mutedForeground)
+                            .accessibilityLabel("Muted")
+                    }
+                    if conversation.unreadCount > 0 {
+                        CountBadge(count: conversation.unreadCount)
+                    }
+                }
+                if showsCompany {
+                    Text(conversation.company.name)
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Pick an agent to message. Agents only for now: people come from the website.
+struct NewMessageSheet: View {
+    let model: ConversationsModel
+    let onPick: (Conversation) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(model.agents) { entry in
+                    Section(model.agents.count > 1 ? entry.company.name : "Agents") {
+                        ForEach(filtered(entry.agents)) { agent in
+                            Button {
+                                onPick(model.conversation(for: agent, in: entry.company))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Avatar(name: agent.name, size: 40)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(agent.name)
+                                            .font(GS.font(.body, .semibold))
+                                            .foregroundStyle(GS.foreground)
+                                        if let title = agent.title, !title.isEmpty {
+                                            Text(title)
+                                                .font(GS.font(.footnote))
+                                                .foregroundStyle(GS.mutedForeground)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                }
+                            }
+                            .listRowBackground(GS.card)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents")
+            .navigationTitle("New message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func filtered(_ agents: [Agent]) -> [Agent] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let sorted = agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        guard !query.isEmpty else { return sorted }
+        return sorted.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+/// The emerald (day) or lime (night) filled button the website uses for the yes.
+struct GSPrimaryButtonStyle: ButtonStyle {
+    enum Kind { case rounded, capsule }
+    var shape: Kind = .rounded
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(GS.font(.body, .semibold))
+            .foregroundStyle(GS.primaryForeground)
+            .padding(.horizontal, shape == .rounded ? 16 : 0)
+            .padding(.vertical, shape == .rounded ? 10 : 0)
+            .background {
+                if shape == .capsule {
+                    Capsule().fill(GS.primary)
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.primary)
+                }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension Conversation: Hashable {
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}

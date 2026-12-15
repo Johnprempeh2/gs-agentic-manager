@@ -111,3 +111,59 @@ struct CreatedIssue: Decodable, Equatable, Sendable {
     let title: String
     let deduplicated: Bool?
 }
+
+// MARK: Messages
+// Shapes follow packages/shared/src/team-chat.ts (AgentChatSummary,
+// TeamChatSummary), types/agent.ts and IssueComment in types/issue.ts.
+
+struct Agent: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let title: String?
+    let role: String?
+    let status: String?
+    let reportsTo: String?
+}
+
+struct AgentChatSummary: Decodable, Equatable, Sendable {
+    let agentId: String
+    let issueId: String
+    let lastMessageAt: Date?
+    let lastMessagePreview: String?
+    let lastMessageFromMe: Bool
+    let unreadCount: Int
+}
+
+struct TeamChatMember: Decodable, Equatable, Sendable {
+    let type: String
+    let id: String
+    let name: String
+}
+
+struct TeamChatSummary: Decodable, Equatable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    let members: [TeamChatMember]
+    let lastMessageAt: Date?
+    let lastMessagePreview: String?
+    let lastMessageFromMe: Bool?
+    let unreadCount: Int
+    let muted: Bool
+}
+
+/// The task behind a chat (`POST /companies/:id/chats/:agent`).
+struct ChatIssue: Decodable, Equatable, Sendable {
+    let id: String
+}
+
+struct ChatComment: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let issueId: String
+    let authorType: String
+    let authorAgentId: String?
+    let authorUserId: String?
+    let body: String
+    let createdAt: Date
+    let deletedAt: Date?
+}

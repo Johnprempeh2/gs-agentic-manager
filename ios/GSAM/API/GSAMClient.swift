@@ -99,6 +99,49 @@ struct GSAMClient: Sendable {
         try await send("GET", "/api/companies/\(companyId)/blocked-work")
     }
 
+    // MARK: Messages
+
+    func agents(companyId: String) async throws -> [Agent] {
+        try await send("GET", "/api/companies/\(companyId)/agents")
+    }
+
+    /// The reader's agent chats, with the newest message and unread count.
+    func agentChats(companyId: String) async throws -> [AgentChatSummary] {
+        try await send("GET", "/api/companies/\(companyId)/chats")
+    }
+
+    func teamChats(companyId: String) async throws -> [TeamChatSummary] {
+        try await send("GET", "/api/companies/\(companyId)/team-chats")
+    }
+
+    /// The chat with one agent, made on first use. Answers with the chat's task.
+    func openAgentChat(companyId: String, agentId: String) async throws -> ChatIssue {
+        try await send("POST", "/api/companies/\(companyId)/chats/\(agentId)")
+    }
+
+    /// Messages in a chat. With `after`, only newer ones, oldest first;
+    /// without, the newest `limit`, newest first.
+    func comments(issueId: String, after: String? = nil, limit: Int = 50) async throws -> [ChatComment] {
+        var query = ["limit": String(limit)]
+        if let after {
+            query["after"] = after
+            query["order"] = "asc"
+        }
+        return try await send("GET", "/api/issues/\(issueId)/comments", query: query)
+    }
+
+    /// Sends a message. `clientRequestId` makes a repeated press post once.
+    func postComment(issueId: String, body: String, clientRequestId: String) async throws -> ChatComment {
+        try await send("POST", "/api/issues/\(issueId)/comments", body: [
+            "body": body,
+            "clientRequestId": clientRequestId,
+        ])
+    }
+
+    func markRead(issueId: String) async throws {
+        let _: Ignored = try await send("POST", "/api/issues/\(issueId)/read")
+    }
+
     // MARK: Writes
 
     /// Creates a task in one company, as the signed-in user. The server

@@ -6,5 +6,13 @@
 	<!-- HTTPS only through Apple's own networking: no export-compliance question on each TestFlight build. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Montserrat, the Greatstone brand typeface, as on the website (GSAM/Fonts). -->
+	<key>UIAppFonts</key>
+	<array>
+		<string>Montserrat-Regular.ttf</string>
+		<string>Montserrat-Medium.ttf</string>
+		<string>Montserrat-SemiBold.ttf</string>
+		<string>Montserrat-Bold.ttf</string>
+	</array>
 </dict>
 </plist>

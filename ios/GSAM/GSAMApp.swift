@@ -6,6 +6,7 @@ struct GSAMApp: App {
     private let startTab: HomeView.Tab
 
     init() {
+        GS.applyAppearance()
         #if DEBUG
         if let demo = DemoMode.fromLaunchArguments() {
             _store = State(initialValue: demo.makeStore())
@@ -14,12 +15,13 @@ struct GSAMApp: App {
         }
         #endif
         _store = State(initialValue: SessionStore())
-        startTab = .needsYou
+        startTab = .messages
     }
 
     var body: some Scene {
         WindowGroup {
             RootView(store: store, startTab: startTab)
+                .tint(GS.primary)
         }
     }
 }

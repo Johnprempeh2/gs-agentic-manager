@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case needsYou, blocked
+        case messages, needsYou, blocked
     }
 
     let store: SessionStore
@@ -10,17 +10,24 @@ struct HomeView: View {
     @State var tab: Tab = .needsYou
     @State private var needsYou: CompanyListModel<AttentionItem>
     @State private var blocked: CompanyListModel<BlockedWorkItem>
+    @State private var messages: ConversationsModel
 
-    init(store: SessionStore, session: Session, tab: Tab = .needsYou) {
+    init(store: SessionStore, session: Session, tab: Tab = .messages) {
         self.store = store
         self.session = session
         _tab = State(initialValue: tab)
         _needsYou = State(initialValue: .needsYou(session: session, onSessionEnded: { store.sessionEnded() }))
         _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
+        _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
 
     var body: some View {
         TabView(selection: $tab) {
+            MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
+                .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right") }
+                .badge(messages.unreadCount)
+                .tag(Tab.messages)
+
             NavigationStack {
                 CompanyList(
                     model: needsYou,
@@ -53,6 +60,7 @@ struct HomeView: View {
             .badge(blocked.totalCount)
             .tag(Tab.blocked)
         }
+        .tint(GS.primary)
     }
 
     private func issuePath(company: Company, issue: IssueRef) -> String? {

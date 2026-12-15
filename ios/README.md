@@ -21,6 +21,21 @@ The app uses the sign-in challenge the `gsam` CLI uses (no server change):
 4. The token lasts 30 days. Sign out calls `POST /api/cli-auth/revoke-current`
    and deletes it from the Keychain.
 
+## Messages
+
+The first tab, styled like the website (Montserrat, emerald by day, lime at
+night). It lists agent chats and team chats newest first, with search, unread
+counts and pull to refresh. New message starts a chat with an agent. A chat
+reads like iMessage, checks for replies every 3 seconds while open, and marks
+itself read.
+
+| Action        | Route                                                   |
+| ------------- | ------------------------------------------------------- |
+| List          | `GET /api/companies/:id/agents`, `.../chats`, `.../team-chats` |
+| Open a chat   | `GET /api/issues/:chatId/comments`, `POST /api/issues/:chatId/read` |
+| First message | `POST /api/companies/:id/chats/:agentId`                 |
+| Send          | `POST /api/issues/:chatId/comments` with `{ body, clientRequestId }` |
+
 ## What it reads
 
 | Screen    | Route                                                  |
@@ -108,7 +123,7 @@ networking, so TestFlight does not ask the export-compliance question.
 
 ## Demo mode (screenshots)
 
-Debug builds take `-GSAMDemo <screen>` (`signIn`, `needsYou`, `blocked`,
+Debug builds take `-GSAMDemo <screen>` (`signIn`, `messages`, `chat`, `needsYou`, `blocked`,
 `empty`, `error`) and show sample data with no server. CI uses it for the light
 and dark screenshots it uploads as the `ios-screenshots` artifact.
 

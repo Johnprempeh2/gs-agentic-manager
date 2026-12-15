@@ -1,0 +1,178 @@
+import Foundation
+import Observation
+
+/// One row in Messages: a chat with an agent, or a group or direct chat with
+/// people (and agents). Mirrors ui/src/lib/conversations.ts.
+struct Conversation: Equatable, Identifiable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case agent
+        case direct
+        case group
+    }
+
+    /// `agent:<agentId>` or `chat:<issueId>`, the same keys as the website.
+    let id: String
+    let kind: Kind
+    let company: Company
+    let name: String
+    /// The agent behind an agent chat.
+    let agentId: String?
+    /// The chat's task, once there is one (an agent chat starts on first send).
+    var issueId: String?
+    var lastMessageAt: Date?
+    var lastMessagePreview: String?
+    var lastMessageFromMe: Bool
+    var unreadCount: Int
+    var muted: Bool
+    /// Who wrote what: agent and user ids to names, for group messages.
+    let names: [String: String]
+
+    var subtitle: String {
+        guard let preview = lastMessagePreview, !preview.isEmpty else {
+            return kind == .agent ? "Start a chat" : "No messages yet"
+        }
+        return lastMessageFromMe ? "You: \(preview)" : preview
+    }
+}
+
+/// The agents of one company that can be messaged.
+struct CompanyAgents: Equatable, Identifiable, Sendable {
+    let company: Company
+    let agents: [Agent]
+
+    var id: String { company.id }
+}
+
+/// Loads Messages for every company the login can see: agent chats and team
+/// chats, newest first. The lead agent is always listed, like on the website.
+@MainActor
+@Observable
+final class ConversationsModel {
+    private(set) var state: LoadState<[Conversation]> = .loading
+    /// Agents that can be messaged, per company, for New message.
+    private(set) var agents: [CompanyAgents] = []
+    var search = ""
+
+    @ObservationIgnored let session: Session
+    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+    }
+
+    var unreadCount: Int {
+        guard case let .loaded(rows) = state else { return 0 }
+        return rows.filter { !$0.muted }.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    var visible: [Conversation] {
+        guard case let .loaded(rows) = state else { return [] }
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return rows }
+        return rows.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    func load() async {
+        if case .failed = state { state = .loading }
+        let client = session.client
+        do {
+            let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent]).self) { group in
+                for (index, company) in session.companies.enumerated() {
+                    group.addTask {
+                        async let agents = client.agents(companyId: company.id)
+                        async let agentChats = client.agentChats(companyId: company.id)
+                        async let teamChats = client.teamChats(companyId: company.id)
+                        let rows = try await Self.build(
+                            company: company,
+                            agents: agents,
+                            agentChats: agentChats,
+                            teamChats: teamChats
+                        )
+                        return (index, rows, try await agents)
+                    }
+                }
+                var results: [(Int, [Conversation], [Agent])] = []
+                for try await result in group { results.append(result) }
+                return results.sorted { $0.0 < $1.0 }
+            }
+            agents = perCompany.map { result in
+                CompanyAgents(company: session.companies[result.0], agents: result.2.filter { $0.status != "terminated" })
+            }
+            state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+        } catch is CancellationError {
+            return
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            state = .failed(message: error.localizedDescription)
+        }
+    }
+
+    /// Clears a chat's unread count once it is opened.
+    func markOpened(_ id: Conversation.ID) {
+        guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[index].unreadCount = 0
+        state = .loaded(rows)
+    }
+
+    /// The row for an agent, made locally when the chat does not exist yet.
+    func conversation(for agent: Agent, in company: Company) -> Conversation {
+        if case let .loaded(rows) = state, let row = rows.first(where: { $0.id == "agent:\(agent.id)" }) {
+            return row
+        }
+        return Conversation(
+            id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
+            issueId: nil, lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false,
+            unreadCount: 0, muted: false, names: [agent.id: agent.name]
+        )
+    }
+
+    nonisolated static func build(
+        company: Company,
+        agents: [Agent],
+        agentChats: [AgentChatSummary],
+        teamChats: [TeamChatSummary]
+    ) -> [Conversation] {
+        let chatsByAgent = Dictionary(agentChats.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
+        // The lead: the live agent nobody else manages (Everest on Greatstone).
+        let live = agents.filter { $0.status != "terminated" }
+        let leadId = live.first(where: { $0.reportsTo == nil })?.id
+        let agentRows = live
+            .filter { chatsByAgent[$0.id] != nil || $0.id == leadId }
+            .map { agent -> Conversation in
+                let chat = chatsByAgent[agent.id]
+                return Conversation(
+                    id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
+                    issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
+                    lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
+                    unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name]
+                )
+            }
+        let teamRows = teamChats.map { chat -> Conversation in
+            Conversation(
+                id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
+                name: chat.title, agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
+                lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
+                unreadCount: chat.unreadCount, muted: chat.muted,
+                names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            )
+        }
+        return agentRows + teamRows
+    }
+
+    /// Newest message first; chats with no message yet at the end, by name.
+    nonisolated static func ordered(_ rows: [Conversation]) -> [Conversation] {
+        rows.sorted { lhs, rhs in
+            switch (lhs.lastMessageAt, rhs.lastMessageAt) {
+            case let (l?, r?): l > r
+            case (.some, nil): true
+            case (nil, .some): false
+            case (nil, nil): lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
+}
