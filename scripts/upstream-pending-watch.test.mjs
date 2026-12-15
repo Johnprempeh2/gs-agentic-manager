@@ -69,6 +69,33 @@ test("--watch lists watched PRs not merged yet and changes nothing", () => {
   }
 });
 
+test("--watch-diff names a watch line on the GRE-82 branch that the checkout dropped", () => {
+  const { dir } = fixture();
+  try {
+    const lines = ["# comment", "#101 2026-12-01 kept", "decided #101 2026-12-08 wait GRE-1 kept too"];
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), `${lines.join("\n")}\n`);
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    git(dir, "branch", "log");
+    const diff = (...args) => spawnSync("bash", [SCRIPT, "--upstream", "refs/upstream/nope", "--watch-diff", "log", ...args], { cwd: dir, encoding: "utf8" });
+    // Identical files (spacing differs here only).
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), `#101  2026-12-01 kept\n${lines[2]}\n`);
+    let r = diff();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "Watch lines missing: 0\n");
+    // The GRE-82 branch gets one more watch line; the checkout does not.
+    git(dir, "checkout", "--quiet", "log");
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), `${lines.join("\n")}\n#102 2026-12-14 only on the log branch\n`);
+    git(dir, "commit", "--quiet", "-am", "docs: watch #102");
+    git(dir, "checkout", "--quiet", "main");
+    r = diff();
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stdout, "#102 2026-12-14 only on the log branch\nWatch lines missing: 1\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("--watch counts open PRs over 7 days and does not send a decided one to Beacon again", () => {
   const { dir } = fixture();
   try {
