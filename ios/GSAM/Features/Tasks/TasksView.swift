@@ -9,6 +9,8 @@ struct TasksView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
+    @FocusState private var searchFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -23,7 +25,7 @@ struct TasksView: View {
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if model.search.isEmpty { newTaskButton }
+                    if model.search.isEmpty, !searchFocused { newTaskButton }
                 }
                 .sheet(isPresented: $showingNewTask) {
                     NewTaskSheet(model: model, session: session) { row in
@@ -43,7 +45,7 @@ struct TasksView: View {
     private var content: some View {
         List {
             VStack(spacing: 10) {
-                SearchField(text: $model.search, prompt: "Search tasks")
+                SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
                 Picker("Show", selection: $model.filter) {
                     ForEach(TasksModel.Filter.allCases) { filter in
                         Text(filter.label).tag(filter)
@@ -63,7 +65,7 @@ struct TasksView: View {
                 .listRowSeparatorTint(GS.border)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             }
-            Color.clear.frame(height: 72)
+            Color.clear.frame(height: buttonClearance)
                 .listRowBackground(GS.background)
                 .listRowSeparator(.hidden)
         }
@@ -124,7 +126,7 @@ struct TasksView: View {
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .padding(.trailing, 16)
         .padding(.bottom, 12)
-        .ignoresSafeArea(.keyboard)
+        .disabled(model.agents.isEmpty)
     }
 }
 
@@ -135,29 +137,52 @@ struct TaskRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(
-                name: row.assigneeName ?? "?",
-                symbol: row.agent == nil ? (row.task.assigneeUserId == nil ? "tray" : "person") : nil,
-                imagePath: row.agent?.avatarPath,
-                size: typeSize.isAccessibilitySize ? 32 : 40,
-                live: row.isWorking
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.task.title)
-                    .font(GS.font(.body, row.task.isUnreadForMe == true ? .bold : .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                HStack(spacing: 6) {
-                    TaskStatusLabel(status: row.task.status)
-                    Text(details)
-                        .lineLimit(1)
-                }
-                .font(GS.font(.footnote))
-                .foregroundStyle(GS.mutedForeground)
+            // At accessibility sizes the text needs the whole width; the name is in the details.
+            if !typeSize.isAccessibilitySize {
+                Avatar(
+                    name: row.assigneeName ?? "?",
+                    symbol: row.agent == nil ? (row.task.assigneeUserId == nil ? "tray" : "person") : nil,
+                    imagePath: row.agent?.avatarPath,
+                    size: 40,
+                    live: row.isWorking
+                )
             }
-            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                if typeSize.isAccessibilitySize {
+                    title
+                    time
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        title
+                        Spacer(minLength: 0)
+                        time
+                    }
+                }
+                TaskStatusLabel(status: row.task.status)
+                    .font(GS.font(.footnote, .medium))
+                    .foregroundStyle(GS.mutedForeground)
+                Text(details)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var title: some View {
+        Text(row.task.title)
+            .font(GS.font(.body, row.task.isUnreadForMe == true ? .bold : .semibold))
+            .foregroundStyle(GS.foreground)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+    }
+
+    private var time: some View {
+        Text(row.task.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+            .font(GS.font(.caption))
+            .foregroundStyle(GS.mutedForeground)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private var details: String {
@@ -165,7 +190,6 @@ struct TaskRowView: View {
         if let identifier = row.task.identifier { parts.append(identifier) }
         if let name = row.assigneeName { parts.append(row.isWorking ? "\(name) working" : name) }
         if showsCompany { parts.append(row.company.name) }
-        parts.append(row.task.activityAt.formatted(.relative(presentation: .named)))
         return parts.joined(separator: " · ")
     }
 }
@@ -358,7 +382,7 @@ struct NewTaskSheet: View {
                         ForEach(agents) { Text($0.name).tag($0.id) }
                     }
                 } footer: {
-                    Text("The agent starts on it right away.")
+                    Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
                 }
             }
             .scrollContentBackground(.hidden)

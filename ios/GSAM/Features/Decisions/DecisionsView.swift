@@ -9,6 +9,8 @@ struct DecisionsView: View {
     @State private var webPage: WebPage?
     @State private var decidedCount = 0
     @State private var showsDesk = false
+    /// One tile open at a time, so the list stays a summary.
+    @State private var expandedId: String?
 
     struct PendingInput: Identifiable {
         let decision: CompanyDecision
@@ -80,6 +82,12 @@ struct DecisionsView: View {
             decision: decision,
             isWorking: model.working.contains(decision.id),
             showsCompany: session.companies.count > 1,
+            isExpanded: expandedId == decision.id,
+            onToggle: {
+                withAnimation(.snappy(duration: 0.25)) {
+                    expandedId = expandedId == decision.id ? nil : decision.id
+                }
+            },
             onAction: { action in handle(action, on: decision) },
             onOpen: { open(decision.card.task?.href) }
         )
@@ -136,6 +144,8 @@ struct DecisionCardView: View {
     let decision: CompanyDecision
     let isWorking: Bool
     var showsCompany = false
+    var isExpanded = false
+    var onToggle: () -> Void = {}
     let onAction: (DecisionCardAction) -> Void
     let onOpen: () -> Void
 
@@ -143,40 +153,67 @@ struct DecisionCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
-                Text(card.kindLabel)
-                    .font(GS.font(.caption, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(GS.muted))
-                if showsCompany {
-                    Text(decision.company.name)
-                        .font(GS.font(.caption))
-                        .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+            // The tile: what it is and what is asked, one tap to open.
+            Button(action: onToggle) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(card.kindLabel)
+                            .font(GS.font(.caption, .semibold))
+                            .foregroundStyle(GS.foreground)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(GS.muted))
+                        if showsCompany {
+                            Text(decision.company.name)
+                                .font(GS.font(.caption))
+                                .foregroundStyle(GS.mutedForeground)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Text(card.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                            .font(GS.font(.caption))
+                            .foregroundStyle(GS.mutedForeground)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(GS.mutedForeground)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                    Text(card.title)
+                        .font(GS.font(.headline, .bold))
+                        .foregroundStyle(GS.foreground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(isExpanded ? nil : 2)
+                    Text(card.decision)
+                        .font(GS.font(.subheadline, isExpanded ? .medium : .regular))
+                        .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(isExpanded ? nil : 2)
                 }
-                Spacer()
-                Text(card.activityAt, format: .relative(presentation: .named))
-                    .font(GS.font(.caption))
-                    .foregroundStyle(GS.mutedForeground)
-            }
-
-            Button(action: onOpen) {
-                (Text(card.task?.identifier.map { "\($0) " } ?? "").foregroundStyle(GS.mutedForeground)
-                    + Text(card.title).foregroundStyle(GS.foreground))
-                    .font(GS.font(.headline, .bold))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(card.task?.href == nil)
-            .accessibilityHint(card.task?.href == nil ? "" : "Opens the task")
+            .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
 
-            Text(card.decision)
-                .font(GS.font(.body, .medium))
-                .foregroundStyle(GS.foreground)
+            if isExpanded {
+                details
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18)
+                .fill(stripe)
+                .frame(width: 5)
+        }
+        .opacity(isWorking ? 0.6 : 1)
+    }
 
+    @ViewBuilder
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 fact("Why", card.why.text)
                 if let waiting = card.waiting { fact("Waiting", waiting.name) }
@@ -215,17 +252,18 @@ struct DecisionCardView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(GS.muted))
             }
 
+            if let identifier = card.task?.identifier, card.task?.href != nil {
+                Button(action: onOpen) {
+                    Label("Open \(identifier)", systemImage: "arrow.up.right.square")
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.primary)
+                }
+                .buttonStyle(.plain)
+            }
+
             actions
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
-        .overlay(alignment: .leading) {
-            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18)
-                .fill(stripe)
-                .frame(width: 5)
-        }
-        .opacity(isWorking ? 0.6 : 1)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var actions: some View {

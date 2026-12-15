@@ -125,6 +125,10 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     let reportsTo: String?
     /// The agent's gem, a PNG on the server (`/api/agent-avatars/...`).
     var avatarUrl: String? = nil
+    var budgetMonthlyCents: Int? = nil
+    var spentMonthlyCents: Int? = nil
+    var pauseReason: String? = nil
+    var lastHeartbeatAt: Date? = nil
 
     /// The gem at a phone-friendly size; the API's URL asks for 512px.
     var avatarPath: String? {

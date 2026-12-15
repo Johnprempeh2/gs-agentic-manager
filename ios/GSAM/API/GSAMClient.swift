@@ -175,6 +175,17 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/companies/\(companyId)/issues", body: ["title": title])
     }
 
+    // MARK: Agents
+
+    /// Stops an agent: its running work is cancelled and it takes no new work.
+    func pauseAgent(id: String) async throws -> Agent {
+        try await send("POST", "/api/agents/\(id)/pause")
+    }
+
+    func resumeAgent(id: String) async throws -> Agent {
+        try await send("POST", "/api/agents/\(id)/resume")
+    }
+
     // MARK: Tasks
 
     /// One page of a company's tasks, most recently updated first (the

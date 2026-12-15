@@ -2,10 +2,10 @@
 import Foundation
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, messages, chat, decisions, tasks, blocked, empty, error
+        case signIn, messages, chat, decisions, tasks, agents, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -25,6 +25,7 @@ struct DemoMode {
         case .blocked: .blocked
         case .decisions: .needsYou
         case .tasks: .tasks
+        case .agents: .agents
         default: .messages
         }
     }
@@ -54,6 +55,13 @@ private struct DemoTransport: HTTPTransport {
             body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if screen == .error {
             throw URLError(.cannotConnectToHost)
+        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
+            let paused = path.hasSuffix("/pause")
+            let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+            let rows = (try? JSONSerialization.jsonObject(with: Data(Self.agents.utf8)) as? [[String: Any]]) ?? []
+            var agent = rows.first { $0["id"] as? String == id } ?? [:]
+            agent["status"] = paused ? "paused" : "idle"
+            body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         } else if path.hasSuffix("/agents") {
             body = Self.agents
         } else if path.hasSuffix("/chats") {
@@ -155,7 +163,7 @@ private struct DemoTransport: HTTPTransport {
     }
 
     private static let agents = """
-    [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},
+    [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":31200},
      {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
      {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"}]
     """

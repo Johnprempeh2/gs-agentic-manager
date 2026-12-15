@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case messages, needsYou, tasks, blocked
+        case messages, needsYou, tasks, agents, blocked
     }
 
     let store: SessionStore
@@ -10,6 +10,7 @@ struct HomeView: View {
     @State var tab: Tab = .needsYou
     @State private var decisions: DecisionsModel
     @State private var tasks: TasksModel
+    @State private var agents: AgentsModel
     @State private var blocked: CompanyListModel<BlockedWorkItem>
     @State private var messages: ConversationsModel
 
@@ -19,6 +20,7 @@ struct HomeView: View {
         _tab = State(initialValue: tab)
         _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
@@ -41,6 +43,10 @@ struct HomeView: View {
             TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
                 .tabItem { Label("Tasks", systemImage: "checklist") }
                 .tag(Tab.tasks)
+
+            AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
+                .tabItem { Label("Agents", systemImage: "person.3") }
+                .tag(Tab.agents)
 
             NavigationStack {
                 CompanyList(

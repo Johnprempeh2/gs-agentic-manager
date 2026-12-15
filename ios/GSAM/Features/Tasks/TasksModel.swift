@@ -129,6 +129,11 @@ final class TasksModel {
         update(row.id) { $0.task = $0.task.with(status: status) }
         do {
             try await session.client.setTaskStatus(id: row.id, status: status)
+            // A task moved out of this filter (say, done from Active) leaves the list.
+            if !filter.statuses.contains(status), case var .loaded(rows) = state {
+                rows.removeAll { $0.id == row.id }
+                state = .loaded(rows)
+            }
             return true
         } catch GSAMError.signedOut {
             onSessionEnded()

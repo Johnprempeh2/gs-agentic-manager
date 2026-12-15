@@ -8,6 +8,8 @@ struct MessagesView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var path: [Conversation] = []
     @State private var showingNewMessage = false
+    @FocusState private var searchFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -28,7 +30,7 @@ struct MessagesView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     // Out of the way while searching, so it never covers results over the keyboard.
-                    if model.search.isEmpty { newMessageButton }
+                    if model.search.isEmpty, !searchFocused { newMessageButton }
                 }
                 .sheet(isPresented: $showingNewMessage) {
                     NewMessageSheet(model: model) { conversation in
@@ -53,7 +55,7 @@ struct MessagesView: View {
     /// on iOS 27 an always-shown drawer forces the small title.
     private var content: some View {
         List {
-            SearchField(text: $model.search, prompt: "Search names and messages")
+            SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
                 .listRowBackground(GS.background)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
@@ -66,7 +68,7 @@ struct MessagesView: View {
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             }
             // Room so the last row clears the New message button.
-            Color.clear.frame(height: 72)
+            Color.clear.frame(height: buttonClearance)
                 .listRowBackground(GS.background)
                 .listRowSeparator(.hidden)
         }
@@ -122,8 +124,6 @@ struct MessagesView: View {
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .padding(.trailing, 16)
         .padding(.bottom, 12)
-        // Stays at the bottom behind the keyboard instead of riding above it.
-        .ignoresSafeArea(.keyboard)
         .disabled(model.agents.isEmpty)
     }
 }
@@ -313,7 +313,8 @@ extension Conversation: Hashable {
 struct SearchField: View {
     @Binding var text: String
     let prompt: String
-    @FocusState private var focused: Bool
+    /// Owned by the screen, so it can move things out of the keyboard's way.
+    var focused: FocusState<Bool>.Binding
 
     var body: some View {
         HStack(spacing: 8) {
@@ -321,7 +322,7 @@ struct SearchField: View {
                 .foregroundStyle(GS.mutedForeground)
             TextField(prompt, text: $text)
                 .font(GS.font(.body))
-                .focused($focused)
+                .focused(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
             if !text.isEmpty {
@@ -340,7 +341,7 @@ struct SearchField: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
         .contentShape(Rectangle())
-        .onTapGesture { focused = true }
+        .onTapGesture { focused.wrappedValue = true }
         .accessibilityElement(children: .contain)
     }
 }
