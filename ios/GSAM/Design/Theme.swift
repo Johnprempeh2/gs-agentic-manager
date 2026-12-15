@@ -60,7 +60,6 @@ enum GS {
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
         let foregroundUI = dynamicUI(light: 0x121512, dark: 0xF5F5F5)
-        nav.backgroundColor = dynamicUI(light: 0xE9EDE3, dark: 0x121212)
         nav.shadowColor = .clear
         nav.titleTextAttributes = [.font: titleFont, .foregroundColor: foregroundUI]
         nav.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: foregroundUI]
