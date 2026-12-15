@@ -90,14 +90,38 @@ describe("MissionsStrip", () => {
     cleanup();
   });
 
-  it("shows standing orders on repeat, even with no missions", async () => {
+  it("hides the On repeat button when there are no standing orders", async () => {
+    list.mockResolvedValue([mission()]);
+    const { container, cleanup } = await render();
+    expect(container.querySelector("[data-testid='on-repeat-button']")).toBeNull();
+    expect(container.querySelector("[data-testid='standing-orders']")).toBeNull();
+    cleanup();
+  });
+
+  it("keeps standing orders behind an On repeat button that opens the list, even with no missions", async () => {
     list.mockResolvedValue([]);
     standingOrders.mockResolvedValueOnce([
       { routineId: "r1", title: "Friday leads summary", kind: "report", scheduleLabel: "Fridays at 5pm", userId: "u1", agentId: "e", status: "active", nextRunAt: null, lastTriggeredAt: null, createdAt: "2026-12-11T10:00:00Z" },
+      { routineId: "r2", title: "Watch the inbox for client replies", kind: "watch", scheduleLabel: "Weekdays at 6pm", userId: "u1", agentId: "e", status: "active", nextRunAt: null, lastTriggeredAt: null, createdAt: "2026-12-11T10:00:00Z" },
+      { routineId: "r3", title: "Old one", kind: "report", scheduleLabel: null, userId: "u1", agentId: "e", status: "cancelled", nextRunAt: null, lastTriggeredAt: null, createdAt: "2026-12-11T10:00:00Z" },
     ]);
     const { container, cleanup } = await render();
-    expect(container.querySelector("[data-testid='standing-orders']")?.textContent).toContain("Friday leads summary, Fridays at 5pm");
+    const button = container.querySelector<HTMLButtonElement>("[data-testid='on-repeat-button']");
+    expect(button?.textContent).toBe("On repeat2");
+    // No pills in the strip: the orders are not on the page until the button opens.
+    expect(container.textContent).not.toContain("Friday leads summary");
     expect(container.textContent).not.toContain("Missions");
+    expect(document.body.querySelector("[data-testid='standing-orders']")).toBeNull();
+
+    await act(async () => {
+      button!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      button!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const rows = document.body.querySelectorAll("[data-testid='standing-orders'] li");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toBe("Friday leads summaryFridays at 5pm");
+    expect(rows[1]!.textContent).toBe("Watch the inbox for client repliesWeekdays at 6pm");
+    expect(rows[1]!.getAttribute("title")).toBe("Tells you only when it matters");
     cleanup();
   });
 
