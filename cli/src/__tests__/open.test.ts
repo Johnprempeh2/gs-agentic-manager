@@ -84,8 +84,8 @@ describe("gsam open", () => {
   });
 
   it("uses the instance that a config file belongs to", () => {
-    expect(instanceIdForConfigPath("/home/me/.paperclip/instances/foo/config.json", "/home/me/.paperclip")).toBe("foo");
-    expect(instanceIdForConfigPath("/elsewhere/config.json", "/home/me/.paperclip")).toBeNull();
+    expect(instanceIdForConfigPath("/home/me/.gsam/instances/foo/config.json", "/home/me/.gsam")).toBe("foo");
+    expect(instanceIdForConfigPath("/elsewhere/config.json", "/home/me/.gsam")).toBeNull();
   });
 
   it("signs a named instance in with that instance's own key and mode", () => {
@@ -105,7 +105,7 @@ describe("gsam open", () => {
     expect(localBoardEntryUrl("http://127.0.0.1:3100", defaultTarget)).toBe("http://127.0.0.1:3100");
   });
 
-  it("resolves the same instance as \`paperclipai run\` for the same config file", async () => {
+  it("resolves the same instance as \`gsam run\` for the same config file", async () => {
     const { resolveRunInstanceId } = await import("../commands/run.js");
     const fooConfig = writeInstanceConfig("foo", "local_trusted");
     expect(resolveRunInstanceId({ config: fooConfig })).toBe("foo");
