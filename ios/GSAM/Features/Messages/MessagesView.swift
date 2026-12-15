@@ -46,10 +46,14 @@ struct MessagesView: View {
     }
 
     /// One List from the first frame, with loading and errors laid over it.
-    /// The large title needs a scroll view to stay attached to from the
-    /// start; swapping a spinner for the List made it collapse to the small one.
+    /// Search is the list's first row rather than the bar's search drawer:
+    /// on iOS 27 an always-shown drawer forces the small title.
     private var content: some View {
         List {
+            SearchField(text: $model.search, prompt: "Search names and messages")
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
             ForEach(model.visible) { conversation in
                 NavigationLink(value: conversation) {
                     ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
@@ -65,11 +69,6 @@ struct MessagesView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .searchable(
-            text: $model.search,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Search names and messages"
-        )
         .refreshable { await model.load() }
         .overlay { stateOverlay }
     }
@@ -80,24 +79,26 @@ struct MessagesView: View {
         case .loading:
             ProgressView()
         case let .failed(message):
-            ContentUnavailableView {
-                Label("Could not load messages", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text(message)
-            } actions: {
+            GSEmptyState(title: "Could not load messages", symbol: "wifi.exclamationmark", message: message) {
                 Button("Try again") { Task { await model.load() } }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
             if model.visible.isEmpty {
                 if model.search.isEmpty {
-                    ContentUnavailableView(
-                        "No messages yet",
-                        systemImage: "bubble.left.and.bubble.right",
-                        description: Text("Tap New message to ask an agent for something.")
+                    GSEmptyState(
+                        title: "No messages yet",
+                        symbol: "bubble.left.and.bubble.right",
+                        message: "Tap New message to ask an agent for something."
                     )
                 } else {
-                    ContentUnavailableView.search(text: model.search)
+                    GSEmptyState(
+                        title: "No results for \u{201C}\(model.search)\u{201D}",
+                        symbol: "magnifyingglass",
+                        message: "Check the spelling or try a name."
+                    )
+                    .padding(.top, 60)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
             }
         }
@@ -301,4 +302,39 @@ struct GSPrimaryButtonStyle: ButtonStyle {
 
 extension Conversation: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// A search box that scrolls with the list, so the large title stays large.
+struct SearchField: View {
+    @Binding var text: String
+    let prompt: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(GS.mutedForeground)
+            TextField(prompt, text: $text)
+                .font(GS.font(.body))
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .accessibilityElement(children: .contain)
+    }
 }

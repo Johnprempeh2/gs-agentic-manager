@@ -34,7 +34,15 @@ struct RootView: View {
         Group {
             switch store.state {
             case .restoring:
-                ProgressView("Signing in")
+                VStack(spacing: 16) {
+                    GreatstoneMark(height: 48)
+                    ProgressView()
+                    Text("Signing in")
+                        .font(GS.font(.subheadline, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(GS.background)
             case .signedOut, .waitingForApproval:
                 SignInView(store: store)
             case let .signedIn(session):

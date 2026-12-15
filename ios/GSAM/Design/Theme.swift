@@ -230,3 +230,37 @@ struct GreatstoneMark: View {
             .accessibilityHidden(true)
     }
 }
+
+/// The empty and error states in Montserrat (ContentUnavailableView only
+/// takes the system font).
+struct GSEmptyState<Actions: View>: View {
+    let title: String
+    let symbol: String
+    let message: String
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 44, weight: .regular))
+                .foregroundStyle(GS.mutedForeground)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(GS.font(.title3, .bold))
+                .foregroundStyle(GS.foreground)
+            Text(message)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(GS.mutedForeground)
+            actions().padding(.top, 6)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 32)
+    }
+}
+
+extension GSEmptyState where Actions == EmptyView {
+    init(title: String, symbol: String, message: String) {
+        self.init(title: title, symbol: symbol, message: message, actions: { EmptyView() })
+    }
+}

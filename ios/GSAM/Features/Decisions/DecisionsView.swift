@@ -91,20 +91,16 @@ struct DecisionsView: View {
         case .loading:
             ProgressView()
         case let .failed(message):
-            ContentUnavailableView {
-                Label("Could not load decisions", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text(message)
-            } actions: {
+            GSEmptyState(title: "Could not load decisions", symbol: "wifi.exclamationmark", message: message) {
                 Button("Try again") { Task { await model.load() } }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
             if model.phoneCards.isEmpty, model.deskCards.isEmpty {
-                ContentUnavailableView(
-                    "Nothing needs you",
-                    systemImage: "checkmark.circle",
-                    description: Text("When an agent needs a yes, an answer or a hand, it shows here.")
+                GSEmptyState(
+                    title: "Nothing needs you",
+                    symbol: "checkmark.circle",
+                    message: "When an agent needs a yes, an answer or a hand, it shows here."
                 )
             }
         }
@@ -251,8 +247,10 @@ struct DecisionCardView: View {
                 Button {
                     onAction(notNow)
                 } label: {
-                    Label(notNow.label, systemImage: "clock")
+                    Text(notNow.label)
                         .font(GS.font(.subheadline, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(GS.foreground)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
@@ -346,7 +344,7 @@ struct ActionInputSheet: View {
                             .pickerStyle(.inline)
                             .labelsHidden()
                         default:
-                            TextField(input.label, text: $value, axis: .vertical)
+                            TextField("Type here", text: $value, axis: .vertical)
                                 .lineLimit(3 ... 8)
                                 .focused($focused)
                         }
