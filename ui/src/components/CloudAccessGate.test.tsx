@@ -91,6 +91,13 @@ describe("CloudAccessGate when the server stops answering", () => {
     await refetchHealth();
     expect(container.textContent).toContain("Failed to load health (500)");
   });
+
+  it("asks a browser that has not signed in to a protected local board to open it from the terminal", async () => {
+    health.get.mockResolvedValueOnce({ ...localHealth, localOperatorSignInRequired: true });
+    await render();
+    await vi.waitFor(() => expect(container.textContent).toContain("gsam open"));
+    expect(container.textContent).not.toContain("APP");
+  });
 });
 
 describe("CloudAccessGate when two-step sign-in is required", () => {
