@@ -59,6 +59,53 @@ xcodebuild test -project GSAM.xcodeproj -scheme GSAM \
 The Xcode project uses folder-synced groups: add a Swift file under `GSAM/` or
 `GSAMTests/` and it is part of the build, with no project file edit.
 
+## TestFlight
+
+`.github/workflows/ios-testflight.yml` archives a signed Release build and
+uploads it to App Store Connect. Run it from **Actions > iOS TestFlight > Run
+workflow**, or push a tag such as `ios-v0.1.0`. The build number is the
+workflow's run number; the version is `MARKETING_VERSION` in the project.
+
+Signing is Xcode's cloud-managed automatic signing, driven by an App Store
+Connect API key: no certificate or provisioning profile is stored anywhere.
+The first run registers the bundle ID and makes the distribution certificate.
+
+### One-time setup (John, about 15 minutes)
+
+1. **Team ID.** [developer.apple.com/account](https://developer.apple.com/account)
+   > Membership details. Copy the 10-character Team ID.
+2. **App record.** [App Store Connect](https://appstoreconnect.apple.com) > Apps
+   > **+** > New App: platform iOS, name `GSAM` (or `GSAM by Greatstone` if the
+   name is taken), bundle ID `com.greatstone.gsam`, SKU `gsam-ios`, full
+   access. If the bundle ID is not in the list, add it first under
+   Certificates, Identifiers & Profiles > Identifiers > **+** > App IDs.
+3. **API key.** App Store Connect > Users and Access > Integrations > App Store
+   Connect API > Team Keys > **+**. Name `GSAM CI`, access **Admin** (needed to
+   make the cloud-managed distribution certificate). Download the `.p8` file
+   (Apple lets you download it once) and note the Key ID and the Issuer ID.
+4. **GitHub secrets.** This repository > Settings > Secrets and variables >
+   Actions > New repository secret, four times:
+
+   | Secret                        | Value                                  |
+   | ----------------------------- | -------------------------------------- |
+   | `APPLE_TEAM_ID`               | Team ID from step 1                    |
+   | `APP_STORE_CONNECT_KEY_ID`    | Key ID from step 3                     |
+   | `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID from step 3                  |
+   | `APP_STORE_CONNECT_API_KEY`   | the whole text of the `.p8` file       |
+
+5. **Run it.** Actions > iOS TestFlight > Run workflow. When it is green,
+   App Store Connect takes 5 to 30 minutes to process the build.
+6. **Install.** App Store Connect > the app > TestFlight > Internal Testing >
+   **+** a group, add yourself. Install the TestFlight app on the iPhone and
+   accept the invite.
+
+The phone reaches GSAM over Tailscale, so the Tailscale app must be signed in
+on the iPhone before signing in to GSAM.
+
+The build declares `ITSAppUsesNonExemptEncryption = NO`
+(`Config/GSAM-Info.plist`): the app only uses HTTPS through Apple's own
+networking, so TestFlight does not ask the export-compliance question.
+
 ## Demo mode (screenshots)
 
 Debug builds take `-GSAMDemo <screen>` (`signIn`, `needsYou`, `blocked`,
@@ -68,5 +115,5 @@ and dark screenshots it uploads as the `ios-screenshots` artifact.
 ## Rules
 
 - Apple frameworks only. No third-party package without Harbor's licence check.
-- No tokens, keys, certificates or provisioning profiles in git. Signing and
-  TestFlight come from GitHub secrets once John holds the Apple Developer account.
+- No tokens, keys, certificates or provisioning profiles in git. TestFlight
+  signing uses the App Store Connect API key in GitHub secrets only.

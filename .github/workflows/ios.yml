@@ -6,8 +6,8 @@
 # app's demo mode (sample data, no server) for the pull request.
 #
 # Runs only when ios/ or this file changes, so it never slows Fork CI.
-# No secrets and a read-only token. Signing and TestFlight come later, on
-# their own task, once John holds the Apple Developer account.
+# No secrets and a read-only token. Signed TestFlight builds are made by
+# ios-testflight.yml.
 
 name: iOS
 
@@ -70,6 +70,23 @@ jobs:
             > build/xcodebuild.log 2>&1
           status=$?
           grep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300
+          exit $status
+
+      - name: Release build for a device (unsigned)
+        # Catches what only a TestFlight build would hit: the app icon,
+        # the merged Info.plist and whole-module Release compilation.
+        run: |
+          set +e
+          xcodebuild build \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/release \
+            CODE_SIGNING_ALLOWED=NO \
+            > build/release.log 2>&1
+          status=$?
+          grep -E "error:|warning:|\*\* " build/release.log | tail -200
           exit $status
 
       - name: Screenshots (light and dark)
