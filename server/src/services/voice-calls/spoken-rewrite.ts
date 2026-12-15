@@ -52,7 +52,7 @@ export function tidyForSpeech(text: string): string {
     // "(GRE-8671)", "(GRE-1, GRE-2)", "(PR #1506)": an aside the listener does not need.
     .replace(new RegExp(String.raw`\s*\((?:\s*(?:${TASK_CODE}|(?:PR\s*)?#\d+)[,;\s]*(?:and\s+)?)+\)`, "g"), "")
     // "GRE-8671: done", "GRE-8671 - done" or "**GRE-8671** done": a label at the start of a line.
-    .replace(new RegExp(String.raw`^(\s*(?:[-*•]|\d+[.)])?\s*)(?:\*\*${TASK_CODE}\*\*\s*(?:[:\-–—]\s*)?|${TASK_CODE}\s*[:\-–—]\s*)`, "gm"), "$1")
+    .replace(new RegExp(String.raw`^(\s*(?:[-*•]|\d+[.)])?\s*)(?:\*\*${TASK_CODE}\*\*\s*(?:[:\-\u2013\u2014]\s*)?|${TASK_CODE}\s*[:\-\u2013\u2014]\s*)`, "gm"), "$1")
     .replace(new RegExp(String.raw`\bPR\s*#\d+\b`, "g"), "the pull request")
     .replace(/(^|\s)#\d+\b/g, "$1")
     .replace(new RegExp(TASK_CODE, "g"), "the task")
