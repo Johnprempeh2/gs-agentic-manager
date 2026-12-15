@@ -102,6 +102,11 @@
 # "Security not live: #<PR> (merged <d Mon HH:MM> UTC, <N> h), ..." or
 # "Security not live: 0". With no live-* tag it says so. Needs no upstream
 # ref; always exits 0. --now sets the time the hours are counted to.
+# --watch-diff <branch> compares doc/upstream-watch.txt on <branch> (the GRE-82
+# branch) with the file here (the sync PR branch). It prints each watch or
+# decided line on <branch> that is not here (spaces collapsed), then "Watch
+# lines missing: N". Exits 2 when N > 0, else 0. Run it before each sync PR:
+# a sync that takes only some of the GRE-82 lines must not drop the others.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -119,6 +124,7 @@ SORTED_FILE=""
 CHECK=0
 NOT_LIVE=0
 NOW=""
+WATCH_DIFF=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -136,7 +142,8 @@ while [ "$#" -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
-    -h|--help) sed -n '2,98p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --watch-diff) WATCH_DIFF="$2"; shift 2 ;;
+    -h|--help) sed -n '2,109p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -150,6 +157,24 @@ ADVISORY_FILE="$ROOT/doc/upstream-advisories.txt"
 WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
+
+# --watch-diff: watch and decided lines on <branch> that the file here lacks.
+if [ -n "$WATCH_DIFF" ]; then
+  if ! theirs="$(git show "$WATCH_DIFF:doc/upstream-watch.txt" 2>/dev/null)"; then
+    echo "error: no doc/upstream-watch.txt on $WATCH_DIFF (fetch it first: git fetch origin)." >&2
+    exit 1
+  fi
+  # The "#<PR> ..." and "decided ..." lines, spaces collapsed.
+  watch_lines() { awk '/^(#[0-9]|decided[[:space:]])/ { $1 = $1; print }'; }
+  missing="$(printf '%s\n' "$theirs" | watch_lines | awk '
+    NR == FNR { here[$0] = 1; next }
+    !($0 in here)' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
+  n="$(printf '%s' "$missing" | grep -c . || true)"
+  [ "$n" -eq 0 ] || printf '%s\n' "$missing"
+  echo "Watch lines missing: $n"
+  [ "$n" -eq 0 ] || exit 2
+  exit 0
+fi
 
 # doc/upstream-watch.txt: "#<PR> <YYYY-MM-DD added> <reason>", and
 # "decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task> [note]" for Beacon's
