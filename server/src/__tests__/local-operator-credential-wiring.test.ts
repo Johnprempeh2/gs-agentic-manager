@@ -1,4 +1,5 @@
 import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import {
   resolveLocalOperatorKeyPathForConfig,
   verifyLocalOperatorReadCookieValue,
   LOCAL_OPERATOR_READ_COOKIE_WINDOW_MS,
+  LOCAL_OPERATOR_SOCKET_PROTOCOL,
 } from "@greatstone/shared/local-operator-credential";
 
 describe("the local operator credential setting", () => {
@@ -110,7 +112,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       expect(response.body.localOperatorSignInRequired).toBe(true);
     }, 90_000);
 
-    it("opens the live-events socket only for the board page that holds the operator token", async () => {
+    it("opens the live-events socket only for the board page that offers the operator token as a subprotocol", async () => {
       const { authorizeUpgrade } = await import("../realtime/live-events-ws.js");
       const server = net.createServer();
       const accepted = new Promise<net.Socket>((resolve) => server.once("connection", resolve));
@@ -118,22 +120,49 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       const client = net.connect((server.address() as net.AddressInfo).port, "127.0.0.1");
       const socket = await accepted;
       try {
-        const upgrade = (query: string) => {
+        const upgrade = (query: string, protocols?: string) => {
           const url = `/api/companies/company-1/events/ws${query}`;
+          const headers = protocols ? { "sec-websocket-protocol": protocols } : {};
           return authorizeUpgrade(
             {} as Db,
-            { headers: {}, socket, url } as never,
+            { headers, socket, url } as never,
             "company-1",
-            new URL(url, "http://localhost"),
             { deploymentMode: "local_trusted" },
           );
         };
         expect(await upgrade("")).toBeNull();
-        expect(await upgrade("?operator=v1.forged")).toBeNull();
-        expect(await upgrade(`?operator=${encodeURIComponent(token)}`)).toMatchObject({ actorType: "board" });
+        expect(await upgrade("", `${LOCAL_OPERATOR_SOCKET_PROTOCOL}, ${LOCAL_OPERATOR_SOCKET_PROTOCOL}.v1.forged`)).toBeNull();
+        // A URL can end up in logs, so the token is not accepted there.
+        expect(await upgrade(`?operator=${encodeURIComponent(token)}`)).toBeNull();
+        expect(await upgrade("", `${LOCAL_OPERATOR_SOCKET_PROTOCOL}, ${LOCAL_OPERATOR_SOCKET_PROTOCOL}.${token}`))
+          .toMatchObject({ actorType: "board" });
       } finally {
         client.destroy();
         socket.destroy();
+        server.close();
+      }
+    }, 90_000);
+
+    it("completes the browser handshake without echoing the operator token", async () => {
+      const { setupLiveEventsWebSocketServer } = await import("../realtime/live-events-ws.js");
+      const { default: WebSocket } = await import("ws");
+      const server = http.createServer();
+      const wss = setupLiveEventsWebSocketServer(server, {} as Db, { deploymentMode: "local_trusted" });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as net.AddressInfo;
+      const client = new WebSocket(
+        `ws://127.0.0.1:${port}/api/companies/company-1/events/ws`,
+        [LOCAL_OPERATOR_SOCKET_PROTOCOL, `${LOCAL_OPERATOR_SOCKET_PROTOCOL}.${token}`],
+      );
+      try {
+        await new Promise<void>((resolve, reject) => {
+          client.once("open", () => resolve());
+          client.once("error", reject);
+        });
+        expect(client.protocol).toBe(LOCAL_OPERATOR_SOCKET_PROTOCOL);
+      } finally {
+        client.terminate();
+        (wss as unknown as { close(): void }).close();
         server.close();
       }
     }, 90_000);
