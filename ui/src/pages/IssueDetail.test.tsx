@@ -5353,7 +5353,7 @@ describe("IssueDetail", () => {
     const composerProps = () => mockIssueChatThreadRender.mock.calls.at(-1)?.[0] as {
       composerDisabledReason: string | null;
       composerPause: TaskComposerPause | null;
-      onAdd: (body: string) => Promise<void>;
+      onAdd: (body: string, ...rest: unknown[]) => Promise<void>;
     };
 
     async function renderWithPendingTreeControl() {
