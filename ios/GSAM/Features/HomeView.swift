@@ -8,7 +8,7 @@ struct HomeView: View {
     let store: SessionStore
     let session: Session
     @State var tab: Tab = .needsYou
-    @State private var needsYou: CompanyListModel<AttentionItem>
+    @State private var decisions: DecisionsModel
     @State private var blocked: CompanyListModel<BlockedWorkItem>
     @State private var messages: ConversationsModel
 
@@ -16,7 +16,7 @@ struct HomeView: View {
         self.store = store
         self.session = session
         _tab = State(initialValue: tab)
-        _needsYou = State(initialValue: .needsYou(session: session, onSessionEnded: { store.sessionEnded() }))
+        _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
@@ -29,19 +29,11 @@ struct HomeView: View {
                 .tag(Tab.messages)
 
             NavigationStack {
-                CompanyList(
-                    model: needsYou,
-                    emptyTitle: "Nothing needs you",
-                    emptySymbol: "checkmark.circle",
-                    emptyMessage: "No approvals or decisions are waiting for you."
-                ) { company, item in
-                    AttentionRow(item: item, url: session.client.webURL(for: item.subject.href))
-                }
-                .navigationTitle("Needs you")
-                .toolbar { accountMenu }
+                DecisionsView(model: decisions, session: session)
+                    .toolbar { accountMenu }
             }
-            .tabItem { Label("Needs you", systemImage: "tray.full") }
-            .badge(needsYou.totalCount)
+            .tabItem { Label("Decisions", systemImage: "checkmark.circle") }
+            .badge(decisions.count)
             .tag(Tab.needsYou)
 
             NavigationStack {

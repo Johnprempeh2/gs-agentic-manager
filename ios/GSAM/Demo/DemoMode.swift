@@ -2,10 +2,10 @@
 import Foundation
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, needsYou, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, messages, chat, needsYou, blocked, empty, error
+        case signIn, messages, chat, decisions, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -23,7 +23,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         switch screen {
         case .blocked: .blocked
-        case .needsYou: .needsYou
+        case .decisions: .needsYou
         default: .messages
         }
     }
@@ -62,6 +62,8 @@ private struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/comments"), request.httpMethod == "GET" {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
+        } else if path.hasSuffix("/decisions-feed") {
+            body = screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
         } else if path.hasSuffix("/attention") {
             body = screen == .empty ? #"{"totalCount":0,"items":[]}"# : Self.attention
         } else if path.hasSuffix("/blocked-work") {
@@ -91,6 +93,39 @@ private struct DemoTransport: HTTPTransport {
           {"id":"a3","companyId":"c1","sourceKind":"decision","severity":"low","activityAt":"\(ago(90_000))",
            "whyNow":"Summit wants a yes or no on the weekly cost report.",
            "subject":{"kind":"decision","id":"d1","title":"Send the cost report every Monday","identifier":"GRE-4077","status":"open","href":"/GRE/issues/GRE-4077"}}
+        ]}
+        """
+    }
+
+    private static var decisions: String {
+        """
+        {"count":2,"assignableAgents":[{"id":"ag1","name":"Everest"},{"id":"ag2","name":"Mica"},{"id":"ag3","name":"Ridge"}],"cards":[
+          {"id":"task:i9","kind":"approval","task":{"kind":"issue","id":"i9","title":"Release v2026.12.2 to live","identifier":"GRE-4210","status":"in_review","href":"/GRE/issues/GRE-4210"},
+           "title":"Release v2026.12.2 to live","decision":"Approve the December release so Everest can ship it tonight.",
+           "why":{"text":"It holds up GRE-4211 Tell clients about the new dashboard.","waitingSince":"\(ago(5_400))"},
+           "recommendation":{"by":{"id":"ag1","name":"Everest"},"text":"Approve. All 412 checks passed on staging.","actionId":"approve"},
+           "questions":[],"reason":"Waiting for board approval.","waiting":{"id":"ag1","name":"Everest"},
+           "nextStep":"Everest ships it at 8 PM and posts the notes.","severity":"high","activityAt":"\(ago(1_800))",
+           "actions":[
+             {"id":"approve","label":"Approve","description":"Everest ships the release.","recommended":true,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/approve","body":{}}],"href":null,"input":null},
+             {"id":"reject","label":"Reject","description":"Everest stops and reads your reason.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/reject","body":{}}],"href":null,"input":{"field":"decisionNote","type":"text","label":"Why not?","required":true,"options":null}},
+             {"id":"not_now","label":"Not now","description":"Hide it for a day.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i9/snooze","body":{}}],"href":null,"input":null},
+             {"id":"reassign","label":"Give to another agent","description":"Another agent takes it over.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"PATCH","path":"/issues/i9","body":{}}],"href":null,"input":{"field":"assigneeAgentId","type":"agent","label":"Agent","required":true,"options":null}}
+           ],"atDesk":null},
+          {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
+           "title":"Pick the new board header","decision":"Choose which header Mica ships.",
+           "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
+           "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
+           "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],
+           "reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"medium","activityAt":"\(ago(7_200))",
+           "actions":[
+             {"id":"answer","label":"Answer","description":"Mica gets your choice.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/comments","body":{},"clientRequestId":true}],"href":null,"input":{"field":"body","type":"choice","label":"Header","required":true,"options":[{"value":"Emerald","label":"Emerald"},{"value":"Charcoal","label":"Charcoal"}]}},
+             {"id":"not_now","label":"Not now","description":"Hide it for a day.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/snooze","body":{}}],"href":null,"input":null}
+           ],"atDesk":null},
+          {"id":"setup:ag3:auth","kind":"connection","task":null,"title":"Ridge cannot reach GitHub","decision":"Sign Ridge in to GitHub again.",
+           "why":{"text":"Three tasks stopped.","waitingSince":"\(ago(172_800))"},"recommendation":null,"questions":[],
+           "reason":"The GitHub token expired.","waiting":{"id":"ag3","name":"Ridge"},"nextStep":"Ridge retries once it can sign in.","severity":"low","activityAt":"\(ago(90_000))",
+           "actions":[],"atDesk":{"command":"gh auth login"}}
         ]}
         """
     }

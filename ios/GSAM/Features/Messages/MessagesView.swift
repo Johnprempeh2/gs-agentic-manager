@@ -45,12 +45,40 @@ struct MessagesView: View {
         }
     }
 
-    @ViewBuilder
+    /// One List from the first frame, with loading and errors laid over it.
+    /// The large title needs a scroll view to stay attached to from the
+    /// start; swapping a spinner for the List made it collapse to the small one.
     private var content: some View {
+        List {
+            ForEach(model.visible) { conversation in
+                NavigationLink(value: conversation) {
+                    ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+                }
+                .listRowBackground(GS.background)
+                .listRowSeparatorTint(GS.border)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            }
+            // Room so the last row clears the New message button.
+            Color.clear.frame(height: 72)
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .searchable(
+            text: $model.search,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search names and messages"
+        )
+        .refreshable { await model.load() }
+        .overlay { stateOverlay }
+    }
+
+    @ViewBuilder
+    private var stateOverlay: some View {
         switch model.state {
         case .loading:
             ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .failed(message):
             ContentUnavailableView {
                 Label("Could not load messages", systemImage: "wifi.exclamationmark")
@@ -61,39 +89,15 @@ struct MessagesView: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            List {
-                ForEach(model.visible) { conversation in
-                    NavigationLink(value: conversation) {
-                        ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
-                    }
-                    .listRowBackground(GS.background)
-                    .listRowSeparatorTint(GS.border)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                }
-                // Room so the last row clears the New message button.
-                Color.clear.frame(height: 72)
-                    .listRowBackground(GS.background)
-                    .listRowSeparator(.hidden)
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .searchable(
-                text: $model.search,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search names and messages"
-            )
-            .refreshable { await model.load() }
-            .overlay {
-                if model.visible.isEmpty {
-                    if model.search.isEmpty {
-                        ContentUnavailableView(
-                            "No messages yet",
-                            systemImage: "bubble.left.and.bubble.right",
-                            description: Text("Tap New message to ask an agent for something.")
-                        )
-                    } else {
-                        ContentUnavailableView.search(text: model.search)
-                    }
+            if model.visible.isEmpty {
+                if model.search.isEmpty {
+                    ContentUnavailableView(
+                        "No messages yet",
+                        systemImage: "bubble.left.and.bubble.right",
+                        description: Text("Tap New message to ask an agent for something.")
+                    )
+                } else {
+                    ContentUnavailableView.search(text: model.search)
                 }
             }
         }
