@@ -20,6 +20,7 @@ struct TasksView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
                 }
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)

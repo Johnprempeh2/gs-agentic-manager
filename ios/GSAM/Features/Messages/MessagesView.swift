@@ -19,6 +19,7 @@ struct MessagesView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
                 }
                 .navigationDestination(for: Conversation.self) { conversation in
                     ChatView(

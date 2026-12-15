@@ -66,6 +66,11 @@ struct HomeView: View {
         }
         .tint(GS.primary)
         .environment(\.gsamClient, session.client)
+        .environment(\.account, AccountInfo(
+            name: session.account.user?.name ?? session.account.user?.email,
+            host: session.client.baseURL.host(),
+            signOut: { Task { await store.signOut() } }
+        ))
     }
 
     private func issuePath(company: Company, issue: IssueRef) -> String? {
@@ -74,19 +79,7 @@ struct HomeView: View {
     }
 
     private var accountMenu: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                if let name = session.account.user?.name ?? session.account.user?.email {
-                    Text("Signed in as \(name)")
-                }
-                Text(session.client.baseURL.host() ?? "")
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    Task { await store.signOut() }
-                }
-            } label: {
-                Label("Account", systemImage: "person.crop.circle")
-            }
-        }
+        ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
     }
 }
 

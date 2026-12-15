@@ -17,6 +17,7 @@ struct AgentsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
                 }
                 .navigationDestination(for: AgentRow.self) { row in
                     AgentDetailView(row: row, model: model, messages: messages, session: session, onSessionEnded: onSessionEnded)
@@ -36,7 +37,11 @@ struct AgentsView: View {
                     Text(model.actionError ?? "")
                 }
         }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            // Message needs the chats to open an agent's existing conversation.
+            if case .loading = messages.state { await messages.load() }
+        }
     }
 
     private var content: some View {
@@ -208,6 +213,11 @@ struct AgentDetailView: View {
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
                     }
                     .disabled(model.working.contains(row.id))
+                    .confirmationDialog("Pause \(row.agent.name)?", isPresented: $confirmingPause, titleVisibility: .visible) {
+                        Button("Pause", role: .destructive) { Task { await model.setPaused(true, row) } }
+                    } message: {
+                        Text("Its running work stops and it takes no new tasks until you resume it.")
+                    }
                 }
 
                 if let share = row.budgetShare {
@@ -256,14 +266,10 @@ struct AgentDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .refreshable { await model.load() }
-        .confirmationDialog("Pause \(row.agent.name)?", isPresented: $confirmingPause, titleVisibility: .visible) {
-            Button("Pause", role: .destructive) { Task { await model.setPaused(true, row) } }
-        } message: {
-            Text("Its running work stops and it takes no new tasks until you resume it.")
-        }
     }
 
     private func money(_ cents: Int) -> String {
-        (Double(cents) / 100).formatted(.currency(code: "USD").precision(.fractionLength(0)))
+        // GSAM budgets are in US dollars; show "$312" whatever the phone's region.
+        "$" + (cents / 100).formatted(.number.grouping(.automatic))
     }
 }

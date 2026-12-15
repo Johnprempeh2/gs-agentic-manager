@@ -264,3 +264,38 @@ extension GSEmptyState where Actions == EmptyView {
         self.init(title: title, symbol: symbol, message: message, actions: { EmptyView() })
     }
 }
+
+/// Who is signed in and how to sign out, for the account button on every tab.
+struct AccountInfo {
+    var name: String?
+    var host: String?
+    var signOut: @MainActor () -> Void = {}
+}
+
+private struct AccountInfoKey: EnvironmentKey {
+    static let defaultValue = AccountInfo()
+}
+
+extension EnvironmentValues {
+    var account: AccountInfo {
+        get { self[AccountInfoKey.self] }
+        set { self[AccountInfoKey.self] = newValue }
+    }
+}
+
+/// The account button, top right on every tab.
+struct AccountMenu: View {
+    @Environment(\.account) private var account
+
+    var body: some View {
+        Menu {
+            if let name = account.name { Text("Signed in as \(name)") }
+            if let host = account.host { Text(host) }
+            Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                account.signOut()
+            }
+        } label: {
+            Label("Account", systemImage: "person.crop.circle")
+        }
+    }
+}
