@@ -132,9 +132,31 @@ export function isCancelledStatus(status: string): boolean {
 export const TIMELINE_COLORS = {
   delegated: "#5b9bf6",
   automation: "#f4b740",
-  /** stroke/ink for a hollow, cancelled bar. */
-  cancelled: "#9aa3ad",
+  /**
+   * Stroke/ink for a hollow, cancelled bar and its legend swatch. A theme
+   * token, not a fixed grey: the old `#9aa3ad` sat at 2.56:1 on the light
+   * card, under the 3:1 WCAG 1.4.11 floor for non-text marks (GRE-8708).
+   * Muted foreground is 7.47:1 light / 8.95:1 dark.
+   */
+  cancelled: "var(--color-muted-foreground)",
   now: "#2563eb", // Gallery feedback r2: "now" liveness marker = status blue (was teal #2dd4bf); shape (1.5px vertical line) still distinguishes it from #5b9bf6 delegated bars.
+} as const;
+
+/**
+ * Outline on every filled (delegated / automation) bar. The fills alone sit
+ * under 3:1 on the light card; this stroke is the mark that carries the
+ * contrast, so it must stay on the bars (GRE-8708).
+ */
+export const TIMELINE_BAR_STROKE = "var(--color-foreground)";
+
+/**
+ * The colour that forms each visible mark's edge on the chart card. This is
+ * what the contrast test checks against the light and dark card colours.
+ */
+export const TIMELINE_MARK_COLORS = {
+  "filled bar outline": TIMELINE_BAR_STROKE,
+  "cancelled bar stroke": TIMELINE_COLORS.cancelled,
+  "now line": TIMELINE_COLORS.now,
 } as const;
 
 export type RunSourceKind = "delegated" | "automation";
