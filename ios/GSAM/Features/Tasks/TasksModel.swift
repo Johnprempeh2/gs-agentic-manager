@@ -1,0 +1,221 @@
+import Foundation
+import Observation
+
+/// One task row with what the phone needs to draw it.
+struct TaskRow: Equatable, Hashable, Identifiable, Sendable {
+    let company: Company
+    var task: TaskItem
+    /// The agent holding it, for the gem and name.
+    let agent: Agent?
+    /// Ids to names (agents and the signed-in user), for comment authors.
+    let names: [String: String]
+
+    var id: String { task.id }
+    var isWorking: Bool { task.executionRunId != nil }
+
+    var assigneeName: String? {
+        if let agent { return agent.name }
+        if task.assigneeUserId != nil { return names[task.assigneeUserId!] ?? "A person" }
+        return nil
+    }
+
+    static func == (lhs: TaskRow, rhs: TaskRow) -> Bool { lhs.task == rhs.task && lhs.company == rhs.company }
+    func hash(into hasher: inout Hasher) { hasher.combine(task.id) }
+}
+
+/// The website's Tasks on the phone: one list across companies, filtered by
+/// what John usually looks for, newest activity first.
+@MainActor
+@Observable
+final class TasksModel {
+    enum Filter: String, CaseIterable, Identifiable, Sendable {
+        case active, mine, done
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .active: "Active"
+            case .mine: "Mine"
+            case .done: "Done"
+            }
+        }
+
+        var statuses: [String] {
+            switch self {
+            case .active: ["todo", "in_progress", "in_review", "blocked"]
+            case .mine: ["backlog", "todo", "in_progress", "in_review", "blocked"]
+            case .done: ["done"]
+            }
+        }
+    }
+
+    private(set) var state: LoadState<[TaskRow]> = .loading
+    private(set) var agents: [CompanyAgents] = []
+    var filter: Filter = .active
+    var search = ""
+    var actionError: String?
+
+    @ObservationIgnored let session: Session
+    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored private var loadedFilter: Filter?
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+    }
+
+    var visible: [TaskRow] {
+        guard case let .loaded(rows) = state else { return [] }
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return rows }
+        return rows.filter {
+            $0.task.title.localizedCaseInsensitiveContains(query)
+                || ($0.task.identifier?.localizedCaseInsensitiveContains(query) ?? false)
+                || ($0.assigneeName?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    /// Loads the current filter. A filter change shows the spinner; a pull
+    /// to refresh keeps the rows on screen.
+    func load() async {
+        let filter = filter
+        if loadedFilter != filter || hasFailed {
+            state = .loading
+        }
+        let client = session.client
+        let me = session.account.userId
+        let myName = session.account.user?.name ?? "You"
+        do {
+            let perCompany = try await withThrowingTaskGroup(of: (Int, CompanyAgents, [TaskItem]).self) { group in
+                for (index, company) in session.companies.enumerated() {
+                    group.addTask {
+                        async let agents = client.agents(companyId: company.id)
+                        async let tasks = client.tasks(companyId: company.id, statuses: filter.statuses, mine: filter == .mine)
+                        let live = try await agents.filter { $0.status != "terminated" }
+                        return (index, CompanyAgents(company: company, agents: live), try await tasks)
+                    }
+                }
+                var results: [(Int, CompanyAgents, [TaskItem])] = []
+                for try await result in group { results.append(result) }
+                return results.sorted { $0.0 < $1.0 }
+            }
+            guard filter == self.filter else { return }
+            agents = perCompany.map(\.1)
+            var rows: [TaskRow] = []
+            for (_, companyAgents, tasks) in perCompany {
+                var names = Dictionary(companyAgents.agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+                names[me] = myName
+                let byId = Dictionary(companyAgents.agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                rows += tasks.map {
+                    TaskRow(company: companyAgents.company, task: $0, agent: $0.assigneeAgentId.flatMap { byId[$0] }, names: names)
+                }
+            }
+            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
+            loadedFilter = filter
+        } catch is CancellationError {
+            return
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            state = .failed(message: error.localizedDescription)
+        }
+    }
+
+    /// Moves a task to another status. The row changes at once; a failure
+    /// puts it back with the reason.
+    @discardableResult
+    func setStatus(_ status: String, for row: TaskRow) async -> Bool {
+        let before = row.task.status
+        update(row.id) { $0.task = $0.task.with(status: status) }
+        do {
+            try await session.client.setTaskStatus(id: row.id, status: status)
+            return true
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            return false
+        } catch {
+            update(row.id) { $0.task = $0.task.with(status: before) }
+            actionError = "Could not change the status. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Creates a task and puts it at the top of the list.
+    func create(title: String, description: String, company: Company, agentId: String?) async -> TaskRow? {
+        do {
+            let created = try await session.client.createTask(
+                companyId: company.id, title: title, description: description, assigneeAgentId: agentId
+            )
+            let task = try await session.client.task(id: created.id)
+            let companyAgents = agents.first { $0.company.id == company.id }?.agents ?? []
+            let names = Dictionary(companyAgents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            let row = TaskRow(company: company, task: task, agent: companyAgents.first { $0.id == task.assigneeAgentId }, names: names)
+            if case var .loaded(rows) = state, filter.statuses.contains(task.status) {
+                rows.removeAll { $0.id == row.id }
+                rows.insert(row, at: 0)
+                state = .loaded(rows)
+            }
+            return row
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            return nil
+        } catch {
+            actionError = "Could not create the task. \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private var hasFailed: Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
+    func row(id: String) -> TaskRow? {
+        guard case let .loaded(rows) = state else { return nil }
+        return rows.first { $0.id == id }
+    }
+
+    private func update(_ id: String, _ change: (inout TaskRow) -> Void) {
+        guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        change(&rows[index])
+        state = .loaded(rows)
+    }
+}
+
+extension TaskItem {
+    func with(status: String) -> TaskItem {
+        TaskItem(
+            id: id, companyId: companyId, identifier: identifier, title: title, description: description,
+            status: status, priority: priority, assigneeAgentId: assigneeAgentId, assigneeUserId: assigneeUserId,
+            executionRunId: executionRunId, updatedAt: updatedAt, lastActivityAt: lastActivityAt, isUnreadForMe: isUnreadForMe
+        )
+    }
+
+    static let statusOrder = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]
+
+    static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "backlog": "Backlog"
+        case "todo": "To do"
+        case "in_progress": "In progress"
+        case "in_review": "In review"
+        case "blocked": "Blocked"
+        case "done": "Done"
+        case "cancelled": "Cancelled"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func statusSymbol(_ status: String) -> String {
+        switch status {
+        case "backlog": "circle.dotted"
+        case "todo": "circle"
+        case "in_progress": "circle.lefthalf.filled"
+        case "in_review": "eye.circle"
+        case "blocked": "hand.raised.circle"
+        case "done": "checkmark.circle.fill"
+        case "cancelled": "xmark.circle"
+        default: "circle"
+        }
+    }
+}

@@ -2,13 +2,14 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case messages, needsYou, blocked
+        case messages, needsYou, tasks, blocked
     }
 
     let store: SessionStore
     let session: Session
     @State var tab: Tab = .needsYou
     @State private var decisions: DecisionsModel
+    @State private var tasks: TasksModel
     @State private var blocked: CompanyListModel<BlockedWorkItem>
     @State private var messages: ConversationsModel
 
@@ -17,6 +18,7 @@ struct HomeView: View {
         self.session = session
         _tab = State(initialValue: tab)
         _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
@@ -35,6 +37,10 @@ struct HomeView: View {
             .tabItem { Label("Decisions", systemImage: "checkmark.circle") }
             .badge(decisions.count)
             .tag(Tab.needsYou)
+
+            TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
+                .tabItem { Label("Tasks", systemImage: "checklist") }
+                .tag(Tab.tasks)
 
             NavigationStack {
                 CompanyList(

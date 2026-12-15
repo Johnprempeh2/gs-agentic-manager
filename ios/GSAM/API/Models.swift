@@ -271,3 +271,25 @@ struct DecisionsFeed: Decodable, Equatable, Sendable {
     let assignableAgents: [DecisionAgentRef]
     let cards: [DecisionCard]
 }
+
+// MARK: Tasks
+// Shapes follow packages/shared/src/types/issue.ts (CompactIssue).
+
+struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let companyId: String
+    let identifier: String?
+    let title: String
+    let description: String?
+    let status: String
+    let priority: String?
+    let assigneeAgentId: String?
+    let assigneeUserId: String?
+    /// Set while an agent is working on it right now.
+    let executionRunId: String?
+    let updatedAt: Date
+    let lastActivityAt: Date?
+    let isUnreadForMe: Bool?
+
+    var activityAt: Date { lastActivityAt ?? updatedAt }
+}

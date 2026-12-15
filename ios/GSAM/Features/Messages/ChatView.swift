@@ -5,12 +5,18 @@ import SwiftUI
 struct ChatView: View {
     @State var model: ChatModel
     var showsCompany = false
+    /// Shown above the messages (a task's card when this is a task's comments).
+    var header: AnyView? = nil
+    var composerPrompt: String? = nil
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 2) {
+                if let header {
+                    header.padding(.bottom, 10)
+                }
                 if model.isLoading {
                     ProgressView().padding(.top, 40)
                 } else if let error = model.loadError, model.messages.isEmpty {
@@ -23,7 +29,14 @@ struct ChatView: View {
                             .buttonStyle(GSPrimaryButtonStyle())
                     }
                 } else if model.messages.isEmpty {
-                    emptyChat
+                    if header == nil {
+                        emptyChat
+                    } else {
+                        Text("No comments yet.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                            .padding(.top, 12)
+                    }
                 }
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
                     let previous = index > 0 ? model.messages[index - 1] : nil
@@ -48,7 +61,7 @@ struct ChatView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(header == nil ? .bottom : .top)
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
         .safeAreaInset(edge: .bottom) { composer }
@@ -95,7 +108,7 @@ struct ChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message \(model.conversation.name)", text: $model.draft, axis: .vertical)
+            TextField(composerPrompt ?? "Message \(model.conversation.name)", text: $model.draft, axis: .vertical)
                 .font(GS.font(.body))
                 .lineLimit(1 ... 6)
                 .focused($composerFocused)

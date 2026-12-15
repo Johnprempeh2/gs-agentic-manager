@@ -175,6 +175,38 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/companies/\(companyId)/issues", body: ["title": title])
     }
 
+    // MARK: Tasks
+
+    /// One page of a company's tasks, most recently updated first (the
+    /// website's Tasks list, compact rows).
+    func tasks(companyId: String, statuses: [String], mine: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
+        var query = [
+            "view": "compact",
+            "status": statuses.joined(separator: ","),
+            "sortField": "updated",
+            "sortDir": "desc",
+            "limit": String(limit),
+        ]
+        if mine { query["assigneeUserId"] = "me" }
+        return try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+    }
+
+    func task(id: String) async throws -> TaskItem {
+        try await send("GET", "/api/issues/\(id)")
+    }
+
+    func setTaskStatus(id: String, status: String) async throws {
+        let _: Ignored = try await send("PATCH", "/api/issues/\(id)", body: ["status": status])
+    }
+
+    /// A new task, optionally handed straight to an agent.
+    func createTask(companyId: String, title: String, description: String?, assigneeAgentId: String?) async throws -> CreatedIssue {
+        var body = ["title": title]
+        if let description, !description.isEmpty { body["description"] = description }
+        if let assigneeAgentId { body["assigneeAgentId"] = assigneeAgentId }
+        return try await send("POST", "/api/companies/\(companyId)/issues", body: body)
+    }
+
     /// A link to open a GSAM page (an `href` from the API) in the browser.
     func webURL(for href: String?) -> URL? {
         guard let href else { return nil }

@@ -26,7 +26,10 @@ struct MessagesView: View {
                     .onAppear { model.markOpened(conversation.id) }
                     .onDisappear { Task { await model.load() } }
                 }
-                .overlay(alignment: .bottomTrailing) { newMessageButton }
+                .overlay(alignment: .bottomTrailing) {
+                    // Out of the way while searching, so it never covers results over the keyboard.
+                    if model.search.isEmpty { newMessageButton }
+                }
                 .sheet(isPresented: $showingNewMessage) {
                     NewMessageSheet(model: model) { conversation in
                         showingNewMessage = false
@@ -119,6 +122,8 @@ struct MessagesView: View {
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .padding(.trailing, 16)
         .padding(.bottom, 12)
+        // Stays at the bottom behind the keyboard instead of riding above it.
+        .ignoresSafeArea(.keyboard)
         .disabled(model.agents.isEmpty)
     }
 }
@@ -332,7 +337,8 @@ struct SearchField: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 40)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .accessibilityElement(children: .contain)

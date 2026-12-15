@@ -2,10 +2,10 @@
 import Foundation
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, messages, chat, decisions, blocked, empty, error
+        case signIn, messages, chat, decisions, tasks, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -24,6 +24,7 @@ struct DemoMode {
         switch screen {
         case .blocked: .blocked
         case .decisions: .needsYou
+        case .tasks: .tasks
         default: .messages
         }
     }
@@ -62,6 +63,10 @@ private struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/comments"), request.httpMethod == "GET" {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
+        } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
+            body = screen == .empty ? "[]" : Self.tasks
+        } else if path.hasPrefix("/api/issues/t"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
+            body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
             body = screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
         } else if path.hasSuffix("/attention") {
@@ -128,6 +133,25 @@ private struct DemoTransport: HTTPTransport {
            "actions":[],"atDesk":{"command":"gh auth login"}}
         ]}
         """
+    }
+
+    private static var tasks: String {
+        """
+        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
+         {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
+         {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
+         {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false}]
+        """
+    }
+
+    private static func taskJSON(_ path: String) -> String {
+        let id = path.split(separator: "/").last.map(String.init) ?? ""
+        guard let data = tasks.data(using: .utf8),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let row = rows.first(where: { $0["id"] as? String == id }),
+              let out = try? JSONSerialization.data(withJSONObject: row)
+        else { return "{}" }
+        return String(decoding: out, as: UTF8.self)
     }
 
     private static let agents = """
