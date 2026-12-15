@@ -94,7 +94,7 @@ export function createLocalOperatorCredential(options: LocalOperatorCredentialOp
     }
   }
 
-  /** The board page's own credential, sent as a header or a live-events socket parameter. */
+  /** The board page's own credential, sent as a header, a live-events socket subprotocol, or a plugin socket parameter. */
   function hasBrowserToken(value: string | string[] | null | undefined): boolean {
     if (typeof value !== "string" || !value) return false;
     return safely(() => verifyLocalOperatorBrowserToken(operatorKey(), value));
@@ -106,7 +106,8 @@ export function createLocalOperatorCredential(options: LocalOperatorCredentialOp
 
   /**
    * A browser cannot set headers on a WebSocket, so the board page sends its
-   * token as a query parameter, which is accepted on upgrade requests only.
+   * token to plugin sockets as a query parameter, which is accepted on upgrade
+   * requests only. The live-events socket takes it as a subprotocol instead.
    */
   function hasSocketToken(method: string, headers: IncomingHttpHeaders, query: Record<string, unknown>): boolean {
     if (method !== "GET" || headers.upgrade?.toLowerCase() !== "websocket") return false;
