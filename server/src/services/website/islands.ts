@@ -5,6 +5,7 @@ import { websiteSite } from "@greatstone/db";
 import { websitePreviewAddresses } from "@greatstone/shared";
 import { logger } from "../../middleware/logger.js";
 import fallbackManifest from "./islands-fallback.json" with { type: "json" };
+import { pcStagingAfterMerge } from "./pc-staging.js";
 
 /**
  * Website islands in live design (GRE-3786). Schema 2 website pages are HTML
@@ -90,7 +91,9 @@ export function withIslandPlaceholders(html: string, css: string) {
 }
 
 /** The island list as agent instructions: the only names and data attributes a website page may use. */
-export function islandsForAgents(manifest: Pick<IslandManifest, "islands">) {
+export function islandsForAgents(manifest: Pick<IslandManifest, "islands">, env: NodeJS.ProcessEnv = process.env) {
+  const pcStaging = pcStagingAfterMerge(env);
+  const staging = pcStaging ? `merge it yourself once its checks pass (${pcStaging})` : "merge it yourself once its checks pass, put it on staging (npm run deploy:staging from origin main, no card)";
   const lines = manifest.islands.map((island) => {
     const attrs = Object.entries(island.attributes).map(([attr, rule]) =>
       "values" in rule ? `${attr} (one of: ${rule.values.join(", ")})` : `${attr} (matching /${rule.pattern}/)`,
@@ -101,7 +104,7 @@ export function islandsForAgents(manifest: Pick<IslandManifest, "islands">) {
     'This is a website page. Its working parts are islands, placed with <gs-island name="..." data-...></gs-island>; live design shows each as a labelled placeholder because the real one runs only on the site.',
     "Keep every island tag unless John asks to remove it. Use only these island names and data attributes; the site drops anything else:",
     ...lines,
-    "When John asks to change what an island looks like or does (a logo grid into a carousel), you own it: make the change in the website repo yourself on a branch with a pull request and a preview, merge it yourself once its checks pass, put it on staging (npm run deploy:staging from origin main, no card), and track it on a task assigned to you. Never hand it to another agent or wait for John to merge. Answer his pick straight away with a codeTask reply (see below), so the page frees up for his next pick.",
+    `When John asks to change what an island looks like or does (a logo grid into a carousel), you own it: make the change in the website repo yourself on a branch with a pull request and a preview, ${staging}, and track it on a task assigned to you. Never hand it to another agent or wait for John to merge. Answer his pick straight away with a codeTask reply (see below), so the page frees up for his next pick.`,
   ].join("\n");
 }
 
