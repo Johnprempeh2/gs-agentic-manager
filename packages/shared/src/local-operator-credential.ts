@@ -13,6 +13,7 @@ export {
   LOCAL_OPERATOR_FRAGMENT_KEY,
   LOCAL_OPERATOR_HEADER,
   LOCAL_OPERATOR_SOCKET_PARAM,
+  LOCAL_OPERATOR_SOCKET_PROTOCOL,
 } from "./local-operator-constants.js";
 export const LOCAL_OPERATOR_SIGN_IN_PATH = "/api/local-operator/sign-in";
 export const LOCAL_OPERATOR_SIGN_IN_TTL_MS = 10 * 60 * 1000;

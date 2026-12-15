@@ -4,6 +4,7 @@ import {
   captureLocalOperatorToken,
   installLocalOperatorFetch,
   localOperatorToken,
+  withLocalOperatorSocketProtocols,
   withLocalOperatorSocketToken,
 } from "./local-operator";
 
@@ -38,10 +39,12 @@ describe("local operator sign-in in the board page", () => {
     ]);
   });
 
-  it("adds the token to the board's own live-events socket only", () => {
+  it("offers the token as a subprotocol on the board's own live-events socket only, never in its URL", () => {
     window.localStorage.setItem("gsam.localOperatorToken", "v1.token");
-    const own = new URL(withLocalOperatorSocketToken(`ws://${window.location.host}/api/companies/c/events/ws`));
-    expect(own.searchParams.get("operator")).toBe("v1.token");
+    const own = `ws://${window.location.host}/api/companies/c/events/ws`;
+    expect(withLocalOperatorSocketToken(own)).toBe(own);
+    expect(withLocalOperatorSocketProtocols(own)).toEqual(["gsam.local-operator", "gsam.local-operator.v1.token"]);
+    expect(withLocalOperatorSocketProtocols("ws://elsewhere.test/api/companies/c/events/ws")).toBeUndefined();
     expect(withLocalOperatorSocketToken("ws://elsewhere.test/ws")).toBe("ws://elsewhere.test/ws");
   });
 });
@@ -51,8 +54,8 @@ describe("a board opened on a wildcard address", () => {
     window.localStorage.setItem("gsam.localOperatorToken", "v1.token");
     vi.stubGlobal("location", { ...window.location, host: "0.0.0.0:3100", hostname: "0.0.0.0", port: "3100", href: "http://0.0.0.0:3100/", protocol: "http:" });
     try {
-      const url = new URL(withLocalOperatorSocketToken("ws://localhost:3100/api/companies/c/events/ws"));
-      expect(url.searchParams.get("operator")).toBe("v1.token");
+      expect(withLocalOperatorSocketProtocols("ws://localhost:3100/api/companies/c/events/ws"))
+        .toEqual(["gsam.local-operator", "gsam.local-operator.v1.token"]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -80,7 +83,8 @@ describe("sockets the board page opens", () => {
   it("carry the token to the board's own server, including plugin sockets", async () => {
     window.localStorage.setItem("gsam.localOperatorToken", "v1.token");
     const opened: string[] = [];
-    class FakeSocket { constructor(url: string) { opened.push(url); } }
+    const offered: Array<string | string[] | undefined> = [];
+    class FakeSocket { constructor(url: string, protocols?: string | string[]) { opened.push(url); offered.push(protocols); } }
     const target = { WebSocket: FakeSocket } as unknown as typeof globalThis;
     const { installLocalOperatorWebSocket } = await import("./local-operator");
     installLocalOperatorWebSocket(target);
@@ -88,7 +92,11 @@ describe("sockets the board page opens", () => {
     new target.WebSocket("wss://elsewhere.test/socket");
     const terminal = `ws://${window.location.host}/api/environment-custom-image-setup-sessions/s1/terminal/ws`;
     new target.WebSocket(terminal);
+    const liveEvents = `ws://${window.location.host}/api/companies/c/events/ws`;
+    new target.WebSocket(liveEvents);
     expect(new URL(opened[0]!).searchParams.get("operator")).toBe("v1.token");
+    expect(opened[3]).toBe(liveEvents);
+    expect(offered[3]).toEqual(["gsam.local-operator", "gsam.local-operator.v1.token"]);
     expect(opened[1]).toBe("wss://elsewhere.test/socket");
     // Sockets that authenticate another way never receive the token.
     expect(opened[2]).toBe(terminal);

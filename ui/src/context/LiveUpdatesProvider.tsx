@@ -1,4 +1,3 @@
-import { withLocalOperatorSocketToken } from "../lib/local-operator";
 import { getPageVisibility, usePageVisibility } from "../lib/page-visibility";
 import {
   createContext,
@@ -1992,9 +1991,10 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
 
     const connect = () => {
       if (closed) return;
-      const url = withLocalOperatorSocketToken(buildSameOriginWebSocketUrl(
+      // The global WebSocket wrapper (installLocalOperatorWebSocket) adds the operator token.
+      const url = buildSameOriginWebSocketUrl(
         `/api/companies/${encodeURIComponent(liveCompanyId)}/events/ws`,
-      ));
+      );
       const nextSocket = tryCreateWebSocket(url);
       if (!nextSocket) {
         startPolling();
