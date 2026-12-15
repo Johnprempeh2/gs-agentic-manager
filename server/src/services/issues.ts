@@ -32,6 +32,7 @@ import {
   ne,
   notExists,
   notInArray,
+  notLike,
   or,
   sql,
   type SQL,
@@ -1960,6 +1961,10 @@ export interface IssueFilters {
   teamId?: string;
   originKind?: string;
   originKindPrefix?: string;
+  /** Leave out issues whose `originKind` starts with this (the opposite of `originKindPrefix`). */
+  excludeOriginKindPrefix?: string;
+  /** Leave out issues whose goal has one of these kinds; no goal or a goal with no kind stays in. */
+  excludeGoalKinds?: string[];
   originId?: string;
   includeRoutineExecutions?: boolean;
   excludeRoutineExecutions?: boolean;
@@ -2256,6 +2261,19 @@ function escapeLikePattern(value: string): string {
 
 function originKindPrefixCondition(prefix: string) {
   return like(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
+}
+
+function excludeOriginKindPrefixCondition(prefix: string) {
+  return notLike(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
+}
+
+/** Same lookup as the list's `goalKind`, so a stale `goalId` does not count. */
+function excludeGoalKindsCondition(kinds: string[]) {
+  return sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM ${goals}
+    WHERE ${goals.id} = ${issues.goalId} AND ${goals.companyId} = ${issues.companyId}
+      AND ${inArray(goals.kind, kinds)}
+  )`;
 }
 
 export function clampIssueListLimit(limit: number): number {
@@ -6882,6 +6900,10 @@ async function blockedInboxIssueConditions(
     conditions.push(eq(issues.originKind, filters.originKind));
   if (filters?.originKindPrefix)
     conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+  if (filters?.excludeOriginKindPrefix)
+    conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+  if (filters?.excludeGoalKinds?.length)
+    conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
   if (filters?.originId) conditions.push(eq(issues.originId, filters.originId));
   if (filters?.hasPlanDocument !== undefined) {
     conditions.push(
@@ -8659,6 +8681,10 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+      if (filters?.excludeOriginKindPrefix)
+        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeGoalKinds?.length)
+        conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
@@ -8948,6 +8974,10 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+      if (filters?.excludeOriginKindPrefix)
+        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeGoalKinds?.length)
+        conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
