@@ -5,7 +5,7 @@ import type {
   IssueCommentPresentation,
   SourceTrustMetadata,
 } from "@greatstone/shared";
-import { pgTable, uuid, text, timestamp, index, jsonb, unique, integer } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, index, jsonb, unique, integer, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { issues } from "./issues.js";
 import { agents } from "./agents.js";
@@ -33,6 +33,11 @@ export const issueComments = pgTable(
     clientRequestId: text("client_request_id"),
     conversationSessionGeneration: integer("conversation_session_generation"),
     body: text("body").notNull(),
+    // The chat message this one replies to (iMessage swipe-reply or the chat
+    // Reply action). Always a comment on the same issue; cleared if it is removed.
+    replyToCommentId: uuid("reply_to_comment_id").references((): AnyPgColumn => issueComments.id, {
+      onDelete: "set null",
+    }),
     presentation: jsonb("presentation").$type<IssueCommentPresentation | null>(),
     metadata: jsonb("metadata").$type<IssueCommentMetadata | null>(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

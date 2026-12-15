@@ -1082,8 +1082,22 @@ export interface IssueComment {
   followUpRequested?: boolean;
   /** Delivery of this comment to the task's linked external chat, if any. */
   chatDelivery?: IssueCommentChatDelivery | null;
+  /** The chat message this one replies to (same task only). */
+  replyToCommentId?: string | null;
+  /** A short quote of that message, for display and for the agent's wake. Null when it was removed. */
+  replyTo?: IssueCommentReplyTo | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** The message a chat reply answers, as a short quote. */
+export interface IssueCommentReplyTo {
+  commentId: string;
+  authorType: IssueCommentAuthorType;
+  authorAgentId: string | null;
+  authorUserId: string | null;
+  /** The first ~300 characters of the quoted message, on one line. */
+  excerpt: string;
 }
 
 /**
