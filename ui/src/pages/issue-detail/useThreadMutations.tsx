@@ -181,11 +181,15 @@ export function useThreadMutations({
   });
 
   const addComment = useMutation({
-    mutationFn: async ({ body, reopen, interrupt, attachmentIds, clientRequestId }: {
+    mutationFn: async ({ body, reopen, interrupt, attachmentIds, clientRequestId, replyToCommentId }: {
       body: string; reopen?: boolean; interrupt?: boolean; attachmentIds?: string[]; clientRequestId?: string;
+      replyToCommentId?: string;
     }) => {
       if (issue?.conversationAgentId) clearLegacyChatMessageRequests(`${issue.companyId}:${currentUserId}:${issue.conversationAgentId}`);
-      return issuesApi.addComment(await resolveWritableIssueId(), body, reopen, interrupt, attachmentIds, clientRequestId ?? crypto.randomUUID());
+      return issuesApi.addComment(
+        await resolveWritableIssueId(), body, reopen, interrupt, attachmentIds,
+        clientRequestId ?? crypto.randomUUID(), replyToCommentId,
+      );
     },
     onMutate: async ({ body, reopen, interrupt }) => {
       // Start cache cancellation immediately but do not put it in front of the

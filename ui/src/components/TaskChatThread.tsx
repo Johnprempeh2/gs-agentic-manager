@@ -127,6 +127,8 @@ import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TaskChatPresentationProvider } from "@/components/task-chat/presentation-mode";
+import { TaskChatReplyContext } from "@/components/task-chat/task-chat-reply";
+import { ChatReplyingTo, chatReplyTarget, type ChatReplyTarget } from "@/components/ChatReplyQuote";
 
 function toMs(value: Date | string | null | undefined): number {
   if (!value) return 0;
@@ -2596,17 +2598,27 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     );
     return () => window.clearTimeout(timeout);
   }, [runnerSubmissionPending, tailRunId]);
+  // The message the next send replies to, chosen with Reply on a bubble.
+  const [replyTarget, setReplyTarget] = useState<ChatReplyTarget | null>(null);
+  const pickReplyTarget = useCallback((item: TaskChatMessageItem) => {
+    const name = item.author === "human" && !item.fromOtherUser ? "You" : item.authorName ?? "Agent";
+    setReplyTarget(chatReplyTarget({ id: item.id, body: item.text }, name));
+  }, []);
   const handleThreadAdd = useCallback(
     async (...args: Parameters<typeof onAdd>) => {
       if (assigneeUsesPaperclipRunner) setRunnerSubmissionPending(true);
+      const replyTo = replyTarget;
+      setReplyTarget(null);
       try {
-        await onAdd(...args);
+        const [body, reopen, reassignment, attachmentIds, clientRequestId, interrupt] = args;
+        await onAdd(body, reopen, reassignment, attachmentIds, clientRequestId, interrupt, replyTo?.commentId);
       } catch (error) {
         setRunnerSubmissionPending(false);
+        setReplyTarget(replyTo);
         throw error;
       }
     },
-    [assigneeUsesPaperclipRunner, onAdd],
+    [assigneeUsesPaperclipRunner, onAdd, replyTarget],
   );
   const optimisticRunnerStartup =
     assigneeUsesPaperclipRunner &&
@@ -2640,6 +2652,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       return (
         <TaskChatBubbleActions
           copyText={item.text}
+          onReply={() => pickReplyTarget(item)}
           feedback={
             onVote
               ? {
@@ -2658,6 +2671,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       feedbackVoteByTargetId,
       feedbackDataSharingPreference,
       feedbackTermsUrl,
+      pickReplyTarget,
     ],
   );
 
@@ -2928,6 +2942,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
           enabled={isMobile && historyRevealed}
         />
         <TaskChatPresentationProvider mode="streamlined">
+          <TaskChatReplyContext.Provider value={pickReplyTarget}>
           <div
             className={cn(
               "flex flex-col",
@@ -3229,6 +3244,9 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     />
                   ) : null}
                   <div className="relative z-raised">
+                    {replyTarget ? (
+                      <ChatReplyingTo target={replyTarget} onCancel={() => setReplyTarget(null)} />
+                    ) : null}
                     <TaskChatComposer
                       onAdd={handleThreadAdd}
                       confirmedSubmissionIds={new Set(comments.filter((comment) =>
@@ -3286,6 +3304,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
               </div>
             ) : null}
           </div>
+          </TaskChatReplyContext.Provider>
         </TaskChatPresentationProvider>
       </TaskChatScrollReady.Provider>
     </TaskChatExpansionState.Provider>
