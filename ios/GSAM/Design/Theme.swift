@@ -23,9 +23,15 @@ enum GS {
     static let live = dynamic(light: 0x0F9F8F, dark: 0x2DD4BF)
 
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
+        Color(uiColor: dynamicUI(light: light, dark: dark))
+    }
+
+    /// UIKit bars need a UIColor that still switches with dark mode;
+    /// converting a SwiftUI Color back to UIColor loses that.
+    static func dynamicUI(light: UInt32, dark: UInt32) -> UIColor {
+        UIColor { traits in
             UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
-        })
+        }
     }
 
     // MARK: Type
@@ -53,10 +59,11 @@ enum GS {
         let largeFont = UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30)
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
-        nav.backgroundColor = UIColor(background).withAlphaComponent(0.85)
+        let foregroundUI = dynamicUI(light: 0x121512, dark: 0xF5F5F5)
+        nav.backgroundColor = dynamicUI(light: 0xE9EDE3, dark: 0x121212)
         nav.shadowColor = .clear
-        nav.titleTextAttributes = [.font: titleFont, .foregroundColor: UIColor(foreground)]
-        nav.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: UIColor(foreground)]
+        nav.titleTextAttributes = [.font: titleFont, .foregroundColor: foregroundUI]
+        nav.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: foregroundUI]
         UINavigationBar.appearance().standardAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = nav
         UINavigationBar.appearance().compactAppearance = nav
@@ -67,8 +74,8 @@ enum GS {
         for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
             item.normal.titleTextAttributes = [.font: tabFont]
             item.selected.titleTextAttributes = [.font: tabFont]
-            item.normal.badgeBackgroundColor = UIColor(primary)
-            item.normal.badgeTextAttributes = [.foregroundColor: UIColor(primaryForeground)]
+            item.normal.badgeBackgroundColor = dynamicUI(light: 0x1B5039, dark: 0xC8FF00)
+            item.normal.badgeTextAttributes = [.foregroundColor: dynamicUI(light: 0xF5F7F2, dark: 0x0E1611)]
         }
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
