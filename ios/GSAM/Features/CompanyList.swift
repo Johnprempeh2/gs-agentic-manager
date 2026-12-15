@@ -23,7 +23,7 @@ struct CompanyList<Item: Equatable & Identifiable & Sendable, Row: View>: View {
                     Button("Try again") {
                         Task { await model.load() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(sections) where sections.isEmpty:
                 ContentUnavailableView(emptyTitle, systemImage: emptySymbol, description: Text(emptyMessage))
@@ -33,13 +33,16 @@ struct CompanyList<Item: Equatable & Identifiable & Sendable, Row: View>: View {
                         Section(section.company.name) {
                             ForEach(section.items) { item in
                                 row(section.company, item)
+                                    .listRowBackground(GS.card)
                             }
                         }
                     }
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
         }
+        .background(GS.background)
         .refreshable { await model.load() }
         .task { await model.load() }
     }

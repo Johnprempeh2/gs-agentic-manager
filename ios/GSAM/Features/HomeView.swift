@@ -105,11 +105,11 @@ struct AttentionRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Text(item.subject.title ?? item.whyNow)
-                    .font(.body)
+                    .font(GS.font(.body, .semibold))
                     .foregroundStyle(Color.primary)
                 if item.subject.title != nil {
                     Text(item.whyNow)
-                        .font(.subheadline)
+                        .font(GS.font(.subheadline))
                         .foregroundStyle(Color.secondary)
                         .lineLimit(3)
                 }
@@ -132,7 +132,7 @@ struct BlockedRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Text(item.issue.title)
-                    .font(.body)
+                    .font(GS.font(.body, .semibold))
                     .foregroundStyle(Color.primary)
                 HStack(spacing: 4) {
                     Image(systemName: ownerSymbol)
@@ -143,7 +143,7 @@ struct BlockedRow: View {
                         Text("blocked \(since, format: .relative(presentation: .named))")
                     }
                 }
-                .font(.subheadline)
+                .font(GS.font(.subheadline))
                 .foregroundStyle(Color.secondary)
             }
             .padding(.vertical, 2)
@@ -193,7 +193,7 @@ struct SeverityBadge: View {
     var body: some View {
         // Words and a symbol, not colour alone.
         Label(text, systemImage: symbol)
-            .font(.caption.weight(.semibold))
+            .font(GS.font(.caption, .semibold))
             .foregroundStyle(color)
             .labelStyle(.titleAndIcon)
             .accessibilityLabel("\(text) priority")
@@ -219,10 +219,9 @@ struct SeverityBadge: View {
 
     private var color: Color {
         switch severity {
-        case .critical: .red
-        case .high: .orange
-        case .medium: .blue
-        case .low: .secondary
+        case .critical, .high: GS.destructive
+        case .medium: GS.primary
+        case .low: GS.mutedForeground
         }
     }
 }

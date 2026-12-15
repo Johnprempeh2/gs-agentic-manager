@@ -9,7 +9,8 @@ struct SignInView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://gsam.example.ts.net:3100", text: $store.serverAddress)
+                    TextField("Your GSAM address", text: $store.serverAddress)
+                        .font(GS.font(.body))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -18,13 +19,15 @@ struct SignInView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("The address you use for GSAM in the browser. Turn on Tailscale first.")
+                    Text("The address you use for GSAM in the browser, for example https://gsam.yourname.ts.net:3100. Turn on Tailscale first.")
+                        .font(GS.font(.footnote))
                 }
 
                 if case let .signedOut(message?) = store.state {
                     Section {
                         Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .font(GS.font(.subheadline, .medium))
+                            .foregroundStyle(GS.destructive)
                             .accessibilityLabel("Error: \(message)")
                     }
                 }
@@ -41,15 +44,22 @@ struct SignInView: View {
                             Text("Sign in with GSAM")
                             Spacer()
                             if isStarting, !isWaiting {
-                                ProgressView()
+                                ProgressView().tint(GS.primaryForeground)
                             }
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .disabled(isStarting)
+                    .buttonStyle(GSPrimaryButtonStyle())
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .disabled(isStarting || store.serverAddress.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
                     Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")
+                        .font(GS.font(.footnote))
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
             .navigationTitle("GSAM")
         }
         .sheet(isPresented: approvalSheetBinding) {
