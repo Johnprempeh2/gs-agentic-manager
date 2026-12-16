@@ -10,6 +10,7 @@ import {
   parseObject,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import {
   ensureAdapterExecutionTargetCommandResolvable,
@@ -172,7 +173,10 @@ export async function testEnvironment(
   });
   command = finalSandboxCommand.command;
   env = finalSandboxCommand.env;
-  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
+  const runtimeEnv = ensurePathInEnv(
+    targetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+  );
   try {
     await ensureAdapterExecutionTargetCommandResolvable(command, target, cwd, runtimeEnv);
     checks.push({
