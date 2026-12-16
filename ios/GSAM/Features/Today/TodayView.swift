@@ -233,11 +233,9 @@ struct TodayView: View {
                         .kerning(0.8)
                         .foregroundStyle(GS.mutedForeground)
                     Spacer()
-                    if let since = next.card.why.waitingSince ?? Optional(next.card.activityAt) {
-                        Text("Waiting \(Text(since, style: .relative))")
-                            .font(GS.font(.caption))
-                            .foregroundStyle(GS.mutedForeground)
-                    }
+                    Text(next.card.waitingLabel())
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
                 }
                 Text(next.card.title)
                     .font(GS.font(.headline, .bold))

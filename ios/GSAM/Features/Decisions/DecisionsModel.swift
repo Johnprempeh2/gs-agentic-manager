@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// One card and the company it belongs to.
 struct CompanyDecision: Equatable, Identifiable, Sendable {
@@ -166,8 +167,11 @@ final class DecisionsModel {
         self.held = nil
         holdTask = nil
         onHeldDone = nil
-        // Its own task, so cancelling the timer never cancels the request.
+        // Its own task, so cancelling the timer never cancels the request;
+        // iOS gives it time to finish if the app is leaving the screen.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "decision")
         return Task {
+            defer { UIApplication.shared.endBackgroundTask(background) }
             let ok = await run(held.action, on: held.decision)
             hidden.remove(held.decision.id)
             done?(ok)
