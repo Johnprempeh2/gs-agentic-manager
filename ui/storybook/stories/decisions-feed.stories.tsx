@@ -75,6 +75,53 @@ const QUESTION = {
   },
 };
 
+/** GRE-8805: three questions, answered one at a time in the pop-up. */
+const QUESTION_SET = {
+  ...QUESTION,
+  id: "int-3",
+  issueId: "issue-45",
+  summary: null,
+  payload: {
+    version: 1,
+    questions: [
+      {
+        id: "month",
+        prompt: "Which month should we launch the rover pilot?",
+        selectionMode: "single",
+        required: true,
+        options: [
+          { id: "nov", label: "November", description: "Before the holiday slowdown." },
+          { id: "jan", label: "January", description: "After the new budget starts." },
+        ],
+      },
+      {
+        id: "sites",
+        prompt: "Which warehouses take part?",
+        selectionMode: "multi",
+        options: [
+          { id: "north", label: "North" },
+          { id: "east", label: "East" },
+          { id: "south", label: "South" },
+        ],
+      },
+      { id: "notes", prompt: "Anything the team must know first?", selectionMode: "single", options: [] },
+    ],
+  },
+};
+
+function questionSetCard(): DecisionCard {
+  const card = questionCard("int-3", "issue-45", "GRE-45");
+  return {
+    ...card,
+    title: "GRE-45 Plan the rover pilot",
+    reason: "Ridge has three questions before the pilot plan can move on.",
+    questions: QUESTION_SET.payload.questions.map((question) => ({
+      prompt: question.prompt,
+      options: question.options.map((option) => ({ id: option.id, label: option.label, description: null, recommended: false })),
+    })),
+  };
+}
+
 /** The WSL ask as a plain confirmation: what the card showed before GRE-450. */
 const DESK_CONFIRMATION = {
   id: "int-wsl",
@@ -109,6 +156,7 @@ function Seeded({ children, view, cards = CARDS }: { children: ReactNode; view: 
     queryClient.setQueryData(queryKeys.agents.list(COMPANY_ID), storybookAgents);
     queryClient.setQueryData(queryKeys.issues.interactions("issue-44"), [QUESTION]);
     queryClient.setQueryData(queryKeys.issues.interactions("issue-407"), [DESK_CONFIRMATION]);
+    queryClient.setQueryData(queryKeys.issues.interactions("issue-45"), [QUESTION_SET]);
     queryClient.setQueryData(queryKeys.decisionQueues.list(COMPANY_ID), []);
     return true;
   });
@@ -188,6 +236,15 @@ export const MergedCard: Story = { render: () => <CardFrame card={mergedCard()} 
 export const BlockedCard: Story = { render: () => <CardFrame card={blockedCard()} /> };
 export const QuestionCard: Story = { render: () => <CardFrame card={questionCard("int-1", "issue-44", "GRE-44")} /> };
 export const ApprovalCard: Story = { render: () => <CardFrame card={approvalCard()} /> };
+/** GRE-8805: tap Answer (or the card on a phone) to answer the questions one at a time. */
+export const QuestionSetCard: Story = { render: () => <CardFrame card={questionSetCard()} /> };
+export const QuestionSetCardPhone: Story = {
+  render: () => (
+    <Seeded view="list">
+      <DecisionFeedCard card={questionSetCard()} companyId={COMPANY_ID} assignableAgents={fixtureAgents} compact />
+    </Seeded>
+  ),
+};
 export const FailedRunCard: Story = { render: () => <CardFrame card={failedRunCard()} /> };
 export const ReviewCard: Story = { render: () => <CardFrame card={reviewCard()} /> };
 export const ConnectionCard: Story = { render: () => <CardFrame card={connectionAlertCard()} /> };

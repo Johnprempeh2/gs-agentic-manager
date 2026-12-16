@@ -336,12 +336,13 @@ export function DecisionFeedCard({
             size="sm"
             variant={mainAction ? "ghost" : "default"}
             className={cn(!mainAction && "flex-1 justify-start")}
-            aria-expanded={false}
-            aria-controls={detailsId}
+            aria-expanded={answersInPopup && !mainAction ? undefined : false}
+            aria-controls={answersInPopup && !mainAction ? undefined : detailsId}
+            aria-haspopup={answersInPopup && !mainAction ? "dialog" : undefined}
             onClick={() => (answersInPopup && !mainAction ? setAnswerOpen(true) : setExpanded(true))}
           >
             {mainAction ? "Details" : answersInPlace || decisionItems.length > 0 ? "Answer" : "See options"}
-            <ChevronDown />
+            {answersInPopup && !mainAction ? <ArrowUpRight /> : <ChevronDown />}
           </Button>
         </div>
         {openAction ? (
