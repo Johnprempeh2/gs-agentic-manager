@@ -61,6 +61,7 @@ final class DecisionsModel {
                 return results.sorted { $0.0 < $1.0 }.flatMap(\.1)
             }
             state = .loaded(Self.ordered(rows))
+            DecisionAlerts.markSeen(phoneCards.map(\.card.id))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {

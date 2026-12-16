@@ -16,6 +16,7 @@ struct TodayView: View {
 
     @State private var decided = 0
     @State private var path = NavigationPath()
+    @State private var askAlerts = false
     @State private var pending: DecisionsView.PendingInput?
     @Environment(\.account) private var account
 
@@ -25,6 +26,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     pulse
+                    if askAlerts { alertsPrompt }
                     decideNext
                     workingNow
                     unread
@@ -66,7 +68,10 @@ struct TodayView: View {
                 }
             }
         }
-        .task { await loadAll() }
+        .task {
+            askAlerts = await DecisionAlerts.permission() == .notDetermined
+            await loadAll()
+        }
         .sensoryFeedback(.success, trigger: decided)
     }
 
@@ -120,6 +125,37 @@ struct TodayView: View {
                 go(.tasks)
             }
         }
+    }
+
+    private var alertsPrompt: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bell.badge.fill")
+                .font(.title3)
+                .foregroundStyle(GS.primary)
+                .symbolEffect(.wiggle, options: .nonRepeating)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Know when you're needed")
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.foreground)
+                Text("Approve from the alert, without opening the app.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task {
+                    _ = await DecisionAlerts.requestPermission()
+                    withAnimation { askAlerts = false }
+                    await DecisionAlerts.check()
+                }
+            } label: {
+                Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+            }
+            .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        }
+        .padding(14)
+        .gsGlass(cornerRadius: 20)
+        .transition(.opacity.combined(with: .scale(scale: 0.95)))
     }
 
     // MARK: Decide next

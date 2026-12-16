@@ -4,9 +4,11 @@ import SwiftUI
 struct GSAMApp: App {
     @State private var store: SessionStore
     private let startTab: HomeView.Tab
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     init() {
         GS.applyAppearance()
+        DecisionAlerts.register()
         #if DEBUG
         if let demo = DemoMode.fromLaunchArguments() {
             _store = State(initialValue: demo.makeStore())
@@ -22,6 +24,7 @@ struct GSAMApp: App {
         WindowGroup {
             RootView(store: store, startTab: startTab)
                 .tint(GS.primary)
+                .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
         }
     }
 }

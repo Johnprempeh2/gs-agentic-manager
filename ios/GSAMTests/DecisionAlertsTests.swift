@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+@Suite struct DecisionAlertsTests {
+    static func card(_ id: String, desk: Bool = false, input: Bool = false, severity: String = "high") throws -> DecisionCard {
+        let json = """
+        {"id":"\(id)","kind":"approval","task":null,"title":"Ship \(id)","decision":"Approve it.","why":{"text":"x","waitingSince":null},
+         "recommendation":{"by":{"id":"ag1","name":"Everest"},"text":"Approve. Checks passed.","actionId":"approve"},
+         "questions":[],"reason":"r","waiting":{"id":"ag1","name":"Everest"},"nextStep":"n","severity":"\(severity)",
+         "activityAt":"2026-12-15T10:00:00.000Z","atDesk":\(desk ? #"{"command":"gh auth login"}"# : "null"),
+         "actions":[{"id":"approve","label":"Approve","description":"d","recommended":true,"disabledReason":null,"type":"request",
+           "requests":[{"method":"POST","path":"/approvals/a/approve","body":{}}],"href":null,
+           "input":\(input ? #"{"field":"note","type":"text","label":"Why","required":true,"options":null}"# : "null")}]}
+        """
+        return try GSAMClient.decoder.decode(DecisionCard.self, from: Data(json.utf8))
+    }
+
+    @Test func firstCheckOnlyRemembers() throws {
+        #expect(DecisionAlerts.newCards([try Self.card("a")], seen: nil).isEmpty)
+    }
+
+    @Test func alertsOnlyNewPhoneCards() throws {
+        let cards = [try Self.card("a"), try Self.card("b"), try Self.card("c", desk: true)]
+        #expect(DecisionAlerts.newCards(cards, seen: ["a"]).map(\.id) == ["b"])
+    }
+
+    @Test func approveButtonOnlyWhenOneTapCanDecide() throws {
+        let tap = DecisionAlerts.content(for: try Self.card("a"), company: nil)
+        #expect(tap.categoryIdentifier == DecisionAlerts.category)
+        #expect(tap.body == "Approve. Checks passed.")
+        #expect(tap.interruptionLevel == .timeSensitive)
+        let needsInput = DecisionAlerts.content(for: try Self.card("b", input: true, severity: "low"), company: nil)
+        #expect(needsInput.categoryIdentifier.isEmpty)
+        #expect(needsInput.interruptionLevel == .active)
+    }
+}

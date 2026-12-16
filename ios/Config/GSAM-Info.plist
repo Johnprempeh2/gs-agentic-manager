@@ -20,5 +20,14 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
+	<!-- Decision alerts: the phone checks for new decisions in the background (GSAM/Notifications). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.greatstone.gsam.refresh</string>
+	</array>
 </dict>
 </plist>

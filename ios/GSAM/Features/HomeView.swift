@@ -59,10 +59,13 @@ struct HomeView: View {
         .tint(GS.primary)
         .gsMinimizesTabBar()
         .sensoryFeedback(.selection, trigger: tab)
+        .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(
             name: session.account.user?.name ?? session.account.user?.email,
+            email: session.account.user?.email,
             host: session.client.baseURL.host(),
+            webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
             signOut: { Task { await store.signOut() } }
         ))
     }

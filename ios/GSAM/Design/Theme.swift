@@ -325,7 +325,10 @@ extension GSEmptyState where Actions == EmptyView {
 /// Who is signed in and how to sign out, for the account button on every tab.
 struct AccountInfo {
     var name: String?
+    var email: String?
     var host: String?
+    /// The web address of GSAM, for pages the app does not have.
+    var webURL: URL?
     var signOut: @MainActor () -> Void = {}
 }
 
@@ -340,23 +343,20 @@ extension EnvironmentValues {
     }
 }
 
-/// The Greatstone mark, top left on every tab; it opens the account menu.
+/// The Greatstone mark, top left on every tab; it opens Settings.
 struct AccountMenu: View {
-    @Environment(\.account) private var account
+    @State private var showsSettings = false
 
     var body: some View {
-        Menu {
-            if let name = account.name { Text("Signed in as \(name)") }
-            if let host = account.host { Text(host) }
-            Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                account.signOut()
-            }
+        Button {
+            showsSettings = true
         } label: {
             GreatstoneMark(height: 20)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Account")
+        .accessibilityLabel("Settings and account")
+        .sheet(isPresented: $showsSettings) { SettingsView() }
     }
 }
 
