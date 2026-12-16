@@ -80,6 +80,55 @@ struct ApproveTopIntent: AppIntent {
     }
 }
 
+struct TellAgentIntent: AppIntent {
+    static let title: LocalizedStringResource = "Tell an agent"
+    static let description = IntentDescription("Sends a message to one of your agents, your lead agent if you do not pick one.")
+
+    @Parameter(title: "Agent", requestValueDialog: "Which agent?")
+    var agent: AgentEntity?
+
+    @Parameter(title: "Message", requestValueDialog: "What should I tell them?")
+    var message: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Tell \(\.$agent) \(\.$message)")
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let reply = try await SiriCommands.spoken { try await SiriCommands.live().tell(agentId: agent?.id, message: message) }
+        return .result(dialog: "\(reply)")
+    }
+}
+
+/// An agent John can message.
+struct AgentEntity: AppEntity, Equatable {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Agent"
+    static let defaultQuery = AgentQuery()
+
+    let id: String
+    let name: String
+    let title: String?
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", subtitle: title.map { "\($0)" })
+    }
+}
+
+struct AgentQuery: EntityStringQuery {
+    func entities(for identifiers: [AgentEntity.ID]) async throws -> [AgentEntity] {
+        try await suggestedEntities().filter { identifiers.contains($0.id) }
+    }
+
+    func entities(matching string: String) async throws -> [AgentEntity] {
+        try await suggestedEntities().filter { $0.name.localizedCaseInsensitiveContains(string) }
+    }
+
+    func suggestedEntities() async throws -> [AgentEntity] {
+        try await SiriCommands.spoken { try await SiriCommands.live().agents() }
+            .map { AgentEntity(id: $0.agent.id, name: $0.agent.name, title: $0.agent.title) }
+    }
+}
+
 /// A company John can see, for Siri to offer when he adds a task.
 struct CompanyEntity: AppEntity, Equatable {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Company"
@@ -151,6 +200,16 @@ struct GSAMShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Approve top decision",
             systemImageName: "checkmark.circle"
+        )
+        AppShortcut(
+            intent: TellAgentIntent(),
+            phrases: [
+                "Tell an agent in \(.applicationName)",
+                "Message my lead in \(.applicationName)",
+                "Send a \(.applicationName) message",
+            ],
+            shortTitle: "Tell an agent",
+            systemImageName: "bubble.left.and.text.bubble.right"
         )
         AppShortcut(
             intent: AddTaskIntent(),

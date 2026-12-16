@@ -184,6 +184,29 @@ struct SiriCommands: Sendable {
         return "Added \(name) in \(company.name): \(issue.title)."
     }
 
+    // MARK: "Tell Everest in GSAM"
+
+    /// Every agent John can message, the lead of each company first.
+    func agents() async throws -> [(company: Company, agent: Agent)] {
+        try await forEachCompany { company in try await self.client.agents(companyId: company.id) }
+            .flatMap { pair in pair.result.filter { $0.status != "terminated" }.map { (company: pair.company, agent: $0) } }
+            .sorted { ($0.agent.reportsTo == nil ? 0 : 1, $0.agent.name) < ($1.agent.reportsTo == nil ? 0 : 1, $1.agent.name) }
+    }
+
+    /// Sends `message` into John's chat with the agent (made on first use).
+    /// With no agent named, it goes to the lead agent.
+    func tell(agentId: String?, message: String) async throws -> String {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw SiriError(message: "What should I tell them?") }
+        let all = try await agents()
+        guard let target = agentId.flatMap({ id in all.first { $0.agent.id == id } }) ?? all.first else {
+            throw SiriError(message: "No agent can take messages yet.")
+        }
+        let chat = try await client.openAgentChat(companyId: target.company.id, agentId: target.agent.id)
+        _ = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
+        return "Sent to \(target.agent.name)."
+    }
+
     // MARK: Helpers
 
     /// Runs `fetch` for every company John can see, in parallel, and keeps

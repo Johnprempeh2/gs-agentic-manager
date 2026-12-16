@@ -22,6 +22,8 @@ struct TodayView: View {
     @State private var focus: FocusedDecision?
     /// A GSAM link from a decision, opened as an app screen.
     @State private var link: AppLink?
+    /// The server's summary of the day (due, done, deals, where you left off).
+    @State private var day: YourDayModel?
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -33,6 +35,7 @@ struct TodayView: View {
                     if !typeSize.isAccessibilitySize { header }
                     // What needs a thumb first, above everything else.
                     decideNext
+                    yourDay
                     pulse
                     workingNow
                     if askAlerts { alertsPrompt }
@@ -118,9 +121,22 @@ struct TodayView: View {
         async let c: Void = blocked.load()
         async let d: Void = messages.load()
         async let e: Void = inbox.load()
-        _ = await (a, b, c, d, e)
+        let day = day ?? YourDayModel(session: session, onSessionEnded: onSessionEnded)
+        self.day = day
+        async let f: Void = day.load()
+        _ = await (a, b, c, d, e, f)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
+        }
+    }
+
+    // MARK: Your day
+
+    @ViewBuilder
+    private var yourDay: some View {
+        if let day, day.loaded, !day.lines.isEmpty {
+            section("Your day", trailing: day.doneCount > 0 ? "\(day.doneCount) done" : nil, action: nil)
+            YourDayCard(model: day) { href in openLink(href) }
         }
     }
 

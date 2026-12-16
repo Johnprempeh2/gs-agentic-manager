@@ -11,6 +11,18 @@ enum DemoExtra {
         if path.hasPrefix("/api/cases/"), path.hasSuffix("/events") {
             return #"[{"id":"e2","kind":"stage_changed","createdAt":"\#(ago(3 * 86_400))","actorAgentName":"Everest"},{"id":"e1","kind":"created","createdAt":"\#(ago(20 * 86_400))","actorAgentName":null}]"#
         }
+        if path.hasSuffix("/morning-summary") {
+            return #"""
+            {"companyId":"c1","generatedAt":"\#(ago(0))","since":"\#(ago(86_400))",
+             "needsYou":{"count":2,"items":[]},
+             "dueToday":{"count":2,"items":[{"id":"i22","identifier":"GRE-4222","title":"Book the venue for Innovation Day","dueDate":"2000-01-01"},{"id":"i30","identifier":"GRE-4230","title":"Send the December invoice to Northwind","dueDate":null}]},
+             "finished":{"count":5,"items":[{"id":"i09","identifier":"GRE-4209","title":"Draft the Innovation Day deck","dueDate":null},{"id":"i07","identifier":"GRE-4207","title":"Reconcile November spend","dueDate":null}]},
+             "stuck":{"count":1,"items":[]},
+             "deals":{"won":1,"lost":0,"items":[{"id":"c12","pipelineId":"p1","title":"Proviso agent rollout, phase 1","outcome":"won"}]},
+             "dealNextSteps":{"count":1,"items":[{"id":"c14","identifier":null,"title":"Northwind AI readiness review: follow up with the COO","dueDate":null,"href":"/GRE/pipelines/p1/cases/c14"}]},
+             "handoff":{"focus":{"text":"Finish the APNs release and test alerts on the phone","by":"Claude Code"},"threadCount":2,"threads":[],"waiting":null,"lastTool":null,"changesSince":1}}
+            """#
+        }
         if path.hasSuffix("/push/test") { return #"{"targets":1,"delivered":1}"# }
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
             ?? DemoWorkspace.body(path: path, method: method, empty: empty)
