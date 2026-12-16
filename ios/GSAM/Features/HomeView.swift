@@ -59,6 +59,18 @@ struct HomeView: View {
         .gsMinimizesTabBar()
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
+        .onChange(of: decisions.count) { WidgetBridge.refresh() }
+        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
+        .onOpenURL { url in
+            // gsam://decisions, gsam://inbox, gsam://today… from widgets and Shortcuts.
+            switch url.host() {
+            case "decisions": tab = .needsYou
+            case "inbox": tab = .inbox
+            case "messages": tab = .messages
+            case "tasks": tab = .tasks
+            default: tab = .today
+            }
+        }
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(
             name: session.account.user?.name ?? session.account.user?.email,

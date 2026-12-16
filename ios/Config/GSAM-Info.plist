@@ -29,5 +29,17 @@
 	<array>
 		<string>com.greatstone.gsam.refresh</string>
 	</array>
+	<!-- gsam://decisions and friends, from the widgets. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.greatstone.gsam</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>gsam</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
