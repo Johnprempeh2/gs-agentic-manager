@@ -56,6 +56,9 @@ struct HomeView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // Outline tab icons from the first frame, as on the website (explicit
+        // ".fill" names inside screens are unaffected).
+        .environment(\.symbolVariants, .none)
         .tint(GS.primary)
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(
