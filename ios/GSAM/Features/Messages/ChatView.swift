@@ -79,7 +79,7 @@ struct ChatView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 60
+            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
         } action: { _, atBottom in
             isAtBottom = atBottom
             if atBottom { unseenReply = false }
@@ -87,8 +87,10 @@ struct ChatView: View {
         .onChange(of: model.isLoading) { _, loading in
             if !loading { animatesArrivals = true }
         }
-        .onChange(of: model.messages.last?.id) { _, _ in
-            guard ChatRun.showsNewReplyPill(isAtBottom: isAtBottom, newest: model.messages.last) else { return }
+        .onChange(of: model.messages.last?.id) { oldID, _ in
+            // Never for the first load: that opens at the newest message.
+            guard oldID != nil, animatesArrivals,
+                  ChatRun.showsNewReplyPill(isAtBottom: isAtBottom, newest: model.messages.last) else { return }
             unseenReply = true
             AccessibilityNotification.Announcement("New reply").post()
         }
@@ -281,7 +283,7 @@ struct MessageBubble: View {
     /// One tail per run, as in Messages: yours at the bottom of your last
     /// bubble, theirs at the top under their name. Where two bubbles of a
     /// run meet, the sender's side stays tight so the run reads as one.
-    static func corners(fromMe: Bool, startsRun: Bool, endsRun: Bool) -> RectangleCornerRadii {
+    nonisolated static func corners(fromMe: Bool, startsRun: Bool, endsRun: Bool) -> RectangleCornerRadii {
         let round: CGFloat = 18, tight: CGFloat = 6
         return fromMe
             ? RectangleCornerRadii(topLeading: round, bottomLeading: round, bottomTrailing: tight, topTrailing: startsRun ? round : tight)
