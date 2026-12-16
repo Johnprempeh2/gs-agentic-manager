@@ -190,7 +190,7 @@ struct SiriCommands: Sendable {
     func agents() async throws -> [(company: Company, agent: Agent)] {
         try await forEachCompany { company in try await self.client.agents(companyId: company.id) }
             .flatMap { pair in
-                let leadId = pair.result.lead?.id
+                let leadId = pair.result.lead(preferring: pair.company.defaultChatAgentId)?.id
                 return pair.result.filter { $0.status != "terminated" }
                     .map { (company: pair.company, agent: $0, rank: $0.id == leadId ? 0 : 1) }
             }

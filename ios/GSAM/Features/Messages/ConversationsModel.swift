@@ -61,11 +61,21 @@ final class ConversationsModel {
     var pendingAgentId: String?
 
     @ObservationIgnored let session: Session
+    /// The session's companies, with any lead changed here since sign-in.
+    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
+        companies = session.companies
         self.onSessionEnded = onSessionEnded
+    }
+
+    /// A company changed here (its lead); reloads so chats and Ask follow it.
+    func apply(_ company: Company) async {
+        guard let index = companies.firstIndex(where: { $0.id == company.id }) else { return }
+        companies[index] = company
+        await load()
     }
 
     var unreadCount: Int {
@@ -86,9 +96,10 @@ final class ConversationsModel {
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client
+        let companies = companies
         do {
             let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent]).self) { group in
-                for (index, company) in session.companies.enumerated() {
+                for (index, company) in companies.enumerated() {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
                         async let agentChats = client.agentChats(companyId: company.id)
@@ -107,7 +118,7 @@ final class ConversationsModel {
                 return results.sorted { $0.0 < $1.0 }
             }
             agents = perCompany.map { result in
-                CompanyAgents(company: session.companies[result.0], agents: result.2.filter { $0.status != "terminated" })
+                CompanyAgents(company: companies[result.0], agents: result.2.filter { $0.status != "terminated" })
             }
             state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
         } catch is CancellationError {
@@ -138,7 +149,7 @@ final class ConversationsModel {
         guard let id = pendingAgentId, case .loaded = state else { return nil }
         pendingAgentId = nil
         for group in agents {
-            if let agent = id == DeepLink.lead ? group.agents.lead : group.agents.first(where: { $0.id == id }) {
+            if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id }) {
                 return conversation(for: agent, in: group.company)
             }
         }
@@ -167,7 +178,7 @@ final class ConversationsModel {
         let chatsByAgent = Dictionary(agentChats.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         // The lead: the live agent nobody else manages (Everest on Greatstone).
         let live = agents.filter { $0.status != "terminated" }
-        let leadId = live.lead?.id
+        let leadId = live.lead(preferring: company.defaultChatAgentId)?.id
         let agentRows = live
             .filter { chatsByAgent[$0.id] != nil || $0.id == leadId }
             .map { agent -> Conversation in

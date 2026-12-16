@@ -153,7 +153,7 @@ struct WAgent: Decodable, Sendable {
         return parts.string
     }
 
-    static func lead(of agents: [WAgent]) -> WAgent? { agents.lead }
+    static func lead(of agents: [WAgent], preferring id: String? = nil) -> WAgent? { agents.lead(preferring: id) }
 }
 
 /// What picking the lead needs to know about an agent.
@@ -175,6 +175,16 @@ extension Array where Element: OrgMember {
         let reports = Dictionary(grouping: live.compactMap(\.reportsTo), by: { $0 }).mapValues(\.count)
         // Swift's sort is stable, so ties keep the server's order.
         return live.filter { $0.reportsTo == nil }.sorted { (reports[$0.id] ?? 0) > (reports[$1.id] ?? 0) }.first
+    }
+
+    /// The lead the company picked (`defaultChatAgentId`) when it can chat,
+    /// else `lead`. Mirrors the server's `resolveDefaultChatAgent`.
+    func lead(preferring id: String?) -> Element? {
+        if let id, let chosen = first(where: { $0.id == id }),
+           !["terminated", "paused", "pending_approval"].contains(chosen.status ?? "") {
+            return chosen
+        }
+        return lead
     }
 }
 

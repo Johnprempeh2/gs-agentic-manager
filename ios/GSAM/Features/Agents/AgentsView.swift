@@ -10,6 +10,12 @@ struct AgentsView: View {
     let onSessionEnded: @MainActor () -> Void
     /// Pushed inside another screen's stack (Today), which owns the destinations.
     var embedded = false
+    /// The org chart instead of the list.
+    #if DEBUG
+    @State private var showsChart = DemoMode.opensOrgChart
+    #else
+    @State private var showsChart = false
+    #endif
 
     var body: some View {
         if embedded {
@@ -17,6 +23,7 @@ struct AgentsView: View {
                 .background(GS.background)
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
+                .toolbar { chartToggle }
                 .task { await model.load() }
         } else {
             standalone
@@ -31,6 +38,7 @@ struct AgentsView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                    chartToggle
                 }
                 .navigationDestination(for: AgentRow.self) { row in
                     AgentDetailView(row: row, model: model, messages: messages, session: session, onSessionEnded: onSessionEnded)
@@ -57,20 +65,23 @@ struct AgentsView: View {
         }
     }
 
+    private var chartToggle: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showsChart.toggle()
+            } label: {
+                Label(showsChart ? "List" : "Org chart", systemImage: showsChart ? "list.bullet" : "point.3.connected.trianglepath.dotted")
+            }
+            .accessibilityHint(showsChart ? "Shows the team as a list" : "Shows who reports to whom")
+        }
+    }
+
     private var content: some View {
-        List {
-            if case let .loaded(rows) = model.state {
-                ForEach(rows) { row in
-                    NavigationLink(value: row) {
-                        AgentRowView(row: row, showsCompany: session.companies.count > 1)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
-                    }
-                    .gsHidesDisclosure()
-                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
-                    .listRowBackground(GS.background)
-                    .listRowSeparatorTint(GS.border)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                }
+        Group {
+            if showsChart, case let .loaded(rows) = model.state {
+                OrgChartView(rows: rows, model: model, messages: messages, showsCompany: session.companies.count > 1)
+            } else {
+                list
             }
         }
         .listStyle(.plain)
@@ -88,6 +99,24 @@ struct AgentsView: View {
             case let .loaded(rows):
                 if rows.isEmpty {
                     GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Hire agents on the website; they show here.")
+                }
+            }
+        }
+    }
+
+    private var list: some View {
+        List {
+            if case let .loaded(rows) = model.state {
+                ForEach(rows) { row in
+                    NavigationLink(value: row) {
+                        AgentRowView(row: row, showsCompany: session.companies.count > 1)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
+                    }
+                    .gsHidesDisclosure()
+                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
+                    .listRowBackground(GS.background)
+                    .listRowSeparatorTint(GS.border)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                 }
             }
         }
@@ -182,6 +211,8 @@ struct AgentDetailView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var confirmingPause = false
+    @State private var makingLead = false
+    @State private var leadError: String?
 
     private var current: AgentRow { model.row(id: row.id) ?? row }
 
@@ -236,6 +267,23 @@ struct AgentDetailView: View {
                     }
                 }
 
+                if !row.isLead, !row.isPaused, row.agent.status != "pending_approval" {
+                    Button {
+                        Task { await makeLead(row) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if makingLead { ProgressView() }
+                            Label("Make lead", systemImage: "star")
+                        }
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
+                    .disabled(makingLead)
+                    .accessibilityHint("New chats, Ask, the widget and Siri go to \(row.agent.name)")
+                }
+
                 if let share = row.budgetShare {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -282,6 +330,21 @@ struct AgentDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .refreshable { await model.load() }
+        .alert("Lead not changed", isPresented: Binding(get: { leadError != nil }, set: { if !$0 { leadError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(leadError ?? "")
+        }
+    }
+
+    private func makeLead(_ row: AgentRow) async {
+        makingLead = true
+        defer { makingLead = false }
+        do {
+            await messages.apply(try await model.makeLead(row))
+        } catch {
+            leadError = error.localizedDescription
+        }
     }
 
     private func money(_ cents: Int) -> String {

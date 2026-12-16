@@ -5,6 +5,27 @@ import Foundation
 /// feature owns its own sample data. Nil means "not mine".
 enum DemoExtra {
     static func body(path: String, query: String, method: String, empty: Bool) -> String? {
+        // The org chart: a bigger team, one agent whose manager was removed.
+        if DemoMode.opensOrgChart, path.hasSuffix("/agents") {
+            return #"""
+            [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},
+             {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
+             {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"},
+             {"id":"ag4","name":"Summit","title":"Finance","role":"cfo","status":"running","reportsTo":"ag1"},
+             {"id":"ag5","name":"Quill","title":"Writer","role":"general","status":"idle","reportsTo":"ag2"},
+             {"id":"ag6","name":"Flint","title":"Engineer","role":"engineer","status":"running","reportsTo":"ag3"},
+             {"id":"ag7","name":"Harbor","title":"Support","role":"general","status":"paused","reportsTo":"ag3"},
+             {"id":"ag8","name":"Sable","title":"Researcher","role":"researcher","status":"idle","reportsTo":"ag9"},
+             {"id":"ag9","name":"Atlas","title":"Old lead","role":"general","status":"terminated","reportsTo":null}]
+            """#
+        }
+        // Picking the lead (server PR 1524).
+        if path.hasSuffix("/default-chat-agent") {
+            return #"{"agent":{"id":"ag1","name":"Everest","urlKey":"everest"},"source":"lead","defaultChatAgentId":null}"#
+        }
+        if method == "PATCH", path.hasPrefix("/api/companies/") {
+            return #"{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}"#
+        }
         if path.hasSuffix("/notification-preferences") {
             return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
         }

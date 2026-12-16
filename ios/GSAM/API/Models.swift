@@ -39,6 +39,9 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
     let issuePrefix: String?
+    /// The agent new chats, Ask, the widget and Siri go to; nil means the
+    /// team's lead. Older servers leave it out.
+    var defaultChatAgentId: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.

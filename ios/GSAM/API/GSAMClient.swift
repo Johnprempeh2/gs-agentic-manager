@@ -186,6 +186,16 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/agents/\(id)/resume")
     }
 
+    /// Who new chats open with. Servers without the setting answer 404.
+    func defaultChatAgent(companyId: String) async throws {
+        let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
+    }
+
+    /// Makes an agent the company's lead (its default chat agent).
+    func setDefaultChatAgent(companyId: String, agentId: String) async throws {
+        let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+    }
+
     // MARK: Tasks
 
     /// One page of a company's tasks, most recently updated first (the

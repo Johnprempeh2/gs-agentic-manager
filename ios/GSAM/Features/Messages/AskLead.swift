@@ -10,7 +10,7 @@ struct AskLeadAccessory: View {
 
     private var lead: (Agent, Company)? {
         for group in messages.agents {
-            if let lead = group.agents.lead { return (lead, group.company) }
+            if let lead = group.agents.lead(preferring: group.company.defaultChatAgentId) { return (lead, group.company) }
         }
         return nil
     }

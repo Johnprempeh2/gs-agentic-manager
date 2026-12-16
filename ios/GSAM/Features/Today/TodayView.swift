@@ -109,6 +109,7 @@ struct TodayView: View {
             askAlerts = await DecisionAlerts.permission() == .notDetermined
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
+            if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
             #endif
             await loadAll()
         }

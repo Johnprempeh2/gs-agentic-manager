@@ -23,7 +23,7 @@ struct WidgetCredential: Codable, Sendable {
     }
 }
 
-struct WCompany: Decodable, Sendable { let id: String; let name: String }
+struct WCompany: Decodable, Sendable { let id: String; let name: String; let defaultChatAgentId: String? }
 struct WFeed: Decodable, Sendable { let cards: [WCard] }
 struct WBlocked: Decodable, Sendable { let totalBlocked: Int }
 struct WChat: Decodable, Sendable { let agentId: String; let lastMessagePreview: String?; let lastMessageFromMe: Bool }
@@ -108,7 +108,7 @@ enum WidgetAPI {
             ])
             let live = try await agents.filter { $0.status != "terminated" }
             let open = try await tasks
-            let leadId = WAgent.lead(of: live)?.id
+            let leadId = WAgent.lead(of: live, preferring: company.defaultChatAgentId)?.id
             members += live
                 .map { WMember(companyId: company.id, agent: $0, task: WTask.current(for: $0.id, in: open), isLead: $0.id == leadId) }
                 .sorted { $0.isLead && !$1.isLead }
