@@ -30,6 +30,7 @@ import {
   ensureAbsoluteDirectory,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   joinPromptSections,
   materializePaperclipSkillCopy,
   parseObject,
@@ -372,6 +373,7 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
     // (`resolveBillingType`) stays unchanged when the key exists.
     // Explicit empty overrides clear inherited API keys in the child process.
     // Use the same precedence here when selecting its credential home.
+    // Local read only (which credential home to pin): no command runs with this env.
     const isGrokSubscriptionMode = !hasNonEmptyEnvValue(
       config.managedAiConnection ? env : mergeAgentHostEnv(env),
       "XAI_API_KEY",
@@ -478,12 +480,14 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
     }
 
     const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+    // Local read only (billing type): no command runs with this env.
     const effectiveEnv = Object.fromEntries(
       Object.entries(mergeAgentHostEnv(env)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );
-    const runtimeEnv = ensurePathInEnv(effectiveEnv);
+    // A remote target gets the run env, not the server's provider keys (upstream #25479).
+    const runtimeEnv = ensurePathInEnv(executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : effectiveEnv);
     await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
       installCommand: ctx.runtimeCommandSpec?.installCommand ?? null,
       timeoutSec,

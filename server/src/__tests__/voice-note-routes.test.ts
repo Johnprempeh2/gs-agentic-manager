@@ -83,3 +83,60 @@ describe("agent voice notes", () => {
     expect(empty.status).toBe(400);
   });
 });
+
+// Listen in the app (GRE-8807): the signed-in person hears a reply in the voice-note voice.
+describe("read a reply aloud", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const board = { type: "board", source: "session", userId: "u1", companyIds: ["c1"] };
+
+  function speakingFetch(spoken: string[]) {
+    return vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/health")) return new Response("{}", { status: 200 });
+      spoken.push(JSON.parse(String(init?.body)).text);
+      return new Response(new Uint8Array(wav(10)), { headers: { "content-type": "audio/wav" } });
+    });
+  }
+
+  it("answers WAV for a board user, with markdown stripped", async () => {
+    const spoken: string[] = [];
+    vi.stubGlobal("fetch", speakingFetch(spoken));
+    const res = await request(appWith(board))
+      .post("/api/companies/c1/speech")
+      .send({ text: "**Morning John.** See [the deck](https://x.test/deck)." })
+      .buffer(true)
+      .parse((response, done) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => done(null, Buffer.concat(chunks)));
+      });
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("audio/wav");
+    expect(res.headers["x-speech-truncated"]).toBe("0");
+    expect(res.headers["cache-control"]).toBe("private, no-store");
+    expect((res.body as Buffer).toString("ascii", 0, 4)).toBe("RIFF");
+    expect(spoken).toEqual(["Morning John. See the deck."]);
+  });
+
+  it("marks a very long reply as read in part", async () => {
+    vi.stubGlobal("fetch", speakingFetch([]));
+    const res = await request(appWith(board)).post("/api/companies/c1/speech").send({ text: "All good here. ".repeat(400) }).buffer(true);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-speech-truncated"]).toBe("1");
+  });
+
+  it("says plainly when speech is not running, and needs text", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connection refused"); }));
+    const down = await request(appWith(board)).post("/api/companies/c1/speech").send({ text: "Hello" });
+    expect(down.status).toBe(422);
+    expect(down.body.error).toMatch(/voice service is not running/);
+    const empty = await request(appWith(board)).post("/api/companies/c1/speech").send({ text: " " });
+    expect(empty.status).toBe(400);
+  });
+
+  it("keeps an agent key inside its own company", async () => {
+    vi.stubGlobal("fetch", speakingFetch([]));
+    const other = await request(appWith(agent)).post("/api/companies/c2/speech").send({ text: "Hello" });
+    expect(other.status).toBe(403);
+  });
+});

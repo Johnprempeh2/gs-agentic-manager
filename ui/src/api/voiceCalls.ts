@@ -23,8 +23,36 @@ export type VoiceTurnEvent =
   | { type: "end" }
   | { type: "done" };
 
+/** Thrown when the server could not speak; `unavailable` means no speech is set up here. */
+export class SpeechUnavailableError extends Error {
+  unavailable: boolean;
+  constructor(message: string, unavailable: boolean) {
+    super(message);
+    this.name = "SpeechUnavailableError";
+    this.unavailable = unavailable;
+  }
+}
+
 export const voiceCallsApi = {
   status: (companyId: string) => api.get<VoiceCallStatus>(`/companies/${companyId}/voice-calls/status`),
+  /**
+   * Reads text aloud in the voice-note voice (GRE-8807): WAV audio to play in
+   * the browser. `truncated` is true when only the first part was spoken.
+   */
+  speak: async (companyId: string, text: string, signal?: AbortSignal): Promise<{ audio: Blob; truncated: boolean }> => {
+    const response = await fetch(`/api/companies/${companyId}/speech`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal,
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new SpeechUnavailableError(body?.error ?? `Could not read this aloud (${response.status})`, response.status === 422 || response.status === 503);
+    }
+    return { audio: await response.blob(), truncated: response.headers.get("x-speech-truncated") === "1" };
+  },
   start: (companyId: string, agentId: string) =>
     api.post<VoiceCallStarted>(`/companies/${companyId}/voice-calls`, { agentId }),
   end: (callId: string) => api.delete<void>(`/voice-calls/${callId}`),

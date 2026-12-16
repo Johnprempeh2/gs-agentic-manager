@@ -583,4 +583,93 @@ describe("pi remote execution", () => {
     const usedSession = sessionIndex >= 0 ? call?.[2][sessionIndex + 1] : null;
     expect(usedSession).not.toBe("/remote/workspace/.paperclip-runtime/pi/sessions/session-123.jsonl");
   });
+
+  // Upstream #25479 (GRE-8800): the server's provider keys must not reach the
+  // install and command checks that run on an SSH target. Local runs keep them.
+  describe("remote command env (upstream #25479)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function stubServerProviderKeys() {
+      vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+      vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    }
+
+    function baseInput(runId: string, workspaceDir: string) {
+      return {
+        runId,
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "Pi Builder",
+          adapterType: "pi_local",
+          adapterConfig: {},
+        },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          command: "pi",
+          model: "openai/gpt-5.4-mini",
+          env: { OPENROUTER_API_KEY: "run-openrouter-key" },
+        },
+        context: { paperclipWorkspace: { cwd: workspaceDir, source: "project_primary" } },
+        onLog: async () => {},
+      };
+    }
+
+    it("keeps server provider keys off the ssh target", async () => {
+      stubServerProviderKeys();
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-pi-remote-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+
+      await execute({
+        ...baseInput("run-ssh-env", workspaceDir),
+        executionTransport: {
+          remoteExecution: {
+            host: "127.0.0.1",
+            port: 2222,
+            username: "fixture",
+            remoteWorkspacePath: "/remote/workspace",
+            remoteCwd: "/remote/workspace",
+            privateKey: "PRIVATE KEY",
+            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+            strictHostKeyChecking: true,
+          },
+        },
+      });
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      expect(resolveCommandForLogs).toHaveBeenCalled();
+      const sent = JSON.stringify([
+        runChildProcess.mock.calls,
+        ensureCommandResolvable.mock.calls,
+        resolveCommandForLogs.mock.calls,
+        runSshCommand.mock.calls,
+      ]);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-openrouter-key");
+    });
+
+    it("keeps server provider keys on the local command check", async () => {
+      stubServerProviderKeys();
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-pi-local-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+      // A failed check ends the run before the local model check and Pi run.
+      ensureCommandResolvable.mockRejectedValueOnce(new Error("stop after command check"));
+
+      const result = await execute(baseInput("run-local-env", workspaceDir));
+
+      expect(result.errorMessage).toContain("stop after command check");
+      expect(ensureCommandResolvable).toHaveBeenCalledTimes(1);
+      expect(runChildProcess).not.toHaveBeenCalled();
+      const sent = JSON.stringify(ensureCommandResolvable.mock.calls);
+      expect(sent).toContain("server-anthropic-key");
+      expect(sent).toContain("run-openrouter-key");
+    });
+  });
 });

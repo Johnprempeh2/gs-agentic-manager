@@ -108,6 +108,19 @@ const OPENAI_CALL_STYLE = "Warm, quick and natural, like a sharp colleague on th
 export const OPENAI_VOICE_NOTE_STYLE =
   "Warm, relaxed British colleague leaving a quick voice note for someone they work with. Easy natural pace, friendly and conversational, small natural pauses; talking, not reading out a report. British English.";
 
+/**
+ * The file name hosted speech reads the format from. An iPhone records AAC in
+ * an MP4 container (Safari and the native app), which named ".webm" fails.
+ */
+export function recordingExtension(contentType: string): string {
+  const type = contentType.toLowerCase();
+  if (type.includes("wav")) return "wav";
+  if (type.includes("ogg")) return "ogg";
+  if (type.includes("mp4") || type.includes("m4a") || type.includes("aac")) return "m4a";
+  if (type.includes("mpeg") || type.includes("mp3")) return "mp3";
+  return "webm";
+}
+
 /** Hosted speech on an OpenAI API key, for installs that do not run the voice service. Metered. */
 export function createOpenAiSpeechClient(opts: {
   apiKey: string;
@@ -127,7 +140,7 @@ export function createOpenAiSpeechClient(opts: {
     },
     async transcribe(audio, contentType, transcribeOpts = {}) {
       const form = new FormData();
-      const extension = contentType.includes("wav") ? "wav" : contentType.includes("ogg") ? "ogg" : "webm";
+      const extension = recordingExtension(contentType);
       form.append("file", new Blob([new Uint8Array(audio)], { type: contentType || "audio/wav" }), `turn.${extension}`);
       form.append("model", opts.transcribeModel ?? DEFAULT_OPENAI_SPEECH.transcribeModel);
       form.append("language", "en");

@@ -40,6 +40,7 @@ import {
   ensureAbsoluteDirectory,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   isForbiddenConfigEnvKey,
   isPaperclipRuntimeEnvKey,
   refreshPaperclipWorkspaceEnvForExecution,
@@ -324,8 +325,11 @@ async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<Cl
     env.GSAM_API_KEY = authToken;
   }
 
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
   const runtimeEnv = Object.fromEntries(
-    Object.entries(ensurePathInEnv(mergeAgentHostEnv(env))).filter(
+    Object.entries(ensurePathInEnv(
+      executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+    )).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -517,6 +521,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     0,
     asNumber(config.terminalResultCleanupGraceMs, 5_000),
   );
+  // Local reads only (billing type, local model): no command runs with this env.
   const effectiveEnv = Object.fromEntries(
     Object.entries(mergeAgentHostEnv(env)).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -774,7 +779,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     });
     if (paperclipBridge) {
       Object.assign(env, paperclipBridge.env);
-      const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
+      const runtimeEnv = ensurePathInEnv(mergeRemoteAgentHostEnv(env));
       loggedEnv = buildInvocationEnvForLogs(env, {
         runtimeEnv,
         includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],

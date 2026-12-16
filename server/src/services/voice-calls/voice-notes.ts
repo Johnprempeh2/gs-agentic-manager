@@ -199,6 +199,39 @@ export async function synthesizeVoiceNote(
   return pcmToCaf(pcm);
 }
 
+/** The most of a reply the app reads aloud (GRE-8807): about four minutes of speech. */
+export const MAX_READ_ALOUD_CHARS = 4000;
+
+/** Cuts spoken text at the last sentence end before `max`, or at a word when there is none. */
+export function trimSpokenText(spoken: string, max = MAX_READ_ALOUD_CHARS): { text: string; truncated: boolean } {
+  if (spoken.length <= max) return { text: spoken, truncated: false };
+  const head = spoken.slice(0, max);
+  const sentenceEnd = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  const cut = sentenceEnd > max / 2 ? sentenceEnd + 1 : Math.max(head.lastIndexOf(" "), max / 2);
+  return { text: head.slice(0, cut).trim(), truncated: true };
+}
+
+/**
+ * Speaks a reply for the app's Listen button (GRE-8807) in the voice-note
+ * voice, and returns plain WAV, which every browser plays. A reply longer than
+ * the ceiling is read up to its last whole sentence and marked truncated.
+ */
+export async function synthesizeReadAloud(
+  speech: SpeechClient,
+  text: string,
+  signal?: AbortSignal,
+): Promise<{ wav: Buffer; truncated: boolean }> {
+  const spoken = speakable(text);
+  if (!spoken) throw new Error("There is nothing to say");
+  const trimmed = trimSpokenText(spoken);
+  const clips: Pcm[] = [];
+  for (const chunk of speechChunks(trimmed.text)) {
+    const { audio } = await speech.synthesize(chunk, signal, { style: "note" });
+    clips.push(readWav(audio));
+  }
+  return { wav: pcmToWav(joinPcm(clips)), truncated: trimmed.truncated };
+}
+
 /** Marks a phone message's transcript so a retried delivery does not add it twice. */
 export const VOICE_NOTE_TRANSCRIPT_PREFIX = "Voice note, transcribed:";
 

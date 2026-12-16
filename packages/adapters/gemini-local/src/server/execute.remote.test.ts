@@ -423,4 +423,106 @@ describe("gemini remote execution", () => {
     expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledTimes(1);
     expect(runChildProcess).not.toHaveBeenCalled();
   });
+
+  // Upstream #25479 (GRE-8795): the server's provider keys must not reach the
+  // install and command checks that run on an SSH or sandbox target.
+  describe("remote command env", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function stubServerProviderKeys() {
+      vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+      vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    }
+
+    function baseInput(runId: string, workspaceDir: string) {
+      return {
+        runId,
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "Gemini Builder",
+          adapterType: "gemini_local",
+          adapterConfig: {},
+        },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: { engine: "cli", command: "gemini", env: { GEMINI_API_KEY: "run-gemini-key" } },
+        context: { paperclipWorkspace: { cwd: workspaceDir, source: "project_primary" } },
+        onLog: async () => {},
+      };
+    }
+
+    it("keeps server provider keys off the ssh target", async () => {
+      stubServerProviderKeys();
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-gemini-remote-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+
+      await execute({
+        ...baseInput("run-ssh-env", workspaceDir),
+        executionTransport: {
+          remoteExecution: {
+            host: "127.0.0.1",
+            port: 2222,
+            username: "fixture",
+            remoteWorkspacePath: "/remote/workspace",
+            remoteCwd: "/remote/workspace",
+            privateKey: "PRIVATE KEY",
+            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+            strictHostKeyChecking: true,
+          },
+        },
+      });
+
+      expect(runChildProcess).toHaveBeenCalled();
+      const sent = JSON.stringify([
+        runChildProcess.mock.calls,
+        ensureCommandResolvable.mock.calls,
+        resolveCommandForLogs.mock.calls,
+        runSshCommand.mock.calls,
+      ]);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-gemini-key");
+    });
+
+    it("keeps server provider keys off the sandbox target", async () => {
+      stubServerProviderKeys();
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-gemini-sandbox-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+      const emptyArchive = Buffer.alloc(1024);
+      const runnerExecute = vi.fn(async (input: { command: string; args?: string[]; env?: Record<string, string> }) => ({
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        stdout: input.args?.some((arg) => arg.startsWith("wc -c < ")) ? String(emptyArchive.length)
+          : input.args?.some((arg) => arg.startsWith("dd if=")) ? emptyArchive.toString("base64")
+          : "",
+        stderr: "",
+        pid: 321,
+        startedAt: new Date().toISOString(),
+      }));
+
+      await execute({
+        ...baseInput("run-sandbox-env", workspaceDir),
+        executionTarget: {
+          kind: "remote",
+          transport: "sandbox",
+          providerKey: "kubernetes",
+          remoteCwd: "/remote/workspace",
+          runner: { execute: runnerExecute },
+        },
+      });
+
+      expect(runnerExecute).toHaveBeenCalled();
+      const sent = JSON.stringify(runnerExecute.mock.calls);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-gemini-key");
+    });
+  });
 });

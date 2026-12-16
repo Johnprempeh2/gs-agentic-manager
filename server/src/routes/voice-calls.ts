@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { agents, authUsers, companies, type Db } from "@greatstone/db";
 import { badRequest, forbidden, notFound, unprocessable } from "../errors.js";
 import { MAX_ATTACHMENT_BYTES } from "../attachment-types.js";
-import { MAX_VOICE_NOTE_CHARS, synthesizeVoiceNote } from "../services/voice-calls/voice-notes.js";
+import { MAX_READ_ALOUD_CHARS, MAX_VOICE_NOTE_CHARS, synthesizeReadAloud, synthesizeVoiceNote } from "../services/voice-calls/voice-notes.js";
 import { logActivity } from "../services/activity-log.js";
 import { agentMessageService } from "../services/agent-messages.js";
 import { issueService } from "../services/issues.js";
@@ -485,6 +485,34 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
     res.setHeader("Content-Disposition", 'attachment; filename="voice-note.caf"');
     res.setHeader("Cache-Control", "no-store");
     res.send(audio);
+  });
+
+  // Read a reply aloud in the app (John, 16 Dec 2026, GRE-8807): the browser
+  // sends an agent message's text and plays back WAV in the same voice as the
+  // phone voice notes. No new speech provider: Settings > Organisation >
+  // Voice calls decides where the voice comes from.
+  router.post("/companies/:companyId/speech", express.json({ limit: "64kb" }), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId, { boardChatWrite: true });
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) throw badRequest("text is required");
+    if (text.length > MAX_READ_ALOUD_CHARS * 4) throw badRequest(`text must be at most ${MAX_READ_ALOUD_CHARS * 4} characters`);
+    const settings = await currentSettings();
+    const speech = speechClientFor(settings);
+    const health = speech ? await speech.health() : { ok: false, detail: settings.speech === "off" ? "Speech is off in Settings" : "Speech is not set up" };
+    if (!speech || !health.ok) {
+      throw unprocessable(`Speech is not available: ${health.detail ?? "the voice service is not running"}. Set it in Settings > Organisation > Voice calls.`);
+    }
+    let spoken: { wav: Buffer; truncated: boolean };
+    try {
+      spoken = await synthesizeReadAloud(speech, text, AbortSignal.timeout(120_000));
+    } catch (error) {
+      throw unprocessable(`Could not read this aloud: ${error instanceof Error ? error.message : "speech failed"}`);
+    }
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Speech-Truncated", spoken.truncated ? "1" : "0");
+    res.send(spoken.wav);
   });
 
   return { router, manager };

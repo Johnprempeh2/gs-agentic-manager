@@ -1,0 +1,61 @@
+import { generateKeyPairSync, verify } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { apnsEndpoint, apnsPayload, apnsProviderToken, apnsSender, parseApnsEndpoint, type ApnsConfig } from "../services/apns.js";
+import { apnsDeviceSchema } from "../routes/push.js";
+
+const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const config: ApnsConfig = { keyId: "KEY123", teamId: "TEAM123", topic: "com.greatstone.gsam", key: privateKey };
+const token = "ab".repeat(32);
+const message = { title: "A decision needs you", body: "Release to live", url: "/GRE/decisions", tag: "card-1", badge: 2, companyId: "c1" };
+
+describe("apns", () => {
+  it("round-trips endpoints and rejects anything else", () => {
+    expect(parseApnsEndpoint(apnsEndpoint("sandbox", token.toUpperCase()))).toEqual({ environment: "sandbox", deviceToken: token });
+    expect(parseApnsEndpoint("https://fcm.googleapis.com/x")).toBeNull();
+    expect(parseApnsEndpoint("apns://production/../etc")).toBeNull();
+  });
+
+  it("signs a provider token Apple can verify", () => {
+    const jwt = apnsProviderToken(config, 1_700_000_000);
+    const [header, claims, signature] = jwt.split(".");
+    expect(JSON.parse(Buffer.from(header!, "base64url").toString())).toEqual({ alg: "ES256", kid: "KEY123" });
+    expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toEqual({ iss: "TEAM123", iat: 1_700_000_000 });
+    expect(verify("sha256", Buffer.from(`${header}.${claims}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature!, "base64url"))).toBe(true);
+  });
+
+  it("puts the alert, badge and link in the payload", () => {
+    expect(apnsPayload(message)).toEqual({
+      aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": "card-1", badge: 2 },
+      url: "/GRE/decisions",
+      companyId: "c1",
+    });
+  });
+
+  it("sends nothing until configured, and drops tokens Apple no longer knows", async () => {
+    const calls: Array<{ env: string; headers: Record<string, string> }> = [];
+    const unconfigured = apnsSender({ config: () => null, post: async () => { throw new Error("should not post"); } });
+    expect(await unconfigured(apnsEndpoint("production", token), message)).toEqual({ ok: false, status: 0, gone: false });
+
+    let reply = { status: 200 } as { status: number; reason?: string };
+    const send = apnsSender({ config: () => config, post: async (env, _device, headers) => { calls.push({ env, headers }); return reply; } });
+    expect(await send(apnsEndpoint("sandbox", token), message)).toEqual({ ok: true, status: 200 });
+    expect(calls[0]).toMatchObject({ env: "sandbox", headers: { "apns-topic": "com.greatstone.gsam", "apns-push-type": "alert" } });
+    reply = { status: 410, reason: "Unregistered" };
+    expect(await send(apnsEndpoint("production", token), message)).toEqual({ ok: false, status: 410, gone: true });
+    reply = { status: 429, reason: "TooManyRequests" };
+    expect(await send(apnsEndpoint("production", token), message)).toEqual({ ok: false, status: 429, gone: false });
+  });
+
+  it("accepts only hex device tokens", () => {
+    expect(apnsDeviceSchema.safeParse({ deviceToken: token }).data).toEqual({ deviceToken: token, environment: "production" });
+    expect(apnsDeviceSchema.safeParse({ deviceToken: "not-hex/../" }).success).toBe(false);
+  });
+});
+
+describe("apnsConfigured", () => {
+  it("is off until the key id, team and a readable key are set", async () => {
+    const { apnsConfigured } = await import("../services/apns.js");
+    expect(apnsConfigured({})).toBe(false);
+    expect(apnsConfigured({ GSAM_APNS_KEY_ID: "K", GSAM_APNS_TEAM_ID: "T", GSAM_APNS_KEY_FILE: "/nonexistent/key.p8" })).toBe(false);
+  });
+});

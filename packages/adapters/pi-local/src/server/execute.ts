@@ -39,6 +39,7 @@ import {
   ensurePaperclipSkillSymlink,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -348,7 +349,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const skillBinDirs = piSkillEntries
       .filter((entry) => injectedSkillKeys.has(entry.key) && entry.source.length > 0)
       .map((entry) => path.join(entry.source, "bin"));
-    const mergedEnv = ensurePathInEnv(mergeAgentHostEnv(env));
+    // A remote target gets the run env, not the server's provider keys (upstream #25479).
+    const mergedEnv = ensurePathInEnv(
+      executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+    );
     const pathKey =
       typeof mergedEnv.Path === "string" && mergedEnv.Path.length > 0 && !mergedEnv.PATH
         ? "Path"
@@ -507,7 +511,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         Object.assign(env, paperclipBridge.env);
         loggedEnv = buildInvocationEnvForLogs(env, {
           runtimeEnv: Object.fromEntries(
-            Object.entries(ensurePathInEnv(mergeAgentHostEnv(env))).filter(
+            Object.entries(ensurePathInEnv(mergeRemoteAgentHostEnv(env))).filter(
               (entry): entry is [string, string] => typeof entry[1] === "string",
             ),
           ),
@@ -830,7 +834,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         sessionParams: resolvedSessionParams,
         sessionDisplayId: resolvedSessionId,
         provider: provider,
-        biller: resolvePiBiller(runtimeEnv, provider),
+        // Local read only (biller): runtimeEnv drops server keys on a remote target.
+        biller: resolvePiBiller(executionTargetIsRemote ? mergeAgentHostEnv(env) : runtimeEnv, provider),
         model: model,
         billingType: "unknown",
         costUsd: attempt.parsed.usage.costUsd,

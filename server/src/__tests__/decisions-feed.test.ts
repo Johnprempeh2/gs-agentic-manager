@@ -2062,6 +2062,18 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
       expect(card.actions.map((candidate) => candidate.id)).toEqual(["open", "cancel_task", "not_now"]);
     });
 
+    it("never recommends Cancel or Not now on a question card, so no tap or swipe ends the task (GRE-8805)", async () => {
+      const seeded = await seedKinds();
+      for (const recommendation of ["Cancel the November launch and go later.", "Not now: set it aside until January."]) {
+        await db.update(issueThreadInteractions)
+          .set({ payload: { version: 1, recommendation, questions: [{ id: "month", prompt: "Which month should we launch?", selectionMode: "single", options: [{ id: "nov", label: "November" }] }] } })
+          .where(eq(issueThreadInteractions.issueId, seeded.question));
+        const card = cardFor(await build(seeded.companyId), seeded.question)!;
+        expect(card.recommendation).toMatchObject({ text: recommendation, actionId: null });
+        expect(card.actions.filter((candidate) => candidate.recommended)).toEqual([]);
+      }
+    });
+
     it("stores an agent's recommendation set on the interaction through the API", async () => {
       const seeded = await seedKinds();
       const response = await request(app(seeded.companyId)).post(`/api/issues/${seeded.review}/interactions`).send({

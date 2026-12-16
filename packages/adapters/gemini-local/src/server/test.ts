@@ -11,6 +11,7 @@ import {
   asStringArray,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   parseObject,
 } from "@greatstone/adapter-utils/server-utils";
 import {
@@ -122,7 +123,10 @@ export async function testEnvironment(
   if (targetIsRemote && typeof env.GEMINI_CLI_TRUST_WORKSPACE !== "string") {
     env.GEMINI_CLI_TRUST_WORKSPACE = "true";
   }
-  const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
+  const runtimeEnv = ensurePathInEnv(
+    targetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+  );
   const installCheck = await maybeRunSandboxInstallCommand({
     runId,
     target,
