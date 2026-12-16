@@ -9,6 +9,7 @@ import { updateNotificationPreferencesSchema, type UpdateNotificationPreferences
 import { morningSummaryService } from "../services/morning-summary.js";
 import { notificationPreferencesService } from "../services/notification-preferences.js";
 import { pushNotificationService } from "../services/push-notifications.js";
+import { apnsEndpoint } from "../services/apns.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
@@ -20,6 +21,12 @@ export const pushSubscriptionSchema = z.object({
 });
 
 const unsubscribeSchema = z.object({ endpoint: z.string().url().max(2048) });
+
+/** The native iPhone app's APNs device token. Sandbox for builds run from Xcode. */
+export const apnsDeviceSchema = z.object({
+  deviceToken: z.string().regex(/^[0-9a-fA-F]{32,200}$/),
+  environment: z.enum(["production", "sandbox"]).default("production"),
+});
 
 function boardUserId(req: Request, res: Response, companyId: string) {
   assertCompanyAccess(req, companyId);
@@ -113,6 +120,50 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
       details: { pushService: new URL(body.endpoint).host },
     });
     res.status(201).json({ ok: true });
+  });
+
+  // The iPhone app registers its APNs token as a subscription, so it gets every message a browser gets.
+  router.post("/companies/:companyId/push/apns", validate(apnsDeviceSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    const body = req.body as z.infer<typeof apnsDeviceSchema>;
+    const row = await service.subscribe(companyId, userId, {
+      endpoint: apnsEndpoint(body.environment, body.deviceToken),
+      p256dh: "",
+      auth: "",
+      userAgent: req.get("user-agent")?.slice(0, 300) ?? null,
+    });
+    await logActivity(db, {
+      companyId,
+      actorType: "user",
+      actorId: userId,
+      action: "push_subscription.saved",
+      entityType: "push_subscription",
+      entityId: row.id,
+      details: { pushService: `apns-${body.environment}` },
+    });
+    res.status(201).json({ ok: true });
+  });
+
+  router.delete("/companies/:companyId/push/apns", validate(apnsDeviceSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    const body = req.body as z.infer<typeof apnsDeviceSchema>;
+    const removed = await service.unsubscribe(companyId, userId, apnsEndpoint(body.environment, body.deviceToken));
+    if (removed) {
+      await logActivity(db, {
+        companyId,
+        actorType: "user",
+        actorId: userId,
+        action: "push_subscription.removed",
+        entityType: "push_subscription",
+        entityId: companyId,
+        details: { pushService: `apns-${body.environment}` },
+      });
+    }
+    res.json({ ok: true, removed });
   });
 
   router.delete("/companies/:companyId/push/subscriptions", validate(unsubscribeSchema), async (req, res) => {
