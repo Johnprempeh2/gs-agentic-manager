@@ -50,9 +50,11 @@ struct ChatView: View {
                     }
                     MessageBubble(
                         message: message,
-                        showsAuthor: model.conversation.kind != .agent && !message.fromMe
-                            && (previous?.author != message.author || previous?.fromMe == true),
+                        showsAuthor: !message.fromMe
+                            && (previous == nil || previous?.author != message.author || previous?.fromMe == true
+                                || ChatTime.startsNewDay(message, after: previous)),
                         endsRun: next == nil || next?.fromMe != message.fromMe || next?.author != message.author,
+                        authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         onRetry: { Task { await model.retry(message) } }
                     )
                     .id(message.id)
@@ -106,35 +108,35 @@ struct ChatView: View {
         .padding(.horizontal, 32)
     }
 
+    /// The website's composer: a floating card over the page, not a system bar.
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(composerPrompt ?? "Message \(model.conversation.name)", text: $model.draft, axis: .vertical)
-                .font(GS.font(.body))
+                .font(GS.font(size: 16, relativeTo: .body))
                 .lineLimit(1 ... 6)
                 .focused($composerFocused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 11)
             Button {
                 sentCount += 1
                 Task { await model.send() }
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(GS.primaryForeground)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(GS.primary))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(model.canSend ? GS.primaryForeground : GS.mutedForeground)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(model.canSend ? GS.primary : GS.muted))
             }
             .disabled(!model.canSend)
-            .opacity(model.canSend ? 1 : 0.35)
             .accessibilityLabel("Send")
-            .padding(.bottom, 2)
         }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
+        .shadow(color: Color(red: 18 / 255, green: 32 / 255, blue: 24 / 255).opacity(0.18), radius: 24, y: 12)
         .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(.bar)
     }
 }
 
@@ -142,50 +144,57 @@ struct MessageBubble: View {
     let message: ChatModel.Message
     let showsAuthor: Bool
     let endsRun: Bool
+    /// The sender's gem beside their name (agent chats).
+    var authorAvatarPath: String? = nil
     let onRetry: () -> Void
 
+    /// The website's bubble: 18pt corners with a 6pt tail corner.
+    private var shape: UnevenRoundedRectangle {
+        message.fromMe
+            ? UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
+            : UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+    }
+
     var body: some View {
-        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 3) {
+        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 4) {
             if showsAuthor, let author = message.author {
-                Text(author)
-                    .font(GS.font(.caption, .semibold))
-                    .foregroundStyle(GS.mutedForeground)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
+                HStack(spacing: 6) {
+                    Avatar(name: author, imagePath: authorAvatarPath, size: 24)
+                    Text(author)
+                        .font(GS.font(size: 14, .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                }
+                .padding(.top, 10)
             }
             HStack {
-                if message.fromMe { Spacer(minLength: 48) }
+                if message.fromMe { Spacer(minLength: 40) }
                 Text(Self.render(message.body))
-                    .font(GS.font(.body))
-                    .foregroundStyle(message.fromMe ? GS.primaryForeground : GS.foreground)
-                    .tint(message.fromMe ? GS.primaryForeground : GS.primary)
+                    .font(GS.font(size: 15, relativeTo: .subheadline))
+                    .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
+                    .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(message.fromMe ? GS.primary : GS.card)
-                    )
+                    .padding(.vertical, 8)
+                    .background(shape.fill(message.fromMe ? GS.bubbleOut : GS.bubbleIn))
                     .overlay {
-                        if !message.fromMe {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border)
-                        }
+                        if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
                     }
                     .opacity(message.status == .sending ? 0.6 : 1)
-                if !message.fromMe { Spacer(minLength: 48) }
+                if !message.fromMe { Spacer(minLength: 40) }
             }
             if case let .failed(reason) = message.status {
                 Button(action: onRetry) {
                     Label("Not sent. Tap to try again.", systemImage: "exclamationmark.circle.fill")
                         .font(GS.font(.caption, .semibold))
                         .foregroundStyle(GS.destructive)
+                        .frame(minHeight: 44)
                 }
                 .accessibilityHint(reason)
             } else if endsRun {
-                Text(message.status == .sending ? "Sending…" : message.createdAt.formatted(date: .omitted, time: .shortened))
-                    .font(GS.font(.caption2))
+                Text(message.status == .sending ? "Sending…" : ChatTime.clock(message.createdAt))
+                    .font(GS.font(size: 11, relativeTo: .caption2))
                     .foregroundStyle(GS.mutedForeground)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 4)
                     .padding(.bottom, 6)
             }
         }
@@ -204,9 +213,18 @@ struct MessageBubble: View {
 
 /// Times as Messages shows them: today a clock, this week a weekday, else a date.
 enum ChatTime {
+    /// A 24-hour clock, as on the website ("00:24", "14:05").
+    static func clock(_ date: Date, timeZone: TimeZone = .current) -> String {
+        date.formatted(Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            timeZone: timeZone,
+            calendar: Calendar(identifier: .gregorian)
+        ))
+    }
+
     static func listLabel(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) {
-            return date.formatted(date: .omitted, time: .shortened)
+            return clock(date, timeZone: calendar.timeZone)
         }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
         if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {

@@ -18,8 +18,7 @@ struct MessagesView: View {
                 .navigationTitle("Messages")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
-                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                 }
                 .navigationDestination(for: Conversation.self) { conversation in
                     ChatView(
@@ -64,6 +63,8 @@ struct MessagesView: View {
                 NavigationLink(value: conversation) {
                     ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
                 }
+                .gsHidesDisclosure()
+                .listRowSeparator(.hidden)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     if conversation.unreadCount > 0 {
                         Button {
@@ -75,8 +76,7 @@ struct MessagesView: View {
                     }
                 }
                 .listRowBackground(GS.background)
-                .listRowSeparatorTint(GS.border)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
             // Room so the last row clears the New message button.
             Color.clear.frame(height: buttonClearance)
@@ -183,18 +183,18 @@ struct ConversationRow: View {
     }
 
     private var regular: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             Avatar(
                 name: conversation.name,
                 symbol: conversation.kind == .group ? "person.2" : nil,
                 imagePath: conversation.avatarPath,
-                size: 52,
+                size: 44,
                 live: conversation.isWorking
             )
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(conversation.name)
-                        .font(GS.font(.body, conversation.unreadCount > 0 ? .bold : .semibold))
+                        .font(GS.font(size: 15, conversation.unreadCount > 0 ? .bold : .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -202,15 +202,15 @@ struct ConversationRow: View {
                         Text(ChatTime.listLabel(for: at))
                             .lineLimit(1)
                             .fixedSize()
-                            .font(GS.font(.footnote))
+                            .font(GS.font(size: 12, conversation.unreadCount > 0 ? .semibold : .regular, relativeTo: .caption))
                             .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
                     }
                 }
                 HStack(alignment: .center, spacing: 8) {
                     Text(conversation.subtitle)
-                        .font(GS.font(.subheadline))
+                        .font(GS.font(size: 14, relativeTo: .subheadline))
                         .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
-                        .lineLimit(2)
+                        .lineLimit(1)
                     Spacer(minLength: 4)
                     if conversation.muted {
                         Image(systemName: "bell.slash")
@@ -224,16 +224,16 @@ struct ConversationRow: View {
                 }
                 if showsCompany {
                     Text(conversation.company.name)
-                        .font(GS.font(.caption))
+                        .font(GS.font(size: 12, relativeTo: .caption))
                         .foregroundStyle(GS.mutedForeground)
                 }
             }
         }
+        .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Pick an agent to message. Agents only for now: people come from the website.
 struct NewMessageSheet: View {
     let model: ConversationsModel
     let onPick: (Conversation) -> Void
@@ -302,7 +302,7 @@ struct GSPrimaryButtonStyle: ButtonStyle {
             .font(GS.font(.body, .semibold))
             .foregroundStyle(GS.primaryForeground)
             .padding(.horizontal, shape == .rounded ? 16 : 0)
-            .padding(.vertical, shape == .rounded ? 10 : 0)
+            .frame(minHeight: shape == .rounded ? 44 : nil)
             .background {
                 if shape == .capsule {
                     Capsule().fill(GS.primary)
@@ -332,7 +332,7 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(GS.mutedForeground)
             TextField(prompt, text: $text)
-                .font(GS.font(.body))
+                .font(GS.font(size: 16, relativeTo: .body))
                 .focused(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -347,10 +347,10 @@ struct SearchField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(GS.card))
+        .overlay(Capsule().strokeBorder(GS.border))
         .contentShape(Rectangle())
         .onTapGesture { focused.wrappedValue = true }
         .accessibilityElement(children: .contain)

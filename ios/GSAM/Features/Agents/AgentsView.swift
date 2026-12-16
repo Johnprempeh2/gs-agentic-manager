@@ -16,8 +16,7 @@ struct AgentsView: View {
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
-                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                 }
                 .navigationDestination(for: AgentRow.self) { row in
                     AgentDetailView(row: row, model: model, messages: messages, session: session, onSessionEnded: onSessionEnded)
@@ -50,7 +49,10 @@ struct AgentsView: View {
                 ForEach(rows) { row in
                     NavigationLink(value: row) {
                         AgentRowView(row: row, showsCompany: session.companies.count > 1)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
                     }
+                    .gsHidesDisclosure()
+                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
                     .listRowBackground(GS.background)
                     .listRowSeparatorTint(GS.border)
                     .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
@@ -86,12 +88,12 @@ struct AgentRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if !typeSize.isAccessibilitySize {
-                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 48, live: row.agent.isWorking)
+                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 44, live: row.agent.isWorking)
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(row.agent.name)
-                        .font(GS.font(.body, .bold))
+                        .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                     if row.isLead {
                         Text("Lead")
@@ -111,7 +113,7 @@ struct AgentRowView: View {
                         .lineLimit(1)
                 }
                 Text(nowLine)
-                    .font(GS.font(.subheadline))
+                    .font(GS.font(size: 14, relativeTo: .subheadline))
                     .foregroundStyle(row.current == nil ? GS.mutedForeground : GS.foreground)
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             }

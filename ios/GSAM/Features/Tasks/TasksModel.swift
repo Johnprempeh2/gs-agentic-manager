@@ -215,13 +215,13 @@ extension TaskItem {
 
     static func statusSymbol(_ status: String) -> String {
         switch status {
-        case "backlog": "circle.dotted"
+        case "backlog": "circle.dashed"
         case "todo": "circle"
         case "in_progress": "circle.lefthalf.filled"
-        case "in_review": "eye.circle"
-        case "blocked": "hand.raised.circle"
-        case "done": "checkmark.circle.fill"
-        case "cancelled": "xmark.circle"
+        case "in_review": "circle.inset.filled"
+        case "blocked": "minus.circle"
+        case "done": "checkmark.circle"
+        case "cancelled": "nosign"
         default: "circle"
         }
     }

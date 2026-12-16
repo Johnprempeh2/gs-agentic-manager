@@ -19,6 +19,56 @@ enum GS {
             : UIColor(rgb: 0xDADFD3)
     })
     static let destructive = dynamic(light: 0xB9262C, dark: 0xF0483E)
+    /// Chat bubbles, as on the website: yours lime in both modes, theirs a
+    /// near-white card with a hairline.
+    static let bubbleOut = Color(uiColor: UIColor(rgb: 0xC8FF00))
+    static let bubbleOutText = Color(uiColor: UIColor(rgb: 0x121212))
+    static let bubbleIn = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 34 / 255, green: 40 / 255, blue: 36 / 255, alpha: 0.86)
+            : UIColor(white: 1, alpha: 0.86)
+    })
+    static let bubbleInBorder = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.10)
+            : UIColor(red: 18 / 255, green: 21 / 255, blue: 18 / 255, alpha: 0.09)
+    })
+    /// Avatar discs: near-white with a hairline ring.
+    static let avatarFill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 34 / 255, green: 40 / 255, blue: 36 / 255, alpha: 0.95)
+            : UIColor(white: 1, alpha: 0.9)
+    })
+    /// The lime wash behind pills and pressed rows.
+    static let limeWash = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 200 / 255, green: 1, blue: 0, alpha: 0.10)
+            : UIColor(rgb: 0xF1FEC4)
+    })
+
+    /// Task status hues (ui/src status tokens).
+    static func status(_ status: String) -> Color {
+        switch status {
+        case "backlog": dynamic(light: 0x52585D, dark: 0x9A958A)
+        case "todo": dynamic(light: 0xCC7A00, dark: 0xFBBF24)
+        case "in_progress": dynamic(light: 0x0C7C3F, dark: 0x87AD0C)
+        case "in_review": dynamic(light: 0x704FC0, dark: 0xA18CE7)
+        case "blocked": dynamic(light: 0xD8263B, dark: 0xF0483E)
+        case "done": dynamic(light: 0x0AA08F, dark: 0x19DAC4)
+        default: dynamic(light: 0x52585D, dark: 0x9A958A)
+        }
+    }
+
+    /// Severity accents for decision tiles.
+    static func severity(_ severity: AttentionItem.Severity) -> Color {
+        switch severity {
+        case .critical: Color(uiColor: UIColor(rgb: 0xEC444E))
+        case .high: Color(uiColor: UIColor(rgb: 0xFF6900))
+        case .medium: Color(uiColor: UIColor(rgb: 0xF0B100))
+        case .low: Color(uiColor: UIColor(rgb: 0x339657))
+        }
+    }
+
     /// The live dot on an agent that is working right now.
     static let live = dynamic(light: 0x0F9F8F, dark: 0x2DD4BF)
 
@@ -79,7 +129,10 @@ enum GS {
         let tab = UITabBarAppearance()
         tab.configureWithDefaultBackground()
         for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
-            item.normal.titleTextAttributes = [.font: tabFont]
+            // Inactive tabs muted, as on the website, not black.
+            let mutedUI = dynamicUI(light: 0x4F5750, dark: 0xB4B9B3)
+            item.normal.iconColor = mutedUI
+            item.normal.titleTextAttributes = [.font: tabFont, .foregroundColor: mutedUI]
             item.selected.titleTextAttributes = [.font: tabFont]
             item.normal.badgeBackgroundColor = dynamicUI(light: 0x1B5039, dark: 0xC8FF00)
             item.normal.badgeTextAttributes = [.foregroundColor: dynamicUI(light: 0xF5F7F2, dark: 0x0E1611)]
@@ -134,8 +187,8 @@ struct Avatar: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(GS.muted)
-            Circle().strokeBorder(GS.border)
+            Circle().fill(GS.avatarFill)
+            Circle().strokeBorder(GS.bubbleInBorder)
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -144,10 +197,12 @@ struct Avatar: View {
             } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: size * 0.4, weight: .medium))
+                    .dynamicTypeSize(.large)
                     .foregroundStyle(GS.foreground)
             } else {
                 Text(initials)
-                    .font(GS.font(size: size * 0.32, .bold))
+                    // Fixed to the disc: it must not grow with text size.
+                    .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.34))
                     .foregroundStyle(GS.foreground)
             }
         }
@@ -283,7 +338,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The account button, top right on every tab.
+/// The Greatstone mark, top left on every tab; it opens the account menu.
 struct AccountMenu: View {
     @Environment(\.account) private var account
 
@@ -295,7 +350,22 @@ struct AccountMenu: View {
                 account.signOut()
             }
         } label: {
-            Label("Account", systemImage: "person.crop.circle")
+            GreatstoneMark(height: 20)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Account")
+    }
+}
+
+extension View {
+    /// Rows without the disclosure chevron, as on the website.
+    @ViewBuilder
+    func gsHidesDisclosure() -> some View {
+        if #available(iOS 26.0, *) {
+            navigationLinkIndicatorVisibility(.hidden)
+        } else {
+            self
         }
     }
 }

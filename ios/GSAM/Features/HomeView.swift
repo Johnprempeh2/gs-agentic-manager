@@ -26,24 +26,23 @@ struct HomeView: View {
     var body: some View {
         TabView(selection: $tab) {
             MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right") }
+                .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none) }
                 .badge(messages.unreadCount)
                 .tag(Tab.messages)
 
             NavigationStack {
                 DecisionsView(model: decisions, session: session)
-                    .toolbar { accountMenu }
             }
-            .tabItem { Label("Decisions", systemImage: "checkmark.circle") }
+            .tabItem { Label("Decisions", systemImage: "checklist").environment(\.symbolVariants, .none) }
             .badge(decisions.count)
             .tag(Tab.needsYou)
 
             TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Tasks", systemImage: "checklist") }
+                .tabItem { Label("Tasks", systemImage: "checkmark.circle").environment(\.symbolVariants, .none) }
                 .tag(Tab.tasks)
 
             AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Agents", systemImage: "person.3") }
+                .tabItem { Label("Agents", systemImage: "person.2").environment(\.symbolVariants, .none) }
                 .tag(Tab.agents)
 
         }
@@ -61,9 +60,6 @@ struct HomeView: View {
         return "/\(prefix)/issues/\(identifier)"
     }
 
-    private var accountMenu: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
-    }
 }
 
 struct AttentionRow: View {
