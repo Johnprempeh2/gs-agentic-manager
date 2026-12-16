@@ -191,12 +191,21 @@ struct TaskRowView: View {
     /// The website's row: status glyph, title, then id · status · who; time on the right.
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: TaskItem.statusSymbol(row.task.status))
-                .font(.system(size: glyph, weight: .semibold))
-                .foregroundStyle(GS.status(row.task.status))
-                .frame(width: glyph + 4)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Image(systemName: TaskItem.statusSymbol(row.task.status))
+                    .font(.system(size: glyph, weight: .semibold))
+                    .foregroundStyle(GS.status(row.task.status))
+                    .accessibilityHidden(true)
+                // Only the urgent ones, so it stands out when it shows.
+                if let priority = row.task.priority, ["high", "critical"].contains(priority) {
+                    Image(systemName: TaskItem.prioritySymbol(priority))
+                        .font(.system(size: glyph * 0.7, weight: .heavy))
+                        .foregroundStyle(priority == "critical" ? GS.destructive : GS.severity(.high))
+                        .accessibilityLabel("\(priority.capitalized) priority")
+                }
+            }
+            .frame(width: glyph + 4)
+            .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.task.title)
                     .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))

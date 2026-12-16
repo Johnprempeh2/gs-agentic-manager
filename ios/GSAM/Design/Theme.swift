@@ -180,6 +180,39 @@ private extension Font.TextStyle {
 
 // MARK: Shared pieces
 
+/// A stable tint per name, so clients and people are told apart at a glance.
+/// A fixed hash (FNV-1a), not `Hasher`: that is seeded per launch.
+enum AvatarTint {
+    /// Disc and letters, by day and by night: pastel and deep ink, or deep and bright.
+    /// emerald, lime, teal, amber, slate, clay.
+    static let palette: [(lightFill: UInt32, lightInk: UInt32, darkFill: UInt32, darkInk: UInt32)] = [
+        (0xD3EBDD, 0x1B5039, 0x163A2A, 0x7EE0A8),
+        (0xE8F7BD, 0x3D5000, 0x2C380A, 0xC8FF00),
+        (0xCDEDEA, 0x0B5E57, 0x103A37, 0x5EEAD4),
+        (0xF8E6C4, 0x744600, 0x3B2C0F, 0xFBBF24),
+        (0xDDE2E6, 0x33404B, 0x262D33, 0xC4CDD5),
+        (0xF4DCD2, 0x7A3420, 0x3D2219, 0xF4A58A),
+    ]
+
+    static func index(for name: String) -> Int {
+        var hash: UInt32 = 2_166_136_261
+        for byte in name.lowercased().utf8 {
+            hash = (hash ^ UInt32(byte)) &* 16_777_619
+        }
+        return Int(hash % UInt32(palette.count))
+    }
+
+    static func fill(for name: String) -> Color {
+        let tint = palette[index(for: name)]
+        return Color(uiColor: GS.dynamicUI(light: tint.lightFill, dark: tint.darkFill))
+    }
+
+    static func ink(for name: String) -> Color {
+        let tint = palette[index(for: name)]
+        return Color(uiColor: GS.dynamicUI(light: tint.lightInk, dark: tint.darkInk))
+    }
+}
+
 /// A person's or agent's initials on a tinted disc, as the website draws them.
 struct Avatar: View {
     let name: String
@@ -191,9 +224,13 @@ struct Avatar: View {
     @Environment(\.gsamClient) private var client
     @State private var image: UIImage?
 
+    /// People and organisations get their own tint; agents keep the neutral
+    /// disc their gem sits on.
+    private var tinted: Bool { imagePath == nil && symbol == nil }
+
     var body: some View {
         ZStack {
-            Circle().fill(GS.avatarFill)
+            Circle().fill(tinted ? AvatarTint.fill(for: name) : GS.avatarFill)
             Circle().strokeBorder(GS.bubbleInBorder)
             if let image {
                 Image(uiImage: image)
@@ -209,10 +246,13 @@ struct Avatar: View {
                 Text(initials)
                     // Fixed to the disc: it must not grow with text size.
                     .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.34))
-                    .foregroundStyle(GS.foreground)
+                    .foregroundStyle(tinted ? AvatarTint.ink(for: name) : GS.foreground)
             }
         }
         .frame(width: size, height: size)
+        .overlay {
+            if live { LiveRing(size: size) }
+        }
         .overlay(alignment: .bottomTrailing) {
             if live {
                 Circle()
@@ -233,6 +273,28 @@ struct Avatar: View {
         let words = name.split(whereSeparator: { $0 == " " || $0 == "-" }).prefix(2)
         let letters = words.compactMap(\.first).map(String.init).joined()
         return letters.isEmpty ? "?" : letters.uppercased()
+    }
+}
+
+/// A slow comet of light around an agent that is working. Still (a plain
+/// ring) when Reduce Motion is on.
+private struct LiveRing: View {
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let width = max(1.5, size * 0.05)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            Circle()
+                .strokeBorder(
+                    AngularGradient(colors: [GS.live.opacity(0), GS.live.opacity(0.5), GS.live], center: .center),
+                    lineWidth: width
+                )
+                .rotationEffect(.degrees(turn * 360))
+        }
+        .padding(-width - 1)
+        .accessibilityHidden(true)
     }
 }
 
@@ -257,9 +319,14 @@ actor AvatarCache {
     static let shared = AvatarCache()
     private var images: [String: UIImage] = [:]
 
-    func image(path: String, client: GSAMClient) async -> UIImage? {
+    /// `maxSide` shrinks big pictures (deliverable files) before keeping them.
+    func image(path: String, client: GSAMClient, maxSide: CGFloat? = nil) async -> UIImage? {
         if let cached = images[path] { return cached }
-        guard let data = try? await client.imageData(path: path), let image = UIImage(data: data) else { return nil }
+        guard let data = try? await client.imageData(path: path), var image = UIImage(data: data) else { return nil }
+        if let maxSide, max(image.size.width, image.size.height) > maxSide {
+            let scale = maxSide / max(image.size.width, image.size.height)
+            image = await image.byPreparingThumbnail(ofSize: CGSize(width: image.size.width * scale, height: image.size.height * scale)) ?? image
+        }
         images[path] = image
         return image
     }
@@ -299,14 +366,15 @@ struct GSEmptyState<Actions: View>: View {
     let symbol: String
     let message: String
     @ViewBuilder var actions: () -> Actions
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(GS.mutedForeground)
-                .padding(.bottom, 4)
-                .accessibilityHidden(true)
+            // At the largest text sizes the words need the room.
+            if !typeSize.isAccessibilitySize {
+                EmptyStateGlyph(symbol: symbol)
+                    .padding(.bottom, 6)
+            }
             Text(title)
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
@@ -317,6 +385,32 @@ struct GSEmptyState<Actions: View>: View {
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)
+    }
+}
+
+/// The empty state's symbol in the brand colours on a softly glowing glass
+/// disc. It bounces once on appear, unless Reduce Motion is on.
+private struct EmptyStateGlyph: View {
+    let symbol: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 38, weight: .medium))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(GS.primary, GS.live)
+            .symbolEffect(.bounce.up, options: .nonRepeating, value: shown)
+            .dynamicTypeSize(.large)
+            .frame(width: 96, height: 96)
+            .gsGlass(cornerRadius: 48, tint: GS.primary.opacity(0.10))
+            .background {
+                Circle()
+                    .fill(RadialGradient(colors: [GS.primary.opacity(0.28), .clear], center: .center, startRadius: 20, endRadius: 80))
+                    .frame(width: 170, height: 170)
+            }
+            .accessibilityHidden(true)
+            .onAppear { if !reduceMotion { shown = true } }
     }
 }
 
