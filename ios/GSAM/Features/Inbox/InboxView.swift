@@ -93,7 +93,7 @@ struct InboxView: View {
                         .accessibilityAction(named: "Archive") { archive(row) }
                     }
                 } header: {
-                    Text(section.title)
+                    Label(section.title, systemImage: InboxModel.sectionSymbol(section.title))
                         .font(GS.font(.footnote, .bold))
                         .textCase(.uppercase)
                         .kerning(0.8)

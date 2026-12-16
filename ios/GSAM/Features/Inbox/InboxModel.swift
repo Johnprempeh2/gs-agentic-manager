@@ -73,6 +73,15 @@ final class InboxModel {
         return Self.grouped(rows)
     }
 
+    nonisolated static func sectionSymbol(_ title: String) -> String {
+        switch title {
+        case "Today": "sun.max"
+        case "Yesterday": "moon"
+        case "This week": "calendar"
+        default: "clock.arrow.circlepath"
+        }
+    }
+
     nonisolated static func grouped(_ rows: [TaskRow], now: Date = Date(), calendar: Calendar = .current) -> [(title: String, rows: [TaskRow])] {
         var order: [String] = []
         var buckets: [String: [TaskRow]] = [:]

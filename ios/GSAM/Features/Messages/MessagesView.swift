@@ -180,6 +180,7 @@ struct ConversationRow: View {
                 .font(GS.font(.subheadline))
                 .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
                 .lineLimit(3)
+            if conversation.isWorking { WorkingCaption() }
             if let at = conversation.lastMessageAt {
                 Text(ChatTime.listLabel(for: at))
                     .font(GS.font(.footnote))
@@ -229,6 +230,7 @@ struct ConversationRow: View {
                         CountBadge(count: conversation.unreadCount)
                     }
                 }
+                if conversation.isWorking { WorkingCaption() }
                 if showsCompany {
                     Text(conversation.company.name)
                         .font(GS.font(size: 12, relativeTo: .caption))
@@ -238,6 +240,24 @@ struct ConversationRow: View {
         }
         .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Working…" under a chat whose agent is busy right now.
+private struct WorkingCaption: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text("Working")
+            Image(systemName: "ellipsis")
+                .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
+                .foregroundStyle(GS.live)
+        }
+        .accessibilityElement(children: .ignore)
+        .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+        .foregroundStyle(GS.primary)
+        .accessibilityLabel("Working now")
     }
 }
 

@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
@@ -56,6 +57,9 @@ private struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        if path.hasSuffix(".png") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
@@ -106,6 +110,21 @@ private struct DemoTransport: HTTPTransport {
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         return (Data(body.utf8), response)
+    }
+
+    /// A made-up phone screen for the picture deliverable.
+    private static var samplePicture: Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 300, height: 220)).pngData { context in
+            let colors = [UIColor(rgb: 0x0E3B2A).cgColor, UIColor(rgb: 0x1B5039).cgColor, UIColor(rgb: 0x9BCB00).cgColor]
+            let gradient = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 0.6, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 300, y: 220), options: [])
+            UIColor.white.withAlphaComponent(0.92).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 110, y: 28, width: 80, height: 164), cornerRadius: 14).fill()
+            UIColor(rgb: 0xC8FF00).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 120, y: 150, width: 60, height: 18), cornerRadius: 9).fill()
+            UIColor(rgb: 0x1B5039).withAlphaComponent(0.25).setFill()
+            for row in 0..<4 { UIBezierPath(roundedRect: CGRect(x: 120, y: 48 + row * 22, width: 60 - row * 8, height: 10), cornerRadius: 5).fill() }
+        }
     }
 
     private static func ago(_ seconds: TimeInterval) -> String {
