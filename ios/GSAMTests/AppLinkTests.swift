@@ -12,7 +12,8 @@ struct AppLinkTests {
         #expect(AppLink(href: "/GRE/issues/GRE-4#work-product-w1") == .task(prefix: "GRE", id: "GRE-4"))
         #expect(AppLink(href: "/GRE/projects/innovation-day/issues?x=1") == .project(prefix: "GRE", id: "innovation-day"))
         #expect(AppLink(href: "/GRE/goals/g1") == .goal(prefix: "GRE", id: "g1"))
-        #expect(AppLink(href: "/GRE/pipelines/p1/cases/c9") == .pipeline(prefix: "GRE", id: "p1"))
+        #expect(AppLink(href: "/GRE/pipelines/p1/cases/c9") == .pipeline(prefix: "GRE", id: "p1", dealId: "c9"))
+        #expect(AppLink(href: "/GRE/pipelines/p1") == .pipeline(prefix: "GRE", id: "p1"))
         #expect(AppLink(href: "/GRE/organisations/o1") == .client(prefix: "GRE", id: "o1"))
         #expect(AppLink(href: "/GRE/clients/o2") == .client(prefix: "GRE", id: "o2"))
         #expect(AppLink(href: "/GRE/agents/ag1") == .agent(prefix: "GRE", id: "ag1"))
@@ -42,5 +43,18 @@ struct AppLinkTests {
         #expect(AppLink(href: "https://gsam.example.ts.net:3100/GRE/goals/g1", server: server) == .goal(prefix: "GRE", id: "g1"))
         let site = "https://client-site.netlify.app/GRE/issues/GRE-1"
         #expect(AppLink(href: site, server: server) == .web(site))
+    }
+}
+
+@Suite struct DealDetailTests {
+    @Test func fieldsReadAsPlainLabels() {
+        let rows = WSDealDetailView.fieldRows([
+            "nextActivityDate": .string("2026-12-20"),
+            "value": .number(5000),
+            "contact_name": .string("Ama"),
+            "notes": .string(""),
+        ])
+        #expect(rows.map(\.0) == ["Contact name", "Next activity date"])
+        #expect(rows.first?.1 == "Ama")
     }
 }

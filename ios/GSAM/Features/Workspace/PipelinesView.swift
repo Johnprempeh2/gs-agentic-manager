@@ -236,8 +236,12 @@ struct WSPipelineBoardView: View {
     @State private var model: PipelineBoardModel
     @State private var page: String?
 
-    init(link: WSLink<WSPipeline>, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    /// A deal to open as soon as the board shows (a link to one deal).
+    @State private var openDeal: WSDealRef?
+
+    init(link: WSLink<WSPipeline>, session: Session, onSessionEnded: @escaping @MainActor () -> Void, dealId: String? = nil) {
         _model = State(initialValue: PipelineBoardModel(pipeline: link.item, session: session, company: link.company, onSessionEnded: onSessionEnded))
+        _openDeal = State(initialValue: dealId.map(WSDealRef.init))
     }
 
     var body: some View {
@@ -255,6 +259,12 @@ struct WSPipelineBoardView: View {
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)
+        }
+        .navigationDestination(for: WSDealRef.self) { ref in
+            WSDealDetailView(dealId: ref.id, model: model)
+        }
+        .navigationDestination(item: $openDeal) { ref in
+            WSDealDetailView(dealId: ref.id, model: model)
         }
         .sensoryFeedback(.success, trigger: model.moves)
         .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
@@ -392,15 +402,10 @@ struct WSDealCard: View {
         let moving = model.moving.contains(deal.id)
         let client = model.client(for: deal)
         HStack(alignment: .top, spacing: 4) {
-            if let client {
-                NavigationLink(value: client) { details(client: client.item) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens \(client.item.name)")
-                    .accessibilityActions { moveButtons }
-            } else {
-                details(client: nil)
-                    .accessibilityActions { moveButtons }
-            }
+            NavigationLink(value: WSDealRef(id: deal.id)) { details(client: client?.item) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the deal")
+                .accessibilityActions { moveButtons }
             moveMenu
         }
         .padding(.leading, 14)

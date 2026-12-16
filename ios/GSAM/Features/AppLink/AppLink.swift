@@ -8,8 +8,8 @@ enum AppLink: Hashable, Identifiable {
     case project(prefix: String?, id: String)
     case goal(prefix: String?, id: String)
     case client(prefix: String?, id: String)
-    /// A pipeline's board; a deal link opens its pipeline (the app has no single-deal screen).
-    case pipeline(prefix: String?, id: String)
+    /// A pipeline's board, opened on one deal when the link names it.
+    case pipeline(prefix: String?, id: String, dealId: String? = nil)
     case agent(prefix: String?, id: String)
     /// A tab, opened with the app's own `gsam://` link.
     case tab(String)
@@ -39,7 +39,9 @@ enum AppLink: Hashable, Identifiable {
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
         case let ("projects", id?): self = .project(prefix: prefix, id: id)
         case let ("goals", id?): self = .goal(prefix: prefix, id: id)
-        case let ("pipelines", id?): self = .pipeline(prefix: prefix, id: id)
+        case let ("pipelines", id?):
+            let deal = parts.count > 3 && parts[2] == "cases" ? parts[3] : nil
+            self = .pipeline(prefix: prefix, id: id, dealId: deal)
         case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
         // An agent or one of its runs; its setup pages stay on the web.
         case let ("agents", id?) where parts.count == 2 || parts[2] == "runs": self = .agent(prefix: prefix, id: id)
@@ -78,7 +80,7 @@ struct AppLinkView: View {
         case project(WSLink<WSProject>)
         case goal(WSLink<WSGoal>)
         case client(WSLink<WSOrganisation>)
-        case pipeline(WSLink<WSPipeline>)
+        case pipeline(WSLink<WSPipeline>, dealId: String?)
         case agent(AgentRow)
     }
 
@@ -106,7 +108,7 @@ struct AppLinkView: View {
                 case let .project(link): WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .goal(link): WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-                case let .pipeline(link): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
                 }
             }
@@ -146,9 +148,9 @@ struct AppLinkView: View {
                 let company = try self.company(for: prefix)
                 let detail = try await client.wsOrganisation(companyId: company.id, id: id)
                 state = .loaded(.client(WSLink(company: company, item: detail.organisation)))
-            case let .pipeline(prefix, id):
+            case let .pipeline(prefix, id, dealId):
                 let company = try self.company(for: prefix)
-                state = .loaded(.pipeline(WSLink(company: company, item: try await client.wsPipeline(id: id))))
+                state = .loaded(.pipeline(WSLink(company: company, item: try await client.wsPipeline(id: id)), dealId: dealId))
             case let .agent(_, id):
                 await agents.load()
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }

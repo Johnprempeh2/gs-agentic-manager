@@ -32,8 +32,12 @@ extension GSAMClient {
         return try await send("PATCH", "/api/companies/\(companyId)/notification-preferences", rawBody: data)
     }
 
-    func sendTestPush(companyId: String) async throws {
-        let _: Ignored = try await send("POST", "/api/companies/\(companyId)/push/test")
+    struct TestPushResult: Decodable { let targets: Int?; let delivered: Int? }
+
+    /// How many phones and browsers the test reached.
+    func sendTestPush(companyId: String) async throws -> Int {
+        let result: TestPushResult = try await send("POST", "/api/companies/\(companyId)/push/test")
+        return result.delivered ?? 0
     }
 }
 
@@ -214,8 +218,8 @@ struct NotificationSettingsView: View {
         guard let client, let companyId else { return }
         testNote = "Sending…"
         do {
-            try await client.sendTestPush(companyId: companyId)
-            testNote = "Sent"
+            let reached = try await client.sendTestPush(companyId: companyId)
+            testNote = reached == 0 ? "Reached no device" : reached == 1 ? "Reached 1 device" : "Reached \(reached) devices"
         } catch {
             testNote = "Could not send"
         }
