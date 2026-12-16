@@ -376,6 +376,7 @@ jobs:
             scripts/codex-acp-network-policy.test.mjs \
             scripts/draft-stable-notes.test.mjs \
             scripts/fetch-runner-binary.test.mjs \
+            scripts/gsam-create-review-issue.test.mjs \
             scripts/import-animation-lab.test.mjs \
             scripts/import-leaderboard-history.test.mjs \
             scripts/prepare-npm-readme.test.mjs \
