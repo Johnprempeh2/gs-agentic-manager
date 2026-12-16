@@ -676,4 +676,82 @@ describe("claude remote execution", () => {
     });
   });
 
+  // Upstream #25479 (GRE-8800): the server's provider keys must not reach the
+  // install and command checks that run on an SSH target; local runs keep them.
+  describe("remote command env (upstream #25479)", () => {
+    function stubServerProviderKeys() {
+      vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+      vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    }
+
+    async function baseInput(runId: string) {
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-claude-remote-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+      vi.stubEnv("GSAM_HOME", path.join(rootDir, "home"));
+      return {
+        runId,
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "Claude Coder",
+          adapterType: "claude_local",
+          adapterConfig: {},
+        },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          engine: "cli",
+          command: "claude",
+          model: "claude-opus-5-5",
+          env: { ANTHROPIC_AUTH_TOKEN: "run-claude-key" },
+        },
+        context: { paperclipWorkspace: { cwd: workspaceDir, source: "project_primary" } },
+        onLog: async () => {},
+      };
+    }
+
+    it("keeps server provider keys off the ssh target command checks", async () => {
+      stubServerProviderKeys();
+
+      await execute({
+        ...(await baseInput("run-ssh-env")),
+        executionTransport: {
+          remoteExecution: {
+            host: "127.0.0.1",
+            port: 2222,
+            username: "fixture",
+            remoteWorkspacePath: "/remote/workspace",
+            remoteCwd: "/remote/workspace",
+            privateKey: "PRIVATE KEY",
+            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+            strictHostKeyChecking: true,
+          },
+        },
+      });
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      expect(resolveCommandForLogs).toHaveBeenCalled();
+      expect(claudeRunCalls()).toHaveLength(1);
+      const sent = JSON.stringify([
+        ensureCommandResolvable.mock.calls,
+        resolveCommandForLogs.mock.calls,
+        runChildProcess.mock.calls,
+      ]);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-claude-key");
+    });
+
+    it("keeps server provider keys in the local command check env", async () => {
+      stubServerProviderKeys();
+
+      await execute(await baseInput("run-local-env"));
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      const checkEnv = (ensureCommandResolvable.mock.calls[0] as unknown as [string, string, Record<string, string>])[2];
+      expect(checkEnv.ANTHROPIC_API_KEY).toBe("server-anthropic-key");
+      expect(checkEnv.ANTHROPIC_AUTH_TOKEN).toBe("run-claude-key");
+    });
+  });
 });
