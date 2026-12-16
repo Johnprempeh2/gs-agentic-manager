@@ -8,8 +8,22 @@ struct AgentsView: View {
     let messages: ConversationsModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// Pushed inside another screen's stack (Today), which owns the destinations.
+    var embedded = false
 
     var body: some View {
+        if embedded {
+            content
+                .background(GS.background)
+                .navigationTitle("Agents")
+                .navigationBarTitleDisplayMode(.large)
+                .task { await model.load() }
+        } else {
+            standalone
+        }
+    }
+
+    private var standalone: some View {
         NavigationStack {
             content
                 .background(GS.background)

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case messages, needsYou, tasks, agents
+        case today, messages, needsYou, inbox, tasks, agents
     }
 
     let store: SessionStore
@@ -12,8 +12,10 @@ struct HomeView: View {
     @State private var tasks: TasksModel
     @State private var agents: AgentsModel
     @State private var messages: ConversationsModel
+    @State private var blocked: BlockedModel
+    @State private var inbox: InboxModel
 
-    init(store: SessionStore, session: Session, tab: Tab = .messages) {
+    init(store: SessionStore, session: Session, tab: Tab = .today) {
         self.store = store
         self.session = session
         _tab = State(initialValue: tab)
@@ -21,10 +23,17 @@ struct HomeView: View {
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _inbox = State(initialValue: InboxModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _blocked = State(initialValue: BlockedModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
 
     var body: some View {
         TabView(selection: $tab) {
+            TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
+                      session: session, onSessionEnded: { store.sessionEnded() }, go: { tab = $0 })
+                .tabItem { Label("Today", systemImage: "sun.horizon").environment(\.symbolVariants, .none) }
+                .tag(Tab.today)
+
             MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
                 .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none) }
                 .badge(messages.unreadCount)
@@ -37,16 +46,19 @@ struct HomeView: View {
             .badge(decisions.count)
             .tag(Tab.needsYou)
 
+            InboxView(model: inbox, tasks: tasks, session: session, onSessionEnded: { store.sessionEnded() })
+                .tabItem { Label("Inbox", systemImage: "tray").environment(\.symbolVariants, .none) }
+                .badge(inbox.unreadCount)
+                .tag(Tab.inbox)
+
             TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
                 .tabItem { Label("Tasks", systemImage: "checkmark.circle").environment(\.symbolVariants, .none) }
                 .tag(Tab.tasks)
 
-            AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Agents", systemImage: "person.2").environment(\.symbolVariants, .none) }
-                .tag(Tab.agents)
-
         }
         .tint(GS.primary)
+        .gsMinimizesTabBar()
+        .sensoryFeedback(.selection, trigger: tab)
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(
             name: session.account.user?.name ?? session.account.user?.email,

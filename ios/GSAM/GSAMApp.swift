@@ -15,7 +15,7 @@ struct GSAMApp: App {
         }
         #endif
         _store = State(initialValue: SessionStore())
-        startTab = .messages
+        startTab = .today
     }
 
     var body: some Scene {

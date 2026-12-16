@@ -5,7 +5,7 @@ import Foundation
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, messages, chat, decisions, tasks, agents, blocked, empty, error
+        case signIn, today, inbox, messages, chat, decisions, tasks, agents, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -25,7 +25,9 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks: .tasks
-        case .agents: .agents
+        case .agents: .today
+        case .today: .today
+        case .inbox: .inbox
         default: .messages
         }
     }
@@ -62,6 +64,8 @@ private struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty) {
+            body = extra
         } else if path.hasSuffix("/agents") {
             body = Self.agents
         } else if path.hasSuffix("/chats") {

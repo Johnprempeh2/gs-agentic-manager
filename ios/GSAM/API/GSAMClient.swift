@@ -226,13 +226,13 @@ struct GSAMClient: Sendable {
 
     // MARK: Transport
 
-    private struct Ignored: Decodable {}
+    struct Ignored: Decodable {}
 
     private struct ErrorBody: Decodable {
         let error: String?
     }
 
-    private func send<Response: Decodable>(
+    func send<Response: Decodable>(
         _ method: String,
         _ path: String,
         query: [String: String] = [:],
