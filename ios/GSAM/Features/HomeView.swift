@@ -20,7 +20,11 @@ struct HomeView: View {
         self.session = session
         _tab = State(initialValue: tab)
         _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
-        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        let tasks = TasksModel(session: session, onSessionEnded: { store.sessionEnded() })
+        #if DEBUG
+        if DemoMode.opensBlocked { tasks.filter = .blocked }
+        #endif
+        _tasks = State(initialValue: tasks)
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _inbox = State(initialValue: InboxModel(session: session, onSessionEnded: { store.sessionEnded() }))
@@ -58,9 +62,6 @@ struct HomeView: View {
         }
         .tint(GS.primary)
         .gsMinimizesTabBar()
-        .gsBottomAccessory {
-            AskLeadAccessory(messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
-        }
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }

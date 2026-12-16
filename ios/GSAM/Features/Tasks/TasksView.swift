@@ -263,7 +263,7 @@ struct TaskDetailView: View {
             id: "task:\(row.id)",
             kind: .group,
             company: row.company,
-            name: row.task.identifier ?? "Task",
+            name: row.task.title,
             agentId: nil,
             issueId: row.id,
             lastMessageAt: nil,
@@ -348,6 +348,7 @@ struct TaskCard: View {
 
 /// New task: a title, optionally who does it. One screen, keyboard up.
 struct NewTaskSheet: View {
+    @State private var failure: String?
     let model: TasksModel
     let session: Session
     let onCreated: (TaskRow) -> Void
@@ -386,6 +387,13 @@ struct NewTaskSheet: View {
                         Picker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
                         }
+                    }
+                }
+                if let failure {
+                    Section {
+                        Label(failure, systemImage: "exclamationmark.triangle.fill")
+                            .font(GS.font(.subheadline, .medium))
+                            .foregroundStyle(GS.destructive)
                     }
                 }
                 Section {
@@ -432,7 +440,9 @@ struct NewTaskSheet: View {
         ) {
             onCreated(row)
         } else {
-            dismiss()
+            // Keep the sheet and what was typed; say why here.
+            failure = model.actionError ?? "Could not create the task."
+            model.actionError = nil
         }
     }
 }

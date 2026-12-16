@@ -124,7 +124,7 @@ struct ChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(composerPrompt ?? "Message \(model.conversation.name)", text: $model.draft, axis: .vertical)
+            TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
                 .font(GS.font(size: 16, relativeTo: .body))
                 .lineLimit(1 ... 6)
                 .focused($composerFocused)
@@ -182,7 +182,7 @@ struct MessageBubble: View {
             HStack {
                 if message.fromMe { Spacer(minLength: 40) }
                 Text(Self.render(message.body))
-                    .font(GS.font(size: 15, relativeTo: .subheadline))
+                    .font(GS.font(.body))
                     .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
                     .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
                     .textSelection(.enabled)
@@ -217,7 +217,14 @@ struct MessageBubble: View {
 
     /// Messages are Markdown: bold, links and code render; block layout stays as typed.
     static func render(_ body: String) -> AttributedString {
-        (try? AttributedString(
+        // Lists and headings read as text, not raw "-" and "##".
+        let body = body.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            var text = String(line)
+            if let range = text.range(of: #"^\s*[-*] "#, options: .regularExpression) { text.replaceSubrange(range, with: "• ") }
+            if let range = text.range(of: #"^#{1,6} "#, options: .regularExpression) { text = "**" + text[range.upperBound...] + "**" }
+            return text
+        }.joined(separator: "\n")
+        return (try? AttributedString(
             markdown: body,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(body)
