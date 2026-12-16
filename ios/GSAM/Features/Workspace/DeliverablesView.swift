@@ -1,4 +1,6 @@
+import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension WSDeliverable {
     static let kinds = ["report", "brief", "plan", "deck", "proposal", "email", "mockup", "prototype", "other"]
@@ -41,15 +43,18 @@ extension WSDeliverable {
     }
 }
 
-/// Deliverables: a two-column grid of thumbnails, filtered by kind, each
-/// opening in Safari inside the app.
+/// Deliverables: a two-column grid of thumbnails, filtered by kind. A file
+/// opens in Quick Look, a live site in Safari, anything else as its task.
 struct WSDeliverablesView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSDeliverable>
     @State private var search = ""
     @State private var kind = ""
-    @State private var webPage: WebPage?
+    @State private var link: AppLink?
+    @State private var preview: URL?
+    @State private var opening: String?
+    @State private var openError: String?
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -79,7 +84,8 @@ struct WSDeliverablesView: View {
                             WSDeliverableCard(deliverable: link.item, company: session.companies.count > 1 ? link.company.name : nil)
                         }
                         .buttonStyle(WSPressStyle())
-                        .disabled(link.item.href == nil)
+                        .overlay { if opening == link.id { ProgressView() } }
+                        .disabled(!link.item.canOpen || opening != nil)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -100,16 +106,45 @@ struct WSDeliverablesView: View {
             model.filter = kind.isEmpty ? nil : kind
             await model.load()
         }
-        .sheet(item: $webPage) { page in
-            SafariView(url: page.url).ignoresSafeArea()
+        // Pushed: Today's stack already opens tasks and chats.
+        .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
+        .quickLookPreview($preview)
+        .alert("Could not open it", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(openError ?? "")
         }
     }
 
-    private func open(_ link: WSLink<WSDeliverable>) {
-        guard let url = session.client.webURL(for: link.item.href) else { return }
-        webPage = WebPage(url: url)
+    private func open(_ target: WSLink<WSDeliverable>) {
+        let item = target.item
         let client = session.client
-        Task { try? await client.wsMarkDeliverableOpened(companyId: link.company.id, id: link.item.id) }
+        Task { try? await client.wsMarkDeliverableOpened(companyId: target.company.id, id: item.id) }
+        if let site = item.url {
+            link = AppLink(href: site, server: client.baseURL)
+        } else if let path = item.openPath, path.hasPrefix("/api/") {
+            Task { await download(item, path: path) }
+        } else if let issue = item.issue {
+            link = .task(prefix: target.company.issuePrefix, id: issue.id)
+        }
+    }
+
+    /// Fetches the file with the sign-in and shows it in Quick Look.
+    private func download(_ item: WSDeliverable, path: String) async {
+        opening = item.id
+        defer { opening = nil }
+        do {
+            let data = try await session.client.imageData(path: path)
+            let ext = item.contentType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
+            let name = item.originalFilename ?? (item.title.replacingOccurrences(of: "/", with: "-") + (ext.map { ".\($0)" } ?? ""))
+            let folder = FileManager.default.temporaryDirectory.appending(path: item.id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: name)
+            try data.write(to: file)
+            preview = file
+        } catch {
+            openError = error.localizedDescription
+        }
     }
 }
 
@@ -194,7 +229,7 @@ struct WSDeliverableCard: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
-        .accessibilityHint(deliverable.href == nil ? "Nothing to open yet" : "Opens it")
+        .accessibilityHint(deliverable.canOpen ? "Opens it" : "Nothing to open yet")
         .task(id: deliverable.screenshotPath) {
             guard let path = deliverable.screenshotPath, let client else { return }
             thumbnail = await AvatarCache.shared.image(path: path, client: client)

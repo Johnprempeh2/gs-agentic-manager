@@ -56,6 +56,11 @@ struct SettingsView: View {
                     case .authorized, .provisional, .ephemeral:
                         Label("Decision alerts are on", systemImage: "bell.badge.fill")
                             .foregroundStyle(GS.primary)
+                        Text(RemotePush.serverDelivers
+                             ? "Instant: GSAM sends them the moment something needs you."
+                             : "Checked in the background when iOS allows, usually within the hour.")
+                            .font(GS.font(.footnote))
+                            .foregroundStyle(GS.mutedForeground)
                         Button {
                             Task {
                                 checking = true
@@ -79,6 +84,7 @@ struct SettingsView: View {
                         Button {
                             Task {
                                 _ = await DecisionAlerts.requestPermission()
+                                await RemotePush.start()
                                 alerts = await DecisionAlerts.permission()
                                 await DecisionAlerts.check()
                             }
@@ -86,10 +92,15 @@ struct SettingsView: View {
                             Label("Turn on decision alerts", systemImage: "bell.badge")
                         }
                     }
+                    NavigationLink {
+                        NotificationSettingsView()
+                    } label: {
+                        Label("What to hear about", systemImage: "slider.horizontal.3")
+                    }
                 } header: {
                     Text("Alerts")
                 } footer: {
-                    Text("GSAM checks for new decisions in the background and lets you approve from the alert. The app icon shows how many wait on you.")
+                    Text("Choose which notifications GSAM sends, summaries, quiet hours and pauses. The app icon shows how many decisions wait on you.")
                 }
 
                 Section {

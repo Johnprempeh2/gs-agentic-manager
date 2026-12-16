@@ -12,6 +12,8 @@ struct TasksView: View {
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
+    /// The task just swiped to Done and the status it had, for Undo.
+    @State private var undo: (row: TaskRow, previous: String)?
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The open task when the list and the task sit side by side (iPad, and
@@ -133,7 +135,14 @@ struct TasksView: View {
                 if row.task.status != "done" {
                     Button {
                         statusChanges += 1
-                        Task { await model.setStatus("done", for: row) }
+                        let previous = row.task.status
+                        Task {
+                            if await model.setStatus("done", for: row) {
+                                withAnimation(.snappy) { undo = (row, previous) }
+                                try? await Task.sleep(for: .seconds(5))
+                                if undo?.row.id == row.id { withAnimation(.snappy) { undo = nil } }
+                            }
+                        }
                     } label: {
                         Label("Done", systemImage: "checkmark")
                     }
@@ -154,6 +163,30 @@ struct TasksView: View {
             .scrollContentBackground(.hidden)
             .refreshable { await model.load() }
             .overlay { stateOverlay }
+            .safeAreaInset(edge: .bottom) {
+                if let undo {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary)
+                        Text("Done: \(undo.row.task.title)")
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.foreground)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Undo") {
+                            self.undo = nil
+                            Task { await model.setStatus(undo.previous, for: undo.row) }
+                        }
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .padding(.horizontal, 16)
+                    .gsGlass(cornerRadius: 24)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
     }
 
     @ViewBuilder
@@ -336,7 +369,10 @@ struct TaskDetailView: View {
             lastMessageFromMe: false,
             unreadCount: 0,
             muted: false,
-            names: row.names
+            names: row.names,
+            // The header shows who holds the task.
+            avatarPath: row.agent?.avatarPath,
+            isWorking: row.isWorking
         )
     }
 }

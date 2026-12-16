@@ -53,8 +53,10 @@ struct MessagesView: View {
                 path = [open]
             }
         }
+        .onChange(of: model.pendingAgentId) { openPendingChat() }
         .task {
             await model.load()
+            openPendingChat()
             #if DEBUG
             if DemoMode.opensFirstChat, let first = model.visible.first {
                 DemoMode.opensFirstChat = false
@@ -111,6 +113,12 @@ struct MessagesView: View {
         } else {
             styled(List { rows })
         }
+    }
+
+    /// Opens the agent chat a widget asked for, over whatever was open.
+    private func openPendingChat() {
+        guard let chat = model.takePendingChat() else { return }
+        if sizeClass == .regular { selection = chat } else { path = [chat] }
     }
 
     /// One List from the first frame, with loading and errors laid over it.

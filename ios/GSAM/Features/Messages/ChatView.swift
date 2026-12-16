@@ -73,16 +73,29 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(model.conversation.name).font(GS.font(.headline, .bold))
-                    HStack(spacing: 4) {
-                        if model.conversation.isWorking {
-                            Circle().fill(GS.live).frame(width: 6, height: 6)
+                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
+                HStack(spacing: 8) {
+                    Avatar(
+                        name: model.conversation.name,
+                        symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
+                            : model.conversation.kind == .group ? "person.2" : nil,
+                        imagePath: model.conversation.avatarPath,
+                        size: 32,
+                        live: model.conversation.isWorking
+                    )
+                    .dynamicTypeSize(.large)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if model.conversation.isWorking {
+                                Circle().fill(GS.live).frame(width: 6, height: 6)
+                            }
+                            Text(headerSubtitle).lineLimit(1)
                         }
-                        Text(headerSubtitle)
+                        .font(GS.font(.caption2))
+                        .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                     }
-                    .font(GS.font(.caption2))
-                    .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -91,6 +104,9 @@ struct ChatView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         .task { await model.run() }
     }
+
+    /// A task's conversation (opened from Tasks), not a chat.
+    private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
 
     private var emptyChat: some View {
         VStack(spacing: 12) {
@@ -116,6 +132,7 @@ struct ChatView: View {
 
     /// The website's composer: a floating card over the page, not a system bar.
     private var headerSubtitle: String {
+        if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
         case .agent: model.conversation.isWorking ? "Working now" : "Agent"
         case .direct: "Direct message"
@@ -124,7 +141,48 @@ struct ChatView: View {
         return showsCompany ? "\(what) · \(model.conversation.company.name)" : what
     }
 
+    /// One-tap answers when an agent has the last word: reply without typing.
+    static let quickReplies = ["Go ahead", "Why?", "Make it shorter", "Show me first", "Thanks"]
+
+    private var showsQuickReplies: Bool {
+        model.conversation.kind == .agent && model.draft.isEmpty
+            && (model.messages.last.map { !$0.fromMe } ?? false)
+    }
+
     private var composer: some View {
+        VStack(spacing: 6) {
+            if showsQuickReplies {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.quickReplies, id: \.self) { reply in
+                            Button {
+                                model.draft = reply
+                                sentCount += 1
+                                Task { await model.send() }
+                            } label: {
+                                Text(reply)
+                                    .font(GS.font(.subheadline, .semibold))
+                                    .foregroundStyle(GS.foreground)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 36)
+                                    .gsGlass(cornerRadius: 18, interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Sends \(reply) to \(model.conversation.name)")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            composerCard
+        }
+        .animation(.snappy, value: showsQuickReplies)
+    }
+
+    private var composerCard: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
                 .font(GS.font(size: 16, relativeTo: .body))

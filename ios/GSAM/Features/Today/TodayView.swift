@@ -18,6 +18,10 @@ struct TodayView: View {
     @State private var path = NavigationPath()
     @State private var askAlerts = false
     @State private var pending: DecisionsView.PendingInput?
+    /// The decision opened in full from Today.
+    @State private var focus: FocusedDecision?
+    /// A GSAM link from a decision, opened as an app screen.
+    @State private var link: AppLink?
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -77,6 +81,17 @@ struct TodayView: View {
                     model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
                     showsCompany: session.companies.count > 1
                 )
+            }
+            .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
+            .sheet(item: $focus) { focus in
+                DecisionFocusSheet(
+                    decisionId: focus.id, decisions: decisions, messages: messages,
+                    session: session, onSessionEnded: onSessionEnded
+                ) { href in
+                    self.focus = nil
+                    openLink(href)
+                }
+                .presentationDetents([.large])
             }
             .sheet(item: $pending) { pending in
                 ActionInputSheet(decision: pending.decision, action: pending.action) { value in
@@ -169,6 +184,7 @@ struct TodayView: View {
         let button = Button {
             Task {
                 _ = await DecisionAlerts.requestPermission()
+                await RemotePush.start()
                 withAnimation { askAlerts = false }
                 await DecisionAlerts.check()
             }
@@ -205,6 +221,11 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
+                    if let face = agent(for: next) {
+                        Avatar(name: face.name, imagePath: face.avatarPath, size: 22, live: face.isWorking)
+                            .dynamicTypeSize(.large)
+                            .accessibilityHidden(true)
+                    }
                     Text(next.card.kindLabel.uppercased())
                         .font(GS.font(.caption2, .bold))
                         .kerning(0.8)
@@ -255,9 +276,14 @@ struct TodayView: View {
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+            // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .onTapGesture { focus = FocusedDecision(id: next.id) }
+            .accessibilityAction(named: "Open the decision") { focus = FocusedDecision(id: next.id) }
             .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
+            upNext(after: next)
         } else if case .loaded = decisions.state {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.seal.fill")
@@ -278,6 +304,63 @@ struct TodayView: View {
             .gsGlass(cornerRadius: 20)
             .accessibilityElement(children: .combine)
         }
+    }
+
+    /// The two after the first, one tap from opening in full.
+    @ViewBuilder
+    private func upNext(after first: CompanyDecision) -> some View {
+        let rest = decisions.phoneCards.dropFirst().prefix(2)
+        if !rest.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(rest)) { decision in
+                    Button {
+                        focus = FocusedDecision(id: decision.id)
+                    } label: {
+                        HStack(spacing: 10) {
+                            if let face = agent(for: decision) {
+                                Avatar(name: face.name, imagePath: face.avatarPath, size: 28, live: face.isWorking)
+                                    .dynamicTypeSize(.large)
+                            } else {
+                                Circle().fill(GS.severity(decision.card.severity)).frame(width: 8, height: 8).frame(width: 28)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(decision.card.title)
+                                    .font(GS.font(.subheadline, .semibold))
+                                    .foregroundStyle(GS.foreground)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                Text(decision.card.primaryAction?.label ?? decision.card.kindLabel)
+                                    .font(GS.font(.footnote))
+                                    .foregroundStyle(GS.mutedForeground)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(GS.mutedForeground)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the decision")
+                    if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, 52) }
+                }
+            }
+            .gsGlass(cornerRadius: 18)
+        }
+    }
+
+    /// The agent waiting on a decision (or advising on it), for its face.
+    private func agent(for decision: CompanyDecision) -> Agent? {
+        guard let ref = decision.card.waiting ?? decision.card.recommendation?.by else { return nil }
+        return messages.agents.first { $0.company.id == decision.company.id }?.agents.first { $0.id == ref.id }
+    }
+
+    /// A GSAM link from a decision (its task, project, deal…), opened in the app.
+    private func openLink(_ href: String?) {
+        link = href.map { AppLink(href: $0, server: session.client.baseURL) }
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
@@ -420,6 +503,8 @@ struct TodayView: View {
         .padding(.bottom, -12)
     }
 }
+
+struct FocusedDecision: Identifiable { let id: String }
 
 enum TodayRoute: Hashable {
     case agents
