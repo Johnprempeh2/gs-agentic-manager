@@ -55,7 +55,8 @@ import {
 } from "../services/entitlements.js";
 import { buildSelfHandoffGraceStopNote, decideReassignmentRunStop } from "../services/reassignment-handover.js";
 import { blankScreenshotWarning } from "../services/screenshot-blank-check.js";
-import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, GOAL_KINDS, type GoalKind, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
+import { issuePresenceService } from "../services/issue-presence.js";
+import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, GOAL_KINDS, type GoalKind, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind, setIssueTypingSchema
 } from "@greatstone/shared";
 import {
   validateExecutionReconciliation,
@@ -538,6 +539,13 @@ const editQueuedCommentSchema = queuedCommentMutationTargetSchema.extend({
 const reorderQueuedCommentsSchema = queuedCommentMutationTargetSchema.extend({
   orderedCommentIds: z.array(z.string().min(1)).max(MAX_ISSUE_COMMENT_LIMIT),
 });
+
+/** Who is asking, so presence lists leave the caller out. */
+function presenceCaller(req: Request) {
+  return req.actor.type === "board"
+    ? { userId: req.actor.userId ?? null, agentId: null }
+    : { userId: null, agentId: req.actor.type === "agent" ? (req.actor.agentId ?? null) : null };
+}
 
 function prefersMinimalIssueUpdateResponse(req: Request) {
   return (req.get("Prefer") ?? "")
@@ -4208,6 +4216,7 @@ export function issueRoutes(
   const agentsSvc = agentService(db);
   const boardChats = strategyBoardChatService(db);
   const teamChats = teamChatService(db);
+  const presence = issuePresenceService(db);
   // GRE-1622: External Objects ignores the stored switch, but a managed config
   // or the entitlement document can still turn it off.
   router.use(
@@ -8876,7 +8885,7 @@ export function issueRoutes(
    * messages, read marks, attachments and cards only; nothing else may change it.
    */
   // Interactions: agents put cards in a chat (suggested tasks from what the group agreed).
-  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments|interactions)(\/|$)/;
+  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|typing|attachments|interactions)(\/|$)/;
   const ISSUE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   async function teamChatAccessGuard(req: Request, issueId: string) {
     if (!ISSUE_UUID_RE.test(issueId)) return;
@@ -13288,6 +13297,7 @@ export function issueRoutes(
       entityId: issue.id,
       details: { userId: req.actor.userId, lastReadAt: readState.lastReadAt },
     });
+    presence.publishRead(issue, req.actor.userId, readState.lastReadAt);
     res.json(readState);
   });
 
@@ -13327,6 +13337,31 @@ export function issueRoutes(
       details: { userId: req.actor.userId },
     });
     res.json({ id: issue.id, removed });
+  });
+
+  // Chat presence (GRE-8763): typing dots and "Seen" receipts. Additive; the
+  // iPhone app polls these, the website also gets issue.typing / issue.read.
+  router.post("/issues/:id/typing", validate(setIssueTypingSchema), async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    if (req.actor.type !== "board" || !req.actor.userId) {
+      res.status(403).json({ error: "Board user context required" });
+      return;
+    }
+    await presence.setTyping(issue, req.actor.userId, req.body.typing);
+    res.status(204).end();
+  });
+
+  router.get("/issues/:id/typing", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    res.json({ typing: await presence.listTyping(issue, presenceCaller(req)) });
+  });
+
+  router.get("/issues/:id/read-receipts", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    res.json({ receipts: await presence.listReadReceipts(issue, presenceCaller(req)) });
   });
 
   async function resolveInboxArchiveTarget(
