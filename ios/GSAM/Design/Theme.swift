@@ -139,6 +139,8 @@ enum GS {
         }
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
+        // The iOS 26 tab bar ignores the appearance's normal icon colour.
+        UITabBar.appearance().unselectedItemTintColor = dynamicUI(light: 0x4F5750, dark: 0xB4B9B3)
     }
 }
 
@@ -362,10 +364,15 @@ extension View {
     /// Rows without the disclosure chevron, as on the website.
     @ViewBuilder
     func gsHidesDisclosure() -> some View {
+        // The API is in the iOS 26 SDK only; CI still builds with Xcode 16.
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             navigationLinkIndicatorVisibility(.hidden)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
