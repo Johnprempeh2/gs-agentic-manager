@@ -87,6 +87,9 @@ import {
   shouldHideInteractionCard,
 } from "@/lib/issue-thread-interactions";
 import { TaskChatBubbleActions } from "@/components/task-chat/TaskChatBubbleActions";
+import { ReadAloudSwitch } from "@/components/ReadAloudSwitch";
+import { useReadRepliesAloud } from "@/lib/read-aloud-prefs";
+import { useAutoReadReplies, type ReadableReply } from "@/hooks/useAutoReadReplies";
 import type {
   FeedbackVoteValue,
   IssueDocument,
@@ -865,6 +868,19 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       issueAssigneeAgentId,
       verificationCaveatsByRunId,
     ],
+  );
+
+  // "Read replies aloud" (GRE-8807): in a chat, each settled agent reply is
+  // read once while the switch is on. Task pages show Listen but stay quiet.
+  const [readRepliesAloud] = useReadRepliesAloud();
+  const agentReplies = useMemo<ReadableReply[]>(
+    () =>
+      commentItems.flatMap((item) =>
+        item.kind === "message" && item.author === "agent" && !item.optimistic && !item.streaming
+          ? [{ id: item.id, text: item.text }]
+          : [],
+      ),
+    [commentItems],
   );
 
   // Every run we might need a transcript for (history + live), deduped by id.
@@ -2652,6 +2668,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       return (
         <TaskChatBubbleActions
           copyText={item.text}
+          listen={{ id: item.id, text: item.text }}
           onReply={() => pickReplyTarget(item)}
           feedback={
             onVote
@@ -2889,6 +2906,14 @@ export function TaskChatThread(props: TaskChatThreadProps) {
         ? !hydratedLogRunIds.has(run.id)
         : logsAreInitiallyHydrating;
     });
+  // Only once the history is in: a chat opened with the switch on must not
+  // read the whole thread back.
+  useAutoReadReplies({
+    enabled: readRepliesAloud && Boolean(conversationMode),
+    ready: !historyPending && !initialCommentsPending,
+    companyId,
+    replies: agentReplies,
+  });
   const historyError =
     initialHistoryError ||
     planError ||
@@ -3244,6 +3269,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     />
                   ) : null}
                   <div className="relative z-raised">
+                    {conversationMode ? <ReadAloudSwitch className="pb-1" /> : null}
                     {replyTarget ? (
                       <ChatReplyingTo target={replyTarget} onCancel={() => setReplyTarget(null)} />
                     ) : null}
