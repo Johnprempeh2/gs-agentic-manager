@@ -221,8 +221,9 @@ any `check` lines (GPL, AGPL, LGPL, SSPL, BUSL, unknown, none) on the
   record a worktree you make there, so nothing removes it, and with its
   `node_modules` each one costs gigabytes. For a throwaway check of a pull
   request, a release candidate or a tag, add a detached checkout inside your
-  run's scratch folder (`git worktree add --detach
-  "$GSAM_RUN_SCRATCH_DIR/check" <sha or tag>`) and remove it with
+  run's scratch folder with `pnpm pr:scratch-checkout <PR number, branch or
+  tag> "$GSAM_RUN_SCRATCH_DIR/check"` (it fetches the ref, checks it out
+  detached and runs `pnpm install --frozen-lockfile`) and remove it with
   `git worktree remove --force "$GSAM_RUN_SCRATCH_DIR/check"` before you
   finish. The scratch folder is deleted when the run ends.
 - Commit secrets, tokens, `.env` files, client names or personal data.

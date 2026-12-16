@@ -191,6 +191,11 @@ jobs:
       - name: Sandbox seed
         run: node --test scripts/sandbox-seed.test.mjs
 
+      # GRE-8852: the PR scratch checkout's scratch folder, .gsam/worktrees/
+      # and ~/GSAM guards, and pull request to head commit, with git and gh mocked.
+      - name: PR scratch checkout
+        run: node --test scripts/pr-scratch-checkout.test.mjs
+
       # The WhatsApp groups relay against a fake WhatsApp socket (about a second).
       - name: WhatsApp groups relay
         run: node --test scripts/whatsapp-groups-relay.test.mjs
