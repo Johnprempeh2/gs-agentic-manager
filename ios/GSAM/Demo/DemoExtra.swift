@@ -14,8 +14,4 @@ enum DemoExtra {
     }
 }
 
-enum DemoWorkspace {
-    static func body(path: String, method: String, empty: Bool) -> String? { nil }
-}
-
 #endif

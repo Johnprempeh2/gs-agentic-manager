@@ -5,11 +5,13 @@ import Foundation
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, messages, chat, decisions, tasks, agents, blocked, empty, error
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// Workspace screens open from Today.
+    nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
 
     let screen: Screen
 
@@ -26,7 +28,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks: .tasks
         case .agents: .today
-        case .today: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -35,6 +37,7 @@ struct DemoMode {
     @MainActor
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat
+        Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         return SessionStore(

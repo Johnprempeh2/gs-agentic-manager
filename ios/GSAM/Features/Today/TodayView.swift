@@ -31,6 +31,7 @@ struct TodayView: View {
                     workingNow
                     unread
                     spend
+                    workspace
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
@@ -47,6 +48,8 @@ struct TodayView: View {
                 switch route {
                 case .agents:
                     AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
+                case let .workspace(destination):
+                    WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
                 }
             }
             .navigationDestination(for: AgentRow.self) { row in
@@ -70,6 +73,9 @@ struct TodayView: View {
         }
         .task {
             askAlerts = await DecisionAlerts.permission() == .notDetermined
+            #if DEBUG
+            if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
+            #endif
             await loadAll()
         }
         .sensoryFeedback(.success, trigger: decided)
@@ -338,6 +344,27 @@ struct TodayView: View {
         }
     }
 
+    // MARK: Workspace
+
+    private var workspace: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            section("Workspace", trailing: nil, action: nil)
+                .padding(.bottom, 22)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(WorkspaceDestination.allCases) { destination in
+                    NavigationLink(value: TodayRoute.workspace(destination)) {
+                        WorkspaceTile(symbol: destination.symbol, title: destination.title, blurb: destination.blurb)
+                    }
+                    .buttonStyle(.plain)
+                }
+                NavigationLink(value: TodayRoute.agents) {
+                    WorkspaceTile(symbol: "person.2", title: "Agents", blurb: "Who is doing what")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func section(_ title: String, trailing: String?, action: (() -> Void)?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
@@ -364,6 +391,7 @@ struct TodayView: View {
 
 enum TodayRoute: Hashable {
     case agents
+    case workspace(WorkspaceDestination)
 }
 
 /// The one-line brief under the greeting.
@@ -443,6 +471,38 @@ struct PulseTile: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(value) \(label)")
         .accessibilityHint("Opens \(label)")
+    }
+}
+
+struct WorkspaceTile: View {
+    let symbol: String
+    let title: String
+    let blurb: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(GS.limeWash))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.foreground)
+                Text(blurb)
+                    .font(GS.font(.caption))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2, reservesSpace: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
