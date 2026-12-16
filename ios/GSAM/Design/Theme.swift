@@ -362,10 +362,15 @@ extension View {
     /// Rows without the disclosure chevron, as on the website.
     @ViewBuilder
     func gsHidesDisclosure() -> some View {
+        // The API is in the iOS 26 SDK only; CI still builds with Xcode 16.
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             navigationLinkIndicatorVisibility(.hidden)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
