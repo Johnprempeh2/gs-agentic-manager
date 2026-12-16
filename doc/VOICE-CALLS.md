@@ -90,9 +90,63 @@ When a call ends, its transcript is saved as a document on the agent's chat. If 
 
 The browser tells the server each answer that played to the end (`POST /api/voice-calls/:callId/answers/:answerId/played`). When the call ends, any answer that did not play (the person talked over it, there was no sound, the line dropped, or the call ended first) is posted as one comment from the agent on its chat, under "From the voice call (did not play):", oldest first. When every answer played, nothing is posted. The greeting is not kept. When the agent ends the call, the server waits up to 20 seconds for the goodbye to finish playing.
 
+## Voice call from the app
+
+The iPhone app runs the same call over the same routes as the browser. It
+needs no phone number and no new provider. Every request sends the app's
+saved token as `Authorization: Bearer <token>` (the board key from the sign-in
+challenge). No cookie and no `Origin` header are needed.
+
+| Step | Request | Answer |
+| --- | --- | --- |
+| Can I call? | `GET /api/companies/:companyId/voice-calls/status` | `{ enabled, detail, speech, model, maxMinutes }`. Hide or grey the Call button when `enabled` is false and show `detail`. |
+| Start | `POST /api/companies/:companyId/voice-calls` with `{ "agentId": "<agent id>" }` | `201 { callId, agentName, maxMinutes }`. A new call ends the person's other open call (browser or phone). |
+| Greeting | `POST /api/voice-calls/:callId/turns?greet=1` with an empty body | The answer stream below. The agent says hello. |
+| One turn | `POST /api/voice-calls/:callId/turns`, body = one thing the person said, `Content-Type` = its format | The answer stream below. |
+| Played | `POST /api/voice-calls/:callId/answers/:answerId/played` | `204`. Send it when every clip of one `answerId` has played to the end. |
+| Hang up | `DELETE /api/voice-calls/:callId` | `204`. A `404` means the call has already ended. |
+
+**Audio the app sends.** One utterance per request, at most 8 MB. Best is
+16 kHz mono 16-bit WAV (`audio/wav`), as the browser sends. AAC in MP4
+(`audio/mp4` or `audio/x-m4a`, what `AVAudioRecorder` writes) also works with
+both speech providers. A body under 1000 bytes is treated as silence. Cut a
+turn at a natural pause (the browser waits for about 0.65 s of quiet) and keep
+about 0.3 s of audio from before speech started.
+
+**The answer stream.** `application/x-ndjson`: one JSON object per line, sent
+as it happens. Read it line by line (`URLSession.bytes(for:)` and `lines`).
+
+- `{"type":"heard","text":"…","unsure":[…]}`: what the agent heard. An empty
+  `text` means nothing was heard; no answer follows.
+- `{"type":"status","text":"Checking tasks"}`: the agent is using a tool.
+- `{"type":"say","seq":0,"text":"…","audio":"<base64>","contentType":"audio/wav","answerId":"…"}`:
+  one sentence. Play the clips in `seq` order. `audio` can be null when speech
+  failed; show `text` then. The greeting has `answerId: null`.
+- `{"type":"error","text":"…"}`: show it; the call is still open.
+- `{"type":"end"}`: the agent hung up. Play the rest of the clips, then close.
+- `{"type":"done"}`: the turn is finished.
+
+**Talking over the agent.** Stop playback, cancel that turn's request (the
+server then stops the answer), and send what the person said as the next turn.
+Talking while the agent is still thinking cancels nothing.
+
+**iPhone notes.** Add `NSMicrophoneUsageDescription` to `Info.plist` and ask
+for the microphone when the person first taps Call. Use `AVAudioSession`
+category `.playAndRecord`, mode `.voiceChat` (echo cancellation), options
+`.defaultToSpeaker` and `.allowBluetooth`, so the agent is heard in silent
+mode and through AirPods. To keep a call alive when the screen locks, add the
+`audio` background mode. The call ends by itself after `maxMinutes` or 5
+minutes of quiet.
+
+**Where the transcript goes.** When the call ends, the transcript is saved as
+a document named `voice-call-YYYYMMDD-HHMM` on the agent's chat task (the task
+`POST /api/companies/:companyId/chats/:agentId` returns). Any follow-up
+message and any answers that did not play are posted on the same chat. The
+app can list them with `GET /api/issues/:chatId/documents`.
+
 ## Security
 
-- Only signed-in members can start a call, and only with agents in their own
+- Only signed-in members (browser session or app token) can start a call, and only with agents in their own
   organisation.
 - Each call gets its own board key for the caller, which expires shortly after
   the longest call and is revoked when the call ends. The call's tools act as
