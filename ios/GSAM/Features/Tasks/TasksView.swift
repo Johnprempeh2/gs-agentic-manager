@@ -77,8 +77,7 @@ struct TasksView: View {
             .navigationTitle("Tasks")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
-                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+                ToolbarItem(placement: .topBarLeading) { AccountMenu() }
             }
             .overlay(alignment: .bottomTrailing) {
                 if model.search.isEmpty, !searchFocused { newTaskButton }
@@ -117,6 +116,7 @@ struct TasksView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .controlSize(.large)
         }
         .listRowBackground(GS.background)
         .listRowSeparator(.hidden)
@@ -126,6 +126,8 @@ struct TasksView: View {
             NavigationLink(value: row) {
                 TaskRowView(row: row, showsCompany: session.companies.count > 1)
             }
+            .gsHidesDisclosure()
+            .listRowSeparator(.hidden)
             // One thumb: swipe left to finish a task without opening it.
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if row.task.status != "done" {
@@ -139,7 +141,6 @@ struct TasksView: View {
                 }
             }
             .listRowBackground(GS.background)
-            .listRowSeparatorTint(GS.border)
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
         Color.clear.frame(height: buttonClearance)
@@ -216,87 +217,79 @@ struct TaskRowView: View {
     let row: TaskRow
     var showsCompany = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 56
 
+    /// The website's row: status glyph, title, then id · status · who; time on the right.
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            // At accessibility sizes the text needs the whole width; the name is in the details.
-            if !typeSize.isAccessibilitySize {
-                Avatar(
-                    name: row.assigneeName ?? "?",
-                    symbol: row.agent == nil ? (row.task.assigneeUserId == nil ? "tray" : "person") : nil,
-                    imagePath: row.agent?.avatarPath,
-                    size: 40,
-                    live: row.isWorking
-                )
-            }
+            Image(systemName: TaskItem.statusSymbol(row.task.status))
+                .font(.system(size: glyph, weight: .semibold))
+                .foregroundStyle(GS.status(row.task.status))
+                .frame(width: glyph + 4)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                if typeSize.isAccessibilitySize {
-                    title
-                    time
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        title
-                        Spacer(minLength: 0)
-                        time
-                    }
-                }
-                TaskStatusLabel(status: row.task.status)
-                    .font(GS.font(.footnote, .medium))
-                    .foregroundStyle(GS.mutedForeground)
-                Text(details)
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
+                Text(row.task.title)
+                    .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(GS.foreground)
+                    .strikethrough(row.task.status == "cancelled")
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                if typeSize.isAccessibilitySize { time }
+            }
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+                time.frame(width: timeColumn, alignment: .trailing)
             }
         }
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
-    private var title: some View {
-        Text(row.task.title)
-            .font(GS.font(.body, row.task.isUnreadForMe == true ? .bold : .semibold))
-            .foregroundStyle(GS.foreground)
-            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+    private var details: some View {
+        var parts: [String] = []
+        if row.isWorking, let name = row.assigneeName { parts.append("\(name) working") }
+        else if let name = row.assigneeName { parts.append(name) }
+        if showsCompany { parts.append(row.company.name) }
+        let rest = parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
+        return (
+            Text(row.task.identifier.map { "\($0) · " } ?? "").font(.system(size: 12, design: .monospaced))
+                + Text(TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
+                    .foregroundColor(GS.status(row.task.status))
+                + Text(rest).font(GS.font(size: 12, relativeTo: .caption))
+        )
+        .foregroundStyle(GS.mutedForeground)
     }
 
     private var time: some View {
         Text(row.task.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-            .font(GS.font(.caption))
+            .font(GS.font(size: 12, relativeTo: .caption))
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(1)
-            .fixedSize()
-    }
-
-    private var details: String {
-        var parts: [String] = []
-        if let identifier = row.task.identifier { parts.append(identifier) }
-        if let name = row.assigneeName { parts.append(row.isWorking ? "\(name) working" : name) }
-        if showsCompany { parts.append(row.company.name) }
-        return parts.joined(separator: " · ")
+            .minimumScaleFactor(0.8)
     }
 }
 
+/// A status chip: the hue's glyph and word on a 15% wash with a hairline.
 struct TaskStatusLabel: View {
     let status: String
 
     var body: some View {
-        Label {
-            Text(TaskItem.statusLabel(status))
-        } icon: {
+        HStack(spacing: 5) {
             Image(systemName: TaskItem.statusSymbol(status))
-                .foregroundStyle(color)
+                .font(.system(size: 13, weight: .semibold))
+            Text(TaskItem.statusLabel(status))
+                .font(GS.font(size: 12, .medium, relativeTo: .caption))
+                .strikethrough(status == "cancelled")
         }
-        .labelStyle(.titleAndIcon)
+        .foregroundStyle(GS.status(status))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(GS.status(status).opacity(0.15)))
+        .overlay(Capsule().strokeBorder(GS.status(status).opacity(0.6)))
         .fixedSize()
-    }
-
-    private var color: Color {
-        switch status {
-        case "blocked": GS.destructive
-        case "done": GS.primary
-        case "in_progress", "in_review": GS.primary
-        default: GS.mutedForeground
-        }
     }
 }
 
@@ -369,13 +362,12 @@ struct TaskCard: View {
                 } label: {
                     HStack(spacing: 4) {
                         TaskStatusLabel(status: row.task.status)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(GS.mutedForeground)
                     }
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(GS.muted))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
 

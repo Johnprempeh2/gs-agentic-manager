@@ -27,25 +27,32 @@ struct HomeView: View {
         // A tab bar on iPhone; on iPad the same tabs can open as a sidebar,
         // which is where the rest of GSAM's sections will go.
         TabView(selection: $tab) {
-            SwiftUI.Tab("Messages", systemImage: "bubble.left.and.bubble.right", value: Tab.messages) {
+            SwiftUI.Tab(value: Tab.messages) {
                 MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
+            } label: {
+                Label("Messages", systemImage: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none)
             }
             .badge(messages.unreadCount)
 
-            SwiftUI.Tab("Decisions", systemImage: "checkmark.circle", value: Tab.needsYou) {
+            SwiftUI.Tab(value: Tab.needsYou) {
                 NavigationStack {
                     DecisionsView(model: decisions, session: session)
-                        .toolbar { accountMenu }
                 }
+            } label: {
+                Label("Decisions", systemImage: "checklist").environment(\.symbolVariants, .none)
             }
             .badge(decisions.count)
 
-            SwiftUI.Tab("Tasks", systemImage: "checklist", value: Tab.tasks) {
+            SwiftUI.Tab(value: Tab.tasks) {
                 TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
+            } label: {
+                Label("Tasks", systemImage: "checkmark.circle").environment(\.symbolVariants, .none)
             }
 
-            SwiftUI.Tab("Agents", systemImage: "person.3", value: Tab.agents) {
+            SwiftUI.Tab(value: Tab.agents) {
                 AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
+            } label: {
+                Label("Agents", systemImage: "person.2").environment(\.symbolVariants, .none)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -63,9 +70,6 @@ struct HomeView: View {
         return "/\(prefix)/issues/\(identifier)"
     }
 
-    private var accountMenu: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
-    }
 }
 
 struct AttentionRow: View {

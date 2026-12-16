@@ -25,7 +25,7 @@ struct DecisionsView: View {
             .navigationTitle("Decisions")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                ToolbarItem(placement: .topBarLeading) { AccountMenu() }
             }
             .task {
                 await model.load()
@@ -160,14 +160,15 @@ struct DecisionCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             // The tile: what it is and what is asked, one tap to open.
             Button(action: onToggle) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .center, spacing: 8) {
                         Text(card.kindLabel)
-                            .font(GS.font(.caption, .semibold))
+                            .font(GS.font(size: 12, .medium, relativeTo: .caption))
                             .foregroundStyle(GS.foreground)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(GS.muted))
+                            .background(Capsule().fill(GS.limeWash))
+                            .overlay(Capsule().strokeBorder(GS.border))
                         if showsCompany {
                             Text(decision.company.name)
                                 .font(GS.font(.caption))
@@ -185,12 +186,12 @@ struct DecisionCardView: View {
                             .rotationEffect(.degrees(isExpanded ? 180 : 0))
                     }
                     Text(card.title)
-                        .font(GS.font(.headline, .bold))
+                        .font(GS.font(size: 16, .semibold, relativeTo: .headline))
                         .foregroundStyle(GS.foreground)
                         .multilineTextAlignment(.leading)
                         .lineLimit(isExpanded ? nil : 2)
                     Text(card.decision)
-                        .font(GS.font(.subheadline, isExpanded ? .medium : .regular))
+                        .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
                         .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
                         .multilineTextAlignment(.leading)
                         .lineLimit(isExpanded ? nil : 2)
@@ -203,16 +204,35 @@ struct DecisionCardView: View {
 
             if isExpanded {
                 details
+            } else if let primary = card.primaryAction, card.atDesk == nil {
+                // One tap decides; the rest is behind Details.
+                HStack(spacing: 8) {
+                    primaryButton(primary)
+                    Button(action: onToggle) {
+                        HStack(spacing: 4) {
+                            Text("Details")
+                            Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                        }
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
         .overlay(alignment: .leading) {
-            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18)
-                .fill(stripe)
-                .frame(width: 5)
+            UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14)
+                .fill(GS.severity(card.severity))
+                .frame(width: 4)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .opacity(isWorking ? 0.6 : 1)
     }
 
@@ -274,17 +294,7 @@ struct DecisionCardView: View {
     private var actions: some View {
         HStack(spacing: 8) {
             if let primary = card.primaryAction {
-                Button {
-                    onAction(primary)
-                } label: {
-                    HStack(spacing: 6) {
-                        if isWorking { ProgressView().tint(GS.primaryForeground) }
-                        Text(primary.label).lineLimit(1)
-                    }
-                }
-                .buttonStyle(GSPrimaryButtonStyle())
-                .disabled(isWorking)
-                .accessibilityHint(primary.description)
+                primaryButton(primary)
             }
             if let notNow = card.notNowAction {
                 Button {
@@ -296,7 +306,8 @@ struct DecisionCardView: View {
                         .fixedSize()
                         .foregroundStyle(GS.foreground)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(isWorking)
                 .accessibilityHint(notNow.description)
@@ -318,12 +329,26 @@ struct DecisionCardView: View {
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .frame(minHeight: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
                 }
                 .disabled(isWorking)
             }
         }
+    }
+
+    private func primaryButton(_ primary: DecisionCardAction) -> some View {
+        Button {
+            onAction(primary)
+        } label: {
+            HStack(spacing: 6) {
+                if isWorking { ProgressView().tint(GS.primaryForeground) }
+                Text(primary.label).lineLimit(1)
+            }
+        }
+        .buttonStyle(GSPrimaryButtonStyle())
+        .disabled(isWorking)
+        .accessibilityHint(primary.description)
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
@@ -338,13 +363,6 @@ struct DecisionCardView: View {
         }
     }
 
-    private var stripe: Color {
-        switch card.severity {
-        case .critical, .high: GS.destructive
-        case .medium: Color(uiColor: GS.dynamicUI(light: 0xB45309, dark: 0xFBBF24))
-        case .low: GS.primary
-        }
-    }
 }
 
 /// Asks for what an action needs (a reason, an answer, an agent) before sending.

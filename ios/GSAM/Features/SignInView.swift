@@ -10,7 +10,15 @@ struct SignInView: View {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        GreatstoneMark(height: 44)
+                        // The website's branded title: the mark inline, left of the name.
+                        HStack(spacing: 10) {
+                            GreatstoneMark(height: 30)
+                            Text("GSAM")
+                                .font(GS.font(size: 32, .bold, relativeTo: .largeTitle))
+                                .foregroundStyle(GS.foreground)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                         Text("Your agents, decisions and messages, on your phone.")
                             .font(GS.font(.subheadline))
                             .foregroundStyle(GS.mutedForeground)
@@ -71,7 +79,7 @@ struct SignInView: View {
             .scrollContentBackground(.hidden)
             .gsReadableWidth(560)
             .background(GS.background)
-            .navigationTitle("GSAM")
+            .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: approvalSheetBinding) {
             if case let .waitingForApproval(url) = store.state {
