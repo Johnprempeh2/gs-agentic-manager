@@ -8,6 +8,8 @@ import { getHiddenSettings } from "../services/settings-visibility.js";
 
 export const OWNER_OR_ADMIN_REQUIRED_MESSAGE = "Owner or admin role required";
 export const OWNER_OR_ADMIN_REQUIRED_CODE = "owner_or_admin_required";
+export const OWNER_REQUIRED_MESSAGE = "Owner role required";
+export const OWNER_REQUIRED_CODE = "owner_required";
 
 function throwOrShadowResponsibleUserCompanyAccessDeny(
   req: Request,
@@ -253,6 +255,18 @@ export function assertCompanyOwnerOrAdmin(req: Request, companyId: string) {
   assertBoard(req);
   if (hasCompanyOwnerOrAdminRole(req, companyId)) return;
   throw forbidden(OWNER_OR_ADMIN_REQUIRED_MESSAGE, { code: OWNER_OR_ADMIN_REQUIRED_CODE });
+}
+
+/**
+ * Guard for deleting a company (upstream #25318): company access, a board
+ * actor, then the owner role. The local board and instance admins keep
+ * access; admins, operators and agents get 403 "Owner role required".
+ */
+export function assertCompanyOwner(req: Request, companyId: string) {
+  assertCompanyAccess(req, companyId);
+  assertBoard(req);
+  if (hasCompanyBoardRole(req, companyId)) return;
+  throw forbidden(OWNER_REQUIRED_MESSAGE, { code: OWNER_REQUIRED_CODE });
 }
 
 /**
