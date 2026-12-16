@@ -17,6 +17,11 @@ export const companies = pgTable(
     /** Hourly wage used to value agent hours on the dashboard; null until the board sets one. */
     minimumWageHourlyCents: integer("minimum_wage_hourly_cents"),
     defaultResponsibleUserId: text("default_responsible_user_id"),
+    /**
+     * The agent a new chat opens with (GRE-8806). No foreign key: a removed or
+     * paused agent is skipped when read, and the lead agent is used instead.
+     */
+    defaultChatAgentId: uuid("default_chat_agent_id"),
     requireBoardApprovalForNewAgents: boolean("require_board_approval_for_new_agents")
       .notNull()
       .default(false),

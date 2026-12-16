@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "default_chat_agent_id" uuid;
