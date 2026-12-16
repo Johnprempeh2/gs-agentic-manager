@@ -1961,8 +1961,8 @@ export interface IssueFilters {
   teamId?: string;
   originKind?: string;
   originKindPrefix?: string;
-  /** Leave out issues whose `originKind` starts with this (the opposite of `originKindPrefix`). */
-  excludeOriginKindPrefix?: string;
+  /** Leave out issues whose `originKind` starts with any of these (the opposite of `originKindPrefix`). */
+  excludeOriginKindPrefixes?: string[];
   /** Leave out issues whose goal has one of these kinds; no goal or a goal with no kind stays in. */
   excludeGoalKinds?: string[];
   originId?: string;
@@ -2263,8 +2263,8 @@ function originKindPrefixCondition(prefix: string) {
   return like(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
 }
 
-function excludeOriginKindPrefixCondition(prefix: string) {
-  return notLike(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
+function excludeOriginKindPrefixesCondition(prefixes: string[]) {
+  return and(...prefixes.map((prefix) => notLike(issues.originKind, `${escapeLikePattern(prefix)}%`)))!;
 }
 
 /** Same lookup as the list's `goalKind`, so a stale `goalId` does not count. */
@@ -6900,8 +6900,8 @@ async function blockedInboxIssueConditions(
     conditions.push(eq(issues.originKind, filters.originKind));
   if (filters?.originKindPrefix)
     conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-  if (filters?.excludeOriginKindPrefix)
-    conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+  if (filters?.excludeOriginKindPrefixes?.length)
+    conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
   if (filters?.excludeGoalKinds?.length)
     conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
   if (filters?.originId) conditions.push(eq(issues.originId, filters.originId));
@@ -8681,8 +8681,8 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-      if (filters?.excludeOriginKindPrefix)
-        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
       if (filters?.excludeGoalKinds?.length)
         conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
@@ -8974,8 +8974,8 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-      if (filters?.excludeOriginKindPrefix)
-        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
       if (filters?.excludeGoalKinds?.length)
         conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)

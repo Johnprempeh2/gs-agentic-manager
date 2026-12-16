@@ -861,7 +861,10 @@ export interface Issue {
   projectId: string | null;
   projectWorkspaceId: string | null;
   goalId: string | null;
-  /** Kind of the linked goal; list reads include it so rows can show strategic work. */
+  /**
+   * Kind of the linked goal (`goalId`), not of the issue itself: most issues link to the
+   * company `vision` goal and show `vision`. Only list reads set it; single-issue reads omit it.
+   */
   goalKind?: GoalKind | null;
   parentId: string | null;
   ancestors?: IssueAncestor[];
