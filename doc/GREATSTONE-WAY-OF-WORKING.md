@@ -78,7 +78,11 @@ to it.
    exact tests you ran and their results, and anything John should check by
    hand. Link the GRE issue. Put the pull request link on the issue, add
    Keystone as the reviewer (`executionPolicy` with one `review` stage whose
-   participant is agent Keystone), and set the issue to `in_review`.
+   participant is agent Keystone), and set the issue to `in_review`. To create
+   a new platform issue, write the body to a file and run
+   `node scripts/gsam-create-review-issue.mjs --title "..." --body-file body.md --assignee <agent>`
+   (add `--dry-run` to see the request first); it sets no parent, an isolated
+   workspace and Keystone's review stage for you.
 6. **Checks and review.** Fork CI runs the fast lanes and the full test matrix
    on every pull request. If they fail, fix on the same branch and push again. Keystone reviews and
    merges (see "The merge rule"); nobody merges their own pull request.
