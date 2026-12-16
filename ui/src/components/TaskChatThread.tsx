@@ -87,6 +87,9 @@ import {
   shouldHideInteractionCard,
 } from "@/lib/issue-thread-interactions";
 import { TaskChatBubbleActions } from "@/components/task-chat/TaskChatBubbleActions";
+import { ReadAloudSwitch } from "@/components/ReadAloudSwitch";
+import { useReadRepliesAloud } from "@/lib/read-aloud-prefs";
+import { useAutoReadReplies, type ReadableReply } from "@/hooks/useAutoReadReplies";
 import type {
   FeedbackVoteValue,
   IssueDocument,
@@ -866,6 +869,24 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       verificationCaveatsByRunId,
     ],
   );
+
+  // "Read replies aloud" (GRE-8807): in a chat, each settled agent reply is
+  // read once while the switch is on. Task pages show Listen but stay quiet.
+  const [readRepliesAloud] = useReadRepliesAloud();
+  const agentReplies = useMemo<ReadableReply[]>(
+    () =>
+      commentItems.flatMap((item) =>
+        item.kind === "message" && item.author === "agent" && !item.optimistic && !item.streaming
+          ? [{ id: item.id, text: item.text }]
+          : [],
+      ),
+    [commentItems],
+  );
+  useAutoReadReplies({
+    enabled: readRepliesAloud && Boolean(conversationMode),
+    companyId,
+    replies: agentReplies,
+  });
 
   // Every run we might need a transcript for (history + live), deduped by id.
   const runs = useMemo<RunTranscriptSource[]>(() => {
@@ -2652,6 +2673,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       return (
         <TaskChatBubbleActions
           copyText={item.text}
+          listen={{ id: item.id, text: item.text }}
           onReply={() => pickReplyTarget(item)}
           feedback={
             onVote
@@ -3244,6 +3266,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     />
                   ) : null}
                   <div className="relative z-raised">
+                    {conversationMode ? <ReadAloudSwitch className="pb-1" /> : null}
                     {replyTarget ? (
                       <ChatReplyingTo target={replyTarget} onCancel={() => setReplyTarget(null)} />
                     ) : null}
