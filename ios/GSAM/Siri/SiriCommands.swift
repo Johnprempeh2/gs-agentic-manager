@@ -121,6 +121,55 @@ struct SiriCommands: Sendable {
         return answer
     }
 
+    // MARK: "Brief me in GSAM"
+
+    /// Today's one-line brief, then the decision that waits longest on you.
+    func brief() async throws -> String {
+        let client = client
+        let perCompany = try await forEachCompany { company in
+            async let feed = client.decisionsFeed(companyId: company.id)
+            async let agents = client.agents(companyId: company.id)
+            async let blocked = client.blockedWork(companyId: company.id)
+            return try await (feed.cards.filter { $0.atDesk == nil }, agents, blocked.totalBlocked)
+        }
+        let cards = perCompany.flatMap(\.result.0)
+        let working = perCompany.flatMap(\.result.1).filter(\.isWorking).count
+        let blocked = perCompany.reduce(0) { $0 + $1.result.2 }
+        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0)
+        if let top = DecisionsModel.ordered(perCompany.flatMap { entry in entry.result.0.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }).first {
+            answer += " First up: \(Self.sentence(top.card.title))"
+            if let recommendation = top.card.recommendation?.text, !recommendation.isEmpty {
+                answer += " \(top.card.recommendation?.by?.name ?? "The agent") says: \(Self.sentence(recommendation))"
+            }
+        }
+        return answer
+    }
+
+    // MARK: "Approve the top decision in GSAM"
+
+    /// The decision one tap can settle, most severe first, or nil.
+    func topApprovable() async throws -> CompanyDecision? {
+        let client = client
+        let perCompany = try await forEachCompany { company in
+            try await client.decisionsFeed(companyId: company.id).cards
+        }
+        let all = perCompany.flatMap { entry in entry.result.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }
+        return DecisionsModel.ordered(all).first {
+            $0.card.atDesk == nil && $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request"
+        }
+    }
+
+    func approve(_ decision: CompanyDecision) async throws -> String {
+        guard let action = decision.card.primaryAction else { return "There is nothing to approve." }
+        let requestId = UUID().uuidString.lowercased()
+        for request in action.requests {
+            var body = request.body
+            if request.clientRequestId == true { body["clientRequestId"] = .string(requestId) }
+            try await client.perform(request, body: body)
+        }
+        return "Done. \(action.label): \(Self.sentence(decision.card.title))"
+    }
+
     // MARK: "Add a GSAM task"
 
     /// Creates a real task in the company John chose.
