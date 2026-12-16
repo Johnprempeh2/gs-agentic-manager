@@ -121,7 +121,7 @@ enum DemoWorkspace {
     private static func deliverables(_ ago: (TimeInterval) -> String) -> String {
         func item(_ id: String, _ title: String, _ kind: String, _ stage: String, _ project: String, _ seconds: TimeInterval) -> String {
             """
-            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)","appUrl":"/GRE/deliverables/\(id)",
+            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)","issue":{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header"},
              "project":{"id":"pr1","name":"\(project)"},"createdByAgent":{"id":"ag2","name":"Mica"},"updatedAt":"\(ago(seconds))"}
             """
         }

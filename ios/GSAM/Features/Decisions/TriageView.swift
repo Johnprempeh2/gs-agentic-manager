@@ -47,7 +47,8 @@ struct TriageView: View {
     @State private var armed: TriageVerdict?
     @State private var decided = 0
     @State private var pending: DecisionsView.PendingInput?
-    @State private var webPage: WebPage?
+    @State private var link: AppLink?
+    @Environment(\.openURL) private var openURL
     @State private var cleared = false
     /// The last decision, held for a few seconds so a mis-swipe can be undone.
     @State private var held: (decision: CompanyDecision, index: Int, label: String)?
@@ -87,9 +88,7 @@ struct TriageView: View {
                 decide(.yes, send: pending.action, value: value)
             }
         }
-        .sheet(item: $webPage) { page in
-            SafariView(url: page.url).ignoresSafeArea()
-        }
+        .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -242,7 +241,14 @@ struct TriageView: View {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         case let .open(href):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
-            webPage = session.client.webURL(for: href).map(WebPage.init)
+            let target = href.map { AppLink(href: $0, server: session.client.baseURL) }
+            if let url = target?.tabURL {
+                // A tab sits behind Triage: close it first.
+                dismiss()
+                openURL(url)
+            } else {
+                link = target
+            }
         case .skip:
             decide(verdict, send: nil, value: nil)
         }
