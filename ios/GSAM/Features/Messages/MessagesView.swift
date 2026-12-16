@@ -11,82 +11,148 @@ struct MessagesView: View {
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open chat when the list and the chat sit side by side (iPad, and
+    /// large iPhones in landscape). On a narrow screen the chat is pushed instead.
+    @State private var selection: Conversation?
+
     var body: some View {
-        NavigationStack(path: $path) {
-            content
-                .background(GS.background)
-                .navigationTitle("Messages")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
-                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
-                }
-                .navigationDestination(for: Conversation.self) { conversation in
-                    ChatView(
-                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-                        showsCompany: session.companies.count > 1
-                    )
-                    .onAppear { model.markOpened(conversation.id) }
-                    .onDisappear { Task { await model.load() } }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    // Out of the way while searching, so it never covers results over the keyboard.
-                    if model.search.isEmpty, !searchFocused { newMessageButton }
-                }
-                .sheet(isPresented: $showingNewMessage) {
-                    NewMessageSheet(model: model) { conversation in
-                        showingNewMessage = false
-                        path.append(conversation)
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    decorated(list(selection: $selection))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            chat(selection).id(selection.id)
+                        } else {
+                            GSEmptyState(
+                                title: "Pick a chat",
+                                symbol: "bubble.left.and.bubble.right",
+                                message: "Choose a chat on the left, or start a new message."
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(GS.background)
+                        }
                     }
                 }
+            } else {
+                NavigationStack(path: $path) {
+                    decorated(list(selection: nil))
+                        .navigationDestination(for: Conversation.self) { chat($0) }
+                }
+            }
+        }
+        // Keep the open chat open when a window is resized across the
+        // breakpoint (Split View, Stage Manager, rotating a Pro Max).
+        .onChange(of: sizeClass) { _, newValue in
+            if newValue == .regular {
+                if let open = path.last { selection = open }
+                path = []
+            } else if let open = selection {
+                path = [open]
+            }
         }
         .task {
             await model.load()
             #if DEBUG
             if DemoMode.opensFirstChat, let first = model.visible.first {
                 DemoMode.opensFirstChat = false
-                path.append(first)
+                open(first)
             }
             #endif
+        }
+    }
+
+    private func open(_ conversation: Conversation) {
+        if sizeClass == .regular {
+            selection = conversation
+        } else {
+            path.append(conversation)
+        }
+    }
+
+    private func chat(_ conversation: Conversation) -> some View {
+        ChatView(
+            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+            showsCompany: session.companies.count > 1
+        )
+        .onAppear { model.markOpened(conversation.id) }
+        .onDisappear { Task { await model.load() } }
+    }
+
+    /// Title, toolbar, the New message button and its sheet: the same in both layouts.
+    private func decorated(_ list: some View) -> some View {
+        list
+            .background(GS.background)
+            .navigationTitle("Messages")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                // Out of the way while searching, so it never covers results over the keyboard.
+                if model.search.isEmpty, !searchFocused { newMessageButton }
+            }
+            .sheet(isPresented: $showingNewMessage) {
+                NewMessageSheet(model: model) { conversation in
+                    showingNewMessage = false
+                    open(conversation)
+                }
+            }
+    }
+
+    /// With a selection, tapping a row selects it (side by side); without,
+    /// the row pushes its chat.
+    @ViewBuilder
+    private func list(selection: Binding<Conversation?>?) -> some View {
+        if let selection {
+            styled(List(selection: selection) { rows })
+        } else {
+            styled(List { rows })
         }
     }
 
     /// One List from the first frame, with loading and errors laid over it.
     /// Search is the list's first row rather than the bar's search drawer:
     /// on iOS 27 an always-shown drawer forces the small title.
-    private var content: some View {
-        List {
-            SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
-            ForEach(model.visible) { conversation in
-                NavigationLink(value: conversation) {
-                    ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
-                }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if conversation.unreadCount > 0 {
-                        Button {
-                            Task { await model.markRead(conversation) }
-                        } label: {
-                            Label("Read", systemImage: "envelope.open")
-                        }
-                        .tint(GS.primary)
-                    }
-                }
-                .listRowBackground(GS.background)
-                .listRowSeparatorTint(GS.border)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+    @ViewBuilder
+    private var rows: some View {
+        SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+        ForEach(model.visible) { conversation in
+            NavigationLink(value: conversation) {
+                ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
             }
-            // Room so the last row clears the New message button.
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if conversation.unreadCount > 0 {
+                    Button {
+                        Task { await model.markRead(conversation) }
+                    } label: {
+                        Label("Read", systemImage: "envelope.open")
+                    }
+                    .tint(GS.primary)
+                }
+            }
+            .listRowBackground(GS.background)
+            .listRowSeparatorTint(GS.border)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        // Room so the last row clears the New message button.
+        Color.clear.frame(height: buttonClearance)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+    }
+
+    private func styled(_ list: some View) -> some View {
+        list
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await model.load() }
+            .overlay { stateOverlay }
     }
 
     @ViewBuilder

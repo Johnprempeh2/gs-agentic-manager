@@ -12,6 +12,7 @@ struct AgentsView: View {
     var body: some View {
         NavigationStack {
             content
+                .gsReadableWidth()
                 .background(GS.background)
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
@@ -261,6 +262,7 @@ struct AgentDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .gsReadableWidth()
         .background(GS.background)
         .navigationTitle(row.agent.name)
         .navigationBarTitleDisplayMode(.inline)

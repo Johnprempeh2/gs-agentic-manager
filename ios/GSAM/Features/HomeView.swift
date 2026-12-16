@@ -24,29 +24,31 @@ struct HomeView: View {
     }
 
     var body: some View {
+        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar,
+        // which is where the rest of GSAM's sections will go.
         TabView(selection: $tab) {
-            MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right") }
-                .badge(messages.unreadCount)
-                .tag(Tab.messages)
-
-            NavigationStack {
-                DecisionsView(model: decisions, session: session)
-                    .toolbar { accountMenu }
+            SwiftUI.Tab("Messages", systemImage: "bubble.left.and.bubble.right", value: Tab.messages) {
+                MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
             }
-            .tabItem { Label("Decisions", systemImage: "checkmark.circle") }
+            .badge(messages.unreadCount)
+
+            SwiftUI.Tab("Decisions", systemImage: "checkmark.circle", value: Tab.needsYou) {
+                NavigationStack {
+                    DecisionsView(model: decisions, session: session)
+                        .toolbar { accountMenu }
+                }
+            }
             .badge(decisions.count)
-            .tag(Tab.needsYou)
 
-            TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Tasks", systemImage: "checklist") }
-                .tag(Tab.tasks)
+            SwiftUI.Tab("Tasks", systemImage: "checklist", value: Tab.tasks) {
+                TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
+            }
 
-            AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
-                .tabItem { Label("Agents", systemImage: "person.3") }
-                .tag(Tab.agents)
-
+            SwiftUI.Tab("Agents", systemImage: "person.3", value: Tab.agents) {
+                AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
+            }
         }
+        .tabViewStyle(.sidebarAdaptable)
         .tint(GS.primary)
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(

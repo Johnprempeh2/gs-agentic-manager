@@ -22,6 +22,9 @@ struct GSAMApp: App {
         WindowGroup {
             RootView(store: store, startTab: startTab)
                 .tint(GS.primary)
+                #if DEBUG
+                .task { DemoMode.rotateIfAsked() }
+                #endif
         }
     }
 }

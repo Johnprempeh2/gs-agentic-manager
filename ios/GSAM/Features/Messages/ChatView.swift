@@ -62,6 +62,8 @@ struct ChatView: View {
             .padding(.bottom, 8)
         }
         .defaultScrollAnchor(header == nil ? .bottom : .top)
+        // A comfortable column on iPad; bubbles still sit left and right within it.
+        .gsReadableWidth(860)
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
         .safeAreaInset(edge: .bottom) { composer }
@@ -174,6 +176,8 @@ struct MessageBubble: View {
                     .opacity(message.status == .sending ? 0.6 : 1)
                 if !message.fromMe { Spacer(minLength: 48) }
             }
+            // On iPad and in landscape, a bubble stops at a readable width.
+            .frame(maxWidth: Adaptive.bubbleMaxWidth)
             if case let .failed(reason) = message.status {
                 Button(action: onRetry) {
                     Label("Not sent. Tap to try again.", systemImage: "exclamationmark.circle.fill")

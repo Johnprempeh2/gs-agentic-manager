@@ -110,6 +110,56 @@ jobs:
           done
           ls -l screenshots
 
+      - name: Screenshots on other devices (iPhone SE, Pro Max, iPad; portrait and landscape)
+        # One build runs on every device: the app lays out by width, so these
+        # show the phone layout, the side-by-side layout and the largest text size.
+        run: |
+          set -euo pipefail
+          app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
+          pick() {
+            xcrun simctl list devices available --json \
+              | jq -r --arg re "$1" '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($re))] | last | .udid // empty'
+          }
+          shoot() { # udid name orientation screens...
+            local udid=$1 name=$2 orientation=$3; shift 3
+            for screen in "$@"; do
+              xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
+              if [ "$orientation" = landscape ]; then
+                xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen" -GSAMLandscape
+              else
+                xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen"
+              fi
+              sleep 5
+              xcrun simctl io "$udid" screenshot "screenshots/devices/${name}-${orientation}-${screen}.png"
+            done
+          }
+          mkdir -p screenshots/devices
+          for spec in "iphone-se|^iPhone SE" "iphone-pro-max|^iPhone [0-9]+ Pro Max$" "ipad-pro-13|^iPad Pro 13" "ipad-pro-13|^iPad Pro"; do
+            name=${spec%%|*}; re=${spec#*|}
+            [ -e "screenshots/devices/.done-$name" ] && continue
+            udid=$(pick "$re")
+            if [ -z "$udid" ]; then echo "No simulator matches $re"; continue; fi
+            echo "== $name: $(xcrun simctl list devices available | grep "$udid")"
+            xcrun simctl boot "$udid" 2>/dev/null || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+            xcrun simctl ui "$udid" appearance light
+            xcrun simctl install "$udid" "$app"
+            shoot "$udid" "$name" portrait messages chat decisions tasks agents
+            if [ "$name" = iphone-se ]; then
+              # Largest accessibility text size: nothing may clip or overlap.
+              xcrun simctl ui "$udid" content_size accessibility-extra-extra-extra-large
+              shoot "$udid" "$name-largest-text" portrait messages chat decisions tasks
+              xcrun simctl ui "$udid" content_size large
+            else
+              shoot "$udid" "$name" landscape messages chat decisions tasks agents
+            fi
+            touch "screenshots/devices/.done-$name"
+            xcrun simctl shutdown "$udid" || true
+          done
+          rm -f screenshots/devices/.done-*
+          ls -l screenshots/devices
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

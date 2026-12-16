@@ -69,6 +69,7 @@ struct SignInView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .gsReadableWidth(560)
             .background(GS.background)
             .navigationTitle("GSAM")
         }

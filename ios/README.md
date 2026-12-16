@@ -1,7 +1,24 @@
-# GSAM for iPhone
+# GSAM for iPhone and iPad
 
 A native SwiftUI app that shows what needs John's approval and what work is
 blocked, across every GSAM company his login can see, and answers three Siri commands.
+
+## Devices and screen sizes
+
+One app for iPhone and iPad, iOS 18 or later. Screens lay out by width
+(size class), never by device model, so iPad Split View, Stage Manager
+windows and new screen sizes need no extra code:
+
+- **Narrow** (every iPhone in portrait, iPad Slide Over and 1/3 Split View):
+  tab bar at the bottom; a chat or task pushes full screen.
+- **Wide** (iPad, and Plus or Pro Max iPhones in landscape): the list and the
+  open chat or task sit side by side. On iPad the tabs can also open as a sidebar.
+- Text, cards and chat bubbles stop at a readable width (`Design/Adaptive.swift`),
+  so lines never run edge to edge on a 13-inch iPad.
+- Resizing a window across the breakpoint keeps the open chat or task open.
+
+CI takes screenshots on iPhone SE (with the largest text size), a Pro Max and
+an iPad Pro, in portrait and landscape (`-GSAMLandscape` in demo mode).
 
 ## How it reaches GSAM
 

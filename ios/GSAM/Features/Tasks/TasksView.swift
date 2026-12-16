@@ -13,81 +13,146 @@ struct TasksView: View {
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open task when the list and the task sit side by side (iPad, and
+    /// large iPhones in landscape). On a narrow screen the task is pushed instead.
+    @State private var selection: TaskRow?
+
     var body: some View {
-        NavigationStack(path: $path) {
-            content
-                .background(GS.background)
-                .navigationTitle("Tasks")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
-                    ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
-                }
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if model.search.isEmpty, !searchFocused { newTaskButton }
-                }
-                .sheet(isPresented: $showingNewTask) {
-                    NewTaskSheet(model: model, session: session) { row in
-                        showingNewTask = false
-                        path.append(row)
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    decorated(list(selection: $selection))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            detail(selection).id(selection.id)
+                        } else {
+                            GSEmptyState(
+                                title: "Pick a task",
+                                symbol: "checklist",
+                                message: "Choose a task on the left to see its card and comments."
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(GS.background)
+                        }
                     }
                 }
-                .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(model.actionError ?? "")
+            } else {
+                NavigationStack(path: $path) {
+                    decorated(list(selection: nil))
+                        .navigationDestination(for: TaskRow.self) { detail($0) }
                 }
+            }
+        }
+        // Keep the open task open when a window is resized across the breakpoint.
+        .onChange(of: sizeClass) { _, newValue in
+            if newValue == .regular {
+                if let open = path.last { selection = open }
+                path = []
+            } else if let open = selection {
+                path = [open]
+            }
         }
         .task(id: model.filter) { await model.load() }
         .sensoryFeedback(.success, trigger: statusChanges)
     }
 
-    private var content: some View {
-        List {
-            VStack(spacing: 10) {
-                SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
-                Picker("Show", selection: $model.filter) {
-                    ForEach(TasksModel.Filter.allCases) { filter in
-                        Text(filter.label).tag(filter)
-                    }
+    private func open(_ row: TaskRow) {
+        if sizeClass == .regular {
+            selection = row
+        } else {
+            path.append(row)
+        }
+    }
+
+    private func detail(_ row: TaskRow) -> some View {
+        TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
+    }
+
+    /// Title, toolbar, the New task button, its sheet and errors: the same in both layouts.
+    private func decorated(_ list: some View) -> some View {
+        list
+            .background(GS.background)
+            .navigationTitle("Tasks")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
+                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if model.search.isEmpty, !searchFocused { newTaskButton }
+            }
+            .sheet(isPresented: $showingNewTask) {
+                NewTaskSheet(model: model, session: session) { row in
+                    showingNewTask = false
+                    open(row)
                 }
-                .pickerStyle(.segmented)
+            }
+            .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.actionError ?? "")
+            }
+    }
+
+    /// With a selection, tapping a row selects it (side by side); without,
+    /// the row pushes its task.
+    @ViewBuilder
+    private func list(selection: Binding<TaskRow?>?) -> some View {
+        if let selection {
+            styled(List(selection: selection) { rows })
+        } else {
+            styled(List { rows })
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        VStack(spacing: 10) {
+            SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
+            Picker("Show", selection: $model.filter) {
+                ForEach(TasksModel.Filter.allCases) { filter in
+                    Text(filter.label).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .listRowBackground(GS.background)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+
+        ForEach(model.visible) { row in
+            NavigationLink(value: row) {
+                TaskRowView(row: row, showsCompany: session.companies.count > 1)
+            }
+            // One thumb: swipe left to finish a task without opening it.
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if row.task.status != "done" {
+                    Button {
+                        statusChanges += 1
+                        Task { await model.setStatus("done", for: row) }
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
+                    }
+                    .tint(GS.primary)
+                }
             }
             .listRowBackground(GS.background)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
-
-            ForEach(model.visible) { row in
-                NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1)
-                }
-                // One thumb: swipe left to finish a task without opening it.
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if row.task.status != "done" {
-                        Button {
-                            statusChanges += 1
-                            Task { await model.setStatus("done", for: row) }
-                        } label: {
-                            Label("Done", systemImage: "checkmark")
-                        }
-                        .tint(GS.primary)
-                    }
-                }
-                .listRowBackground(GS.background)
-                .listRowSeparatorTint(GS.border)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-            }
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
+            .listRowSeparatorTint(GS.border)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        Color.clear.frame(height: buttonClearance)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+    }
+
+    private func styled(_ list: some View) -> some View {
+        list
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await model.load() }
+            .overlay { stateOverlay }
     }
 
     @ViewBuilder

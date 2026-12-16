@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
@@ -27,6 +28,16 @@ struct DemoMode {
         case .tasks: .tasks
         case .agents: .agents
         default: .messages
+        }
+    }
+
+    /// Launch with `-GSAMLandscape` to turn the window to landscape, for
+    /// screenshots of the side-by-side layout on iPad and large iPhones.
+    @MainActor
+    static func rotateIfAsked(_ arguments: [String] = ProcessInfo.processInfo.arguments) {
+        guard arguments.contains("-GSAMLandscape") else { return }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
         }
     }
 
