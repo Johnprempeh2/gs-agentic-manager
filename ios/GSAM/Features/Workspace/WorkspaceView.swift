@@ -214,7 +214,7 @@ struct WSListOverlay<Item: Equatable & Identifiable & Sendable>: View where Item
                 GSEmptyState(
                     title: "\(noun.capitalized) are off for this company",
                     symbol: "power.circle",
-                    message: "Switch them on in GSAM settings on the website, then pull to refresh."
+                    message: "They are switched off in this company's GSAM settings. Once they are on, pull to refresh."
                 )
             } else if isEmpty {
                 if isFiltered {
@@ -421,7 +421,7 @@ struct WSClientsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "clients", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !status.isEmpty,
-                emptySymbol: "building.2", emptyMessage: "Organisations you add on the website show here."
+                emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
             )
         }
         .task { await model.load() }
@@ -719,7 +719,7 @@ struct WSProjectsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "folder", emptyMessage: "Projects you start on the website show here."
+                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
             )
         }
         .task { await model.load() }
@@ -956,7 +956,7 @@ struct WSGoalsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "target", emptyMessage: "Goals you set on the website show here."
+                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
             )
         }
         .task { await model.load() }

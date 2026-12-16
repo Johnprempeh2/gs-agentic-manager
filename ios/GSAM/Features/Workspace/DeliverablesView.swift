@@ -49,6 +49,7 @@ struct WSDeliverablesView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSDeliverable>
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var search = ""
     @State private var kind = ""
     @State private var link: AppLink?
@@ -78,7 +79,8 @@ struct WSDeliverablesView: View {
                 SearchField(text: $search, prompt: "Search deliverables", focused: $searchFocused)
                     .padding(.horizontal, 16)
                 WSChips(chips: chips, selection: $kind)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                // One column at accessibility sizes, so titles have room to wrap.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                     ForEach(visible) { link in
                         Button { open(link) } label: {
                             WSDeliverableCard(deliverable: link.item, company: session.companies.count > 1 ? link.company.name : nil)
@@ -159,6 +161,7 @@ private struct WSPressStyle: ButtonStyle {
 struct WSDeliverableCard: View {
     let deliverable: WSDeliverable
     var company: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.gsamClient) private var client
     @State private var thumbnail: UIImage?
 
@@ -199,7 +202,8 @@ struct WSDeliverableCard: View {
                     .font(GS.font(size: 14, .bold, relativeTo: .subheadline))
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(3)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let context = deliverable.project?.name ?? company {
                     Text(context)
                         .font(GS.font(.caption))

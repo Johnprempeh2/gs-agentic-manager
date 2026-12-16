@@ -29,10 +29,26 @@ final class DecisionsModel {
         self.onSessionEnded = onSessionEnded
     }
 
+    /// A decision taken but not sent yet, so a mis-tap can be undone.
+    struct Held: Equatable {
+        let decision: CompanyDecision
+        let action: DecisionCardAction
+        static func == (lhs: Held, rhs: Held) -> Bool { lhs.decision.id == rhs.decision.id && lhs.action.id == rhs.action.id }
+    }
+
+    /// The decision waiting out its Undo window (one at a time).
+    private(set) var held: Held?
+    /// Held or still sending: kept off the list so nothing flickers back.
+    private var hidden: Set<CompanyDecision.ID> = []
+    /// How long Undo stays up before the request goes. Tests shorten it.
+    @ObservationIgnored var holdDelay: Duration = .seconds(5)
+    @ObservationIgnored private var holdTask: Task<Void, Never>?
+    @ObservationIgnored private var onHeldDone: (@MainActor (Bool) -> Void)?
+
     /// Cards that can be decided from the phone.
     var phoneCards: [CompanyDecision] {
         guard case let .loaded(rows) = state else { return [] }
-        return rows.filter { $0.card.atDesk == nil }
+        return rows.filter { $0.card.atDesk == nil && !hidden.contains($0.id) }
     }
 
     /// Cards that need John at the computer (a command, a sign-in).
@@ -105,6 +121,59 @@ final class DecisionsModel {
         }
     }
 
+    /// Takes a decision with nothing to type: the card leaves at once and the
+    /// request goes after `holdDelay`, unless `undo()` comes first. A newer
+    /// hold sends the earlier one straight away, so nothing is dropped.
+    /// `onDone` hears whether the send went through.
+    func hold(_ action: DecisionCardAction, on decision: CompanyDecision, onDone: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard action.type == "request", action.input == nil, held?.decision.id != decision.id else { return }
+        flush()
+        hidden.insert(decision.id)
+        held = Held(decision: decision, action: action)
+        onHeldDone = onDone
+        let delay = holdDelay
+        holdTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.release()
+        }
+    }
+
+    /// Takes the held decision back: the card returns and nothing is sent.
+    @discardableResult
+    func undo() -> CompanyDecision? {
+        guard let held else { return nil }
+        holdTask?.cancel()
+        holdTask = nil
+        onHeldDone = nil
+        self.held = nil
+        hidden.remove(held.decision.id)
+        return held.decision
+    }
+
+    /// Sends the held decision now (leaving the screen, going to background).
+    /// Returns the send so tests and callers can wait for it.
+    @discardableResult
+    func flush() -> Task<Void, Never>? {
+        holdTask?.cancel()
+        return release()
+    }
+
+    @discardableResult
+    private func release() -> Task<Void, Never>? {
+        guard let held else { return nil }
+        let done = onHeldDone
+        self.held = nil
+        holdTask = nil
+        onHeldDone = nil
+        // Its own task, so cancelling the timer never cancels the request.
+        return Task {
+            let ok = await run(held.action, on: held.decision)
+            hidden.remove(held.decision.id)
+            done?(ok)
+        }
+    }
+
     nonisolated static func ordered(_ rows: [CompanyDecision]) -> [CompanyDecision] {
         let rank: [AttentionItem.Severity: Int] = [.critical: 0, .high: 1, .medium: 2, .low: 3]
         return rows.sorted { lhs, rhs in
@@ -125,6 +194,21 @@ extension DecisionCard {
         return usable.first(where: { $0.recommended == true })
             ?? usable.first(where: { $0.id == "approve" })
             ?? usable.first(where: { $0.type == "request" && $0.id != "dismiss" && $0.id != "open" })
+    }
+
+    /// High or critical yeses ask first; Not now never does.
+    func needsConfirmation(_ action: DecisionCardAction) -> Bool {
+        (severity == .high || severity == .critical) && action.id != "not_now" && action.type == "request"
+    }
+
+    /// How long it has waited, the same age Today shows.
+    var waitingSinceOrActivity: Date { why.waitingSince ?? activityAt }
+
+    /// "Waiting 2 hr", the largest unit only.
+    func waitingLabel(now: Date = .now) -> String {
+        let seconds = max(60, now.timeIntervalSince(waitingSinceOrActivity))
+        let age = Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 1))
+        return "Waiting \(age)"
     }
 
     var notNowAction: DecisionCardAction? {
