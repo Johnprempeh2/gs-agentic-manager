@@ -7,6 +7,7 @@ import { needsMeService } from "./needs-me.js";
 import { isHeld, mayNotify, notificationPreferencesService } from "./notification-preferences.js";
 import { loadOrCreateVapidKeys } from "./push-keys.js";
 import { sendWebPush, type PushSendResult, type PushTarget, type VapidKeys } from "./web-push.js";
+import { APNS_SCHEME, apnsSender } from "./apns.js";
 
 /** The push service contact in every VAPID token (RFC 8292 `sub`). */
 export const PUSH_SUBJECT = "mailto:info@greatstone.co.uk";
@@ -259,7 +260,11 @@ export function pushNotificationService(
   const prefsService = notificationPreferencesService(db);
   const readPreferences: PreferencesReader = options.preferences ?? ((companyId, userId) => prefsService.get(companyId, userId));
   const now = options.now ?? (() => new Date());
-  const send: Sender = options.send ?? ((target, message) => sendWebPush(target, message, keys(), { subject: PUSH_SUBJECT }));
+  const sendApns = apnsSender();
+  // An iPhone app registration is an `apns://` endpoint; everything else is a browser.
+  const send: Sender = options.send ?? ((target, message) => target.endpoint.startsWith(APNS_SCHEME)
+    ? sendApns(target.endpoint, message)
+    : sendWebPush(target, message, keys(), { subject: PUSH_SUBJECT }));
 
   async function rememberCards(companyId: string, userId: string, cardIds: string[]) {
     if (cardIds.length === 0) return;
