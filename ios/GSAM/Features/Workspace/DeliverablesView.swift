@@ -129,31 +129,35 @@ struct WSDeliverableCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Rectangle().fill(GS.muted)
-                if let thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: WSDeliverable.kindSymbol(deliverable.kind))
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(GS.mutedForeground)
+            if deliverable.screenshotPath != nil {
+                ZStack {
+                    Rectangle().fill(GS.muted)
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                    }
                 }
+                .frame(height: 104)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .overlay(alignment: .topLeading) {
+                    kindLabel
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(GS.card.opacity(0.92)))
+                        .padding(8)
+                }
+                .accessibilityHidden(true)
+            } else {
+                // No picture: a slim tinted band with the kind, not a big
+                // placeholder that crowds out the title.
+                kindLabel
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .background(GS.primary.opacity(0.08))
+                    .accessibilityHidden(true)
             }
-            .frame(height: 104)
-            .frame(maxWidth: .infinity)
-            .clipped()
-            .overlay(alignment: .topLeading) {
-                Label(WSDeliverable.kindLabel(deliverable.kind), systemImage: WSDeliverable.kindSymbol(deliverable.kind))
-                    .font(GS.font(size: 11, .semibold, relativeTo: .caption2))
-                    .foregroundStyle(GS.foreground)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(GS.card.opacity(0.92)))
-                    .padding(8)
-            }
-            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(deliverable.title)
@@ -183,7 +187,7 @@ struct WSDeliverableCard: View {
                 .lineLimit(1)
             }
             .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
         }
         .background(GS.card)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -195,6 +199,13 @@ struct WSDeliverableCard: View {
             guard let path = deliverable.screenshotPath, let client else { return }
             thumbnail = await AvatarCache.shared.image(path: path, client: client)
         }
+    }
+
+    private var kindLabel: some View {
+        Label(WSDeliverable.kindLabel(deliverable.kind), systemImage: WSDeliverable.kindSymbol(deliverable.kind))
+            .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+            .foregroundStyle(GS.foreground)
+            .lineLimit(1)
     }
 
     private var accessibilityText: String {

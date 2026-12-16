@@ -115,9 +115,19 @@ struct WSChips: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 16)
         }
+        // The first chip lines up with the 16pt margin; the last can scroll
+        // clear of the fade, so none is left cut mid-word.
+        .contentMargins(.leading, 16, for: .scrollContent)
+        .contentMargins(.trailing, 40, for: .scrollContent)
         .scrollClipDisabled()
+        .mask {
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 32)
+            }
+            .padding(.vertical, -8)
+        }
     }
 }
 
@@ -149,22 +159,35 @@ struct WSProgressRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(GS.muted, lineWidth: lineWidth)
+            // Visible at 0% in both modes.
+            Circle().stroke(GS.mutedForeground.opacity(0.22), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: fraction ?? 0)
                 .stroke(GS.primary, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.smooth, value: fraction)
-            Text(fraction.map { "\(Int(($0 * 100).rounded()))" } ?? "–")
-                .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.3))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(GS.foreground)
+            if let percent, percent >= 100 {
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.34, weight: .bold))
+                    .foregroundStyle(GS.primary)
+            } else {
+                Text(percent.map { "\($0)%" } ?? "–")
+                    .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.24))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                    .padding(.horizontal, lineWidth + 2)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(GS.foreground)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel(fraction.map { "\(Int(($0 * 100).rounded())) percent done" } ?? "No tasks yet")
+        .accessibilityLabel(percent.map { $0 >= 100 ? "All done" : "\($0) percent done" } ?? "No tasks yet")
     }
+
+    /// 100 only when all done, so the tick never shows early.
+    private var percent: Int? { fraction.map { $0 >= 1 ? 100 : min(99, Int(($0 * 100).rounded())) } }
 }
 
 /// Loading, failed, switched off and empty, for any Workspace list.
@@ -418,19 +441,24 @@ struct WSClientRow: View {
                 Avatar(name: org.name, size: 42)
             }
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // At accessibility sizes the pill drops under the name, which
+                // then gets the full width and never truncates.
+                let big = typeSize.isAccessibilitySize
+                let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                layout {
                     Text(org.name)
                         .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
+                        .lineLimit(big ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: big)
+                    if !big { Spacer(minLength: 0) }
                     WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor)
                 }
                 if let place = org.place {
                     Text(place)
                         .font(GS.font(.footnote))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .lineLimit(big ? nil : 1)
                 }
                 if let deal = org.pipelines?.first, let stage = deal.stageName {
                     Label {
@@ -440,14 +468,14 @@ struct WSClientRow: View {
                     }
                     .font(GS.font(size: 13, .medium, relativeTo: .footnote))
                     .foregroundStyle(GS.primary)
-                    .lineLimit(1)
+                    .lineLimit(big ? nil : 1)
                 }
                 if let contact = org.keyContacts?.first {
                     let more = max(0, (org.contactCount ?? org.keyContacts?.count ?? 1) - 1)
                     Text("\(contact.name)\(contact.role.map { ", \($0)" } ?? "")\(more > 0 ? " +\(more)" : "")")
                         .font(GS.font(.footnote))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .lineLimit(big ? nil : 1)
                 }
             }
         }
@@ -844,9 +872,30 @@ extension WSGoal {
 
     var taskLine: String? {
         guard let progress, let total = progress.total, total > 0 else { return nil }
-        var line = "\(progress.done ?? 0) of \(total) tasks done"
-        if let blocked = progress.blocked, blocked > 0 { line += " · \(blocked) blocked" }
-        return line
+        return "\(progress.done ?? 0) of \(total) tasks done"
+    }
+
+    /// Why the status reads as it does, from what the goal carries:
+    /// blocked tasks and how near the target date is. Nil when done or
+    /// when there is nothing to say.
+    func reason(now: Date = Date()) -> String? {
+        guard status != "achieved", status != "cancelled" else { return nil }
+        var parts: [String] = []
+        if let blocked = progress?.blocked, blocked > 0 { parts.append("\(blocked) blocked") }
+        if let text = targetDate, let due = WSDay.date(text) {
+            let calendar = Calendar.current
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: due)).day ?? 0
+            let due: String = switch days {
+            case ..<0: "due date passed"
+            case 0: "due today"
+            case 1: "due tomorrow"
+            case 2 ..< 14: "due in \(days) days"
+            case 14 ..< 70: "due in \(days / 7) weeks"
+            default: "due in \(days / 30) months"
+            }
+            parts.append(due)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     func matches(_ query: String) -> Bool {
@@ -911,7 +960,8 @@ struct WSGoalsView: View {
     }
 }
 
-/// A goal's progress as a bar, coloured by its RAG when it has one.
+/// A goal's progress as a neutral bar: the status lives on the pill, in
+/// words, so the bar never argues with it.
 struct WSGoalBar: View {
     let goal: WSGoal
     var height: CGFloat = 8
@@ -920,9 +970,9 @@ struct WSGoalBar: View {
         HStack(spacing: 10) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(GS.muted)
+                    Capsule().fill(GS.border)
                     Capsule()
-                        .fill(goal.rag?.color ?? GS.primary)
+                        .fill(GS.primary.opacity(0.6))
                         .frame(width: proxy.size.width * (goal.fraction ?? 0))
                         .animation(.smooth, value: goal.fraction)
                 }
@@ -947,17 +997,13 @@ struct WSGoalRow: View {
     var body: some View {
         let status = goal.statusParts
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(goal.title)
-                    .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(3)
-                Spacer(minLength: 8)
-                if let rag = goal.rag {
-                    WSPill(text: rag.label, symbol: rag.symbol, color: rag.color)
-                } else {
-                    WSPill(text: status.label, symbol: status.symbol, color: status.color)
-                }
+            Text(goal.title)
+                .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
+                .foregroundStyle(GS.foreground)
+                .lineLimit(3)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { statusAndReason(status) }
+                VStack(alignment: .leading, spacing: 4) { statusAndReason(status) }
             }
             WSGoalBar(goal: goal)
             let details = [goal.kpiLine ?? goal.taskLine, WSDay.label(goal.targetDate).map { "by \($0)" }].compactMap { $0 }
@@ -969,6 +1015,21 @@ struct WSGoalRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func statusAndReason(_ status: (label: String, symbol: String, color: Color)) -> some View {
+        if let rag = goal.rag {
+            WSPill(text: rag.label, symbol: rag.symbol, color: rag.color)
+        } else {
+            WSPill(text: status.label, symbol: status.symbol, color: status.color)
+        }
+        if let reason = goal.reason() {
+            Text(reason)
+                .font(GS.font(.footnote, .medium))
+                .foregroundStyle(GS.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -994,6 +1055,9 @@ struct WSGoalDetailView: View {
                     Text(goal.title)
                         .font(GS.font(.title2, .bold))
                         .foregroundStyle(GS.foreground)
+                    if let reason = goal.reason() {
+                        Text(reason).font(GS.font(.subheadline, .medium)).foregroundStyle(GS.foreground)
+                    }
                     WSGoalBar(goal: goal, height: 12)
                     ForEach([goal.kpiLine, goal.taskLine, WSDay.label(goal.targetDate).map { "Target date \($0)" }].compactMap { $0 }, id: \.self) { line in
                         Text(line).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)

@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// Pipelines: one card each, opening to a stage-by-stage board of its deals.
+/// With only a card or two, the deals waiting on someone sit underneath.
 struct WSPipelinesView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSPipeline>
+    @State private var needsYou: [WSNeedsYou] = []
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
@@ -13,41 +15,103 @@ struct WSPipelinesView: View {
     }
 
     var body: some View {
-        List {
-            ForEach(model.sections) { section in
-                Section {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(model.sections) { section in
+                    if session.companies.count > 1 {
+                        WSSectionHeader(title: section.company.name).padding(.top, 4)
+                    }
                     ForEach(section.items) { pipeline in
                         NavigationLink(value: WSLink(company: section.company, item: pipeline)) {
                             WSPipelineCard(pipeline: pipeline)
                         }
                         .buttonStyle(.plain)
-                        .listRowBackground(GS.background)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     }
-                } header: {
-                    if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
+                }
+                if model.all.count <= 2, !needsYou.isEmpty {
+                    Text("Needs you")
+                        .font(GS.font(.headline, .bold))
+                        .foregroundStyle(GS.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 12)
+                    ForEach(needsYou) { item in
+                        NavigationLink(value: item.pipeline) {
+                            WSNeedsYouRow(item: item, showsPipeline: model.all.count > 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
+        .refreshable { await load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
                 emptySymbol: "rectangle.split.3x1", emptyMessage: "Set up a pipeline on the website to track deals here."
             )
         }
-        .task { await model.load() }
+        .task { await load() }
         .navigationDestination(for: WSLink<WSPipeline>.self) { link in
-            WSPipelineBoardView(pipeline: link.item, session: session, onSessionEnded: onSessionEnded)
+            WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+    }
+
+    private func load() async {
+        await model.load()
+        needsYou = await WSNeedsYou.load(model.all, client: session.client)
+    }
+}
+
+/// A deal waiting on someone; opens its pipeline's board.
+private struct WSNeedsYouRow: View {
+    let item: WSNeedsYou
+    let showsPipeline: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(GS.status("todo"))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.deal.case.title)
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.leading)
+                Text(detail)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(GS.mutedForeground)
+                .accessibilityHidden(true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the board")
+    }
+
+    private var detail: String {
+        var parts = [item.reason]
+        if let stage = item.deal.stage?.name { parts.insert(stage, at: 0) }
+        if showsPipeline { parts.insert(item.pipeline.item.name, at: 0) }
+        if let entered = item.deal.stageEnteredAt { parts.append("since \(entered.formatted(.relative(presentation: .named)))") }
+        return parts.joined(separator: " · ")
     }
 }
 
 struct WSPipelineCard: View {
     let pipeline: WSPipeline
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -55,6 +119,7 @@ struct WSPipelineCard: View {
                 Text(pipeline.name)
                     .font(GS.font(.title3, .bold))
                     .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.bold))
@@ -65,13 +130,12 @@ struct WSPipelineCard: View {
                 Text(description)
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             }
-            HStack(spacing: 16) {
-                stat("\(pipeline.openCaseCount ?? 0)", "open deal\(pipeline.openCaseCount == 1 ? "" : "s")", symbol: "briefcase.fill")
-                if let attention = pipeline.attentionCount, attention > 0 {
-                    stat("\(attention)", "need you", symbol: "exclamationmark.circle.fill")
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { stats }
+                VStack(alignment: .leading, spacing: 6) { stats }
             }
             if let stages = pipeline.stages, !stages.isEmpty {
                 WSStageStrip(stages: stages)
@@ -85,28 +149,61 @@ struct WSPipelineCard: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .gsGlass(cornerRadius: 22)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the board")
     }
 
-    private func stat(_ value: String, _ label: String, symbol: String) -> some View {
-        HStack(spacing: 5) {
+    @ViewBuilder
+    private var stats: some View {
+        let open = pipeline.openCaseCount ?? 0
+        stat(open, open == 1 ? "open deal" : "open deals", symbol: "briefcase.fill")
+        if let attention = pipeline.attentionCount, attention > 0 {
+            stat(attention, "need you", symbol: "exclamationmark.circle.fill")
+        }
+    }
+
+    /// Number and words in one Text, so a big text size wraps between words,
+    /// never letter by letter.
+    private func stat(_ value: Int, _ label: String, symbol: String) -> some View {
+        Label {
+            Text("\(Text("\(value)").font(GS.font(.headline, .bold)).monospacedDigit()) \(Text(label).foregroundStyle(GS.mutedForeground))")
+                .font(GS.font(.footnote))
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
             Image(systemName: symbol).foregroundStyle(GS.primary)
-            Text(value).font(GS.font(.headline, .bold)).monospacedDigit()
-            Text(label).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
         }
         .foregroundStyle(GS.foreground)
     }
 }
 
-/// The stages in order with how many deals sit in each, as a bar of steps.
+/// The stages in order with how many deals sit in each, as a bar of steps;
+/// at accessibility text sizes, a plain list of "Stage — count".
 private struct WSStageStrip: View {
     let stages: [WSStage]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let ordered = stages.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(ordered) { stage in
+                    Text("\(stage.name) — \(stage.openCaseCount ?? 0)")
+                        .font(GS.font(.footnote, .medium))
+                        .foregroundStyle((stage.openCaseCount ?? 0) > 0 ? GS.foreground : GS.mutedForeground)
+                }
+            }
+        } else {
+            bars(ordered)
+        }
+    }
+
+    private func bars(_ ordered: [WSStage]) -> some View {
         let most = max(1, ordered.compactMap(\.openCaseCount).max() ?? 1)
-        HStack(alignment: .bottom, spacing: 4) {
+        // Solid lime shouts at night: soften it there.
+        let fill = colorScheme == .dark ? GS.primary.opacity(0.7) : GS.primary
+        return HStack(alignment: .bottom, spacing: 4) {
             ForEach(ordered) { stage in
                 let count = stage.openCaseCount ?? 0
                 VStack(spacing: 4) {
@@ -115,7 +212,7 @@ private struct WSStageStrip: View {
                         .monospacedDigit()
                         .foregroundStyle(count > 0 ? GS.foreground : GS.mutedForeground)
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(count > 0 ? GS.primary : GS.muted)
+                        .fill(count > 0 ? fill : GS.border)
                         .frame(height: 4 + 18 * CGFloat(count) / CGFloat(most))
                     Text(stage.name)
                         .font(GS.font(.caption2, .medium))
@@ -139,8 +236,8 @@ struct WSPipelineBoardView: View {
     @State private var model: PipelineBoardModel
     @State private var page: String?
 
-    init(pipeline: WSPipeline, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
-        _model = State(initialValue: PipelineBoardModel(pipeline: pipeline, session: session, onSessionEnded: onSessionEnded))
+    init(link: WSLink<WSPipeline>, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        _model = State(initialValue: PipelineBoardModel(pipeline: link.item, session: session, company: link.company, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
@@ -156,6 +253,9 @@ struct WSPipelineBoardView: View {
         .navigationTitle(model.pipeline.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
+        .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
+            WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)
+        }
         .sensoryFeedback(.success, trigger: model.moves)
         .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
         .alert("Deal not moved", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
@@ -290,44 +390,92 @@ struct WSDealCard: View {
 
     var body: some View {
         let moving = model.moving.contains(deal.id)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let key = deal.case.caseKey {
-                        Text(key)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(GS.mutedForeground)
-                    }
-                    Text(deal.case.title)
-                        .font(GS.font(size: 16, .bold, relativeTo: .body))
-                        .foregroundStyle(GS.foreground)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 0)
-                moveMenu
+        let client = model.client(for: deal)
+        HStack(alignment: .top, spacing: 4) {
+            if let client {
+                NavigationLink(value: client) { details(client: client.item) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens \(client.item.name)")
+                    .accessibilityActions { moveButtons }
+            } else {
+                details(client: nil)
+                    .accessibilityActions { moveButtons }
             }
-            if let summary = deal.case.summary, !summary.isEmpty {
-                Text(summary)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(3)
-            }
-            if let entered = deal.stageEnteredAt {
-                Label("Here since \(entered.formatted(.relative(presentation: .named)))", systemImage: "clock")
-                    .font(GS.font(.caption, .medium))
-                    .foregroundStyle(GS.mutedForeground)
-            }
+            moveMenu
         }
-        .padding(14)
+        .padding(.leading, 14)
+        .padding(.vertical, 6)
+        .padding(.trailing, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
         .opacity(moving ? 0.6 : 1)
         .overlay { if moving { ProgressView() } }
         .contextMenu { moveButtons }
+    }
+
+    private func details(client: WSOrganisation?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                if let key = deal.case.caseKey {
+                    Text(key)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                Text(deal.case.title)
+                    .font(GS.font(size: 16, .bold, relativeTo: .body))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let client {
+                HStack(spacing: 8) {
+                    Avatar(name: client.name, size: 24)
+                    Text(client.name)
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Client \(client.name)")
+            }
+            if let summary = deal.case.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+            }
+            if let amount = deal.amount {
+                WSPill(
+                    text: amount.currency.map { amount.value.formatted(.currency(code: $0).precision(.fractionLength(0))) }
+                        ?? amount.value.formatted(.number.precision(.fractionLength(0 ... 2))),
+                    symbol: "banknote",
+                    color: GS.primary
+                )
+                .accessibilityLabel("Value \(amount.value.formatted())")
+            }
+            if let entered = deal.stageEnteredAt {
+                let since = entered.formatted(.relative(presentation: .named))
+                if deal.isStale() {
+                    Label("Stale · here since \(since)", systemImage: "clock.badge.exclamationmark")
+                        .font(GS.font(.caption, .semibold))
+                        .foregroundStyle(GS.status("todo"))
+                } else {
+                    Label("Here since \(since)", systemImage: "clock")
+                        .font(GS.font(.caption, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityActions { moveButtons }
     }
 
     private var moveMenu: some View {
