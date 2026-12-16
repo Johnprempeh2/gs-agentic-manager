@@ -11,6 +11,7 @@ struct DecisionsView: View {
     @State private var showsDesk = false
     /// One tile open at a time, so the list stays a summary.
     @State private var expandedId: String?
+    @State private var showsTriage = false
 
     struct PendingInput: Identifiable {
         let decision: CompanyDecision
@@ -26,6 +27,17 @@ struct DecisionsView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                if model.phoneCards.count >= 2 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showsTriage = true } label: {
+                            Label("Triage", systemImage: "rectangle.stack")
+                        }
+                        .accessibilityHint("Decide one card at a time")
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: $showsTriage) {
+                TriageView(model: model, session: session)
             }
             .task {
                 await model.load()
@@ -55,7 +67,7 @@ struct DecisionsView: View {
         ScrollView {
             LazyVStack(spacing: 14) {
                 ForEach(model.phoneCards) { decision in
-                    cardView(decision)
+                    swipeable(cardView(decision), decision)
                 }
                 if !model.deskCards.isEmpty {
                     DisclosureGroup(isExpanded: $showsDesk) {
@@ -66,7 +78,7 @@ struct DecisionsView: View {
                         }
                         .padding(.top, 10)
                     } label: {
-                        Text("At your desk (\(model.deskCards.count))")
+                        Text("Needs your computer (\(model.deskCards.count))")
                             .font(GS.font(.subheadline, .bold))
                             .foregroundStyle(GS.mutedForeground)
                     }
@@ -77,7 +89,9 @@ struct DecisionsView: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 24)
+            .accessibilityRotor("Decisions", entries: model.phoneCards, entryLabel: \.card.title)
         }
+        .modifier(SwipeContainer())
         .refreshable { await model.load() }
         .overlay { stateOverlay }
     }
@@ -96,6 +110,33 @@ struct DecisionsView: View {
             onAction: { action in handle(action, on: decision) },
             onOpen: { open(decision.card.task?.href) }
         )
+    }
+
+    /// Leading full swipe decides (when nothing needs typing); trailing is Not now.
+    /// ScrollView swipe actions need iOS 27; before that the buttons do it.
+    @ViewBuilder
+    private func swipeable(_ card: some View, _ decision: CompanyDecision) -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27, *) {
+            card
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if let primary = decision.card.primaryAction, primary.type == "request", primary.input == nil {
+                        Button(primary.label, systemImage: "checkmark") { handle(primary, on: decision) }
+                            .tint(SwipeContainer.emerald)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    if let notNow = decision.card.notNowAction {
+                        Button(notNow.label, systemImage: "clock") { handle(notNow, on: decision) }
+                            .tint(SwipeContainer.slate)
+                    }
+                }
+        } else {
+            card
+        }
+        #else
+        card
+        #endif
     }
 
     @ViewBuilder
@@ -140,6 +181,25 @@ struct DecisionsView: View {
     }
 }
 
+/// Lets cards in a ScrollView take swipe actions (iOS 27 and later).
+private struct SwipeContainer: ViewModifier {
+    /// Fixed brand shades so white swipe labels stay readable in dark mode too.
+    static let emerald = Color(red: 0x1B / 255, green: 0x50 / 255, blue: 0x39 / 255)
+    static let slate = Color(red: 0x4F / 255, green: 0x57 / 255, blue: 0x50 / 255)
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27, *) {
+            content.swipeActionsContainer()
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 struct WebPage: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
@@ -153,61 +213,54 @@ struct DecisionCardView: View {
     var onToggle: () -> Void = {}
     let onAction: (DecisionCardAction) -> Void
     let onOpen: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var card: DecisionCard { decision.card }
+    /// At accessibility sizes rows stack and nothing truncates.
+    private var isLarge: Bool { typeSize.isAccessibilitySize }
+    private var row: AnyLayout {
+        isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // The tile: what it is and what is asked, one tap to open.
             Button(action: onToggle) {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Text(card.kindLabel)
-                            .font(GS.font(size: 12, .medium, relativeTo: .caption))
-                            .foregroundStyle(GS.foreground)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(GS.limeWash))
-                            .overlay(Capsule().strokeBorder(GS.border))
-                        if showsCompany {
-                            Text(decision.company.name)
-                                .font(GS.font(.caption))
-                                .foregroundStyle(GS.mutedForeground)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        Text(card.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-                            .font(GS.font(.caption))
-                            .foregroundStyle(GS.mutedForeground)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(GS.mutedForeground)
-                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    }
+                    header
                     Text(card.title)
                         .font(GS.font(size: 16, .semibold, relativeTo: .headline))
                         .foregroundStyle(GS.foreground)
                         .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded ? nil : 2)
+                        .lineLimit(isExpanded || isLarge ? nil : 2)
                     Text(card.decision)
                         .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
                         .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
                         .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded ? nil : 2)
+                        .lineLimit(isExpanded || isLarge ? nil : 2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
+            .accessibilityActions {
+                if card.atDesk == nil, let primary = card.primaryAction {
+                    Button(primary.label) { onAction(primary) }
+                }
+                if let notNow = card.notNowAction {
+                    Button(notNow.label) { onAction(notNow) }
+                }
+            }
 
             if isExpanded {
                 details
-            } else if let primary = card.primaryAction, card.atDesk == nil {
-                // One tap decides; the rest is behind Details.
-                HStack(spacing: 8) {
-                    primaryButton(primary)
+            } else if card.atDesk == nil, card.primaryAction != nil || card.notNowAction != nil {
+                // One tap decides or snoozes; the rest is behind Details.
+                row {
+                    if let primary = card.primaryAction { primaryButton(primary) }
+                    if let notNow = card.notNowAction { secondaryButton(notNow) }
+                    if !isLarge { Spacer(minLength: 0) }
                     Button(action: onToggle) {
                         HStack(spacing: 4) {
                             Text("Details")
@@ -215,8 +268,9 @@ struct DecisionCardView: View {
                         }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
+                        .fixedSize()
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -234,6 +288,41 @@ struct DecisionCardView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .opacity(isWorking ? 0.6 : 1)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Kind, company and time on one line; at accessibility sizes the time
+    /// goes under the chip.
+    private var header: some View {
+        HStack(alignment: isLarge ? .top : .center, spacing: 8) {
+            let meta = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            meta {
+                Text(card.kindLabel)
+                    .font(GS.font(size: 12, .medium, relativeTo: .caption))
+                    .foregroundStyle(GS.foreground)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(GS.limeWash))
+                    .overlay(Capsule().strokeBorder(GS.border))
+                if showsCompany {
+                    Text(decision.company.name)
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(isLarge ? nil : 1)
+                }
+                if !isLarge { Spacer(minLength: 0) }
+                Text(card.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                    .font(GS.font(.caption))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(isLarge ? nil : 1)
+            }
+            if isLarge { Spacer(minLength: 0) }
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(GS.mutedForeground)
+                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+        }
     }
 
     @ViewBuilder
@@ -282,6 +371,7 @@ struct DecisionCardView: View {
                     Label("Open \(identifier)", systemImage: "arrow.up.right.square")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
+                        .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
             }
@@ -292,27 +382,14 @@ struct DecisionCardView: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 8) {
+        row {
             if let primary = card.primaryAction {
                 primaryButton(primary)
             }
             if let notNow = card.notNowAction {
-                Button {
-                    onAction(notNow)
-                } label: {
-                    Text(notNow.label)
-                        .font(GS.font(.subheadline, .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(GS.foreground)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .disabled(isWorking)
-                .accessibilityHint(notNow.description)
+                secondaryButton(notNow)
             }
-            Spacer(minLength: 0)
+            if !isLarge { Spacer(minLength: 0) }
             if !card.otherActions.isEmpty {
                 Menu {
                     ForEach(card.otherActions) { action in
@@ -328,8 +405,9 @@ struct DecisionCardView: View {
                     Label("More", systemImage: "ellipsis")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
+                        .fixedSize()
                         .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
                 }
                 .disabled(isWorking)
@@ -343,12 +421,35 @@ struct DecisionCardView: View {
         } label: {
             HStack(spacing: 6) {
                 if isWorking { ProgressView().tint(GS.primaryForeground) }
-                Text(primary.label).lineLimit(1)
+                Text(primary.label).multilineTextAlignment(.center)
             }
+            .padding(.vertical, isLarge ? 8 : 0)
+            .frame(maxWidth: isLarge ? .infinity : nil)
         }
         .buttonStyle(GSPrimaryButtonStyle())
         .disabled(isWorking)
         .accessibilityHint(primary.description)
+    }
+
+    /// Not now, outlined beside the yes, as on Today.
+    private func secondaryButton(_ action: DecisionCardAction) -> some View {
+        Button {
+            onAction(action)
+        } label: {
+            Text(action.label)
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.foreground)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: !isLarge, vertical: false)
+                .padding(.horizontal, 14)
+                .padding(.vertical, isLarge ? 8 : 0)
+                .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isWorking)
+        .accessibilityHint(action.description)
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
@@ -362,7 +463,6 @@ struct DecisionCardView: View {
                 .foregroundStyle(GS.foreground)
         }
     }
-
 }
 
 /// Asks for what an action needs (a reason, an answer, an agent) before sending.

@@ -56,6 +56,30 @@ struct AddTaskIntent: AppIntent {
     }
 }
 
+struct BriefIntent: AppIntent {
+    static let title: LocalizedStringResource = "Brief me"
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let reply = try await SiriCommands.spoken { try await SiriCommands.live().brief() }
+        return .result(value: reply, dialog: "\(reply)")
+    }
+}
+
+struct ApproveTopIntent: AppIntent {
+    static let title: LocalizedStringResource = "Approve the top decision"
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let commands = try await SiriCommands.spoken { try SiriCommands.live() }
+        guard let top = try await SiriCommands.spoken({ try await commands.topApprovable() }) else {
+            return .result(dialog: "Nothing is waiting for a one-tap yes.")
+        }
+        let label = top.card.primaryAction?.label ?? "Approve"
+        try await requestConfirmation(dialog: "\(label) \(top.card.title)?")
+        let reply = try await SiriCommands.spoken { try await commands.approve(top) }
+        return .result(dialog: "\(reply)")
+    }
+}
+
 /// A company John can see, for Siri to offer when he adds a task.
 struct CompanyEntity: AppEntity, Equatable {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Company"
@@ -108,6 +132,25 @@ struct GSAMShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Needs my approval",
             systemImageName: "checkmark.seal"
+        )
+        AppShortcut(
+            intent: BriefIntent(),
+            phrases: [
+                "Brief me in \(.applicationName)",
+                "\(.applicationName) brief",
+                "What's happening in \(.applicationName)",
+            ],
+            shortTitle: "Brief me",
+            systemImageName: "sun.horizon"
+        )
+        AppShortcut(
+            intent: ApproveTopIntent(),
+            phrases: [
+                "Approve the top decision in \(.applicationName)",
+                "\(.applicationName) approve",
+            ],
+            shortTitle: "Approve top decision",
+            systemImageName: "checkmark.circle"
         )
         AppShortcut(
             intent: AddTaskIntent(),

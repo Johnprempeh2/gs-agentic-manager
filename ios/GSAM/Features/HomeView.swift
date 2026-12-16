@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case messages, needsYou, tasks, agents
+        case today, messages, needsYou, inbox, tasks, agents
     }
 
     let store: SessionStore
@@ -12,8 +12,10 @@ struct HomeView: View {
     @State private var tasks: TasksModel
     @State private var agents: AgentsModel
     @State private var messages: ConversationsModel
+    @State private var blocked: BlockedModel
+    @State private var inbox: InboxModel
 
-    init(store: SessionStore, session: Session, tab: Tab = .messages) {
+    init(store: SessionStore, session: Session, tab: Tab = .today) {
         self.store = store
         self.session = session
         _tab = State(initialValue: tab)
@@ -21,12 +23,21 @@ struct HomeView: View {
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _inbox = State(initialValue: InboxModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _blocked = State(initialValue: BlockedModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
 
     var body: some View {
         // A tab bar on iPhone; on iPad the same tabs can open as a sidebar,
         // which is where the rest of GSAM's sections will go.
         TabView(selection: $tab) {
+            SwiftUI.Tab(value: Tab.today) {
+                TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
+                          session: session, onSessionEnded: { store.sessionEnded() }, go: { tab = $0 })
+            } label: {
+                Label("Today", systemImage: "sun.horizon").environment(\.symbolVariants, .none)
+            }
+
             SwiftUI.Tab(value: Tab.messages) {
                 MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
             } label: {
@@ -43,16 +54,16 @@ struct HomeView: View {
             }
             .badge(decisions.count)
 
+            SwiftUI.Tab(value: Tab.inbox) {
+                InboxView(model: inbox, tasks: tasks, session: session, onSessionEnded: { store.sessionEnded() })
+            } label: {
+                Label("Inbox", systemImage: "tray").environment(\.symbolVariants, .none)
+            }
+
             SwiftUI.Tab(value: Tab.tasks) {
                 TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
             } label: {
                 Label("Tasks", systemImage: "checkmark.circle").environment(\.symbolVariants, .none)
-            }
-
-            SwiftUI.Tab(value: Tab.agents) {
-                AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
-            } label: {
-                Label("Agents", systemImage: "person.2").environment(\.symbolVariants, .none)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -60,10 +71,27 @@ struct HomeView: View {
         // ".fill" names inside screens are unaffected).
         .environment(\.symbolVariants, .none)
         .tint(GS.primary)
+        .gsMinimizesTabBar()
+        .sensoryFeedback(.selection, trigger: tab)
+        .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
+        .onChange(of: decisions.count) { WidgetBridge.refresh() }
+        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
+        .onOpenURL { url in
+            // gsam://decisions, gsam://inbox, gsam://today… from widgets and Shortcuts.
+            switch url.host() {
+            case "decisions": tab = .needsYou
+            case "inbox": tab = .inbox
+            case "messages": tab = .messages
+            case "tasks": tab = .tasks
+            default: tab = .today
+            }
+        }
         .environment(\.gsamClient, session.client)
         .environment(\.account, AccountInfo(
             name: session.account.user?.name ?? session.account.user?.email,
+            email: session.account.user?.email,
             host: session.client.baseURL.host(),
+            webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
             signOut: { Task { await store.signOut() } }
         ))
     }

@@ -1,0 +1,560 @@
+import SwiftUI
+
+/// Today: the one screen to open first. What needs John, who is working, what
+/// is stuck, and the money, in a thumb's reach. Everything opens in place.
+struct TodayView: View {
+    let decisions: DecisionsModel
+    let agents: AgentsModel
+    let tasks: TasksModel
+    let messages: ConversationsModel
+    let blocked: BlockedModel
+    let inbox: InboxModel
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    /// Switches the app to another tab.
+    let go: (HomeView.Tab) -> Void
+
+    @State private var decided = 0
+    @State private var path = NavigationPath()
+    @State private var askAlerts = false
+    @State private var pending: DecisionsView.PendingInput?
+    @Environment(\.account) private var account
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    header
+                    pulse
+                    if askAlerts { alertsPrompt }
+                    decideNext
+                    workingNow
+                    unread
+                    spend
+                    workspace
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 32)
+            }
+            .scrollIndicators(.hidden)
+            .background { AuroraBackground() }
+            .refreshable { await loadAll() }
+            .navigationTitle("Today")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+            }
+            .navigationDestination(for: TodayRoute.self) { route in
+                switch route {
+                case .agents:
+                    AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
+                case .blocked:
+                    BlockedListView(model: blocked, session: session)
+                case let .workspace(destination):
+                    WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
+                }
+            }
+            .navigationDestination(for: AgentRow.self) { row in
+                AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+            }
+            .navigationDestination(for: TaskRow.self) { row in
+                TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            }
+            .navigationDestination(for: Conversation.self) { conversation in
+                ChatView(
+                    model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                    showsCompany: session.companies.count > 1
+                )
+            }
+            .sheet(item: $pending) { pending in
+                ActionInputSheet(decision: pending.decision, action: pending.action) { value in
+                    self.pending = nil
+                    Task { if await decisions.run(pending.action, on: pending.decision, value: value) { decided += 1 } }
+                }
+            }
+        }
+        .task {
+            askAlerts = await DecisionAlerts.permission() == .notDetermined
+            #if DEBUG
+            if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
+            #endif
+            await loadAll()
+        }
+        .sensoryFeedback(.success, trigger: decided)
+    }
+
+    private func loadAll() async {
+        async let a: Void = decisions.load()
+        async let b: Void = agents.load()
+        async let c: Void = blocked.load()
+        async let d: Void = messages.load()
+        async let e: Void = inbox.load()
+        _ = await (a, b, c, d, e)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !typeSize.isAccessibilitySize {
+            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
+                .font(GS.font(.footnote, .semibold))
+                .textCase(.uppercase)
+                .kerning(1.2)
+                .foregroundStyle(GS.mutedForeground)
+            Text(greeting)
+                .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
+                .foregroundStyle(GS.foreground)
+            }
+            Text(TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total, unread: messages.unreadCount))
+                .font(GS.font(.body, .medium))
+                .foregroundStyle(GS.mutedForeground)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: decisions.count + agents.workingCount + blocked.total)
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var greeting: String {
+        let first = account.name?.split(separator: " ").first.map(String.init)
+        let hour = Calendar.current.component(.hour, from: Date())
+        let part = hour < 5 ? "Late night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
+        return first.map { "\(part), \($0)" } ?? part
+    }
+
+    // MARK: Pulse
+
+    private var pulse: some View {
+        HStack(spacing: 10) {
+            PulseTile(value: decisions.count, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
+            PulseTile(value: agents.workingCount, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
+            PulseTile(value: blocked.total, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
+                path.append(TodayRoute.blocked)
+            }
+        }
+    }
+
+    private var alertsPrompt: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bell.badge.fill")
+                .font(.title3)
+                .foregroundStyle(GS.primary)
+                .symbolEffect(.wiggle, options: .nonRepeating)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Know when you're needed")
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.foreground)
+                Text("Approve from the alert, without opening the app.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task {
+                    _ = await DecisionAlerts.requestPermission()
+                    withAnimation { askAlerts = false }
+                    await DecisionAlerts.check()
+                }
+            } label: {
+                Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+            }
+            .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        }
+        .padding(14)
+        .gsGlass(cornerRadius: 20)
+        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+    }
+
+    // MARK: Decide next
+
+    @ViewBuilder
+    private var decideNext: some View {
+        if let next = decisions.phoneCards.first {
+            section("Decide next", trailing: decisions.count > 1 ? "All \(decisions.count)" : nil) { go(.needsYou) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
+                    Text(next.card.kindLabel.uppercased())
+                        .font(GS.font(.caption2, .bold))
+                        .kerning(0.8)
+                        .foregroundStyle(GS.mutedForeground)
+                    Spacer()
+                    if let since = next.card.why.waitingSince {
+                        Text("waiting \(since, format: .relative(presentation: .named))")
+                            .font(GS.font(.caption))
+                            .foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                Text(next.card.title)
+                    .font(GS.font(.headline, .bold))
+                    .foregroundStyle(GS.foreground)
+                if let text = next.card.recommendation?.text, !text.isEmpty {
+                    Label {
+                        Text(text)
+                    } icon: {
+                        Image(systemName: "sparkle")
+                    }
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(3)
+                }
+                if let primary = next.card.primaryAction {
+                    HStack(spacing: 10) {
+                        Button {
+                            act(primary, on: next)
+                        } label: {
+                            HStack {
+                                if decisions.working.contains(next.id) { ProgressView().tint(GS.primaryForeground) }
+                                Text(primary.label)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                        .disabled(decisions.working.contains(next.id))
+                        if let notNow = next.card.notNowAction {
+                            Button(notNow.label) { act(notNow, on: next) }
+                                .font(GS.font(.body, .semibold))
+                                .foregroundStyle(GS.foreground)
+                                .frame(minWidth: 96, minHeight: 44)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+            .id(next.id)
+            .animation(.snappy, value: next.id)
+        } else if case .loaded = decisions.state {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(GS.primary)
+                    .symbolEffect(.bounce, value: decided)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("You're clear")
+                        .font(GS.font(.headline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text("No agent is waiting on you.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                Spacer()
+            }
+            .padding(16)
+            .gsGlass(cornerRadius: 20)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
+        if action.input != nil {
+            pending = DecisionsView.PendingInput(decision: decision, action: action)
+        } else if action.type == "request" {
+            Task { if await decisions.run(action, on: decision) { decided += 1 } }
+        } else {
+            go(.needsYou)
+        }
+    }
+
+    // MARK: Working now
+
+    @ViewBuilder
+    private var workingNow: some View {
+        if case let .loaded(rows) = agents.state, !rows.isEmpty {
+            let ordered = rows.sorted { ($0.agent.isWorking ? 0 : 1, $0.agent.name) < ($1.agent.isWorking ? 0 : 1, $1.agent.name) }
+            section("Your team", trailing: "All") { path.append(TodayRoute.agents) }
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(ordered.prefix(8)) { row in
+                        NavigationLink(value: row) {
+                            AgentChip(row: row)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -16)
+        }
+    }
+
+    // MARK: Unread
+
+    @ViewBuilder
+    private var unread: some View {
+        if case let .loaded(rows) = messages.state {
+            let waiting = rows.filter { $0.unreadCount > 0 && !$0.muted }.prefix(3)
+            if !waiting.isEmpty {
+                section("Unread", trailing: "Messages") { go(.messages) }
+                VStack(spacing: 0) {
+                    ForEach(Array(waiting)) { conversation in
+                        NavigationLink(value: conversation) {
+                            ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if conversation.id != waiting.last?.id { Divider().overlay(GS.border).padding(.leading, 70) }
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+            }
+        }
+    }
+
+    // MARK: Spend
+
+    @ViewBuilder
+    private var spend: some View {
+        if case let .loaded(rows) = agents.state {
+            let budget = rows.compactMap(\.agent.budgetMonthlyCents).reduce(0, +)
+            let spent = rows.compactMap(\.agent.spentMonthlyCents).reduce(0, +)
+            if budget > 0 {
+                let share = Double(spent) / Double(budget)
+                section("Spend this month", trailing: nil, action: nil)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Money.dollars(spent))
+                            .font(GS.font(size: 28, .bold, relativeTo: .title))
+                            .foregroundStyle(GS.foreground)
+                            .contentTransition(.numericText())
+                        Text("of \(Money.dollars(budget))")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                        Spacer()
+                        Text(share, format: .percent.precision(.fractionLength(0)))
+                            .font(GS.font(.subheadline, .bold))
+                            .foregroundStyle(share >= 0.9 ? GS.destructive : GS.primary)
+                    }
+                    BudgetBar(share: share)
+                    Text(Money.pace(share: share))
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    // MARK: Workspace
+
+    private var workspace: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            section("Workspace", trailing: nil, action: nil)
+                .padding(.bottom, 22)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(WorkspaceDestination.allCases) { destination in
+                    NavigationLink(value: TodayRoute.workspace(destination)) {
+                        WorkspaceTile(symbol: destination.symbol, title: destination.title, blurb: destination.blurb)
+                    }
+                    .buttonStyle(.plain)
+                }
+                NavigationLink(value: TodayRoute.agents) {
+                    WorkspaceTile(symbol: "person.2", title: "Agents", blurb: "Who is doing what")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func section(_ title: String, trailing: String?, action: (() -> Void)?) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(GS.font(.title3, .bold))
+                .foregroundStyle(GS.foreground)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let trailing, let action {
+                Button(action: action) {
+                    HStack(spacing: 3) {
+                        Text(trailing)
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                    }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+            }
+        }
+        .padding(.bottom, -12)
+    }
+}
+
+enum TodayRoute: Hashable {
+    case agents
+    case blocked
+    case workspace(WorkspaceDestination)
+}
+
+/// The one-line brief under the greeting.
+enum TodayBrief {
+    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int) -> String {
+        var parts: [String] = []
+        if decisions > 0 { parts.append("\(decisions) \(decisions == 1 ? "decision waits" : "decisions wait") on you") }
+        if working > 0 { parts.append("\(working) \(working == 1 ? "agent is" : "agents are") working") }
+        if blocked > 0 { parts.append("\(blocked) \(blocked == 1 ? "task is" : "tasks are") blocked") }
+        if unread > 0 { parts.append("\(unread) unread") }
+        guard !parts.isEmpty else { return "All quiet. Your agents have nothing for you." }
+        if parts.count == 1 { return parts[0].prefix(1).uppercased() + parts[0].dropFirst() + "." }
+        let head = parts.dropLast().joined(separator: ", ")
+        let sentence = head + " and " + parts.last!
+        return sentence.prefix(1).uppercased() + sentence.dropFirst() + "."
+    }
+}
+
+enum Money {
+    /// GSAM budgets are US dollars.
+    static func dollars(_ cents: Int) -> String {
+        "$" + (cents / 100).formatted(.number.grouping(.automatic))
+    }
+
+    /// Spend against how far through the month we are.
+    static func pace(share: Double, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let day = Double(calendar.component(.day, from: now))
+        let days = Double(calendar.range(of: .day, in: .month, for: now)?.count ?? 30)
+        let elapsed = day / days
+        if share >= 1 { return "Over budget. Agents pause at the limit." }
+        if share > elapsed + 0.1 { return "Ahead of pace for this point in the month." }
+        if share < elapsed - 0.1 { return "Under pace. Plenty of room left." }
+        return "On pace for the month."
+    }
+}
+
+struct PulseTile: View {
+    let value: Int
+    let label: String
+    let symbol: String
+    let hot: Bool
+    var live = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(hot ? GS.primary : GS.mutedForeground)
+                        .symbolEffect(.pulse, isActive: live)
+                    Spacer()
+                    if live {
+                        Circle().fill(GS.live).frame(width: 7, height: 7)
+                    }
+                }
+                Text("\(value)")
+                    .font(GS.font(size: 32, .bold, relativeTo: .title))
+                    .foregroundStyle(GS.foreground)
+                    .contentTransition(.numericText(value: Double(value)))
+                    .animation(.snappy, value: value)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                Text(label)
+                    .font(GS.font(.footnote, .semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .gsGlass(cornerRadius: 20, interactive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+        .accessibilityHint("Opens \(label)")
+    }
+}
+
+struct WorkspaceTile: View {
+    let symbol: String
+    let title: String
+    let blurb: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(GS.limeWash))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.foreground)
+                Text(blurb)
+                    .font(GS.font(.caption))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2, reservesSpace: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+struct AgentChip: View {
+    let row: AgentRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 34, live: row.agent.isWorking)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(row.agent.name)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(row.agent.isWorking ? "Working" : row.isPaused ? "Paused" : "Idle")
+                        .font(GS.font(.caption))
+                        .foregroundStyle(row.agent.isWorking ? GS.live : GS.mutedForeground)
+                }
+            }
+            Text(row.current?.task.title ?? "No task started")
+                .font(GS.font(.caption))
+                .foregroundStyle(row.current == nil ? GS.mutedForeground : GS.foreground)
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(12)
+        .frame(width: 168, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(row.agent.isWorking ? GS.live.opacity(0.5) : GS.border))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct BudgetBar: View {
+    let share: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(GS.muted)
+                Capsule()
+                    .fill(LinearGradient(colors: share >= 0.9 ? [GS.destructive.opacity(0.7), GS.destructive] : [GS.primary.opacity(0.6), GS.primary],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(8, proxy.size.width * min(share, 1)))
+            }
+        }
+        .frame(height: 10)
+        .accessibilityRepresentation { ProgressView(value: min(share, 1)) }
+    }
+}

@@ -1,0 +1,375 @@
+import SwiftUI
+
+/// What a swipe or a big button means on a triage card.
+enum TriageVerdict: Equatable {
+    case yes, notNow
+
+    /// How far a card travels before letting go decides it.
+    static let threshold: CGFloat = 110
+
+    /// Past the threshold right is yes, left is not now; in between, nothing.
+    static func forDrag(_ dx: CGFloat, threshold: CGFloat = Self.threshold) -> TriageVerdict? {
+        dx >= threshold ? .yes : dx <= -threshold ? .notNow : nil
+    }
+}
+
+/// What deciding a card does with its action.
+enum TriageStep: Equatable {
+    /// Send it now.
+    case run(DecisionCardAction)
+    /// Ask for the reason or answer first.
+    case ask(DecisionCardAction)
+    /// A link opens; the card stays.
+    case open(String?)
+    /// No action of that kind: move on without sending anything.
+    case skip
+
+    static func `for`(_ action: DecisionCardAction?) -> TriageStep {
+        guard let action else { return .skip }
+        if action.type == "link" { return .open(action.href) }
+        return action.input == nil ? .run(action) : .ask(action)
+    }
+}
+
+/// Triage: one decision at a time, big, with the next one peeking behind.
+/// Swipe right for the yes, left for Not now, or use the buttons at the bottom.
+struct TriageView: View {
+    let model: DecisionsModel
+    let session: Session
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Taken at open so cards do not jump while the list reloads behind.
+    @State private var deck: [CompanyDecision]
+    @State private var index = 0
+    @State private var offset: CGSize = .zero
+    @State private var armed: TriageVerdict?
+    @State private var decided = 0
+    @State private var pending: DecisionsView.PendingInput?
+    @State private var webPage: WebPage?
+    @State private var cleared = false
+
+    init(model: DecisionsModel, session: Session) {
+        self.model = model
+        self.session = session
+        _deck = State(initialValue: model.phoneCards)
+    }
+
+    private var current: CompanyDecision? { deck.indices.contains(index) ? deck[index] : nil }
+    /// How far the drag is towards deciding, 0 to 1.
+    private var progress: CGFloat { min(abs(offset.width) / TriageVerdict.threshold, 1) }
+    private var leaning: TriageVerdict? { offset.width > 0 ? .yes : offset.width < 0 ? .notNow : nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            if current != nil {
+                stack
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                buttons
+            } else {
+                finished
+            }
+        }
+        .background(GS.background.ignoresSafeArea())
+        .sensoryFeedback(.success, trigger: decided)
+        .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
+        .sheet(item: $pending) { pending in
+            ActionInputSheet(decision: pending.decision, action: pending.action) { value in
+                self.pending = nil
+                decide(.yes, send: pending.action, value: value)
+            }
+        }
+        .sheet(item: $webPage) { page in
+            SafariView(url: page.url).ignoresSafeArea()
+        }
+        .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.actionError ?? "")
+        }
+    }
+
+    // MARK: Top
+
+    private var topBar: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(GS.foreground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close")
+                Spacer()
+                if current != nil {
+                    Text("\(index + 1) of \(deck.count)")
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            ProgressView(value: Double(min(index, deck.count)), total: Double(max(deck.count, 1)))
+                .tint(GS.primary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    // MARK: Cards
+
+    private var stack: some View {
+        ZStack {
+            ForEach(Array(deck[index ..< min(index + 2, deck.count)]).reversed()) { decision in
+                let isTop = decision.id == current?.id
+                TriageCard(decision: decision, showsCompany: session.companies.count > 1)
+                    .overlay { if isTop { dragTint.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) } }
+                    // The next card grows into place as the top one leaves.
+                    .scaleEffect(isTop ? 1 : 0.95 + 0.05 * progress)
+                    .offset(y: isTop ? 0 : 32 * (1 - progress))
+                    .opacity(isTop ? 1 : 0.7 + 0.3 * progress)
+                    .offset(isTop ? offset : .zero)
+                    .rotationEffect(.degrees(isTop && !reduceMotion ? Double(offset.width / 22) : 0))
+                    .simultaneousGesture(drag, including: isTop ? .all : .subviews)
+                    .allowsHitTesting(isTop)
+                    .accessibilityHidden(!isTop)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Emerald or lime towards yes, muted towards Not now, with the word, so
+    /// colour is never the only cue.
+    @ViewBuilder
+    private var dragTint: some View {
+        if let leaning, progress > 0.05 {
+            ZStack(alignment: leaning == .yes ? .topLeading : .topTrailing) {
+                (leaning == .yes ? GS.primary : GS.mutedForeground).opacity(0.22 * progress)
+                Label(leaning == .yes ? (current?.card.primaryAction?.label ?? "Skip") : (current?.card.notNowAction?.label ?? "Skip"),
+                      systemImage: leaning == .yes ? "checkmark" : "clock")
+                    .font(GS.font(.headline, .bold))
+                    .foregroundStyle(leaning == .yes ? GS.primaryForeground : GS.card)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(leaning == .yes ? GS.primary : GS.mutedForeground))
+                    .padding(20)
+                    .opacity(progress)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                // Mostly vertical drags belong to the card's own scroll.
+                guard abs(value.translation.width) > abs(value.translation.height) || offset != .zero else { return }
+                offset = CGSize(width: value.translation.width, height: reduceMotion ? 0 : value.translation.height * 0.2)
+                armed = TriageVerdict.forDrag(offset.width)
+            }
+            .onEnded { _ in
+                let verdict = TriageVerdict.forDrag(offset.width)
+                armed = nil
+                if let verdict {
+                    act(verdict)
+                } else {
+                    withAnimation(.spring(duration: 0.3)) { offset = .zero }
+                }
+            }
+    }
+
+    // MARK: Buttons
+
+    private var buttons: some View {
+        let card = current?.card
+        let notNowLabel = card?.notNowAction?.label ?? "Skip"
+        let yesLabel = card?.primaryAction?.label ?? "Skip"
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            Button { act(.notNow) } label: {
+                Label(notNowLabel, systemImage: "clock")
+                    .font(GS.font(.body, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
+            Button { act(.yes) } label: {
+                Label(yesLabel, systemImage: card?.primaryAction?.input == nil ? "checkmark" : "square.and.pencil")
+                    .multilineTextAlignment(.center)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+            .accessibilityHint(card?.primaryAction?.description ?? "Moves on without sending anything")
+        }
+        .padding(12)
+        .gsGlass(cornerRadius: 28)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: Deciding
+
+    private func act(_ verdict: TriageVerdict) {
+        guard let decision = current else { return }
+        switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
+        case let .run(action):
+            decide(verdict, send: action, value: nil)
+        case let .ask(action):
+            withAnimation(.spring(duration: 0.3)) { offset = .zero }
+            pending = DecisionsView.PendingInput(decision: decision, action: action)
+        case let .open(href):
+            withAnimation(.spring(duration: 0.3)) { offset = .zero }
+            webPage = session.client.webURL(for: href).map(WebPage.init)
+        case .skip:
+            decide(verdict, send: nil, value: nil)
+        }
+    }
+
+    /// Sends in the background and moves to the next card at once. A failure
+    /// puts the card back at the end and shows why.
+    private func decide(_ verdict: TriageVerdict, send action: DecisionCardAction?, value: String?) {
+        guard let decision = current else { return }
+        if let action {
+            Task {
+                if await model.run(action, on: decision, value: value) {
+                    decided += 1
+                } else if model.actionError != nil {
+                    deck.append(decision)
+                }
+            }
+        }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                offset = .zero
+                index += 1
+            }
+        } else {
+            let direction: CGFloat = verdict == .yes ? 1 : -1
+            withAnimation(.easeIn(duration: 0.22)) {
+                offset = CGSize(width: direction * 700, height: offset.height + 40)
+            } completion: {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    offset = .zero
+                    index += 1
+                }
+            }
+        }
+    }
+
+    // MARK: Finish
+
+    private var finished: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 88, weight: .semibold))
+                .foregroundStyle(GS.primary)
+                .symbolEffect(.bounce, value: cleared)
+                .accessibilityHidden(true)
+            Text("All clear")
+                .font(GS.font(size: 32, .bold, relativeTo: .largeTitle))
+                .foregroundStyle(GS.foreground)
+                .accessibilityAddTraits(.isHeader)
+            Text("You went through every card. Your agents can carry on.")
+                .font(GS.font(.body))
+                .foregroundStyle(GS.mutedForeground)
+                .multilineTextAlignment(.center)
+            Spacer()
+            Button { dismiss() } label: {
+                Text("Done").frame(maxWidth: .infinity, minHeight: 56)
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+        }
+        .padding(24)
+        .onAppear { cleared = true }
+        .transition(.opacity)
+    }
+}
+
+/// One decision, large: what it is, what is asked, why, and the agent's pick.
+private struct TriageCard: View {
+    let decision: CompanyDecision
+    let showsCompany: Bool
+
+    private var card: DecisionCard { decision.card }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Text(card.kindLabel)
+                        .font(GS.font(size: 13, .semibold, relativeTo: .caption))
+                        .foregroundStyle(GS.foreground)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(GS.limeWash))
+                        .overlay(Capsule().strokeBorder(GS.border))
+                    if showsCompany {
+                        Text(decision.company.name)
+                            .font(GS.font(.caption))
+                            .foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                Text(card.title)
+                    .font(GS.font(size: 26, .bold, relativeTo: .title))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                Text(card.decision)
+                    .font(GS.font(size: 18, .medium, relativeTo: .body))
+                    .foregroundStyle(GS.foreground)
+                if let recommendation = card.recommendation, !recommendation.text.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "sparkles").foregroundStyle(GS.primary)
+                        Text("\(recommendation.by?.name ?? "The agent") recommends: \(recommendation.text)")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.foreground)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("WHY")
+                        .font(GS.font(.caption2, .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(GS.mutedForeground)
+                    Text(card.why.text)
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.foreground)
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(GS.card)
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(GS.border))
+        .overlay(alignment: .top) {
+            Rectangle().fill(GS.severity(card.severity)).frame(height: 5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
+    }
+}

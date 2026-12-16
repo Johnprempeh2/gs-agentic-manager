@@ -6,11 +6,13 @@ import UIKit
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, messages, chat, decisions, tasks, agents, blocked, empty, error
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// Workspace screens open from Today.
+    nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
 
     let screen: Screen
 
@@ -26,7 +28,9 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks: .tasks
-        case .agents: .agents
+        case .agents: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables: .today
+        case .inbox: .inbox
         default: .messages
         }
     }
@@ -44,6 +48,7 @@ struct DemoMode {
     @MainActor
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat
+        Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         return SessionStore(
@@ -73,6 +78,8 @@ private struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty) {
+            body = extra
         } else if path.hasSuffix("/agents") {
             body = Self.agents
         } else if path.hasSuffix("/chats") {

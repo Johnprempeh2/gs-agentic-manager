@@ -1,0 +1,133 @@
+#if DEBUG
+import Foundation
+
+/// Sample answers for the Workspace screens. Nil means "not mine".
+enum DemoWorkspace {
+    static func body(path: String, method: String, empty: Bool) -> String? {
+        let ago = DemoExtra.ago
+        if method == "POST" {
+            if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
+            if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            return nil
+        }
+        switch path {
+        case "/api/companies/c1/organisations":
+            return empty ? "[]" : organisations(ago)
+        case let p where p.hasPrefix("/api/companies/c1/organisations/"):
+            let id = String(p.split(separator: "/").last ?? "")
+            return organisationDetail(id: id, ago)
+        case "/api/companies/c1/pipelines":
+            return empty ? "[]" : "[\(pipeline(withStages: true, ago))]"
+        case "/api/pipelines/p1":
+            return pipeline(withStages: true, ago)
+        case "/api/pipelines/p1/cases":
+            return empty ? "[]" : deals(ago)
+        case "/api/companies/c1/projects":
+            return empty ? "[]" : projects
+        case "/api/companies/c1/goals":
+            return empty ? "[]" : "[\(goals.joined(separator: ","))]"
+        case let p where p.hasPrefix("/api/goals/"):
+            return goalDetail
+        case "/api/companies/c1/deliverables":
+            return empty ? #"{"deliverables":[],"total":0}"# : deliverables(ago)
+        default:
+            return nil
+        }
+    }
+
+    private static func organisations(_ ago: (TimeInterval) -> String) -> String {
+        """
+        [{"id":"o1","name":"Hult International","status":"client","website":"https://www.hult.edu","industry":"Education","country":"United Kingdom",
+          "domain":"hult.edu","phone":"+44 20 7341 8555","email":"partners@hult.edu","tags":["Innovation Day","Telesales"],"updatedAt":"\(ago(3600))",
+          "keyContacts":[{"id":"k1","name":"Sarah Okafor","role":"Head of Partnerships","email":"sarah@hult.edu","phone":"+44 7700 900123"}],"contactCount":3,
+          "pipelines":[{"caseId":"d4","pipelineId":"p1","pipelineName":"New business","stageId":"s4","stageName":"Negotiation"}]},
+         {"id":"o2","name":"Proviso","status":"client","website":"proviso.co.uk","industry":"Professional services","country":"United Kingdom",
+          "updatedAt":"\(ago(86_400))","keyContacts":[{"id":"k2","name":"Daniel Mensah","role":"Managing Director"}],"contactCount":1},
+         {"id":"o3","name":"T&EM","status":"prospect","industry":"Events","country":"Ghana","domain":"tem.events","updatedAt":"\(ago(7200))",
+          "pipelines":[{"caseId":"d2","pipelineId":"p1","pipelineName":"New business","stageId":"s3","stageName":"Proposal"}]},
+         {"id":"o4","name":"Northwind Logistics","status":"target","industry":"Logistics","country":"Netherlands"},
+         {"id":"o5","name":"Ashford Capital","status":"former","industry":"Finance","country":"United Kingdom"}]
+        """
+    }
+
+    private static func organisationDetail(id: String, _ ago: (TimeInterval) -> String) -> String {
+        let all = (try? JSONSerialization.jsonObject(with: Data(organisations(ago).utf8)) as? [[String: Any]]) ?? []
+        var org = all.first { $0["id"] as? String == id } ?? all.first ?? [:]
+        org["contacts"] = [
+            ["id": "k1", "name": "Sarah Okafor", "role": "Head of Partnerships", "email": "sarah@example.com", "phone": "+44 7700 900123"],
+            ["id": "k3", "name": "James Whitfield", "role": "Programme Director", "email": "james@example.com"],
+            ["id": "k4", "name": "Amara Boateng", "role": "Events Lead", "phone": "+44 7700 900456"],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: org)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    private static func pipeline(withStages: Bool, _ ago: (TimeInterval) -> String) -> String {
+        """
+        {"id":"p1","key":"new-business","name":"New business","description":"From first conversation to signed work.",
+         "stageCount":5,"openCaseCount":6,"attentionCount":2,"lastActivityAt":"\(ago(1800))","archivedAt":null,
+         "stages":[{"id":"s1","key":"lead","name":"Lead","position":0,"openCaseCount":2},
+                   {"id":"s2","key":"qualified","name":"Qualified","position":1,"openCaseCount":1},
+                   {"id":"s3","key":"proposal","name":"Proposal","position":2,"openCaseCount":2},
+                   {"id":"s4","key":"negotiation","name":"Negotiation","position":3,"openCaseCount":1},
+                   {"id":"s5","key":"won","name":"Won","kind":"terminal","position":4,"openCaseCount":0}]}
+        """
+    }
+
+    private static func deals(_ ago: (TimeInterval) -> String) -> String {
+        func deal(_ id: String, _ key: String, _ title: String, _ summary: String, _ stage: String, _ seconds: TimeInterval) -> String {
+            """
+            {"case":{"id":"\(id)","title":"\(title)","summary":"\(summary)","stageId":"\(stage)","caseKey":"\(key)","version":1,"updatedAt":"\(ago(seconds))"},
+             "stage":{"id":"\(stage)"},"stageEnteredAt":"\(ago(seconds))"}
+            """
+        }
+        return "[" + [
+            deal("d1", "NB-14", "Northwind AI readiness review", "Intro call booked with their COO.", "s1", 2 * 86_400),
+            deal("d6", "NB-17", "Ashford Capital re-engagement", "Former client; new CFO keen to talk.", "s1", 5 * 3600),
+            deal("d5", "NB-12", "Proviso agent rollout, phase 2", "Scope agreed in principle.", "s2", 4 * 86_400),
+            deal("d2", "NB-09", "T&EM event operations", "Proposal sent; waiting on budget sign-off.", "s3", 6 * 86_400),
+            deal("d3", "NB-11", "Hult telesales automation", "Second draft of the Q1 proposal.", "s3", 86_400),
+            deal("d4", "NB-05", "Hult Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400),
+        ].joined(separator: ",") + "]"
+    }
+
+    private static let projects = """
+    [{"id":"pr1","urlKey":"innovation-day","name":"Innovation Day","description":"Hult Innovation Day: agenda, decks and live demos.",
+      "status":"in_progress","targetDate":"2027-01-22","taskCount":24,"doneTaskCount":17},
+     {"id":"pr2","urlKey":"gsam-iphone","name":"GSAM iPhone app","description":"The native companion to GSAM.",
+      "status":"in_progress","targetDate":"2027-02-14","taskCount":40,"doneTaskCount":22},
+     {"id":"pr3","name":"Website refresh","status":"planned","taskCount":8,"doneTaskCount":0},
+     {"id":"pr4","name":"Proviso onboarding","status":"completed","taskCount":12,"doneTaskCount":12}]
+    """
+
+    private static let goals = [
+        #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"2027-03-31","targetValue":"5","currentValue":"3","unit":"clients","ragRollup":{"status":"green","red":0,"amber":0,"green":1},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
+        #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"2027-02-14","ragRollup":{"status":"amber","red":0,"amber":1,"green":0},"progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
+        #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
+        #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","targetValue":20,"currentValue":14,"unit":"calls","progress":{"percent":70,"done":7,"open":3,"blocked":0,"total":10}}"#,
+        #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
+    ]
+
+    private static var goalDetail: String {
+        let detail = goals[0].dropLast()
+        return detail + #","subGoals":[\#(goals[3])],"milestones":[{"id":"m1","identifier":"GRE-210","title":"Hult renewal signed","status":"done"},{"id":"m2","identifier":"GRE-233","title":"T&EM proposal accepted","status":"in_progress"},{"id":"m3","identifier":"GRE-240","title":"Northwind discovery call","status":"todo"}]}"#
+    }
+
+    private static func deliverables(_ ago: (TimeInterval) -> String) -> String {
+        func item(_ id: String, _ title: String, _ kind: String, _ stage: String, _ project: String, _ seconds: TimeInterval) -> String {
+            """
+            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)","appUrl":"/GRE/deliverables/\(id)",
+             "project":{"id":"pr1","name":"\(project)"},"createdByAgent":{"id":"ag2","name":"Mica"},"updatedAt":"\(ago(seconds))"}
+            """
+        }
+        let items = [
+            item("w1", "Innovation Day deck", "deck", "in_review", "Innovation Day", 3600),
+            item("w2", "Q1 proposal for Hult", "proposal", "approved", "Innovation Day", 5 * 3600),
+            item("w3", "T&EM event operations brief", "brief", "draft", "New business", 86_400),
+            item("w4", "iPhone app onboarding mockup", "mockup", "delivered", "GSAM iPhone app", 2 * 86_400),
+            item("w5", "Monthly agent spend report", "report", "delivered", "Operations", 3 * 86_400),
+            item("w6", "Follow-up email to Proviso", "email", "draft", "Proviso onboarding", 4 * 86_400),
+        ]
+        return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(items.count)}"#
+    }
+}
+#endif
