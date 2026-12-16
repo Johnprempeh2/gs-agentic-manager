@@ -29,13 +29,14 @@ struct TaskRow: Equatable, Hashable, Identifiable, Sendable {
 @Observable
 final class TasksModel {
     enum Filter: String, CaseIterable, Identifiable, Sendable {
-        case active, mine, done
+        case active, mine, blocked, done
 
         var id: String { rawValue }
         var label: String {
             switch self {
             case .active: "Active"
             case .mine: "Mine"
+            case .blocked: "Blocked"
             case .done: "Done"
             }
         }
@@ -44,6 +45,7 @@ final class TasksModel {
             switch self {
             case .active: ["todo", "in_progress", "in_review", "blocked"]
             case .mine: ["backlog", "todo", "in_progress", "in_review", "blocked"]
+            case .blocked: ["blocked"]
             case .done: ["done"]
             }
         }

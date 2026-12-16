@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     enum Tab: String {
-        case messages, needsYou, tasks, agents, blocked
+        case messages, needsYou, tasks, agents
     }
 
     let store: SessionStore
@@ -11,7 +11,6 @@ struct HomeView: View {
     @State private var decisions: DecisionsModel
     @State private var tasks: TasksModel
     @State private var agents: AgentsModel
-    @State private var blocked: CompanyListModel<BlockedWorkItem>
     @State private var messages: ConversationsModel
 
     init(store: SessionStore, session: Session, tab: Tab = .messages) {
@@ -21,7 +20,6 @@ struct HomeView: View {
         _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: { store.sessionEnded() }))
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
-        _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
 
@@ -48,21 +46,6 @@ struct HomeView: View {
                 .tabItem { Label("Agents", systemImage: "person.3") }
                 .tag(Tab.agents)
 
-            NavigationStack {
-                CompanyList(
-                    model: blocked,
-                    emptyTitle: "Nothing is blocked",
-                    emptySymbol: "checkmark.seal",
-                    emptyMessage: "No task is waiting on someone else."
-                ) { company, item in
-                    BlockedRow(item: item, url: session.client.webURL(for: issuePath(company: company, issue: item.issue)))
-                }
-                .navigationTitle("Blocked")
-                .toolbar { accountMenu }
-            }
-            .tabItem { Label("Blocked", systemImage: "hand.raised") }
-            .badge(blocked.totalCount)
-            .tag(Tab.blocked)
         }
         .tint(GS.primary)
         .environment(\.gsamClient, session.client)

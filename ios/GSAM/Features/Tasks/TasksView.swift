@@ -11,6 +11,7 @@ struct TasksView: View {
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
+    @State private var statusChanges = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -41,6 +42,7 @@ struct TasksView: View {
                 }
         }
         .task(id: model.filter) { await model.load() }
+        .sensoryFeedback(.success, trigger: statusChanges)
     }
 
     private var content: some View {
@@ -61,6 +63,18 @@ struct TasksView: View {
             ForEach(model.visible) { row in
                 NavigationLink(value: row) {
                     TaskRowView(row: row, showsCompany: session.companies.count > 1)
+                }
+                // One thumb: swipe left to finish a task without opening it.
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    if row.task.status != "done" {
+                        Button {
+                            statusChanges += 1
+                            Task { await model.setStatus("done", for: row) }
+                        } label: {
+                            Label("Done", systemImage: "checkmark")
+                        }
+                        .tint(GS.primary)
+                    }
                 }
                 .listRowBackground(GS.background)
                 .listRowSeparatorTint(GS.border)
@@ -101,6 +115,7 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Nothing in progress"
         case .mine: "Nothing on your plate"
+        case .blocked: "Nothing is blocked"
         case .done: "Nothing done yet"
         }
     }
@@ -109,6 +124,7 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Tap New task to give an agent something to do."
         case .mine: "Tasks assigned to you show here."
+        case .blocked: "Tasks waiting on someone show here."
         case .done: "Finished tasks show here."
         }
     }
@@ -228,6 +244,7 @@ struct TaskDetailView: View {
     /// The status picked here, so the card changes at once even for a task
     /// outside the current list.
     @State private var status: String?
+    @State private var statusChanges = 0
 
     var body: some View {
         var current = model.row(id: row.id) ?? row
@@ -238,12 +255,14 @@ struct TaskDetailView: View {
             header: AnyView(TaskCard(row: current) { newStatus in
                 let before = current.task.status
                 status = newStatus
+                statusChanges += 1
                 Task {
                     if await !model.setStatus(newStatus, for: current) { status = before }
                 }
             }),
             composerPrompt: "Comment"
         )
+        .sensoryFeedback(.success, trigger: statusChanges)
     }
 
     private var conversation: Conversation {

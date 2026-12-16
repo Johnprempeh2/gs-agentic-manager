@@ -22,7 +22,7 @@ struct DemoMode {
 
     var tab: HomeView.Tab {
         switch screen {
-        case .blocked: .blocked
+        case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks: .tasks
         case .agents: .agents
