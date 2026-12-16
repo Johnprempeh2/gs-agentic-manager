@@ -52,6 +52,40 @@ enum AppLink: Hashable, Identifiable {
         }
     }
 
+    /// A link tapped in a message: GSAM paths (relative, or on `server`) and
+    /// `agent://` mentions open in the app; nil leaves the URL to the system.
+    init?(opening url: URL, server: URL?) {
+        if url.scheme == "agent" {
+            guard let id = url.host(), !id.isEmpty else { return nil }
+            self = .agent(prefix: nil, id: id)
+            return
+        }
+        let onServer = (url.scheme == "http" || url.scheme == "https") && url.host() != nil && url.host() == server?.host()
+        guard url.scheme == nil || onServer else { return nil }
+        self.init(href: url.absoluteString, server: server)
+    }
+
+    /// Turns bare task ids ("GRE-1234") whose prefix is one of `prefixes`
+    /// into Markdown links to the task. Leaves links, URLs and code alone.
+    static func linkifyTaskIds(_ text: String, prefixes: Set<String>) -> String {
+        guard !prefixes.isEmpty else { return text }
+        let pattern = #"(\[[^\]]*\]\([^)]*\)|`[^`\n]*`|[a-z][a-z0-9+.-]*://\S+)|(?<![\w/-])([A-Z]{2,6})-(\d+)(?![\w-])"#
+        let regex = try! NSRegularExpression(pattern: pattern)
+        let source = text as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            guard match.range(at: 1).location == NSNotFound else { continue }
+            let prefix = source.substring(with: match.range(at: 2))
+            guard prefixes.contains(prefix) else { continue }
+            let id = source.substring(with: match.range)
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            result += "[\(id)](/\(prefix)/issues/\(id))"
+            last = match.range.location + match.range.length
+        }
+        return result + source.substring(from: last)
+    }
+
     var tabURL: URL? {
         if case let .tab(name) = self { return URL(string: "gsam://\(name)") }
         return nil

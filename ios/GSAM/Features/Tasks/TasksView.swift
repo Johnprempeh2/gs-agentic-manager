@@ -267,31 +267,81 @@ struct TaskDetailView: View {
     let model: TasksModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
-    /// The status picked here, so the card changes at once even for a task
+    /// What was changed here, so the card changes at once even for a task
     /// outside the current list.
-    @State private var status: String?
-    @State private var statusChanges = 0
+    @State private var local: TaskRow?
+    @State private var chat: ChatModel
+    @State private var changes = 0
+    @State private var nudge: NudgeState = .ready
+    @State private var nudgeFailures = 0
 
-    var body: some View {
-        var current = model.row(id: row.id) ?? row
-        if let status { current.task = current.task.with(status: status) }
-        return ChatView(
-            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-            showsCompany: session.companies.count > 1,
-            header: AnyView(TaskCard(row: current) { newStatus in
-                let before = current.task.status
-                status = newStatus
-                statusChanges += 1
-                Task {
-                    if await !model.setStatus(newStatus, for: current) { status = before }
-                }
-            }),
-            composerPrompt: "Comment"
-        )
-        .sensoryFeedback(.success, trigger: statusChanges)
+    enum NudgeState { case ready, sending, sent }
+
+    init(row: TaskRow, model: TasksModel, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.row = row
+        self.model = model
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _chat = State(initialValue: ChatModel(conversation: Self.conversation(for: row), session: session, onSessionEnded: onSessionEnded))
     }
 
-    private var conversation: Conversation {
+    var body: some View {
+        let current = local ?? model.row(id: row.id) ?? row
+        return ChatView(
+            model: chat,
+            showsCompany: session.companies.count > 1,
+            header: AnyView(TaskCard(
+                row: current,
+                agents: model.agents(for: row.company),
+                me: (session.account.userId, session.account.user?.name ?? "Me"),
+                nudge: current.canNudge ? nudge : nil,
+                onStatus: { status in
+                    var edited = current
+                    edited.task.status = status
+                    change(to: edited) { await model.setStatus(status, for: current) }
+                },
+                onPriority: { priority in
+                    var edited = current
+                    edited.task.priority = priority
+                    change(to: edited) { await model.setPriority(priority, for: current) }
+                },
+                onAssign: { agent, userId in
+                    change(to: current.assigned(agent: agent, userId: userId)) {
+                        await model.assign(current, agent: agent, userId: userId)
+                    }
+                },
+                onNudge: { Task { await sendNudge(current) } }
+            )),
+            composerPrompt: "Comment"
+        )
+        .sensoryFeedback(.success, trigger: changes)
+        .sensoryFeedback(.error, trigger: nudgeFailures)
+        .task { await model.loadAgents(for: row.company) }
+    }
+
+    /// Shows the change at once; puts the card back if the server says no
+    /// (the model surfaces the reason).
+    private func change(to edited: TaskRow, _ save: @escaping () async -> Bool) {
+        let previous = local
+        local = edited
+        changes += 1
+        Task { if await !save() { local = previous } }
+    }
+
+    /// A short comment that @mentions the agent, which wakes it on the task.
+    private func sendNudge(_ row: TaskRow) async {
+        guard let text = row.nudgeText, nudge == .ready else { return }
+        nudge = .sending
+        if await chat.post(text) {
+            nudge = .sent
+            changes += 1
+        } else {
+            nudge = .ready
+            nudgeFailures += 1
+        }
+    }
+
+    private static func conversation(for row: TaskRow) -> Conversation {
         Conversation(
             id: "task:\(row.id)",
             kind: .group,
@@ -314,7 +364,15 @@ struct TaskDetailView: View {
 
 struct TaskCard: View {
     let row: TaskRow
+    var agents: [Agent] = []
+    /// The signed-in user's id and name, for "Me".
+    var me: (id: String, name: String)? = nil
+    /// Nudge's state when an agent holds the task and is not on it; nil hides it.
+    var nudge: TaskDetailView.NudgeState? = nil
     let onStatus: (String) -> Void
+    var onPriority: (String) -> Void = { _ in }
+    var onAssign: (Agent?, String?) -> Void = { _, _ in }
+    var onNudge: () -> Void = {}
     @State private var expanded = false
 
     var body: some View {
@@ -333,25 +391,69 @@ struct TaskCard: View {
                 } label: {
                     HStack(spacing: 4) {
                         TaskStatusLabel(status: row.task.status)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(GS.mutedForeground)
+                        chevron
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
 
-                if let name = row.assigneeName {
+                Menu {
+                    Picker("Priority", selection: Binding(get: { row.task.priority ?? "medium" }, set: { onPriority($0) })) {
+                        ForEach(TaskItem.priorityOrder, id: \.self) { priority in
+                            Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Label((row.task.priority ?? "medium").capitalized, systemImage: TaskItem.prioritySymbol(row.task.priority))
+                            .font(GS.font(size: 12, .medium, relativeTo: .caption))
+                            .foregroundStyle(row.task.priority == "critical" ? GS.destructive : GS.foreground)
+                        chevron
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
+                        if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
+                        ForEach(agents) { Text($0.name).tag("agent:\($0.id)") }
+                        Text("Nobody").tag("")
+                    }
+                } label: {
                     HStack(spacing: 6) {
-                        Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
-                        Text(row.isWorking ? "\(name) is working" : name)
-                            .lineLimit(1)
+                        if let name = row.assigneeName {
+                            Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                            Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
+                        } else {
+                            Text("Nobody has it").foregroundStyle(GS.mutedForeground)
+                        }
+                        chevron
                     }
                     .font(GS.font(.subheadline, .medium))
                     .foregroundStyle(GS.foreground)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Assigned to \(row.assigneeName ?? "nobody"). Change")
+
                 Spacer(minLength: 0)
+
+                if let nudge {
+                    Button(action: onNudge) {
+                        Label(nudge == .sent ? "Nudged" : "Nudge", systemImage: nudge == .sent ? "checkmark" : "bell")
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(nudge == .sent ? GS.mutedForeground : GS.primary)
+                            .frame(minHeight: 44)
+                    }
+                    .disabled(nudge != .ready)
+                    .accessibilityHint("Asks \(row.assigneeName ?? "the agent") for an update")
+                }
             }
 
             if let description = row.task.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
@@ -376,8 +478,33 @@ struct TaskCard: View {
         .padding(.top, 8)
     }
 
+    private var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(GS.mutedForeground)
+    }
+
+    private var assigneeTag: String {
+        if let id = row.task.assigneeAgentId { return "agent:\(id)" }
+        if let id = row.task.assigneeUserId { return "user:\(id)" }
+        return ""
+    }
+
+    private func assign(_ tag: String) {
+        guard tag != assigneeTag else { return }
+        if tag.hasPrefix("agent:") {
+            let id = String(tag.dropFirst(6))
+            onAssign(agents.first { $0.id == id }, nil)
+        } else if tag.hasPrefix("user:") {
+            onAssign(nil, String(tag.dropFirst(5)))
+        } else {
+            onAssign(nil, nil)
+        }
+    }
+
     private func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        let text = AppLink.linkifyTaskIds(text, prefixes: Set([row.company.issuePrefix].compactMap { $0 }))
+        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
     }
 }

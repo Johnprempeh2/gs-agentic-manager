@@ -27,8 +27,8 @@ final class ChatModel {
     private(set) var loadError: String?
     var draft = ""
 
-    @ObservationIgnored private let session: Session
-    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored let session: Session
+    @ObservationIgnored let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private let pollInterval: Duration
 
     init(
@@ -97,10 +97,19 @@ final class ChatModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""
+        await post(text)
+    }
+
+    /// Sends `text` without touching the draft (a task's Nudge). True once it is sent.
+    @discardableResult
+    func post(_ text: String) async -> Bool {
         let requestId = UUID().uuidString
         messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending))
-        await deliver(text, requestId: requestId)
+        return await deliver(text, requestId: requestId)
     }
+
+    /// Company issue prefixes ("GRE"), so task ids in messages become links.
+    var issuePrefixes: Set<String> { Set(session.companies.compactMap(\.issuePrefix)) }
 
     func retry(_ message: Message) async {
         guard case .failed = message.status, let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -108,7 +117,8 @@ final class ChatModel {
         await deliver(message.body, requestId: message.id)
     }
 
-    private func deliver(_ text: String, requestId: String) async {
+    @discardableResult
+    private func deliver(_ text: String, requestId: String) async -> Bool {
         do {
             let issueId = try await chatIssueId()
             let comment = try await session.client.postComment(issueId: issueId, body: text, clientRequestId: requestId)
@@ -117,12 +127,15 @@ final class ChatModel {
                 let insertAt = messages.firstIndex(where: { $0.status != .sent }) ?? messages.endIndex
                 messages.insert(sent, at: insertAt)
             }
+            return true
         } catch GSAMError.signedOut {
             onSessionEnded()
+            return false
         } catch {
             if let index = messages.firstIndex(where: { $0.id == requestId }) {
                 messages[index].status = .failed(error.localizedDescription)
             }
+            return false
         }
     }
 

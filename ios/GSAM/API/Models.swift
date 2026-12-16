@@ -285,10 +285,10 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let identifier: String?
     let title: String
     let description: String?
-    let status: String
-    let priority: String?
-    let assigneeAgentId: String?
-    let assigneeUserId: String?
+    var status: String
+    var priority: String?
+    var assigneeAgentId: String?
+    var assigneeUserId: String?
     /// Set while an agent is working on it right now.
     let executionRunId: String?
     let updatedAt: Date
