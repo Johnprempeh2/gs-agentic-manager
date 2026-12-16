@@ -4,7 +4,8 @@ import { agentChatsApi } from "@/api/agentChats";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
 import { teamChatsApi } from "@/api/teamChats";
-import { leadChatHref, resolveLeadAgent } from "@/components/MobileEverestButton";
+import { resolveDefaultChatAgent } from "@greatstone/shared";
+import { leadChatHref } from "@/components/MobileEverestButton";
 import { useCompany } from "@/context/CompanyContext";
 import { shellLaneQueryFn } from "@/lib/shell-boot";
 import {
@@ -28,7 +29,7 @@ import { useTeamChatEnabled } from "./useTeamChatEnabled";
  * pins live in the saved sidebar layout, so both follow the reader across devices.
  */
 export function useConversations() {
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, selectedCompany } = useCompany();
   const companyId = selectedCompanyId ?? "";
   const session = useQuery({ queryKey: queryKeys.auth.session, queryFn: () => authApi.getSession() });
   const userId = session.data?.user?.id ?? session.data?.session?.userId ?? null;
@@ -56,7 +57,12 @@ export function useConversations() {
   const starMutation = useResourceMembershipMutation(selectedCompanyId);
   const layout = useSidebarLayout();
 
-  const lead = useMemo(() => (agents.data ? resolveLeadAgent(agents.data) : null), [agents.data]);
+  // The default chat agent heads the list (GRE-8806); the lead when none is set.
+  const defaultChatAgentId = selectedCompany?.defaultChatAgentId ?? null;
+  const lead = useMemo(
+    () => (agents.data ? resolveDefaultChatAgent(agents.data, defaultChatAgentId)?.agent ?? null : null),
+    [agents.data, defaultChatAgentId],
+  );
   const stars = memberships.data?.starredAgentIds;
   const pinnedChats = layout.saved.pinnedChats;
   const pinnedKeys = useMemo(

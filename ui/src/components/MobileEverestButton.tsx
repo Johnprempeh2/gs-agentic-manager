@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { resolveDefaultChatAgent, resolveLeadAgent } from "@greatstone/shared";
 import { Link, useLocation } from "@/lib/router";
 import { agentsApi } from "../api/agents";
 import { useCompany } from "../context/CompanyContext";
@@ -9,26 +10,11 @@ import { useSidebar } from "../context/SidebarContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AgentAvatar } from "./AgentAvatar";
 
-type LeadCandidate = { id: string; role?: string | null; status?: string | null; reportsTo?: string | null };
-
 /**
- * The team's lead: a `ceo` agent if there is one, else the top of the org
- * chart (no manager) with the most direct reports. Everest in Greatstone's
- * team; whoever leads on a client install.
+ * The team's lead (shared with the server, GRE-8806): a `ceo` agent, else the
+ * top of the org chart with the most direct reports.
  */
-export function resolveLeadAgent<T extends LeadCandidate>(agents: readonly T[]): T | null {
-  const active = agents.filter((agent) => agent.status !== "terminated");
-  const ceo = active.find((agent) => agent.role === "ceo");
-  if (ceo) return ceo;
-  const reports = new Map<string, number>();
-  for (const agent of active) {
-    if (agent.reportsTo) reports.set(agent.reportsTo, (reports.get(agent.reportsTo) ?? 0) + 1);
-  }
-  const roots = active
-    .filter((agent) => !agent.reportsTo && (reports.get(agent.id) ?? 0) > 0)
-    .sort((a, b) => (reports.get(b.id) ?? 0) - (reports.get(a.id) ?? 0));
-  return roots[0] ?? null;
-}
+export { resolveLeadAgent };
 
 /**
  * Phone header shortcut to the lead agent's chat (Everest): one tap from any
@@ -41,15 +27,19 @@ export function isChatWith(pathname: string, agent: { id: string; name?: string 
   return ref === agent.id || ref === agentRouteRef(agent);
 }
 
-/** The company's lead agent (Everest), or null while loading or when there is none. */
+/**
+ * The agent a new chat opens with: the company's default chat agent when set
+ * and able to chat, else the lead (Everest). Null while loading or when there
+ * is none.
+ */
 export function useLeadAgent() {
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, selectedCompany } = useCompany();
   const { data: agents } = useQuery({
     queryKey: queryKeys.agents.list(selectedCompanyId!),
     queryFn: () => agentsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
-  return agents ? resolveLeadAgent(agents) : null;
+  return agents ? resolveDefaultChatAgent(agents, selectedCompany?.defaultChatAgentId)?.agent ?? null : null;
 }
 
 /** Where "Ask Everest" goes: the lead agent's chat. */
