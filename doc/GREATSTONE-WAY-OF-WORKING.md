@@ -45,7 +45,11 @@ to it.
    answers `/api/health` and prints its URL (exit 0), or exits 1 with the last
    25 log lines when the start died or the timeout (`--timeout-seconds`,
    default 900) passed. Do not arm a background monitor instead (GRE-7523).
-   Stop it when you are done, from the
+   To check something as the owner, start it authenticated
+   (`BETTER_AUTH_SECRET=<random> pnpm dev:once --data-dir ./tmp/sandbox --authenticated-private`)
+   and run `pnpm sandbox:seed --url <sandbox url>`: it signs up an owner, claims
+   the board, makes a company and its lead agent, and saves the owner's cookie
+   and the ids in `tmp/sandbox/seed.json` (GRE-8840). Stop it when you are done, from the
    worktree root, with `pnpm dev:stop --data-dir ./tmp/sandbox` (the same
    `--data-dir` you started it with; it stops only the services registered for
    this worktree), or with `kill <pid>` using the runner PID you recorded
