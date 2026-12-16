@@ -91,6 +91,9 @@ struct TodayView: View {
         async let d: Void = messages.load()
         async let e: Void = inbox.load()
         _ = await (a, b, c, d, e)
+        if case let .loaded(rows) = agents.state {
+            LiveActivityController.sync(rows: rows, decisions: decisions.count)
+        }
     }
 
     // MARK: Header

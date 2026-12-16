@@ -41,5 +41,8 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Agents at work on the Lock Screen and in the Dynamic Island. -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 </dict>
 </plist>

@@ -6,6 +6,7 @@ import WidgetKit
 struct GSAMWidgetBundle: WidgetBundle {
     var body: some Widget {
         NeedsYouWidget()
+        AgentLiveActivity()
     }
 }
 

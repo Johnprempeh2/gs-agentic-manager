@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var checkResult: String?
     @State private var confirmingSignOut = false
+    @AppStorage(LiveActivityController.enabledKey) private var liveActivity = true
 
     var body: some View {
         NavigationStack {
@@ -89,6 +90,18 @@ struct SettingsView: View {
                     Text("Alerts")
                 } footer: {
                     Text("GSAM checks for new decisions in the background and lets you approve from the alert. The app icon shows how many wait on you.")
+                }
+
+                Section {
+                    Toggle(isOn: $liveActivity) {
+                        Label("Agents at work", systemImage: "sparkles")
+                    }
+                    .tint(GS.primary)
+                    .onChange(of: liveActivity) { if !liveActivity { LiveActivityController.endAll() } }
+                } header: {
+                    Text("Lock Screen")
+                } footer: {
+                    Text("Shows who is working and on what, with a live timer, on the Lock Screen and in the Dynamic Island.")
                 }
 
                 Section("Appearance") {
