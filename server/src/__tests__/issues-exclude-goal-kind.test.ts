@@ -83,6 +83,52 @@ describeEmbeddedPostgres("issue list excludeGoalKind and excludeOriginKindPrefix
     expect(listIds(res.body)).toEqual([ids.normal, ids.goalTask, ids.plainGoalTask].sort());
   });
 
+  // GRE-8882: the comma list was used as one literal prefix and left out nothing.
+  it("excludeOriginKindPrefix takes a comma list and leaves out every listed prefix", async () => {
+    const { companyId, app, ids } = await seed();
+    const [chat] = await ctx.db.insert(issues).values({
+      companyId, title: "Chat task", status: "todo", originKind: "chat_channel",
+    }).returning();
+    const all = await request(app).get(`/api/companies/${companyId}/issues?projectId=none`).expect(200);
+    expect(listIds(all.body)).toContain(chat!.id);
+    const single = await request(app)
+      .get(`/api/companies/${companyId}/issues?projectId=none&excludeOriginKindPrefix=chat_channel`)
+      .expect(200);
+    expect(listIds(single.body)).toEqual([ids.normal, ids.goalTask, ids.kpiAlert, ids.plainGoalTask, ids.otherOrigin].sort());
+    const res = await request(app)
+      .get(`/api/companies/${companyId}/issues?projectId=none&excludeOriginKindPrefix=strategy_board_,chat_channel`)
+      .expect(200);
+    expect(listIds(res.body)).toEqual([ids.normal, ids.goalTask, ids.plainGoalTask].sort());
+  });
+
+  it("rejects an empty item in the excludeOriginKindPrefix list", async () => {
+    const { companyId, app } = await seed();
+    for (const value of ["strategy_board_,", ",chat_channel", "a,,b", "a,%20"]) {
+      const res = await request(app)
+        .get(`/api/companies/${companyId}/issues?excludeOriginKindPrefix=${value}`)
+        .expect(400);
+      expect(res.body.error).toContain("excludeOriginKindPrefix");
+    }
+    await request(app)
+      .get(`/api/companies/${companyId}/issues/count?attention=blocked&excludeOriginKindPrefix=a,,b`)
+      .expect(400);
+  });
+
+  // GRE-8882: the list `goalKind` is the linked goal's kind (documented in the API reference).
+  it("list goalKind is the linked goal's kind and the single-issue read omits it", async () => {
+    const { companyId, app, ids } = await seed();
+    const list = await request(app).get(`/api/companies/${companyId}/issues?projectId=none`).expect(200);
+    const kinds = Object.fromEntries(
+      (list.body as Array<{ id: string; goalKind: string | null }>).map((issue) => [issue.id, issue.goalKind]),
+    );
+    expect(kinds[ids.normal]).toBe("vision");
+    expect(kinds[ids.goalTask]).toBe("objective");
+    expect(kinds[ids.otherOrigin]).toBeNull();
+    const one = await request(app).get(`/api/issues/${ids.normal}`).expect(200);
+    expect(one.body.goalId).toBeTruthy();
+    expect(one.body.goalKind).toBeUndefined();
+  });
+
   it("returns every task when the new params are absent", async () => {
     const { companyId, app, ids } = await seed();
     const res = await request(app).get(`/api/companies/${companyId}/issues?projectId=none`).expect(200);
@@ -94,7 +140,7 @@ describeEmbeddedPostgres("issue list excludeGoalKind and excludeOriginKindPrefix
     const svc = issueService(ctx.db);
     expect(await svc.count(companyId, { projectId: null, excludeGoalKinds: ["objective", "kpi"] })).toBe(3);
     expect(await svc.count(companyId, {
-      projectId: null, excludeGoalKinds: ["objective", "kpi"], excludeOriginKindPrefix: "strategy_board_",
+      projectId: null, excludeGoalKinds: ["objective", "kpi"], excludeOriginKindPrefixes: ["strategy_board_"],
     })).toBe(2);
     // The count route only serves attention=blocked; it accepts and checks the param too.
     await request(app)

@@ -3628,6 +3628,17 @@ function parseGoalKindListQuery(value: unknown): GoalKind[] | null | undefined {
     : null;
 }
 
+const EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR =
+  "excludeOriginKindPrefix must be a comma-separated list of origin kind prefixes with no empty items";
+
+/** `undefined` when absent, `null` when any comma-separated item is empty. */
+function parseOriginKindPrefixListQuery(value: unknown): string[] | null | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  const prefixes = value.split(",").map((prefix) => prefix.trim());
+  return prefixes.every(Boolean) ? [...new Set(prefixes)] : null;
+}
+
 function toCompactIssue(issue: any): CompactIssue {
   return {
     externalConversationState: issue.externalConversationState ?? null,
@@ -9257,6 +9268,7 @@ export function issueRoutes(
     );
     const work = parseIssueWorkQuery(req.query.work);
     const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
+    const excludeOriginKindPrefixes = parseOriginKindPrefixListQuery(req.query.excludeOriginKindPrefix);
     const includeLiveDescendantSummary = parseOptionalBooleanQuery(
       req.query.includeLiveDescendantSummary,
     );
@@ -9384,6 +9396,10 @@ export function issueRoutes(
       res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
       return;
     }
+    if (excludeOriginKindPrefixes === null) {
+      res.status(400).json({ error: EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR });
+      return;
+    }
     if (includeLiveDescendantSummary === null) {
       res.status(400).json({
         error:
@@ -9450,7 +9466,7 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
-      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeOriginKindPrefixes,
       excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
@@ -9655,6 +9671,7 @@ export function issueRoutes(
     );
     const work = parseIssueWorkQuery(req.query.work);
     const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
+    const excludeOriginKindPrefixes = parseOriginKindPrefixListQuery(req.query.excludeOriginKindPrefix);
     if (attention !== "blocked") {
       res
         .status(400)
@@ -9681,6 +9698,10 @@ export function issueRoutes(
       res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
       return;
     }
+    if (excludeOriginKindPrefixes === null) {
+      res.status(400).json({ error: EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR });
+      return;
+    }
 
     const blockedCountFilters = {
       attention: "blocked",
@@ -9698,7 +9719,7 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
-      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeOriginKindPrefixes,
       excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
