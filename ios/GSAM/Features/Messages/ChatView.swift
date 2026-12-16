@@ -71,16 +71,28 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(model.conversation.name).font(GS.font(.headline, .bold))
-                    HStack(spacing: 4) {
-                        if model.conversation.isWorking {
-                            Circle().fill(GS.live).frame(width: 6, height: 6)
+                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
+                HStack(spacing: 8) {
+                    Avatar(
+                        name: model.conversation.name,
+                        symbol: model.conversation.kind == .group ? "person.2" : nil,
+                        imagePath: model.conversation.avatarPath,
+                        size: 32,
+                        live: model.conversation.isWorking
+                    )
+                    .dynamicTypeSize(.large)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if model.conversation.isWorking {
+                                Circle().fill(GS.live).frame(width: 6, height: 6)
+                            }
+                            Text(headerSubtitle).lineLimit(1)
                         }
-                        Text(headerSubtitle)
+                        .font(GS.font(.caption2))
+                        .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                     }
-                    .font(GS.font(.caption2))
-                    .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                 }
                 .accessibilityElement(children: .combine)
             }
