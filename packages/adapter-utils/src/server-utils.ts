@@ -18,6 +18,7 @@ import { projectAgentInheritedHostEnv, stripServerAuthorityEnv } from "./agent-h
 export {
   AGENT_INHERIT_ENV_KEYS_VAR,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   projectAgentInheritedHostEnv,
   stripServerAuthorityEnv,
 } from "./agent-host-env.js";

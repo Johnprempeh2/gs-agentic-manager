@@ -189,13 +189,17 @@ function bedrockModeEnabled(env: NodeJS.ProcessEnv): boolean {
  * Project the server environment onto the closed set a local agent process may
  * inherit. `explicitEnv` is the adapter/runtime env the caller will merge on
  * top; it only decides whether Bedrock mode is on (so AWS keys are needed).
+ * `includeProviderCredentials: false` drops provider and AWS keys, for a
+ * command that runs on an SSH or sandbox target.
  */
 export function projectAgentInheritedHostEnv(
   serverEnv: NodeJS.ProcessEnv,
   explicitEnv: NodeJS.ProcessEnv = {},
+  options: { includeProviderCredentials?: boolean } = {},
 ): Record<string, string> {
   const operatorKeys = readOperatorAllowedKeys(serverEnv);
-  const bedrock = bedrockModeEnabled(serverEnv) || bedrockModeEnabled(explicitEnv);
+  const providers = options.includeProviderCredentials !== false;
+  const bedrock = providers && (bedrockModeEnabled(serverEnv) || bedrockModeEnabled(explicitEnv));
   const projected: Record<string, string> = {};
   for (const [key, value] of Object.entries(serverEnv)) {
     if (typeof value !== "string") continue;
@@ -208,6 +212,8 @@ export function projectAgentInheritedHostEnv(
       AGENT_INHERITED_RUNTIME_ENV_KEYS.has(fromLegacyEnvKey(key)) ||
       (bedrock && AGENT_BEDROCK_AWS_ENV_KEYS.has(upper)) ||
       (operatorKeys.has(upper) && !fromLegacyEnvKey(key).startsWith("GSAM_"));
+    // Not even the operator list puts server credentials on a remote command.
+    if (!providers && (AGENT_INHERITED_PROVIDER_ENV_KEYS.has(upper) || AGENT_BEDROCK_AWS_ENV_KEYS.has(upper))) continue;
     if (allowed) projected[key] = value;
   }
   return projected;
@@ -224,6 +230,27 @@ export function mergeAgentHostEnv(
   serverEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const merged: Record<string, string> = { ...projectAgentInheritedHostEnv(serverEnv, explicitEnv) };
+  for (const [key, value] of Object.entries(explicitEnv)) {
+    if (typeof value === "string") merged[key] = value;
+  }
+  stripServerAuthorityEnv(merged, serverEnv);
+  return merged;
+}
+
+/**
+ * The env for a command an adapter runs on an SSH or sandbox target (command
+ * checks, installs, environment tests). Same allowlist as `mergeAgentHostEnv`,
+ * but the server's provider keys stay on the server: they belong to this
+ * machine, not the target. A credential bound for the run arrives in
+ * `explicitEnv` and is kept. Upstream #25479.
+ */
+export function mergeRemoteAgentHostEnv(
+  explicitEnv: NodeJS.ProcessEnv,
+  serverEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const merged: Record<string, string> = {
+    ...projectAgentInheritedHostEnv(serverEnv, explicitEnv, { includeProviderCredentials: false }),
+  };
   for (const [key, value] of Object.entries(explicitEnv)) {
     if (typeof value === "string") merged[key] = value;
   }

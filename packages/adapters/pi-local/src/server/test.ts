@@ -8,6 +8,7 @@ import {
   parseObject,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import {
   asStringArray,
@@ -126,7 +127,10 @@ export async function testEnvironment(
   for (const [key, value] of Object.entries(envConfig)) {
     if (typeof value === "string") env[key] = value;
   }
-  const runtimeEnv = normalizeEnv(ensurePathInEnv(mergeAgentHostEnv(env)));
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
+  const runtimeEnv = normalizeEnv(ensurePathInEnv(
+    targetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+  ));
 
   const cwdInvalid = checks.some((check) => check.code === "pi_cwd_invalid");
   if (cwdInvalid) {
