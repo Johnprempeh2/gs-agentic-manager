@@ -1066,6 +1066,124 @@ describe("issue execution policy routes", () => {
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
+  // GRE-8892: a monitor-only PATCH used to replace the whole policy, drop the
+  // review stage and send the task back to the builder (GRE-8796).
+  describe("executionPolicy PATCH without a stages key", () => {
+    const reviewerAgentId = "33333333-3333-4333-8333-333333333333";
+    const builderAgentId = "44444444-4444-4444-8444-444444444444";
+    const stageId = "11111111-1111-4111-8111-111111111111";
+    const reviewPolicy = () => normalizeIssueExecutionPolicy({
+      stages: [
+        {
+          id: stageId,
+          type: "review",
+          participants: [{ type: "agent", agentId: reviewerAgentId }],
+        },
+      ],
+    })!;
+    const inReviewIssue = () => ({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      companyId: "company-1",
+      status: "in_review",
+      assigneeAgentId: reviewerAgentId,
+      assigneeUserId: null,
+      createdByUserId: "local-board",
+      identifier: "PAP-1020",
+      title: "Waiting on CI under review",
+      executionPolicy: reviewPolicy(),
+      executionState: {
+        status: "pending",
+        currentStageId: stageId,
+        currentStageIndex: 0,
+        currentStageType: "review",
+        currentParticipant: { type: "agent", agentId: reviewerAgentId },
+        returnAssignee: { type: "agent", agentId: builderAgentId },
+        completedStageIds: [],
+        lastDecisionId: null,
+        lastDecisionOutcome: null,
+      },
+      monitorAttemptCount: 0,
+      monitorNextCheckAt: null,
+      monitorLastTriggeredAt: null,
+      monitorNotes: null,
+      monitorScheduledBy: null,
+    });
+    const reviewerActor: TestActor = {
+      type: "agent",
+      agentId: reviewerAgentId,
+      companyId: "company-1",
+      runId: "55555555-5555-4555-8555-555555555555",
+    };
+
+    function patchIssue(issue: ReturnType<typeof inReviewIssue>, actor: TestActor | undefined, body: Record<string, unknown>) {
+      mockIssueService.getById.mockResolvedValue(issue);
+      mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
+        ...issue,
+        ...patch,
+        updatedAt: new Date(),
+      }));
+      return createApp(actor).then((app) =>
+        request(app).patch("/api/issues/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").send(body));
+    }
+
+    it("keeps the review stage, status and assignee when only a monitor is sent", async () => {
+      const issue = inReviewIssue();
+      const res = await patchIssue(issue, reviewerActor, {
+        executionPolicy: {
+          monitor: { nextCheckAt: "2026-12-16T15:00:00.000Z", notes: "Waiting on CI." },
+        },
+      });
+
+      expect(res.status).toBe(200);
+      const updatePatch = mockIssueService.update.mock.calls[0]?.[1] as Record<string, unknown>;
+      const next = { ...issue, ...updatePatch };
+      expect(next.executionPolicy).toMatchObject({
+        stages: issue.executionPolicy.stages,
+        monitor: { nextCheckAt: "2026-12-16T15:00:00.000Z", notes: "Waiting on CI." },
+      });
+      expect(next.status).toBe("in_review");
+      expect(next.assigneeAgentId).toBe(reviewerAgentId);
+      expect(next.executionState).toMatchObject({
+        status: "pending",
+        currentStageId: stageId,
+        currentParticipant: { type: "agent", agentId: reviewerAgentId },
+        returnAssignee: { type: "agent", agentId: builderAgentId },
+      });
+    });
+
+    it("still clears the stages when stages: [] is sent", async () => {
+      const issue = inReviewIssue();
+      const res = await patchIssue(issue, undefined, {
+        executionPolicy: {
+          stages: [],
+          monitor: { nextCheckAt: "2026-12-16T15:00:00.000Z" },
+        },
+      });
+
+      expect(res.status).toBe(200);
+      const updatePatch = mockIssueService.update.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(updatePatch.executionPolicy).toMatchObject({ stages: [] });
+    });
+
+    it("still replaces the stages when new stages are sent", async () => {
+      const issue = inReviewIssue();
+      const newStage = {
+        id: "22222222-2222-4222-8222-222222222222",
+        type: "approval",
+        participants: [{ type: "user", userId: "local-board" }],
+      };
+      const res = await patchIssue(issue, undefined, {
+        executionPolicy: { stages: [newStage] },
+      });
+
+      expect(res.status).toBe(200);
+      const updatePatch = mockIssueService.update.mock.calls[0]?.[1] as Record<string, unknown>;
+      const policy = updatePatch.executionPolicy as { stages: Array<{ id: string; type: string }> };
+      expect(policy.stages).toHaveLength(1);
+      expect(policy.stages[0]).toMatchObject({ id: newStage.id, type: "approval" });
+    });
+  });
+
   it("triggers a scheduled monitor immediately from the dedicated route", async () => {
     const issue = {
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

@@ -677,6 +677,49 @@ type SuccessfulRunHandoffActivityRow = {
 type TaskWatchdogService = ReturnType<typeof taskWatchdogService>;
 type TaskWatchdogServiceFactory = typeof taskWatchdogService;
 
+// Validation fills `executionPolicy.stages` with `[]` when the caller left it
+// out, so record which policy keys were really sent before it runs (GRE-8892).
+function recordSentExecutionPolicyKeys(
+  req: Request,
+  res: Response,
+  next: () => void,
+) {
+  const policy = (req.body as { executionPolicy?: unknown } | undefined)
+    ?.executionPolicy;
+  if (policy && typeof policy === "object" && !Array.isArray(policy)) {
+    res.locals.sentExecutionPolicyKeys = Object.keys(policy);
+  }
+  next();
+}
+
+const STAGE_CONFIG_POLICY_KEYS = [
+  "mode",
+  "commentRequired",
+  "stages",
+  "reviewPreset",
+  "authorizationPolicy",
+  "maxReviewRounds",
+] as const;
+
+// A PATCH whose `executionPolicy` has no `stages` key keeps the current stages
+// and their review settings, and changes only the fields sent (for example a
+// monitor). `stages: []` still clears them (GRE-8892).
+function keepUnsentStageConfig(
+  sentPolicy: unknown,
+  sentKeys: readonly string[] | undefined,
+  existingPolicy: NormalizedExecutionPolicy | null,
+): unknown {
+  if (!sentPolicy || typeof sentPolicy !== "object" || !sentKeys) return sentPolicy;
+  if (sentKeys.includes("stages") || !existingPolicy?.stages.length) return sentPolicy;
+  const merged: Record<string, unknown> = { ...(sentPolicy as Record<string, unknown>) };
+  for (const key of STAGE_CONFIG_POLICY_KEYS) {
+    if (!sentKeys.includes(key) && existingPolicy[key] !== undefined) {
+      merged[key] = existingPolicy[key];
+    }
+  }
+  return merged;
+}
+
 function applyCreateIssueStatusDefault(
   req: Request,
   res: Response,
@@ -14878,6 +14921,7 @@ export function issueRoutes(
 
   router.patch(
     "/issues/:id",
+    recordSentExecutionPolicyKeys,
     validateIssueMutationBody(updateIssueRouteSchema),
     async (req, res) => {
       const id = req.params.id as string;
@@ -15351,15 +15395,21 @@ export function issueRoutes(
             actor,
           });
       }
-      if (req.body.executionPolicy !== undefined) {
-        updateFields.executionPolicy = applyActorMonitorScheduledBy(
-          normalizeIssueExecutionPolicy(req.body.executionPolicy),
-          actor.actorType,
-        );
-      }
       const previousExecutionPolicy = normalizeIssueExecutionPolicy(
         existing.executionPolicy ?? null,
       );
+      if (req.body.executionPolicy !== undefined) {
+        updateFields.executionPolicy = applyActorMonitorScheduledBy(
+          normalizeIssueExecutionPolicy(
+            keepUnsentStageConfig(
+              req.body.executionPolicy,
+              res.locals.sentExecutionPolicyKeys as string[] | undefined,
+              previousExecutionPolicy,
+            ),
+          ),
+          actor.actorType,
+        );
+      }
       const nextExecutionPolicy =
         updateFields.executionPolicy !== undefined
           ? (updateFields.executionPolicy as NormalizedExecutionPolicy | null)
