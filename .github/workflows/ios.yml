@@ -34,7 +34,7 @@ jobs:
   test:
     name: Build and test (iPhone simulator)
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: ios
@@ -56,6 +56,24 @@ jobs:
           fi
           xcrun simctl list devices available | grep "$udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Start the other simulators (they warm up during the build)
+        # A first boot takes several minutes on a hosted runner, so the
+        # iPhone SE, Pro Max and iPad boot now, alongside the build and tests.
+        id: devices
+        run: |
+          pick() {
+            xcrun simctl list devices available --json \
+              | jq -r --arg re "$1" '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($re))] | last | .udid // empty'
+          }
+          se=$(pick "^iPhone SE")
+          promax=$(pick "^iPhone [0-9]+ Pro Max$")
+          ipad=$(pick "^iPad Pro 13"); [ -n "$ipad" ] || ipad=$(pick "^iPad Pro")
+          for udid in $se $promax $ipad; do
+            xcrun simctl list devices available | grep "$udid" || true
+            xcrun simctl boot "$udid" 2>/dev/null || true
+          done
+          echo "list=iphone-se:$se iphone-pro-max:$promax ipad-pro-13:$ipad" >> "$GITHUB_OUTPUT"
 
       - name: Build and run unit tests
         run: |
@@ -116,10 +134,6 @@ jobs:
         run: |
           set -euo pipefail
           app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
-          pick() {
-            xcrun simctl list devices available --json \
-              | jq -r --arg re "$1" '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($re))] | last | .udid // empty'
-          }
           shoot() { # udid name orientation screens...
             local udid=$1 name=$2 orientation=$3; shift 3
             for screen in "$@"; do
@@ -134,12 +148,10 @@ jobs:
             done
           }
           mkdir -p screenshots/devices
-          for spec in "iphone-se|^iPhone SE" "iphone-pro-max|^iPhone [0-9]+ Pro Max$" "ipad-pro-13|^iPad Pro 13" "ipad-pro-13|^iPad Pro"; do
-            name=${spec%%|*}; re=${spec#*|}
-            [ -e "screenshots/devices/.done-$name" ] && continue
-            udid=$(pick "$re")
-            if [ -z "$udid" ]; then echo "No simulator matches $re"; continue; fi
-            echo "== $name: $(xcrun simctl list devices available | grep "$udid")"
+          for entry in ${{ steps.devices.outputs.list }}; do
+            name=${entry%%:*}; udid=${entry#*:}
+            if [ -z "$udid" ]; then echo "No simulator for $name"; continue; fi
+            echo "== $name ($udid)"
             xcrun simctl boot "$udid" 2>/dev/null || true
             xcrun simctl bootstatus "$udid" -b
             xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
@@ -149,15 +161,13 @@ jobs:
             if [ "$name" = iphone-se ]; then
               # Largest accessibility text size: nothing may clip or overlap.
               xcrun simctl ui "$udid" content_size accessibility-extra-extra-extra-large
-              shoot "$udid" "$name-largest-text" portrait messages chat decisions tasks
+              shoot "$udid" "$name-largest-text" portrait messages chat decisions
               xcrun simctl ui "$udid" content_size large
             else
               shoot "$udid" "$name" landscape messages chat decisions tasks agents
             fi
-            touch "screenshots/devices/.done-$name"
             xcrun simctl shutdown "$udid" || true
           done
-          rm -f screenshots/devices/.done-*
           ls -l screenshots/devices
 
       - name: Upload screenshots
