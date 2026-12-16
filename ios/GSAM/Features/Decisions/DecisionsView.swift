@@ -26,7 +26,11 @@ struct DecisionsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { GreatstoneMark() }
             }
-            .task { await model.load() }
+            .task {
+                await model.load()
+                // A single decision opens on its own: nothing to choose between.
+                if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
+            }
         .sheet(item: $pending) { pending in
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil

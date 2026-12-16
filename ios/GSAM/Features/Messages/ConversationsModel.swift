@@ -117,6 +117,13 @@ final class ConversationsModel {
     }
 
     /// Clears a chat's unread count once it is opened.
+    /// Marks a chat read from the list (swipe), without opening it.
+    func markRead(_ conversation: Conversation) async {
+        guard let issueId = conversation.issueId, conversation.unreadCount > 0 else { return }
+        markOpened(conversation.id)
+        try? await session.client.markRead(issueId: issueId)
+    }
+
     func markOpened(_ id: Conversation.ID) {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[index].unreadCount = 0

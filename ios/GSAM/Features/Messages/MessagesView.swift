@@ -64,6 +64,16 @@ struct MessagesView: View {
                 NavigationLink(value: conversation) {
                     ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
                 }
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if conversation.unreadCount > 0 {
+                        Button {
+                            Task { await model.markRead(conversation) }
+                        } label: {
+                            Label("Read", systemImage: "envelope.open")
+                        }
+                        .tint(GS.primary)
+                    }
+                }
                 .listRowBackground(GS.background)
                 .listRowSeparatorTint(GS.border)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
