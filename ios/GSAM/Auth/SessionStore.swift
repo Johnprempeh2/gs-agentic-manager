@@ -200,6 +200,7 @@ final class SessionStore {
 
     func signOut() async {
         WidgetBridge.publish(server: nil, token: nil)
+        LiveActivityController.endAll()
         cancelPolling()
         if case let .signedIn(session) = state {
             // Best effort: the token is gone from the phone either way.

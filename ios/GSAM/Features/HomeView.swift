@@ -59,6 +59,7 @@ struct HomeView: View {
             } label: {
                 Label("Inbox", systemImage: "tray").environment(\.symbolVariants, .none)
             }
+            .badge(inbox.unreadCount)
 
             SwiftUI.Tab(value: Tab.tasks) {
                 TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
@@ -72,6 +73,9 @@ struct HomeView: View {
         .environment(\.symbolVariants, .none)
         .tint(GS.primary)
         .gsMinimizesTabBar()
+        .gsBottomAccessory {
+            AskLeadAccessory(messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
+        }
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }

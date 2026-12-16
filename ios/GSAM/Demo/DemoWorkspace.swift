@@ -74,19 +74,25 @@ enum DemoWorkspace {
     }
 
     private static func deals(_ ago: (TimeInterval) -> String) -> String {
-        func deal(_ id: String, _ key: String, _ title: String, _ summary: String, _ stage: String, _ seconds: TimeInterval) -> String {
+        let stageNames = ["s1": "Lead", "s2": "Qualified", "s3": "Proposal", "s4": "Negotiation"]
+        func deal(_ id: String, _ key: String, _ title: String, _ summary: String, _ stage: String, _ seconds: TimeInterval,
+                  org: String, extra: String = "") -> String {
             """
-            {"case":{"id":"\(id)","title":"\(title)","summary":"\(summary)","stageId":"\(stage)","caseKey":"\(key)","version":1,"updatedAt":"\(ago(seconds))"},
-             "stage":{"id":"\(stage)"},"stageEnteredAt":"\(ago(seconds))"}
+            {"case":{"id":"\(id)","title":"\(title)","summary":"\(summary)","stageId":"\(stage)","caseKey":"\(key)","version":1,
+              "organisationId":"\(org)","updatedAt":"\(ago(seconds))"\(extra)},
+             "stage":{"id":"\(stage)","name":"\(stageNames[stage] ?? "")"},"stageEnteredAt":"\(ago(seconds))"}
             """
         }
         return "[" + [
-            deal("d1", "NB-14", "Northwind AI readiness review", "Intro call booked with their COO.", "s1", 2 * 86_400),
-            deal("d6", "NB-17", "Ashford Capital re-engagement", "Former client; new CFO keen to talk.", "s1", 5 * 3600),
-            deal("d5", "NB-12", "Proviso agent rollout, phase 2", "Scope agreed in principle.", "s2", 4 * 86_400),
-            deal("d2", "NB-09", "T&EM event operations", "Proposal sent; waiting on budget sign-off.", "s3", 6 * 86_400),
-            deal("d3", "NB-11", "Hult telesales automation", "Second draft of the Q1 proposal.", "s3", 86_400),
-            deal("d4", "NB-05", "Hult Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400),
+            deal("d1", "NB-14", "Northwind AI readiness review", "Intro call booked with their COO.", "s1", 18 * 86_400, org: "o4"),
+            deal("d6", "NB-17", "Ashford Capital re-engagement", "Former client; new CFO keen to talk.", "s1", 5 * 3600, org: "o5"),
+            deal("d5", "NB-12", "Proviso agent rollout, phase 2", "Scope agreed in principle.", "s2", 4 * 86_400, org: "o2",
+                 extra: #","pendingSuggestion":{"toStageKey":"proposal"}"#),
+            deal("d2", "NB-09", "T&EM event operations", "Proposal sent; waiting on budget sign-off.", "s3", 6 * 86_400, org: "o3",
+                 extra: #","pendingSuggestion":{"toStageKey":"negotiation"},"fields":{"amount":"12500","currency":"GBP"}"#),
+            deal("d3", "NB-11", "Hult telesales automation", "Second draft of the Q1 proposal.", "s3", 86_400, org: "o1"),
+            deal("d4", "NB-05", "Hult Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400, org: "o1",
+                 extra: #","fields":{"value":48000,"currency":"GBP"}"#),
         ].joined(separator: ",") + "]"
     }
 

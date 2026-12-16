@@ -140,6 +140,52 @@ import Testing
         #expect(model.notice != nil)
     }
 
+    // MARK: Deal cards and Needs you
+
+    @Test func dealReadsValueStaleAndAttention() throws {
+        let rows = try GSAMClient.decoder.decode([WSCaseRow].self, from: Data(#"""
+        [{"case":{"id":"a","title":"A","stageId":"s1","version":1,"fields":{"amount":"12500","currency":"gbp"},"pendingSuggestion":{"to":"x"}},
+          "stageEnteredAt":"2026-11-01T10:00:00.000Z"},
+         {"case":{"id":"b","title":"B","stageId":"s1","version":1,"fields":{"country":"UK"},"pendingSuggestion":null},
+          "stage":{"id":"s1","kind":"review"},"stageEnteredAt":"2026-12-10T10:00:00.000Z"},
+         {"case":{"id":"c","title":"C","stageId":"s1","version":1}}]
+        """#.utf8))
+        let now = try #require(ISO8601.parse("2026-12-16T10:00:00.000Z"))
+
+        #expect(rows[0].amount?.value == 12500)
+        #expect(rows[0].amount?.currency == "GBP")
+        #expect(rows[1].amount == nil)
+        #expect(rows[0].isStale(now: now))
+        #expect(!rows[1].isStale(now: now))
+        #expect(!rows[2].isStale(now: now))
+        #expect(rows.map(\.needsYou) == [true, true, false])
+    }
+
+    @Test func needsYouPicksOldestThreeFlagged() throws {
+        let pipeline = try GSAMClient.decoder.decode(WSPipeline.self, from: Data(Self.pipeline.utf8))
+        let link = WSLink(company: session.companies[0], item: pipeline)
+        func row(_ id: String, days: Int?, flagged: Bool) throws -> WSNeedsYou {
+            let entered = days.map { #","stageEnteredAt":"2026-12-\#(String(format: "%02d", $0))T10:00:00.000Z""# } ?? ""
+            let suggestion = flagged ? #","pendingSuggestion":{}"# : ""
+            let json = #"{"case":{"id":"\#(id)","title":"\#(id)","stageId":"s1","version":1\#(suggestion)}\#(entered)}"#
+            return WSNeedsYou(pipeline: link, deal: try GSAMClient.decoder.decode(WSCaseRow.self, from: Data(json.utf8)))
+        }
+        let items = try [row("new", days: 12, flagged: true), row("quiet", days: 1, flagged: false), row("old", days: 2, flagged: true),
+                         row("undated", days: nil, flagged: true), row("mid", days: 5, flagged: true)]
+
+        #expect(WSNeedsYou.pick(items).map(\.id) == ["old", "mid", "new"])
+    }
+
+    @Test func goalReasonExplainsStatus() throws {
+        func goal(_ json: String) throws -> WSGoal { try GSAMClient.decoder.decode(WSGoal.self, from: Data(json.utf8)) }
+        let now = try #require(WSDay.date("2026-12-16"))
+
+        #expect(try goal(#"{"id":"a","title":"A","status":"active","targetDate":"2027-01-22","progress":{"blocked":1}}"#).reason(now: now) == "1 blocked · due in 5 weeks")
+        #expect(try goal(#"{"id":"b","title":"B","status":"active","targetDate":"2026-12-01"}"#).reason(now: now) == "due date passed")
+        #expect(try goal(#"{"id":"c","title":"C","status":"active"}"#).reason(now: now) == nil)
+        #expect(try goal(#"{"id":"d","title":"D","status":"achieved","targetDate":"2026-12-01"}"#).reason(now: now) == nil)
+    }
+
     private typealias Reply = FakeTransport.Reply
 
     private func boardModel() throws -> PipelineBoardModel {

@@ -177,18 +177,28 @@ final class PipelineBoardModel {
     private(set) var state: LoadState<[WSColumn]> = .loading
     private(set) var pipeline: WSPipeline
     private(set) var moving: Set<String> = []
+    /// The company's clients by id, for the deal cards; loaded once.
+    private(set) var organisations: [String: WSOrganisation] = [:]
     /// Bumps on each successful move, for the haptic.
     private(set) var moves = 0
     /// A sentence for the person when a move did not land as asked.
     var notice: String?
 
     @ObservationIgnored let session: Session
-    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored let company: Company?
+    @ObservationIgnored let onSessionEnded: @MainActor () -> Void
 
-    init(pipeline: WSPipeline, session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(pipeline: WSPipeline, session: Session, company: Company? = nil, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.pipeline = pipeline
         self.session = session
+        self.company = company ?? session.companies.first
         self.onSessionEnded = onSessionEnded
+    }
+
+    /// The deal's client, when it has one the company knows.
+    func client(for deal: WSCaseRow) -> WSLink<WSOrganisation>? {
+        guard let company, let id = deal.case.organisationId, let org = organisations[id] else { return nil }
+        return WSLink(company: company, item: org)
     }
 
     var columns: [WSColumn] {
@@ -208,6 +218,11 @@ final class PipelineBoardModel {
             let (loaded, rows) = try await (detail, deals)
             pipeline = loaded
             state = .loaded(Self.columns(stages: loaded.stages ?? pipeline.stages ?? [], deals: rows))
+            if organisations.isEmpty, let company, rows.contains(where: { $0.case.organisationId != nil }),
+               let orgs = try? await client.wsOrganisations(companyId: company.id) {
+                // Clients may be switched off; the cards just go without.
+                organisations = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -225,7 +240,7 @@ final class PipelineBoardModel {
         defer { moving.remove(deal.id) }
         var moved = deal
         moved.case.stageId = stage.id
-        moved.stage = WSStageRef(id: stage.id, key: stage.key, name: stage.name)
+        moved.stage = WSStageRef(id: stage.id, key: stage.key, name: stage.name, kind: stage.kind)
         moved.stageEnteredAt = Date()
         apply(moved)
         do {
@@ -266,5 +281,40 @@ final class PipelineBoardModel {
                 ($0.stageEnteredAt ?? .distantPast) < ($1.stageEnteredAt ?? .distantPast)
             })
         }
+    }
+}
+
+// MARK: Needs you
+
+/// A deal waiting on a person, and the pipeline it sits in.
+struct WSNeedsYou: Hashable, Identifiable, Sendable {
+    let pipeline: WSLink<WSPipeline>
+    let deal: WSCaseRow
+
+    var id: String { deal.id }
+
+    var reason: String { deal.case.pendingSuggestion != nil ? "Suggestion to review" : "In review" }
+
+    /// Up to `limit` deals that need someone, longest waiting first.
+    static func pick(_ items: [WSNeedsYou], limit: Int = 3) -> [WSNeedsYou] {
+        Array(items.filter(\.deal.needsYou)
+            .sorted { ($0.deal.stageEnteredAt ?? .distantFuture) < ($1.deal.stageEnteredAt ?? .distantFuture) }
+            .prefix(limit))
+    }
+
+    /// Reads the open deals of pipelines the server says need attention.
+    /// A pipeline that fails to load is left out.
+    static func load(_ pipelines: [WSLink<WSPipeline>], client: GSAMClient) async -> [WSNeedsYou] {
+        let flagged = pipelines.filter { ($0.item.attentionCount ?? 0) > 0 }.prefix(5)
+        let found = await withTaskGroup(of: [WSNeedsYou].self) { group in
+            for link in flagged {
+                group.addTask {
+                    let rows = (try? await client.wsDeals(pipelineId: link.item.id)) ?? []
+                    return rows.map { WSNeedsYou(pipeline: link, deal: $0) }
+                }
+            }
+            return await group.reduce(into: []) { $0 += $1 }
+        }
+        return pick(found)
     }
 }

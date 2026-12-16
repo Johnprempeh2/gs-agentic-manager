@@ -104,12 +104,23 @@ struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let organisationId: String?
     var version: Int
     let updatedAt: Date?
+    /// A change an agent suggested that waits on a person.
+    var pendingSuggestion: JSONValue?
+    /// The pipeline's own fields (intake form answers).
+    var fields: [String: JSONValue]?
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(stageId)
+        hasher.combine(version)
+    }
 }
 
 struct WSStageRef: Decodable, Equatable, Hashable, Sendable {
     let id: String
     let key: String?
     let name: String?
+    var kind: String?
 }
 
 /// A deal on the board, with when it reached its stage.
@@ -119,6 +130,26 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var stageEnteredAt: Date?
 
     var id: String { `case`.id }
+
+    /// Waits on a person: a pending suggestion or a review stage (the
+    /// server's own `attentionCount` rule).
+    var needsYou: Bool { `case`.pendingSuggestion != nil || stage?.kind == "review" }
+
+    /// In its stage for more than two weeks.
+    func isStale(now: Date = Date()) -> Bool {
+        guard let entered = stageEnteredAt else { return false }
+        return now.timeIntervalSince(entered) > 14 * 86_400
+    }
+
+    /// The deal's value, when its fields carry one ("value", "amount" or
+    /// "dealValue", with an optional "currency" code).
+    var amount: (value: Double, currency: String?)? {
+        guard let fields = `case`.fields,
+              let value = ["value", "amount", "dealValue", "deal_value"].lazy.compactMap({ fields[$0]?.wsNumber }).first
+        else { return nil }
+        if case let .string(code) = fields["currency"], code.count == 3 { return (value, code.uppercased()) }
+        return (value, nil)
+    }
 }
 
 private struct WSTransitionResult: Decodable {
