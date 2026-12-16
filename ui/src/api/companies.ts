@@ -111,6 +111,7 @@ export const companiesApi = {
         | "feedbackDataSharingEnabled"
         | "logoAssetId"
         | "minimumWageHourlyCents"
+        | "defaultChatAgentId"
       >
     >,
   ) => api.patch<Company>(`/companies/${companyId}`, data),

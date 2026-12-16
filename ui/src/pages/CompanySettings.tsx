@@ -30,6 +30,7 @@ import {
 } from "../components/InteractionGovernancePanel";
 import { CompanyPatternIcon } from "../components/CompanyPatternIcon";
 import { CompanyPauseSection } from "../components/CompanyPauseSection";
+import { DefaultChatAgentSection } from "../components/DefaultChatAgentSection";
 import {
   Field,
   ToggleField,
@@ -531,6 +532,7 @@ export function CompanySettings() {
         </TabsContent>
 
         <TabsContent value="agents" className="space-y-8">
+          {selectedCompany ? <DefaultChatAgentSection company={selectedCompany} /> : null}
           <InstanceGeneralSettings embedded sections={["runAdmission", "teamCatalogFilter", "teamCatalogAddMode"]} />
           <InteractionGovernancePanel
             governance={governance}
