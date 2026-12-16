@@ -210,6 +210,11 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send("PATCH", "/api/issues/\(id)", body: ["status": status])
     }
 
+    /// Changes other fields of a task (priority, assignee); nulls clear a field.
+    func updateTask(id: String, fields: [String: JSONValue]) async throws {
+        let _: Ignored = try await send("PATCH", "/api/issues/\(id)", rawBody: try JSONEncoder().encode(fields))
+    }
+
     /// A new task, optionally handed straight to an agent.
     func createTask(companyId: String, title: String, description: String?, assigneeAgentId: String?) async throws -> CreatedIssue {
         var body = ["title": title]

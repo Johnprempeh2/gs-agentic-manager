@@ -77,6 +77,15 @@ private struct DemoTransport: HTTPTransport {
             body = screen == .empty ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
             body = screen == .empty ? "[]" : Self.teamChats
+        } else if path.hasSuffix("/comments"), request.httpMethod == "POST" {
+            // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
+            let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
+            let comment: [String: Any] = [
+                "id": sent["clientRequestId"] ?? UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
+                "authorType": "user", "authorAgentId": NSNull(), "authorUserId": "u1",
+                "body": sent["body"] ?? "", "createdAt": Date().formatted(.iso8601),
+            ]
+            body = (try? JSONSerialization.data(withJSONObject: comment)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         } else if path.hasSuffix("/comments"), request.httpMethod == "GET" {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
@@ -154,7 +163,7 @@ private struct DemoTransport: HTTPTransport {
 
     private static var tasks: String {
         """
-        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
+        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
          {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
          {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false}]

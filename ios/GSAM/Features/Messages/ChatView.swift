@@ -10,6 +10,8 @@ struct ChatView: View {
     var composerPrompt: String? = nil
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
+    /// A GSAM link tapped in a message, opened as the app's own screen.
+    @State private var link: AppLink?
 
     var body: some View {
         ScrollView {
@@ -55,6 +57,7 @@ struct ChatView: View {
                                 || ChatTime.startsNewDay(message, after: previous)),
                         endsRun: next == nil || next?.fromMe != message.fromMe || next?.author != message.author,
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
+                        issuePrefixes: model.issuePrefixes,
                         onRetry: { Task { await model.retry(message) } }
                     )
                     .id(message.id)
@@ -100,6 +103,14 @@ struct ChatView: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
+        // Links in messages (and the task card) open in the app, not Safari;
+        // the presenter outside keeps the system handler for what is left.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let target = AppLink(opening: url, server: model.session.client.baseURL) else { return .systemAction }
+            link = target
+            return .handled
+        })
+        .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded)
         .task { await model.run() }
     }
 
@@ -217,6 +228,8 @@ struct MessageBubble: View {
     let endsRun: Bool
     /// The sender's gem beside their name (agent chats).
     var authorAvatarPath: String? = nil
+    /// Company prefixes whose task ids ("GRE-12") become links.
+    var issuePrefixes: Set<String> = []
     let onRetry: () -> Void
 
     /// The website's bubble: 18pt corners with a 6pt tail corner.
@@ -239,7 +252,7 @@ struct MessageBubble: View {
             }
             HStack {
                 if message.fromMe { Spacer(minLength: 40) }
-                Text(Self.render(message.body))
+                Text(Self.render(message.body, issuePrefixes: issuePrefixes))
                     .font(GS.font(.body))
                     .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
                     .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
@@ -274,9 +287,9 @@ struct MessageBubble: View {
     }
 
     /// Messages are Markdown: bold, links and code render; block layout stays as typed.
-    static func render(_ body: String) -> AttributedString {
-        // Lists and headings read as text, not raw "-" and "##".
-        let body = body.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+    static func render(_ body: String, issuePrefixes: Set<String> = []) -> AttributedString {
+        // Task ids link to the task; lists and headings read as text, not raw "-" and "##".
+        let body = AppLink.linkifyTaskIds(body, prefixes: issuePrefixes).split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             var text = String(line)
             if let range = text.range(of: #"^\s*[-*] "#, options: .regularExpression) { text.replaceSubrange(range, with: "• ") }
             if let range = text.range(of: #"^#{1,6} "#, options: .regularExpression) { text = "**" + text[range.upperBound...] + "**" }
