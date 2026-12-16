@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 
 /// The sign-in the app shares with its widgets through the shared Keychain
 /// group: server address and token. The widget only reads it.
@@ -22,74 +23,10 @@ struct WidgetCredential: Codable, Sendable {
     }
 }
 
-/// Just enough of the Decisions feed for a widget.
-struct WCard: Decodable, Sendable {
-    struct Action: Decodable, Sendable {
-        struct Request: Decodable, Sendable {
-            let method: String
-            let path: String
-            let body: [String: AnyJSON]?
-            let clientRequestId: Bool?
-        }
-        let id: String
-        let label: String
-        let type: String
-        let recommended: Bool?
-        let disabledReason: String?
-        let requests: [Request]
-        let input: AnyJSON?
-    }
-    struct Recommendation: Decodable, Sendable { let text: String; let actionId: String? }
-    struct Ref: Decodable, Sendable { let name: String }
-
-    let id: String
-    let title: String
-    let severity: String
-    let recommendation: Recommendation?
-    let waiting: Ref?
-    let actions: [Action]
-    let atDesk: AnyJSON?
-
-    /// The one-tap yes, as the app chooses it, when it needs no typing.
-    var oneTap: Action? {
-        let usable = actions.filter { $0.disabledReason == nil && $0.id != "not_now" && $0.type == "request" }
-        let pick = usable.first { $0.id == recommendation?.actionId }
-            ?? usable.first { $0.recommended == true }
-            ?? usable.first { $0.id == "approve" }
-        guard let pick, pick.input == nil || pick.input == .null else { return nil }
-        return pick
-    }
-}
-
-/// Any JSON, passed back to the server untouched.
-indirect enum AnyJSON: Codable, Equatable, Sendable {
-    case string(String), number(Double), bool(Bool), object([String: AnyJSON]), array([AnyJSON]), null
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if c.decodeNil() { self = .null }
-        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
-        else if let v = try? c.decode(Double.self) { self = .number(v) }
-        else if let v = try? c.decode(String.self) { self = .string(v) }
-        else if let v = try? c.decode([AnyJSON].self) { self = .array(v) }
-        else { self = .object(try c.decode([String: AnyJSON].self)) }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case let .string(v): try c.encode(v)
-        case let .number(v): try c.encode(v)
-        case let .bool(v): try c.encode(v)
-        case let .object(v): try c.encode(v)
-        case let .array(v): try c.encode(v)
-        case .null: try c.encodeNil()
-        }
-    }
-}
-
 struct WCompany: Decodable, Sendable { let id: String; let name: String }
 struct WFeed: Decodable, Sendable { let cards: [WCard] }
+struct WBlocked: Decodable, Sendable { let totalBlocked: Int }
+struct WChat: Decodable, Sendable { let agentId: String; let lastMessagePreview: String?; let lastMessageFromMe: Bool }
 
 /// What every widget shows: how many decisions wait, and the first one.
 struct NeedsYou: Sendable {
@@ -102,44 +39,156 @@ struct NeedsYou: Sendable {
     static let preview = NeedsYou(count: 2, top: nil, topCompanyId: nil, signedIn: true, failed: false)
 }
 
+/// One agent, what it is on, and its gem (downscaled PNG bytes).
+struct WMember: Sendable {
+    let companyId: String
+    let agent: WAgent
+    let task: WTask?
+    let isLead: Bool
+    var face: Data? = nil
+    var lastMessage: String? = nil
+}
+
+/// Every live agent across companies, leads first.
+struct WTeam: Sendable {
+    var members: [WMember] = []
+    var signedIn = true
+    var failed = false
+
+    var working: [WMember] { members.filter(\.agent.isWorking) }
+}
+
 enum WidgetAPI {
-    static func get<T: Decodable>(_ path: String, _ credential: WidgetCredential) async throws -> T {
-        var request = URLRequest(url: credential.server.appending(path: path), timeoutInterval: 15)
+    static func get<T: Decodable>(_ path: String, _ credential: WidgetCredential, query: [String: String] = [:]) async throws -> T {
+        var components = URLComponents(url: credential.server.appending(path: path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        var request = URLRequest(url: components.url!, timeoutInterval: 15)
         request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    static func load() async -> NeedsYou {
+    static func companies(_ credential: WidgetCredential) async throws -> [WCompany] {
+        try await get("/api/companies", credential, query: ["scope": "accessible"])
+    }
+
+    /// Decisions waiting at the phone, every company, most urgent first.
+    static func decisions(_ credential: WidgetCredential, _ companies: [WCompany]) async throws -> [(companyId: String, card: WCard)] {
+        var cards: [(String, WCard)] = []
+        for company in companies {
+            let feed: WFeed = try await get("/api/companies/\(company.id)/decisions-feed", credential)
+            cards += WCard.ordered(feed.cards).map { (company.id, $0) }
+        }
+        let rank = WCard.severityRank
+        return cards.sorted { (rank[$0.1.severity] ?? 4) < (rank[$1.1.severity] ?? 4) }
+    }
+
+    /// Decisions, or only approvals.
+    static func load(approvalsOnly: Bool = false) async -> NeedsYou {
         guard let credential = WidgetCredential.read() else {
             return NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: false, failed: false)
         }
         do {
-            var components = URLComponents(url: credential.server.appending(path: "/api/companies"), resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "scope", value: "accessible")]
-            var request = URLRequest(url: components.url!, timeoutInterval: 15)
-            request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-            let (data, _) = try await URLSession.shared.data(for: request)
-            let companies = try JSONDecoder().decode([WCompany].self, from: data)
-            var cards: [(String, WCard)] = []
-            for company in companies {
-                let feed: WFeed = try await get("/api/companies/\(company.id)/decisions-feed", credential)
-                cards += feed.cards.filter { $0.atDesk == nil || $0.atDesk == .null }.map { (company.id, $0) }
-            }
-            let rank = ["critical": 0, "high": 1, "medium": 2, "low": 3]
-            let ordered = cards.sorted { (rank[$0.1.severity] ?? 4) < (rank[$1.1.severity] ?? 4) }
-            return NeedsYou(count: cards.count, top: ordered.first?.1, topCompanyId: ordered.first?.0, signedIn: true, failed: false)
+            let cards = try await decisions(credential, companies(credential)).filter { !approvalsOnly || $0.card.isApproval }
+            return NeedsYou(count: cards.count, top: cards.first?.card, topCompanyId: cards.first?.companyId, signedIn: true, failed: false)
         } catch {
             return NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: true, failed: true)
         }
+    }
+
+    /// Every live agent and its current task. Faces are not fetched here.
+    static func team(_ credential: WidgetCredential) async throws -> [WMember] {
+        var members: [WMember] = []
+        for company in try await companies(credential) {
+            async let agents: [WAgent] = get("/api/companies/\(company.id)/agents", credential)
+            async let tasks: [WTask] = get("/api/companies/\(company.id)/issues", credential, query: [
+                "view": "compact", "status": "in_progress,in_review,todo,blocked",
+                "sortField": "updated", "sortDir": "desc", "limit": "200",
+            ])
+            let live = try await agents.filter { $0.status != "terminated" }
+            let open = try await tasks
+            let leadId = WAgent.lead(of: live)?.id
+            members += live
+                .map { WMember(companyId: company.id, agent: $0, task: WTask.current(for: $0.id, in: open), isLead: $0.id == leadId) }
+                .sorted { $0.isLead && !$1.isLead }
+        }
+        return members
+    }
+
+    /// The working team with faces, for the Team widget.
+    static func loadTeam(faces: Int) async -> WTeam {
+        guard let credential = WidgetCredential.read() else { return WTeam(signedIn: false) }
+        do {
+            var members = try await team(credential)
+            members = members.filter(\.agent.isWorking) + members.filter { !$0.agent.isWorking }
+            for index in members.indices.prefix(faces) {
+                members[index].face = await face(members[index].agent, credential)
+            }
+            return WTeam(members: members)
+        } catch {
+            return WTeam(failed: true)
+        }
+    }
+
+    /// One agent (the lead when `agentId` is nil or "lead"), with its face and
+    /// the last thing it said in its chat with you.
+    static func loadAgent(_ agentId: String?) async -> WTeam {
+        guard let credential = WidgetCredential.read() else { return WTeam(signedIn: false) }
+        do {
+            let members = try await team(credential)
+            let wantsLead = agentId == nil || agentId == DeepLink.lead
+            guard var member = members.first(where: { wantsLead ? $0.isLead : $0.agent.id == agentId }) else { return WTeam() }
+            member.face = await face(member.agent, credential)
+            let chats: [WChat]? = try? await get("/api/companies/\(member.companyId)/chats", credential)
+            if let chat = chats?.first(where: { $0.agentId == member.agent.id }), !chat.lastMessageFromMe {
+                member.lastMessage = chat.lastMessagePreview
+            }
+            return WTeam(members: [member])
+        } catch {
+            return WTeam(failed: true)
+        }
+    }
+
+    /// Today at a glance.
+    static func loadPulse() async -> (needsYou: NeedsYou, working: Int, blocked: Int) {
+        guard let credential = WidgetCredential.read() else {
+            return (NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: false, failed: false), 0, 0)
+        }
+        do {
+            let companies = try await companies(credential)
+            let cards = try await decisions(credential, companies)
+            var working = 0, blocked = 0
+            for company in companies {
+                let agents: [WAgent] = try await get("/api/companies/\(company.id)/agents", credential)
+                working += agents.filter(\.isWorking).count
+                let overview: WBlocked = try await get("/api/companies/\(company.id)/blocked-work", credential)
+                blocked += overview.totalBlocked
+            }
+            let needsYou = NeedsYou(count: cards.count, top: cards.first?.card, topCompanyId: cards.first?.companyId, signedIn: true, failed: false)
+            return (needsYou, working, blocked)
+        } catch {
+            return (NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: true, failed: true), 0, 0)
+        }
+    }
+
+    /// An agent's gem, shrunk to a widget's size so the timeline stays light.
+    static func face(_ agent: WAgent, _ credential: WidgetCredential) async -> Data? {
+        guard let path = agent.avatarPath, let url = URL(string: path, relativeTo: credential.server)?.absoluteURL else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 120, height: 120))
+        else { return nil }
+        return image.pngData()
     }
 
     /// Runs a card's one-tap action, as the app does.
     static func approve(cardId: String, companyId: String) async -> Bool {
         guard let credential = WidgetCredential.read(),
               let feed: WFeed = try? await get("/api/companies/\(companyId)/decisions-feed", credential),
-              let action = feed.cards.first(where: { $0.id == cardId })?.oneTap
+              let action = feed.cards.first(where: { $0.id == cardId })?.widgetOneTap
         else { return false }
         let requestId = UUID().uuidString.lowercased()
         for step in action.requests {
