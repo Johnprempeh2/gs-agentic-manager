@@ -8719,6 +8719,26 @@ registry.registerPath({
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
+const apnsDeviceBody = z.object({ deviceToken: z.string(), environment: z.enum(["production", "sandbox"]).optional() });
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/push/apns",
+  tags: ["inbox"],
+  summary: "Register the iPhone app's Apple push token (returns whether the server delivers through APNs yet)",
+  request: { params: z.object({ companyId: z.string() }), body: { content: { "application/json": { schema: apnsDeviceBody } } } },
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/push/apns",
+  tags: ["inbox"],
+  summary: "Stop Apple push notifications to this iPhone",
+  request: { params: z.object({ companyId: z.string() }), body: { content: { "application/json": { schema: apnsDeviceBody } } } },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
 registry.registerPath({
   method: "post",
   path: "/api/companies/{companyId}/push/test",
