@@ -340,7 +340,7 @@ export function BoardChat() {
         .map((comment) => ({ id: comment.id, text: comment.body ?? "" })),
     [comments],
   );
-  useAutoReadReplies({ enabled: readRepliesAloud, companyId: selectedCompanyId, replies: agentReplies });
+  useAutoReadReplies({ enabled: readRepliesAloud, ready: comments !== undefined, companyId: selectedCompanyId, replies: agentReplies });
 
   // Agent lookup so each bubble can show its author's name + icon header.
   const agentMap = useMemo(

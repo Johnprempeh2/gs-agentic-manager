@@ -25,21 +25,26 @@ export function newRepliesToRead(replies: readonly ReadableReply[], seen: Set<st
 /**
  * "Read replies aloud" (GRE-8807): while `enabled`, each new agent reply in
  * `replies` is read once, in order, by the shared player. Replies already on
- * screen when the switch goes on are not read.
+ * screen when the switch goes on are not read. Nothing is marked seen until
+ * `ready`, so a page that opens with the switch on waits for the history to
+ * load rather than treating the whole thread as new.
  */
 export function useAutoReadReplies({
   enabled,
+  ready = true,
   companyId,
   replies,
 }: {
   enabled: boolean;
+  /** False while the thread's history is still loading. */
+  ready?: boolean;
   companyId: string | null | undefined;
   replies: readonly ReadableReply[];
 }) {
   const seenRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    if (!enabled || !companyId) {
+    if (!enabled || !companyId || !ready) {
       seenRef.current = null;
       return;
     }
@@ -49,5 +54,5 @@ export function useAutoReadReplies({
     for (const reply of newRepliesToRead(replies, seen, primed)) {
       replySpeech.enqueue({ companyId, id: reply.id, text: reply.text });
     }
-  }, [enabled, companyId, replies]);
+  }, [enabled, ready, companyId, replies]);
 }

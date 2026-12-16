@@ -882,11 +882,6 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       ),
     [commentItems],
   );
-  useAutoReadReplies({
-    enabled: readRepliesAloud && Boolean(conversationMode),
-    companyId,
-    replies: agentReplies,
-  });
 
   // Every run we might need a transcript for (history + live), deduped by id.
   const runs = useMemo<RunTranscriptSource[]>(() => {
@@ -2911,6 +2906,14 @@ export function TaskChatThread(props: TaskChatThreadProps) {
         ? !hydratedLogRunIds.has(run.id)
         : logsAreInitiallyHydrating;
     });
+  // Only once the history is in: a chat opened with the switch on must not
+  // read the whole thread back.
+  useAutoReadReplies({
+    enabled: readRepliesAloud && Boolean(conversationMode),
+    ready: !historyPending && !initialCommentsPending,
+    companyId,
+    replies: agentReplies,
+  });
   const historyError =
     initialHistoryError ||
     planError ||
