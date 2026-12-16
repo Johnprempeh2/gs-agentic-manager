@@ -866,7 +866,9 @@ export async function createApp(
   api.use(releasesFloorRoutes());
   api.use(fleetHubRoutes(db));
   api.use(fleetBillingHubRoutes(db));
-  api.use("/companies", companyRoutes(db, opts.storageService));
+  api.use("/companies", companyRoutes(db, opts.storageService, {
+    companyDeletionEnabled: opts.companyDeletionEnabled,
+  }));
   api.use(llmRoutes(db));
   api.use(folderRoutes(db));
   api.use(companySkillRoutes(db));

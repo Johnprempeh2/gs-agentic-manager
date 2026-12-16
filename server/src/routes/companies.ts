@@ -73,6 +73,7 @@ import type { StorageService } from "../storage/types.js";
 import {
   assertBoard,
   assertCompanyAccess,
+  assertCompanyOwner,
   assertCompanyOwnerOrAdmin,
   assertOwnerOrAdminForPerson,
   assertInstanceAdmin,
@@ -283,6 +284,8 @@ function wantsAsyncImport(req: Request) {
 export interface CompanyRoutesOptions {
   /** Overridable in tests; defaults to `<instance root>/import-transfers`. */
   importTransferSpoolRoot?: string;
+  /** `config.companyDeletionEnabled`; when not true, DELETE /:companyId returns 403. */
+  companyDeletionEnabled?: boolean;
 }
 
 export function companyRoutes(db: Db, storage?: StorageService, options?: CompanyRoutesOptions) {
@@ -1428,7 +1431,10 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
 
   router.delete("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyOwnerOrAdmin(req, companyId);
+    assertCompanyOwner(req, companyId);
+    if (options?.companyDeletionEnabled !== true) {
+      throw forbidden("Company deletion is disabled on this server", { code: "company_deletion_disabled" });
+    }
     const company = await svc.remove(companyId);
     if (!company) {
       res.status(404).json({ error: "Company not found" });
