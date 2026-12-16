@@ -45,6 +45,15 @@ export function loadApnsConfig(env: NodeJS.ProcessEnv = process.env): ApnsConfig
   return { keyId, teamId, topic: env.GSAM_APNS_TOPIC?.trim() || "com.greatstone.gsam", key: createPrivateKey(readFileSync(file, "utf8")) };
 }
 
+/** Whether the operator set an APNs key the server can read. */
+export function apnsConfigured(env: NodeJS.ProcessEnv = process.env) {
+  try {
+    return loadApnsConfig(env) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** The provider token; Apple wants it refreshed between 20 and 60 minutes. */
 export function apnsProviderToken(config: ApnsConfig, nowSeconds: number) {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");

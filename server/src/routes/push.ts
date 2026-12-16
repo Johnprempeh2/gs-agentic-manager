@@ -9,7 +9,7 @@ import { updateNotificationPreferencesSchema, type UpdateNotificationPreferences
 import { morningSummaryService } from "../services/morning-summary.js";
 import { notificationPreferencesService } from "../services/notification-preferences.js";
 import { pushNotificationService } from "../services/push-notifications.js";
-import { apnsEndpoint } from "../services/apns.js";
+import { apnsConfigured, apnsEndpoint } from "../services/apns.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
@@ -143,7 +143,8 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
       entityId: row.id,
       details: { pushService: `apns-${body.environment}` },
     });
-    res.status(201).json({ ok: true });
+    // `delivering: false` until the operator sets the APNs key: the app keeps its own background checks meanwhile.
+    res.status(201).json({ ok: true, delivering: apnsConfigured() });
   });
 
   router.delete("/companies/:companyId/push/apns", validate(apnsDeviceSchema), async (req, res) => {

@@ -51,3 +51,11 @@ describe("apns", () => {
     expect(apnsDeviceSchema.safeParse({ deviceToken: "not-hex/../" }).success).toBe(false);
   });
 });
+
+describe("apnsConfigured", () => {
+  it("is off until the key id, team and a readable key are set", async () => {
+    const { apnsConfigured } = await import("../services/apns.js");
+    expect(apnsConfigured({})).toBe(false);
+    expect(apnsConfigured({ GSAM_APNS_KEY_ID: "K", GSAM_APNS_TEAM_ID: "T", GSAM_APNS_KEY_FILE: "/nonexistent/key.p8" })).toBe(false);
+  });
+});
