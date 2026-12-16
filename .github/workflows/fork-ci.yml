@@ -186,6 +186,11 @@ jobs:
       - name: Sandbox wait helper
         run: node --test scripts/sandbox-wait.test.mjs
 
+      # GRE-8840: the sandbox seed's localhost and port 3100 guard, and its
+      # sign-up, claim, company and lead agent steps, against a stub server.
+      - name: Sandbox seed
+        run: node --test scripts/sandbox-seed.test.mjs
+
       # The WhatsApp groups relay against a fake WhatsApp socket (about a second).
       - name: WhatsApp groups relay
         run: node --test scripts/whatsapp-groups-relay.test.mjs
