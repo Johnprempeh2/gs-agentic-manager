@@ -4,6 +4,8 @@ import type {
   IssueFollowWithRollup,
   IssueTree,
   IssueWorkFilter,
+  IssueReadReceiptsResponse,
+  IssueTypingResponse,
   RecentlyOpenedIssue,
 } from "@greatstone/shared";
 import type { OpenChildSummary } from "../lib/open-children-warning";
@@ -282,6 +284,10 @@ export const issuesApi = {
     api.post<{ id: string; lastReadAt: Date }>(`/issues/${id}/read`, {}),
   markUnread: (id: string) =>
     api.delete<{ id: string; removed: boolean }>(`/issues/${id}/read`),
+  /** Chat presence (GRE-8763): tell the chat this person is (or stopped) typing. */
+  setTyping: (id: string, typing: boolean) => api.post<void>(`/issues/${id}/typing`, { typing }),
+  listTyping: (id: string) => api.get<IssueTypingResponse>(`/issues/${id}/typing`),
+  listReadReceipts: (id: string) => api.get<IssueReadReceiptsResponse>(`/issues/${id}/read-receipts`),
   archiveFromInbox: (id: string) =>
     api.post<{ id: string; archivedAt: Date }>(
       `/issues/${id}/inbox-archive`,

@@ -1698,6 +1698,18 @@ function handleLiveEvent(
   if (event.type === "heartbeat.run.log") {
     return;
   }
+  // Chat presence (GRE-8763): refresh the open chat's typing dots and "Seen".
+  if (event.type === "issue.typing" || event.type === "issue.read") {
+    const issueId = typeof payload.issueId === "string" ? payload.issueId : null;
+    if (issueId) {
+      void queryClient.invalidateQueries({
+        queryKey: event.type === "issue.typing"
+          ? queryKeys.issues.typing(issueId)
+          : queryKeys.issues.readReceipts(issueId),
+      });
+    }
+    return;
+  }
 
   if (
     event.type === "heartbeat.run.queued" ||
