@@ -9,7 +9,9 @@ import {
   pcmToCaf,
   readWav,
   speechChunks,
+  synthesizeReadAloud,
   synthesizeVoiceNote,
+  trimSpokenText,
   VOICE_NOTE_TRANSCRIPT_PREFIX,
   withVoiceNoteTranscript,
 } from "./voice-notes.js";
@@ -89,6 +91,41 @@ describe("voice notes", () => {
     expect(spoken[0]).toMatch(/^Morning John\./);
     expect(caf.readBigInt64BE(56)).toBe(BigInt(4 + spoken.length * 4));
     await expect(synthesizeVoiceNote(speech, "a".repeat(2001))).rejects.toThrow(/2000/);
+  });
+
+  it("reads a reply aloud as WAV in the voice-note voice, cut at a sentence when very long", async () => {
+    const spoken: string[] = [];
+    const styles: Array<string | undefined> = [];
+    const speech: SpeechClient = {
+      provider: "local",
+      health: async () => ({ ok: true }),
+      transcribe: async () => ({ text: "", unsure: [] }),
+      synthesize: async (text, _signal, opts) => {
+        spoken.push(text);
+        styles.push(opts?.style);
+        return { audio: wav([1, 2]), contentType: "audio/wav" };
+      },
+    };
+    const short = await synthesizeReadAloud(speech, "**Done.** The [deck](https://x.test/deck) is in your chat.");
+    expect(short.truncated).toBe(false);
+    expect(short.wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(spoken).toEqual(["Done. The deck is in your chat."]);
+    expect(styles).toEqual(["note"]);
+
+    spoken.length = 0;
+    const long = await synthesizeReadAloud(speech, "All good here. ".repeat(400));
+    expect(long.truncated).toBe(true);
+    expect(spoken.join(" ").length).toBeLessThanOrEqual(4000);
+    expect(spoken.join(" ").endsWith("here.")).toBe(true);
+
+    await expect(synthesizeReadAloud(speech, "```code only```")).rejects.toThrow(/nothing to say/);
+  });
+
+  it("trims spoken text at the last sentence end before the ceiling", () => {
+    expect(trimSpokenText("Short.", 100)).toEqual({ text: "Short.", truncated: false });
+    expect(trimSpokenText("One two. Three four. Five six seven.", 22)).toEqual({ text: "One two. Three four.", truncated: true });
+    // No sentence end in reach: cut at a word instead.
+    expect(trimSpokenText("alpha beta gamma delta", 12)).toEqual({ text: "alpha beta", truncated: true });
   });
 
   it("prefers a compressed Opus voice note from the voice service, then FFmpeg", async () => {

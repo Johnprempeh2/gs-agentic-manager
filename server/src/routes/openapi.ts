@@ -16915,6 +16915,15 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   method: "post",
+  path: "/api/companies/{companyId}/speech",
+  tags: ["voice-calls"],
+  summary: "Read text aloud: answers WAV audio in the voice-note voice (the app's Listen button); X-Speech-Truncated is 1 when only the first part was spoken",
+  body: z.object({ text: z.string().min(1) }),
+  responses: voiceCallResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
   path: "/api/companies/{companyId}/voice-calls",
   tags: ["voice-calls"],
   summary: "Start a voice call with an agent (board user)",
