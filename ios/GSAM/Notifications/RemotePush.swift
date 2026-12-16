@@ -57,8 +57,17 @@ enum RemotePush {
         UserDefaults.standard.set(false, forKey: deliveringKey)
     }
 
-    /// Where a push's web link opens in the app (`/GRE/inbox/mine` → inbox).
+    /// Where a push's web link opens in the app: tabs for lists, the
+    /// screen itself for a task, deal, project or goal.
     static func deepLink(forWebPath path: String) -> URL {
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count > 2, ["issues", "pipelines", "projects", "goals", "organisations", "clients", "agents"].contains(parts[1]) {
+            return DeepLink.open(path).url
+        }
+        return tabLink(forWebPath: path)
+    }
+
+    private static func tabLink(forWebPath path: String) -> URL {
         let parts = path.split(separator: "/").map(String.init)
         let screen = parts.dropFirst().first ?? ""
         let target = switch screen {

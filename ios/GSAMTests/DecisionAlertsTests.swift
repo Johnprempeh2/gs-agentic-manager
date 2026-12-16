@@ -43,8 +43,11 @@ import Testing
 
     @Test func webLinksOpenTheMatchingScreen() {
         #expect(RemotePush.deepLink(forWebPath: "/GRE/inbox/mine").absoluteString == "gsam://inbox")
-        #expect(RemotePush.deepLink(forWebPath: "/GRE/issues/GRE-12").absoluteString == "gsam://tasks")
+        // A single task or deal opens that screen, through gsam://open.
+        #expect(DeepLink(url: RemotePush.deepLink(forWebPath: "/GRE/issues/GRE-12")) == .open("/GRE/issues/GRE-12"))
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/issues").absoluteString == "gsam://tasks")
         #expect(RemotePush.deepLink(forWebPath: "/GRE/decisions").absoluteString == "gsam://decisions")
-        #expect(RemotePush.deepLink(forWebPath: "/GRE/pipelines/p1/cases/c1").absoluteString == "gsam://today")
+        #expect(DeepLink(url: RemotePush.deepLink(forWebPath: "/GRE/pipelines/p1/cases/c1")) == .open("/GRE/pipelines/p1/cases/c1"))
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/today").absoluteString == "gsam://today")
     }
 }

@@ -31,10 +31,11 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // At accessibility sizes the tiles say it all; the sentence would fill the screen.
                     if !typeSize.isAccessibilitySize { header }
-                    pulse
-                    if askAlerts { alertsPrompt }
+                    // What needs a thumb first, above everything else.
                     decideNext
+                    pulse
                     workingNow
+                    if askAlerts { alertsPrompt }
                     unread
                     workspace
                     spend
@@ -48,7 +49,8 @@ struct TodayView: View {
             // never sits under a chat's own composer.
             .safeAreaInset(edge: .bottom) {
                 AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
-                    .frame(height: 48)
+                    .frame(minHeight: 48)
+                    .fixedSize(horizontal: false, vertical: true)
                     .gsGlass(cornerRadius: 24, interactive: true)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
@@ -231,8 +233,8 @@ struct TodayView: View {
                         .kerning(0.8)
                         .foregroundStyle(GS.mutedForeground)
                     Spacer()
-                    if let since = next.card.why.waitingSince {
-                        Text("waiting \(since, format: .relative(presentation: .named))")
+                    if let since = next.card.why.waitingSince ?? Optional(next.card.activityAt) {
+                        Text("Waiting \(Text(since, style: .relative))")
                             .font(GS.font(.caption))
                             .foregroundStyle(GS.mutedForeground)
                     }
@@ -570,13 +572,17 @@ struct PulseTile: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
-            Text("\(value)")
-                .font(GS.font(.title, .bold))
-                .foregroundStyle(GS.foreground)
-                .contentTransition(.numericText(value: Double(value)))
-            Text(label)
-                .font(GS.font(.body, .semibold))
-                .foregroundStyle(GS.mutedForeground)
+            // Number above the word, so a long word never breaks mid-way.
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(value)")
+                    .font(GS.font(.title, .bold))
+                    .foregroundStyle(GS.foreground)
+                    .contentTransition(.numericText(value: Double(value)))
+                Text(label)
+                    .font(GS.font(.body, .semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
         }
         .padding(14)

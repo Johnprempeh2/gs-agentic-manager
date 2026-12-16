@@ -10,6 +10,8 @@ import Foundation
 enum DeepLink: Equatable, Sendable {
     case decisions, inbox, messages, tasks, today
     case agent(String)
+    /// Any GSAM web path (`/GRE/issues/GRE-12`), opened as an app screen.
+    case open(String)
 
     static let lead = "lead"
 
@@ -19,6 +21,9 @@ enum DeepLink: Equatable, Sendable {
         case "inbox": self = .inbox
         case "messages": self = .messages
         case "tasks": self = .tasks
+        case "open":
+            let href = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "href" }?.value
+            self = href.map { .open($0) } ?? .today
         case "agent":
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .agent($0) } ?? .messages
@@ -35,6 +40,12 @@ enum DeepLink: Equatable, Sendable {
         case .today: URL(string: "gsam://today")!
         case let .agent(id):
             URL(string: "gsam://agent/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? DeepLink.lead)")!
+        case let .open(href):
+            {
+                var parts = URLComponents(string: "gsam://open")!
+                parts.queryItems = [URLQueryItem(name: "href", value: href)]
+                return parts.url!
+            }()
         }
     }
 }
