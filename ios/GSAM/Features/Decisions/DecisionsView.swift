@@ -6,7 +6,7 @@ struct DecisionsView: View {
     let model: DecisionsModel
     let session: Session
     @State private var pending: PendingInput?
-    @State private var webPage: WebPage?
+    @State private var link: AppLink?
     @State private var decidedCount = 0
     @State private var showsDesk = false
     /// One tile open at a time, so the list stays a summary.
@@ -49,9 +49,7 @@ struct DecisionsView: View {
                 Task { await act(pending.action, on: pending.decision, value: value) }
             }
         }
-        .sheet(item: $webPage) { page in
-            SafariView(url: page.url).ignoresSafeArea()
-        }
+        .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -176,7 +174,7 @@ struct DecisionsView: View {
     }
 
     private func open(_ href: String?) {
-        webPage = session.client.webURL(for: href).map(WebPage.init)
+        link = href.map { AppLink(href: $0, server: session.client.baseURL) }
     }
 }
 

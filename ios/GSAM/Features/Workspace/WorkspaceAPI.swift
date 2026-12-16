@@ -265,9 +265,12 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let kind: String?
     let status: String?
     let stage: String?
+    /// A live site, for link deliverables.
     let url: String?
-    let appUrl: String?
+    /// The file, on the GSAM API.
     let openPath: String?
+    let contentType: String?
+    let originalFilename: String?
     let screenshotPath: String?
     let issue: IssueRef?
     let project: NamedRef?
@@ -276,8 +279,9 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-    /// Where it opens: the app page first, then the file, then any link.
-    var href: String? { appUrl ?? openPath ?? url }
+    /// Where it opens: the live site, else the file. Never the GSAM website.
+    var href: String? { url ?? openPath }
+    var canOpen: Bool { href != nil || issue != nil }
 }
 
 struct WSDeliverablePage: Decodable, Equatable, Sendable {

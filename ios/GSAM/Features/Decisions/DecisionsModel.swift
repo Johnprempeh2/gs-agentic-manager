@@ -22,7 +22,7 @@ final class DecisionsModel {
     var actionError: String?
 
     @ObservationIgnored let session: Session
-    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session

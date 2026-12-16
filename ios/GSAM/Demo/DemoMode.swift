@@ -82,7 +82,7 @@ private struct DemoTransport: HTTPTransport {
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
             body = screen == .empty ? "[]" : Self.tasks
-        } else if path.hasPrefix("/api/issues/t"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
+        } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
             body = screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
@@ -165,7 +165,7 @@ private struct DemoTransport: HTTPTransport {
         let id = path.split(separator: "/").last.map(String.init) ?? ""
         guard let data = tasks.data(using: .utf8),
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let row = rows.first(where: { $0["id"] as? String == id }),
+              let row = rows.first(where: { $0["id"] as? String == id || $0["identifier"] as? String == id }),
               let out = try? JSONSerialization.data(withJSONObject: row)
         else { return "{}" }
         return String(decoding: out, as: UTF8.self)

@@ -757,7 +757,7 @@ struct WSProjectDetailView: View {
     let link: WSLink<WSProject>
     let session: Session
     let onSessionEnded: @MainActor () -> Void
-    @State private var tasks: LoadState<[TaskItem]> = .loading
+    @State private var tasks: LoadState<[TaskRow]> = .loading
 
     private var project: WSProject { link.item }
 
@@ -807,8 +807,10 @@ struct WSProjectDetailView: View {
                             .foregroundStyle(GS.mutedForeground)
                             .wsRow()
                     }
-                    ForEach(items) { task in
-                        TaskRowView(row: TaskRow(company: link.company, task: task, agent: nil, names: [:]))
+                    // Opens natively; the stack that shows this screen pushes TaskRow.
+                    ForEach(items) { row in
+                        NavigationLink(value: row) { TaskRowView(row: row, showsCompany: false) }
+                            .gsHidesDisclosure()
                             .wsRow()
                     }
                 } header: {
@@ -827,10 +829,14 @@ struct WSProjectDetailView: View {
 
     private func load() async {
         do {
-            let items = try await session.client.wsProjectTasks(companyId: link.company.id, projectId: project.id)
+            let client = session.client
+            async let items = client.wsProjectTasks(companyId: link.company.id, projectId: project.id)
+            async let agents = client.agents(companyId: link.company.id)
             let order = ["in_progress", "blocked", "in_review", "todo", "backlog", "done", "cancelled"]
             func rank(_ task: TaskItem) -> Int { order.firstIndex(of: task.status) ?? 3 }
-            tasks = .loaded(items.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.activityAt > $1.activityAt })
+            let sorted = try await items.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.activityAt > $1.activityAt }
+            let team = try await agents
+            tasks = .loaded(sorted.map { TaskRow(company: link.company, task: $0, agents: team, account: session.account) })
         } catch is CancellationError {
         } catch GSAMError.signedOut {
             onSessionEnded()
