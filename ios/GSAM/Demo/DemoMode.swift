@@ -13,6 +13,7 @@ struct DemoMode {
     nonisolated(unsafe) static var opensFirstChat = false
     /// Workspace screens open from Today.
     nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
+    nonisolated(unsafe) static var opensBlocked = false
 
     let screen: Screen
 
@@ -48,6 +49,7 @@ struct DemoMode {
     @MainActor
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat
+        Self.opensBlocked = screen == .blocked
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)

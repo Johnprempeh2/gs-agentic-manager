@@ -40,6 +40,15 @@ struct TodayView: View {
             }
             .contentMargins(.bottom, 24, for: .scrollContent)
             .scrollIndicators(.hidden)
+            // Ask the lead agent, by the thumb; on this screen only, so it
+            // never sits under a chat's own composer.
+            .safeAreaInset(edge: .bottom) {
+                AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
+                    .frame(height: 48)
+                    .gsGlass(cornerRadius: 24, interactive: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
             .background { AuroraBackground() }
             .refreshable { await loadAll() }
             .navigationTitle("Today")

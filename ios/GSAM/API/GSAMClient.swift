@@ -24,7 +24,7 @@ enum GSAMError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .cannotReach:
-            "Cannot reach GSAM. Check the server address and that Tailscale is on."
+            "Cannot reach GSAM. Check you're connected (and Tailscale is on, if your company uses it), then try again."
         case .signedOut:
             "Your GSAM sign-in has ended. Sign in again."
         case .forbidden:

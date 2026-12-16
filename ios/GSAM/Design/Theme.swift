@@ -108,8 +108,11 @@ enum GS {
     /// Navigation and tab bars in Montserrat and the brand colours.
     @MainActor
     static func applyAppearance() {
-        let titleFont = UIFont(name: Weight.bold.rawValue, size: 17) ?? .boldSystemFont(ofSize: 17)
-        let largeFont = UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30)
+        // Scaled, so bar titles grow with the person's text size like the content.
+        let titleFont = UIFontMetrics(forTextStyle: .headline)
+            .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 17) ?? .boldSystemFont(ofSize: 17), maximumPointSize: 28)
+        let largeFont = UIFontMetrics(forTextStyle: .largeTitle)
+            .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30), maximumPointSize: 52)
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
         let foregroundUI = dynamicUI(light: 0x121512, dark: 0xF5F5F5)

@@ -37,7 +37,7 @@ struct SignInView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("The address you use for GSAM in the browser, for example https://gsam.yourname.ts.net:3100. Turn on Tailscale first.")
+                    Text("The address you open GSAM at in the browser; your admin can send it. If your company uses Tailscale, turn it on first.")
                         .font(GS.font(.footnote))
                 }
 
@@ -58,18 +58,18 @@ struct SignInView: View {
                             isStarting = false
                         }
                     } label: {
-                        HStack {
-                            Text("Sign in with GSAM")
-                            Spacer()
+                        HStack(spacing: 8) {
                             if isStarting, !isWaiting {
                                 ProgressView().tint(GS.primaryForeground)
                             }
+                            Text("Sign in with GSAM")
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(GSPrimaryButtonStyle())
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     .listRowBackground(Color.clear)
+                    .padding(.horizontal, 1)
                     .disabled(isStarting || store.serverAddress.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
                     Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")

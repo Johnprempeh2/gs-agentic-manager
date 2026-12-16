@@ -24,10 +24,11 @@ struct AskLeadAccessory: View {
                     Avatar(name: agent.name, imagePath: agent.avatarPath, size: 26, live: agent.isWorking)
                     Text("Ask \(agent.name)…")
                         .font(GS.font(.subheadline, .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(GS.foreground)
                 } else {
-                    Image(systemName: "sparkles").foregroundStyle(GS.primary)
-                    Text("Ask your agents…")
+                    Avatar(name: "?", symbol: "sparkles", size: 26)
+                    Text("Ask your lead agent…")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.mutedForeground)
                 }
