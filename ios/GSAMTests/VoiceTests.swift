@@ -1,0 +1,243 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+@Suite struct VoiceCallStreamTests {
+    @Test func parsesEveryLineOfTheAnswerStream() {
+        #expect(VoiceCallEvent.parse(#"{"type":"heard","text":"What is on today?","unsure":[]}"#) == .heard("What is on today?"))
+        #expect(VoiceCallEvent.parse(#"{"type":"heard","text":""}"#) == .heard(""))
+        #expect(VoiceCallEvent.parse(#"{"type":"status","text":"Checking tasks"}"#) == .status("Checking tasks"))
+        #expect(VoiceCallEvent.parse(#"{"type":"say","seq":2,"text":"Two tasks.","audio":"AAEC","contentType":"audio/wav","answerId":"a1"}"#)
+            == .say(.init(seq: 2, text: "Two tasks.", audio: Data([0, 1, 2]), contentType: "audio/wav", answerId: "a1")))
+        // Speech failed: the text still shows. The greeting has no answer id.
+        #expect(VoiceCallEvent.parse(#"{"type":"say","seq":0,"text":"Hello John.","audio":null,"contentType":null,"answerId":null}"#)
+            == .say(.init(seq: 0, text: "Hello John.", audio: nil, contentType: nil, answerId: nil)))
+        #expect(VoiceCallEvent.parse(#"{"type":"error","text":"The agent could not answer"}"#) == .error("The agent could not answer"))
+        #expect(VoiceCallEvent.parse(#"{"type":"end"}"#) == .end)
+        #expect(VoiceCallEvent.parse(#"{"type":"done"}"#) == .done)
+        #expect(VoiceCallEvent.parse("") == nil)
+        #expect(VoiceCallEvent.parse(#"{"type":"something-new"}"#) == nil)
+        #expect(VoiceCallEvent.parse("not json") == nil)
+    }
+
+    @Test func voiceActivityStartsAfterSpeechAndEndsAfterAPause() {
+        var detector = VoiceActivityDetector()
+        #expect(detector.step(level: 0.1, at: 0) == nil)
+        #expect(detector.step(level: 0.1, at: 0.13) == .start)
+        #expect(detector.step(level: 0.001, at: 0.2) == nil)
+        #expect(detector.step(level: 0.001, at: 0.8) == nil)
+        #expect(detector.step(level: 0.001, at: 0.86) == .end)
+        // While the agent talks, normal speech is not an interruption.
+        #expect(detector.step(level: 0.03, at: 1, threshold: 0.05) == nil)
+        #expect(detector.step(level: 0.03, at: 1.2, threshold: 0.05) == nil)
+    }
+
+    @Test func encodesSixteenKilohertzMonoWav() {
+        let wav = WAV.encode([Float](repeating: 0.5, count: 48_000), inputRate: 48_000)
+        #expect(wav.count == 44 + 16_000 * 2)
+        #expect(String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+        #expect(wav[24 ..< 28].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } == 16_000)
+        #expect(wav[44 ..< 46].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) } == 16_383)
+    }
+}
+
+@MainActor
+@Suite struct VoiceCallRequestTests {
+    let transport = FakeTransport()
+    var client: GSAMClient { GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport) }
+
+    @Test func statusStartAndHangUpFollowTheContract() async throws {
+        transport.on("GET /api/companies/c1/voice-calls/status", json: #"{"enabled":false,"detail":"Calls are off in Settings","speech":"off","model":null,"maxMinutes":30}"#)
+        transport.on("POST /api/companies/c1/voice-calls", json: #"{"callId":"call1","agentName":"Everest","maxMinutes":30}"#, status: 201)
+        transport.on("DELETE /api/voice-calls/call1", .init(status: 204, body: ""))
+        transport.on("DELETE /api/voice-calls/gone", json: #"{"error":"This call has ended"}"#, status: 404)
+
+        let status = try await client.voiceCallStatus(companyId: "c1")
+        #expect(status == VoiceCallStatus(enabled: false, detail: "Calls are off in Settings", maxMinutes: 30))
+        let started = try await client.startVoiceCall(companyId: "c1", agentId: "ag1")
+        #expect(started.callId == "call1")
+        try await client.hangUpVoiceCall(callId: "call1")
+        // Already ended is not an error.
+        try await client.hangUpVoiceCall(callId: "gone")
+
+        let start = transport.sent[1]
+        #expect(start.value(forHTTPHeaderField: "Authorization") == "Bearer board-token")
+        #expect(try JSONSerialization.jsonObject(with: start.httpBody ?? Data()) as? [String: String] == ["agentId": "ag1"])
+        #expect(transport.sent[2].httpMethod == "DELETE")
+    }
+
+    @Test func turnsSendTheAudioAndStreamTheAnswer() async throws {
+        transport.on("POST /api/voice-calls/call1/turns", json: """
+        {"type":"heard","text":"Hi"}
+        {"type":"say","seq":0,"text":"Hello.","audio":null,"contentType":null,"answerId":"a1"}
+        {"type":"done"}
+        """)
+        let wav = Data(repeating: 1, count: 2000)
+        var events: [VoiceCallEvent] = []
+        for try await event in try await client.voiceTurn(callId: "call1", audio: wav) { events.append(event) }
+        _ = try await client.voiceTurn(callId: "call1", audio: nil)
+
+        #expect(events.count == 3)
+        #expect(events.last == .done)
+        let turn = transport.sent[0]
+        #expect(turn.httpBody == wav)
+        #expect(turn.value(forHTTPHeaderField: "Content-Type") == "audio/wav")
+        #expect(turn.url?.query() == nil)
+        let greeting = transport.sent[1]
+        #expect(greeting.url?.query() == "greet=1")
+        #expect(greeting.httpBody?.isEmpty == true)
+    }
+
+    @Test func aCallGreetsPlaysInOrderConfirmsAndEndsWhenTheAgentHangsUp() async throws {
+        transport.on("POST /api/companies/c1/voice-calls", json: #"{"callId":"call1","agentName":"Everest","maxMinutes":30}"#, status: 201)
+        transport.on("POST /api/voice-calls/call1/turns",
+            .init(body: """
+            {"type":"say","seq":0,"text":"Hello John.","audio":"AAEC","contentType":"audio/wav","answerId":null}
+            {"type":"done"}
+            """),
+            .init(body: """
+            {"type":"heard","text":"Bye"}
+            {"type":"status","text":"Checking tasks"}
+            {"type":"say","seq":1,"text":"Speak soon.","audio":"AAEC","contentType":"audio/wav","answerId":"a1"}
+            {"type":"say","seq":0,"text":"All done.","audio":"AAEC","contentType":"audio/wav","answerId":"a1"}
+            {"type":"end"}
+            {"type":"done"}
+            """))
+        transport.on("POST /api/voice-calls/call1/answers/a1/played", .init(status: 204, body: ""))
+        let audio = FakeCallAudio()
+        let engine = VoiceCallEngine(client: client, companyId: "c1", agentId: "ag1", audio: audio)
+
+        await engine.start()
+        try await waitUntil { engine.phase == .listening }
+        #expect(engine.reply == "Hello John.")
+
+        engine.runTurn(Data(repeating: 1, count: 2000))
+        try await waitUntil { engine.phase == .ended }
+        try await waitUntil { transport.sent.contains { $0.url?.path().hasSuffix("/answers/a1/played") == true } }
+
+        #expect(engine.heard == "Bye")
+        #expect(engine.reply == "All done. Speak soon.")
+        #expect(audio.played == 3)
+        #expect(audio.stopped)
+        // The greeting is never confirmed; the server ended the call itself.
+        #expect(!transport.sent.contains { $0.httpMethod == "DELETE" })
+    }
+
+    @Test func talkingOverTheAgentStopsItsVoice() async throws {
+        transport.on("POST /api/companies/c1/voice-calls", json: #"{"callId":"call1"}"#)
+        transport.on("POST /api/voice-calls/call1/turns", json: #"{"type":"done"}"#)
+        transport.on("DELETE /api/voice-calls/call1", .init(status: 204, body: ""))
+        let audio = FakeCallAudio()
+        let engine = VoiceCallEngine(client: client, companyId: "c1", agentId: "ag1", audio: audio)
+        await engine.start()
+        try await waitUntil { engine.phase == .listening }
+
+        engine.speechStarted(agentWasTalking: true)
+        #expect(audio.playbackStops == 1)
+        #expect(engine.phase == .hearing)
+
+        await engine.hangUp()
+        #expect(engine.phase == .ended)
+        #expect(transport.sent.last?.httpMethod == "DELETE")
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0 ..< 200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+}
+
+final class FakeCallAudio: CallAudio, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _played = 0
+    private var _stops = 0
+    private var _stopped = false
+    var played: Int { lock.withLock { _played } }
+    var playbackStops: Int { lock.withLock { _stops } }
+    var stopped: Bool { lock.withLock { _stopped } }
+
+    func requestPermission() async -> Bool { true }
+    func start(onSpeechStart: @escaping @Sendable (Bool) -> Void, onUtterance: @escaping @Sendable (Data) -> Void) throws {}
+    func play(_ audio: Data, contentType: String?) async -> Bool {
+        lock.withLock { _played += 1 }
+        return true
+    }
+    func stopPlayback() { lock.withLock { _stops += 1 } }
+    func setAgentTalking(_ talking: Bool) {}
+    func setMuted(_ muted: Bool) {}
+    func stop() { lock.withLock { _stopped = true } }
+}
+
+@MainActor
+@Suite struct VoiceNoteTests {
+    let transport = FakeTransport()
+
+    var session: Session {
+        let decoder = GSAMClient.decoder
+        return Session(
+            client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport),
+            account: try! decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
+            companies: [try! decoder.decode([Company].self, from: Data(Fixtures.companies.utf8))[0]]
+        )
+    }
+
+    func chat() -> ChatModel {
+        let conversation = Conversation(
+            id: "agent:ag1", kind: .agent, company: session.companies[0], name: "Everest", agentId: "ag1", issueId: "chat1",
+            lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: ["ag1": "Everest"]
+        )
+        return ChatModel(conversation: conversation, session: session)
+    }
+
+    @Test func detectsAudioAttachments() throws {
+        let rows = try GSAMClient.decoder.decode([ChatAttachment].self, from: Data("""
+        [{"id":"1","issueCommentId":"m1","contentType":"audio/x-caf","byteSize":10,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/1/content"},
+         {"id":"2","issueCommentId":null,"contentType":"audio/mp4","byteSize":10,"originalFilename":null,"contentPath":"/api/attachments/2/content"},
+         {"id":"3","issueCommentId":null,"contentType":"application/octet-stream","byteSize":10,"originalFilename":"memo.WAV","contentPath":"/x"},
+         {"id":"4","issueCommentId":"m2","contentType":"image/png","byteSize":10,"originalFilename":"shot.png","contentPath":"/y"}]
+        """.utf8))
+        #expect(rows.map(\.isAudio) == [true, true, true, false])
+    }
+
+    @Test func agentVoiceNotesJoinTheirMessages() async {
+        transport.on("GET /api/issues/chat1/comments", json: """
+        [{"id":"m2","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"body":"The deck is ready.","createdAt":"2026-12-15T12:01:00.000Z"},
+         {"id":"m1","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"body":"Morning.","createdAt":"2026-12-15T12:00:00.000Z"}]
+        """)
+        transport.on("GET /api/issues/chat1/attachments", json: """
+        [{"id":"shot","issueCommentId":"m2","contentType":"image/png","byteSize":10,"originalFilename":"shot.png","contentPath":"/api/attachments/shot/content"},
+         {"id":"vn","issueCommentId":"m2","contentType":"audio/x-caf","byteSize":10,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/vn/content"}]
+        """)
+        transport.on("/read", json: "{}")
+        let model = chat()
+
+        await model.loadLatest()
+
+        #expect(model.messages.map(\.voiceNote?.id) == [nil, "vn"])
+    }
+
+    @Test func sendsTheTranscriptThenTheRecordingOnThatMessage() async throws {
+        transport.on("POST /api/issues/chat1/comments", json: """
+        {"id":"m9","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","body":"🎤 Ship it tonight","createdAt":"2026-12-15T12:00:00.000Z"}
+        """)
+        transport.on("POST /api/companies/c1/issues/chat1/attachments", json: """
+        {"id":"att9","issueCommentId":"m9","contentType":"audio/mp4","byteSize":3,"originalFilename":"voice-note.m4a","contentPath":"/api/attachments/att9/content"}
+        """, status: 201)
+        let model = chat()
+
+        let sent = await model.sendVoiceNote(audio: Data("m4a".utf8), transcript: " Ship it tonight ")
+
+        #expect(sent)
+        #expect(model.messages.map(\.body) == ["🎤 Ship it tonight"])
+        #expect(model.messages.first?.voiceNote?.id == "att9")
+        let comment = try #require(transport.sent.first)
+        #expect((try JSONSerialization.jsonObject(with: comment.httpBody ?? Data()) as? [String: String])?["body"] == "🎤 Ship it tonight")
+        let upload = try #require(transport.sent.last)
+        #expect(upload.url?.path() == "/api/companies/c1/issues/chat1/attachments")
+        #expect(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+        let body = String(decoding: upload.httpBody ?? Data(), as: UTF8.self)
+        #expect(body.contains("name=\"issueCommentId\"\r\n\r\nm9\r\n"))
+        #expect(body.contains("name=\"file\"; filename=\"voice-note.m4a\"\r\nContent-Type: audio/mp4\r\n\r\nm4a\r\n"))
+        #expect(ChatModel.voiceNoteBody(transcript: "  ") == "🎤 Voice note")
+    }
+}

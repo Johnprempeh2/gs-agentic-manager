@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var scrollPosition = ScrollPosition(idType: String.self)
     /// A GSAM link tapped in a message, opened as the app's own screen.
     @State private var link: AppLink?
+    @State private var recorder = VoiceNoteRecorder()
 
     var body: some View {
         ScrollView {
@@ -139,6 +140,16 @@ struct ChatView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            if model.conversation.kind == .agent, !isTask {
+                ToolbarItem(placement: .topBarTrailing) {
+                    VoiceCallButton(session: model.session, conversation: model.conversation)
+                }
+            }
+        }
+        .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(recorder.error ?? "")
         }
         .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
@@ -253,24 +264,17 @@ struct ChatView: View {
 
     private var composerCard: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
-                .font(GS.font(size: 16, relativeTo: .body))
-                .lineLimit(1 ... 6)
-                .focused($composerFocused)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 11)
-            Button {
-                sentCount += 1
-                Task { await model.send() }
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(model.canSend ? GS.primaryForeground : GS.mutedForeground)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(model.canSend ? GS.primary : GS.muted))
+            if recorder.isActive {
+                VoiceRecordingBar(recorder: recorder) {
+                    Task {
+                        guard let note = await recorder.finish() else { return }
+                        sentCount += 1
+                        await model.sendVoiceNote(audio: note.audio, transcript: note.transcript)
+                    }
+                }
+            } else {
+                typingRow
             }
-            .disabled(!model.canSend)
-            .accessibilityLabel("Send")
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
@@ -279,6 +283,44 @@ struct ChatView: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var typingRow: some View {
+        TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
+            .font(GS.font(size: 16, relativeTo: .body))
+            .lineLimit(1 ... 6)
+            .focused($composerFocused)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 11)
+        Button {
+            sentCount += 1
+            Task { await model.send() }
+        } label: {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(model.canSend ? GS.primaryForeground : GS.mutedForeground)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(model.canSend ? GS.primary : GS.muted))
+        }
+        .disabled(!model.canSend)
+        .accessibilityLabel("Send")
+        .opacity(model.canSend ? 1 : 0)
+        .overlay {
+            // Messages' mic: an empty composer records a voice note instead.
+            if !model.canSend {
+                Button {
+                    composerFocused = false
+                    Task { await recorder.start() }
+                } label: {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Record a voice note")
+            }
+        }
     }
 }
 
@@ -321,18 +363,23 @@ struct MessageBubble: View {
             }
             HStack {
                 if message.fromMe { Spacer(minLength: 40) }
-                Text(Self.render(message.body, issuePrefixes: issuePrefixes))
-                    .font(GS.font(.body))
-                    .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
-                    .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(shape.fill(message.fromMe ? GS.bubbleOut : GS.bubbleIn))
-                    .overlay {
-                        if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let note = message.voiceNote {
+                        VoiceNoteRow(attachment: note, fromMe: message.fromMe)
                     }
-                    .opacity(message.status == .sending ? 0.6 : 1)
+                    Text(Self.render(message.body, issuePrefixes: issuePrefixes))
+                        .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
+                        .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
+                        .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
+                        .textSelection(.enabled)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(shape.fill(message.fromMe ? GS.bubbleOut : GS.bubbleIn))
+                .overlay {
+                    if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
+                }
+                .opacity(message.status == .sending ? 0.6 : 1)
                 if !message.fromMe { Spacer(minLength: 40) }
             }
             if case let .failed(reason) = message.status {

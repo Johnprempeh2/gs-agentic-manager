@@ -60,6 +60,9 @@ private struct DemoTransport: HTTPTransport {
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if path.hasPrefix("/api/attachments/"), path.hasSuffix("/content") {
+            return (DemoExtra.voiceNoteAudio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {

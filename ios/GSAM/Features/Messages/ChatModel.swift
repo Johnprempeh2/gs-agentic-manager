@@ -19,6 +19,8 @@ final class ChatModel {
         /// Who wrote it, for messages from others.
         let author: String?
         var status: Status = .sent
+        /// A voice note: the audio, with `body` as its transcript.
+        var voiceNote: ChatAttachment? = nil
     }
 
     private(set) var conversation: Conversation
@@ -66,6 +68,7 @@ final class ChatModel {
             messages = comments.reversed().compactMap(message(from:))
             loadError = nil
             isLoading = false
+            await attachVoiceNotes(issueId: issueId)
             try? await session.client.markRead(issueId: issueId)
         } catch is CancellationError {
             return
@@ -90,6 +93,7 @@ final class ChatModel {
         // A reply can land before our own send returns: keep pending ones last.
         let pending = messages.filter { $0.status != .sent }
         messages = messages.filter { $0.status == .sent } + fresh + pending
+        await attachVoiceNotes(issueId: issueId)
         try? await session.client.markRead(issueId: issueId)
     }
 
@@ -105,7 +109,68 @@ final class ChatModel {
     func post(_ text: String) async -> Bool {
         let requestId = UUID().uuidString
         messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending))
-        return await deliver(text, requestId: requestId)
+        return await deliver(text, requestId: requestId) != nil
+    }
+
+    /// The text agents read with a voice note; the audio goes on the same message.
+    static func voiceNoteBody(transcript: String) -> String {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "🎤 Voice note" : "🎤 \(text)"
+    }
+
+    /// Sends a recorded voice note: its transcript as the message, then the
+    /// m4a on that message so it is kept and plays here and on the website.
+    @discardableResult
+    func sendVoiceNote(audio: Data, transcript: String) async -> Bool {
+        let text = Self.voiceNoteBody(transcript: transcript)
+        let requestId = UUID().uuidString
+        messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending))
+        guard let commentId = await deliver(text, requestId: requestId) else { return false }
+        return await upload(audio, to: commentId)
+    }
+
+    /// Recordings whose message is sent but whose audio is not, for Try again.
+    @ObservationIgnored private var unsentRecordings: [String: Data] = [:]
+
+    @discardableResult
+    private func upload(_ audio: Data, to commentId: String) async -> Bool {
+        guard let issueId = conversation.issueId else { return false }
+        do {
+            let attachment = try await session.client.uploadAttachment(
+                companyId: conversation.company.id,
+                issueId: issueId,
+                commentId: commentId,
+                data: audio,
+                filename: "voice-note.m4a",
+                contentType: "audio/mp4"
+            )
+            unsentRecordings[commentId] = nil
+            if let index = messages.firstIndex(where: { $0.id == commentId }) {
+                messages[index].voiceNote = attachment
+                messages[index].status = .sent
+            }
+            return true
+        } catch {
+            // The transcript is sent; only the recording is missing.
+            unsentRecordings[commentId] = audio
+            if let index = messages.firstIndex(where: { $0.id == commentId }) {
+                messages[index].status = .failed("The recording did not upload: \(error.localizedDescription)")
+            }
+            return false
+        }
+    }
+
+    /// Matches audio attachments to their messages.
+    private func attachVoiceNotes(issueId: String) async {
+        // ponytail: reads every attachment on the chat each time; page it if chats grow large.
+        guard let all = try? await session.client.attachments(issueId: issueId) else { return }
+        var byComment: [String: ChatAttachment] = [:]
+        for attachment in all where attachment.isAudio {
+            if let commentId = attachment.issueCommentId, byComment[commentId] == nil { byComment[commentId] = attachment }
+        }
+        for index in messages.indices where messages[index].voiceNote == nil {
+            messages[index].voiceNote = byComment[messages[index].id]
+        }
     }
 
     /// Company issue prefixes ("GRE"), so task ids in messages become links.
@@ -114,11 +179,16 @@ final class ChatModel {
     func retry(_ message: Message) async {
         guard case .failed = message.status, let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
         messages[index].status = .sending
-        await deliver(message.body, requestId: message.id)
+        if let audio = unsentRecordings[message.id] {
+            await upload(audio, to: message.id)
+        } else {
+            await deliver(message.body, requestId: message.id)
+        }
     }
 
+    /// Posts one message; answers its id once sent.
     @discardableResult
-    private func deliver(_ text: String, requestId: String) async -> Bool {
+    private func deliver(_ text: String, requestId: String) async -> String? {
         do {
             let issueId = try await chatIssueId()
             let comment = try await session.client.postComment(issueId: issueId, body: text, clientRequestId: requestId)
@@ -127,15 +197,15 @@ final class ChatModel {
                 let insertAt = messages.firstIndex(where: { $0.status != .sent }) ?? messages.endIndex
                 messages.insert(sent, at: insertAt)
             }
-            return true
+            return comment.id
         } catch GSAMError.signedOut {
             onSessionEnded()
-            return false
+            return nil
         } catch {
             if let index = messages.firstIndex(where: { $0.id == requestId }) {
                 messages[index].status = .failed(error.localizedDescription)
             }
-            return false
+            return nil
         }
     }
 

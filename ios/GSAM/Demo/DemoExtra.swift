@@ -24,9 +24,30 @@ enum DemoExtra {
             """#
         }
         if path.hasSuffix("/push/test") { return #"{"targets":1,"delivered":1}"# }
+        // Voice: Everest's newest message is a voice note, and calls are on.
+        if path.hasSuffix("/voice-calls/status") {
+            return #"{"enabled":true,"detail":null,"speech":"local","model":"haiku","maxMinutes":30}"#
+        }
+        if path == "/api/issues/chat1/attachments" {
+            return #"[{"id":"vn1","issueCommentId":"m4","contentType":"audio/wav","byteSize":160044,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/vn1/content"}]"#
+        }
+        if path.hasSuffix("/attachments"), method == "POST" {
+            return #"{"id":"vn-sent","issueCommentId":null,"contentType":"audio/mp4","byteSize":1,"originalFilename":"voice-note.m4a","contentPath":"/api/attachments/vn-sent/content"}"#
+        }
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
             ?? DemoWorkspace.body(path: path, method: method, empty: empty)
     }
+
+    /// Five seconds of a voice-like hum for the demo voice note.
+    static let voiceNoteAudio: Data = {
+        let rate = 16_000.0
+        let samples = (0 ..< Int(rate * 5)).map { index -> Float in
+            let time = Double(index) / rate
+            let syllables = max(0, sin(time * .pi * 3.1)) * (0.6 + 0.4 * sin(time * 1.7))
+            return Float(0.25 * syllables * sin(2 * .pi * 180 * time))
+        }
+        return WAV.encode(samples, inputRate: rate)
+    }()
 
     static func ago(_ seconds: TimeInterval) -> String {
         Date().addingTimeInterval(-seconds).formatted(.iso8601)
