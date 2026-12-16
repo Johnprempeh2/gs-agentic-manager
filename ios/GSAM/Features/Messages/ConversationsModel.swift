@@ -56,6 +56,9 @@ final class ConversationsModel {
     /// Agents that can be messaged, per company, for New message.
     private(set) var agents: [CompanyAgents] = []
     var search = ""
+    /// An agent chat to open next, from a widget's `gsam://agent/<id>`
+    /// ("lead" for the lead agent).
+    var pendingAgentId: String?
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
@@ -128,6 +131,18 @@ final class ConversationsModel {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[index].unreadCount = 0
         state = .loaded(rows)
+    }
+
+    /// The chat `pendingAgentId` asks for, once agents are loaded; clears it.
+    func takePendingChat() -> Conversation? {
+        guard let id = pendingAgentId, case .loaded = state else { return nil }
+        pendingAgentId = nil
+        for group in agents {
+            if let agent = group.agents.first(where: { id == DeepLink.lead ? $0.reportsTo == nil : $0.id == id }) {
+                return conversation(for: agent, in: group.company)
+            }
+        }
+        return nil
     }
 
     /// The row for an agent, made locally when the chat does not exist yet.
