@@ -6,6 +6,7 @@
 #                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
 #                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
 #                               [--not-live [--now <unix seconds>]]
+#   scripts/upstream-pending.sh --sort-append <file>
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -107,6 +108,15 @@
 # decided line on <branch> that is not here (spaces collapsed), then "Watch
 # lines missing: N". Exits 2 when N > 0, else 0. Run it before each sync PR:
 # a sync that takes only some of the GRE-82 lines must not drop the others.
+# --sort-append <file> adds the lines in <file> (verdict or sorted-through lines,
+# as for --sorted) to the "upstream-sort" document on GRE-82, just before its
+# last closing ``` fence, so they stay inside the code block. It reads the
+# document (GET), then saves it (PUT) with baseRevisionId, by the GSAM API
+# (GSAM_API_URL and GSAM_API_KEY). A line already in the document is not added
+# again. Exit 2, nothing written: no closing fence, a malformed line or no line.
+# Exit 3, nothing written: the document changed between the read and the save
+# (409); read the new revision and check it before you run it again. Needs no
+# git. --sort-issue <id> and --sort-key <key> change the document (for tests).
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -125,6 +135,9 @@ CHECK=0
 NOT_LIVE=0
 NOW=""
 WATCH_DIFF=""
+SORT_APPEND=""
+SORT_ISSUE="GRE-82"
+SORT_KEY="upstream-sort"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -143,11 +156,95 @@ while [ "$#" -gt 0 ]; do
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
     --watch-diff) WATCH_DIFF="$2"; shift 2 ;;
-    -h|--help) sed -n '2,109p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --sort-append) SORT_APPEND="$2"; shift 2 ;;
+    --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
+    --sort-key) SORT_KEY="$2"; shift 2 ;;
+    -h|--help) sed -n '2,119p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [ "$ADVISORIES_ONLY" -eq 0 ] || COUNT_ONLY=0
+
+# --sort-append: insert the lines of <file> before the last closing fence of
+# the upstream-sort document, then save with baseRevisionId. One GET, at most
+# one PUT, no retry.
+if [ -n "$SORT_APPEND" ]; then
+  if [ ! -f "$SORT_APPEND" ]; then echo "error: --sort-append $SORT_APPEND is not a file" >&2; exit 2; fi
+  if [ -z "${GSAM_API_URL:-}" ] || [ -z "${GSAM_API_KEY:-}" ]; then
+    echo "error: --sort-append needs GSAM_API_URL and GSAM_API_KEY" >&2
+    exit 1
+  fi
+  api="${GSAM_API_URL%/}"; api="${api%/api}/api/issues/$SORT_ISSUE/documents/$SORT_KEY"
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  headers=(-H "Authorization: Bearer $GSAM_API_KEY" -H "Content-Type: application/json")
+  [ -z "${GSAM_RUN_ID:-}" ] || headers+=(-H "X-Paperclip-Run-Id: $GSAM_RUN_ID")
+  code="$(curl -sS -o "$work/doc.json" -w '%{http_code}' "${headers[@]}" "$api")" || code="000"
+  if [ "$code" != "200" ]; then
+    echo "error: GET $SORT_ISSUE/$SORT_KEY returned HTTP $code; nothing written" >&2
+    exit 1
+  fi
+  # Prints the PUT body to $work/put.json and a report on stdout, or a reason
+  # on stderr and exit 2 (nothing to write) / 4 (all lines already there).
+  set +e
+  report="$(node -e '
+const fs = require("fs");
+const [docFile, linesFile, putFile] = process.argv.slice(1);
+const doc = JSON.parse(fs.readFileSync(docFile, "utf8"));
+const fail = (msg) => { console.error(msg); process.exit(2); };
+const verdict = /^[0-9a-fA-F]{7,40} \d{4}-\d{2}-\d{2} (take|adapt|skip) \S/;
+const through = /^sorted-through [0-9a-fA-F]{7,40} \d{4}-\d{2}-\d{2} \S/;
+const add = fs.readFileSync(linesFile, "utf8").split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l !== "");
+if (add.length === 0) fail(`error: ${linesFile} has no lines; nothing written`);
+const bad = add.filter((l) => !verdict.test(l) && !through.test(l));
+if (bad.length) fail(`error: not "<sha> <YYYY-MM-DD> take|adapt|skip <reason>" or "sorted-through <sha> <YYYY-MM-DD> <task>"; nothing written:\n${bad.join("\n")}`);
+const body = String(doc.body ?? "");
+const lines = body.split("\n");
+const fences = [];
+lines.forEach((l, i) => { if (/^\s*```/.test(l)) fences.push(i); });
+const last = fences[fences.length - 1];
+if (fences.length < 2 || fences.length % 2 !== 0 || !/^\s*```\s*$/.test(lines[last])) {
+  fail("error: the document has no closing ``` fence; nothing written. Fix the document by hand first.");
+}
+const block = new Set(lines.slice(fences[fences.length - 2] + 1, last));
+const unique = [...new Set(add)];
+const fresh = unique.filter((l) => !block.has(l));
+const already = unique.length - fresh.length;
+if (fresh.length === 0) { console.log(`nothing to add: all ${unique.length} lines are already in the document`); process.exit(4); }
+lines.splice(last, 0, ...fresh);
+fs.writeFileSync(putFile, JSON.stringify({
+  title: doc.title ?? null,
+  format: doc.format ?? "markdown",
+  body: lines.join("\n"),
+  baseRevisionId: doc.latestRevisionId,
+  changeSummary: `Append ${fresh.length} sort line${fresh.length === 1 ? "" : "s"} (upstream-pending.sh --sort-append)`,
+}));
+console.log(`${fresh.length} ${already} ${doc.latestRevisionNumber ?? "?"}`);
+' "$work/doc.json" "$SORT_APPEND" "$work/put.json")"
+  rc=$?
+  set -e
+  case "$rc" in
+    0) ;;
+    4) echo "$report"; exit 0 ;;
+    *) exit 2 ;;
+  esac
+  read -r added already rev <<< "$report"
+  code="$(curl -sS -o "$work/put-out.json" -w '%{http_code}' -X PUT "${headers[@]}" --data-binary "@$work/put.json" "$api")" || code="000"
+  case "$code" in
+    200|201)
+      newrev="$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).latestRevisionNumber??"?"))}catch{process.stdout.write("?")}' "$work/put-out.json")"
+      skipped=""
+      [ "$already" = "0" ] || skipped=" Already there, not added: $already."
+      echo "Appended $added line(s) to $SORT_ISSUE $SORT_KEY, rev $rev -> $newrev.$skipped"
+      exit 0 ;;
+    409)
+      echo "error: revision conflict (HTTP 409): $SORT_ISSUE $SORT_KEY changed after rev $rev was read. Nothing written, not retried. Read the new revision, check it, then run again." >&2
+      exit 3 ;;
+    *)
+      echo "error: PUT $SORT_ISSUE/$SORT_KEY returned HTTP $code; nothing written: $(head -c 300 "$work/put-out.json" 2>/dev/null)" >&2
+      exit 1 ;;
+  esac
+fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 TAKEN_FILE="$ROOT/doc/upstream-taken.txt"
