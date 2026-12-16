@@ -1,0 +1,267 @@
+import SwiftUI
+
+/// A GSAM web link (an `href` from the API) read as a native screen, so
+/// nothing in the app opens the website. Paths look like
+/// `/GRE/issues/GRE-123`; the first part is the company's issue prefix.
+enum AppLink: Hashable, Identifiable {
+    case task(prefix: String?, id: String)
+    case project(prefix: String?, id: String)
+    case goal(prefix: String?, id: String)
+    case client(prefix: String?, id: String)
+    /// A pipeline's board, opened on one deal when the link names it.
+    case pipeline(prefix: String?, id: String, dealId: String? = nil)
+    case agent(prefix: String?, id: String)
+    /// A tab, opened with the app's own `gsam://` link.
+    case tab(String)
+    /// No native screen: the last resort, in Safari inside the app.
+    case web(String)
+
+    var id: String { "\(self)" }
+
+    private static let sections: Set<String> = [
+        "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
+        "agents", "decisions", "approvals", "inbox", "messages", "chats",
+    ]
+
+    /// Reads `href`. A full URL on another server than `server` stays on the web.
+    init(href: String, server: URL? = nil) {
+        guard let components = URLComponents(string: href),
+              components.host == nil || components.host == server?.host()
+        else { self = .web(href); return }
+        var parts = components.path.split(separator: "/").map(String.init)
+        let prefix = parts.first.flatMap { Self.sections.contains($0) ? nil : $0 }
+        if prefix != nil { parts.removeFirst() }
+        let id = parts.count > 1 ? parts[1] : nil
+
+        switch (parts.first, id) {
+        case (nil, _), ("dashboard", _): self = .tab("today")
+        case ("issues", nil), ("tasks", nil): self = .tab("tasks")
+        case let ("issues", id?): self = .task(prefix: prefix, id: id)
+        case let ("projects", id?): self = .project(prefix: prefix, id: id)
+        case let ("goals", id?): self = .goal(prefix: prefix, id: id)
+        case let ("pipelines", id?):
+            let deal = parts.count > 3 && parts[2] == "cases" ? parts[3] : nil
+            self = .pipeline(prefix: prefix, id: id, dealId: deal)
+        case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
+        // An agent or one of its runs; its setup pages stay on the web.
+        case let ("agents", id?) where parts.count == 2 || parts[2] == "runs": self = .agent(prefix: prefix, id: id)
+        case ("decisions", _), ("approvals", _): self = .tab("decisions")
+        case ("inbox", _): self = .tab("inbox")
+        case ("messages", _), ("chats", _): self = .tab("messages")
+        default: self = .web(href)
+        }
+    }
+
+    var tabURL: URL? {
+        if case let .tab(name) = self { return URL(string: "gsam://\(name)") }
+        return nil
+    }
+
+    var isScreen: Bool {
+        switch self {
+        case .tab, .web: false
+        default: true
+        }
+    }
+}
+
+/// Loads what a link names and shows the app's own screen for it.
+struct AppLinkView: View {
+    let link: AppLink
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var state: LoadState<Screen> = .loading
+    @State private var tasks: TasksModel
+    @State private var agents: AgentsModel
+    @State private var messages: ConversationsModel
+
+    enum Screen: Equatable {
+        case task(TaskRow)
+        case project(WSLink<WSProject>)
+        case goal(WSLink<WSGoal>)
+        case client(WSLink<WSOrganisation>)
+        case pipeline(WSLink<WSPipeline>, dealId: String?)
+        case agent(AgentRow)
+    }
+
+    init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.link = link
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
+        _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: onSessionEnded))
+        _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        Group {
+            switch state {
+            case .loading:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            case let .failed(message):
+                GSEmptyState(title: "Could not open this", symbol: "exclamationmark.magnifyingglass", message: message) {
+                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                }
+            case let .loaded(screen):
+                switch screen {
+                case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+                case let .project(link): WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .goal(link): WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
+                case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+                }
+            }
+        }
+        .background(GS.background)
+        .task { await load() }
+    }
+
+    private struct NotFound: Error {}
+
+    /// The company a prefix names; the only company when there is no prefix.
+    private func company(for prefix: String?) throws -> Company {
+        let match = session.companies.first { $0.issuePrefix?.caseInsensitiveCompare(prefix ?? "") == .orderedSame }
+        guard let company = match ?? (session.companies.count == 1 ? session.companies.first : nil) else { throw NotFound() }
+        return company
+    }
+
+    private func load() async {
+        state = .loading
+        let client = session.client
+        do {
+            switch link {
+            case let .task(_, id):
+                let task = try await client.task(id: id)
+                guard let company = session.companies.first(where: { $0.id == task.companyId }) else { throw NotFound() }
+                let agents = try await client.agents(companyId: company.id)
+                state = .loaded(.task(TaskRow(company: company, task: task, agents: agents, account: session.account)))
+            case let .project(prefix, id):
+                let company = try self.company(for: prefix)
+                guard let project = try await client.wsProjects(companyId: company.id).first(where: { $0.id == id || $0.urlKey == id })
+                else { throw NotFound() }
+                state = .loaded(.project(WSLink(company: company, item: project)))
+            case let .goal(prefix, id):
+                let company = try self.company(for: prefix)
+                state = .loaded(.goal(WSLink(company: company, item: try await client.wsGoal(id: id))))
+            case let .client(prefix, id):
+                let company = try self.company(for: prefix)
+                let detail = try await client.wsOrganisation(companyId: company.id, id: id)
+                state = .loaded(.client(WSLink(company: company, item: detail.organisation)))
+            case let .pipeline(prefix, id, dealId):
+                let company = try self.company(for: prefix)
+                state = .loaded(.pipeline(WSLink(company: company, item: try await client.wsPipeline(id: id)), dealId: dealId))
+            case let .agent(_, id):
+                await agents.load()
+                if case let .failed(message) = agents.state { state = .failed(message: message); return }
+                guard let row = agents.row(id: id) else { throw NotFound() }
+                state = .loaded(.agent(row))
+            case .tab, .web:
+                throw NotFound()
+            }
+        } catch is CancellationError {
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch is NotFound {
+            state = .failed(message: "It may have been deleted, or your login cannot see it.")
+        } catch {
+            state = .failed(message: error.localizedDescription)
+        }
+    }
+}
+
+extension TaskRow {
+    /// A row with its agent and the names comments need.
+    init(company: Company, task: TaskItem, agents: [Agent], account: Account) {
+        var names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        names[account.userId] = account.user?.name ?? "You"
+        self.init(company: company, task: task, agent: agents.first { $0.id == task.assigneeAgentId }, names: names)
+    }
+}
+
+/// A link's screen in its own sheet, with a Done button and the
+/// destinations its screens push.
+private struct AppLinkSheet: View {
+    let link: AppLink
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var tasks: TasksModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.link = link
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        NavigationStack {
+            AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+                .navigationDestination(for: TaskRow.self) { row in
+                    TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+                }
+                .navigationDestination(for: WSLink<WSGoal>.self) { link in
+                    WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                }
+                .navigationDestination(for: Conversation.self) { conversation in
+                    ChatView(
+                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                        showsCompany: session.companies.count > 1
+                    )
+                }
+        }
+        .environment(\.gsamClient, session.client)
+    }
+}
+
+/// Opens a link set on `link`: a tab through `gsam://`, a screen pushed
+/// (`push`, inside a stack that already pushes tasks and chats) or in a
+/// sheet, and only a link with no native screen in Safari.
+private struct AppLinkPresenter: ViewModifier {
+    @Binding var link: AppLink?
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    let push: Bool
+    @Environment(\.openURL) private var openURL
+
+    private var screen: Binding<AppLink?> {
+        Binding(get: { link?.isScreen == true ? link : nil }, set: { link = $0 })
+    }
+
+    private var webPage: Binding<WebPage?> {
+        Binding(
+            get: { if case let .web(href)? = link { session.client.webURL(for: href).map(WebPage.init) } else { nil } },
+            set: { if $0 == nil { link = nil } }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        Group {
+            if push {
+                content.navigationDestination(item: screen) { link in
+                    AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
+                }
+            } else {
+                content.sheet(item: screen) { link in
+                    AppLinkSheet(link: link, session: session, onSessionEnded: onSessionEnded)
+                }
+            }
+        }
+        .sheet(item: webPage) { page in SafariView(url: page.url).ignoresSafeArea() }
+        .onChange(of: link) {
+            guard let url = link?.tabURL else { return }
+            link = nil
+            openURL(url)
+        }
+    }
+}
+
+extension View {
+    func appLink(_ link: Binding<AppLink?>, session: Session, onSessionEnded: @escaping @MainActor () -> Void, push: Bool = false) -> some View {
+        modifier(AppLinkPresenter(link: link, session: session, onSessionEnded: onSessionEnded, push: push))
+    }
+}

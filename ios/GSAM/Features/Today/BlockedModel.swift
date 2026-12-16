@@ -13,7 +13,7 @@ final class BlockedModel {
     private(set) var loaded = false
 
     @ObservationIgnored let session: Session
-    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
@@ -50,13 +50,13 @@ final class BlockedModel {
 struct BlockedListView: View {
     let model: BlockedModel
     let session: Session
-    @State private var webPage: WebPage?
+    @State private var link: AppLink?
 
     var body: some View {
         List {
             ForEach(model.items, id: \.item.id) { pair in
                 Button {
-                    webPage = issuePath(pair.company, pair.item.issue).flatMap { session.client.webURL(for: $0) }.map(WebPage.init)
+                    link = .task(prefix: pair.company.issuePrefix, id: pair.item.issue.id)
                 } label: {
                     BlockedRow(item: pair.item, url: nil)
                 }
@@ -76,11 +76,7 @@ struct BlockedListView: View {
                 GSEmptyState(title: "Nothing is blocked", symbol: "checkmark.circle", message: "Every task can move. Nice.")
             }
         }
-        .sheet(item: $webPage) { page in SafariView(url: page.url).ignoresSafeArea() }
-    }
-
-    private func issuePath(_ company: Company, _ issue: IssueRef) -> String? {
-        guard let prefix = company.issuePrefix, let identifier = issue.identifier else { return nil }
-        return "/\(prefix)/issues/\(identifier)"
+        // Pushed: Today's stack already opens tasks and chats.
+        .appLink($link, session: session, onSessionEnded: model.onSessionEnded, push: true)
     }
 }

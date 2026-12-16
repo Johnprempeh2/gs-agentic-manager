@@ -92,10 +92,15 @@ struct SettingsView: View {
                             Label("Turn on decision alerts", systemImage: "bell.badge")
                         }
                     }
+                    NavigationLink {
+                        NotificationSettingsView()
+                    } label: {
+                        Label("What to hear about", systemImage: "slider.horizontal.3")
+                    }
                 } header: {
                     Text("Alerts")
                 } footer: {
-                    Text("GSAM checks for new decisions in the background and lets you approve from the alert. The app icon shows how many wait on you.")
+                    Text("Choose which notifications GSAM sends, summaries, quiet hours and pauses. The app icon shows how many decisions wait on you.")
                 }
 
                 Section {

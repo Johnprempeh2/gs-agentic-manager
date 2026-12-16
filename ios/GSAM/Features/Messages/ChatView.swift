@@ -114,7 +114,8 @@ struct ChatView: View {
                 HStack(spacing: 8) {
                     Avatar(
                         name: model.conversation.name,
-                        symbol: model.conversation.kind == .group ? "person.2" : nil,
+                        symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
+                            : model.conversation.kind == .group ? "person.2" : nil,
                         imagePath: model.conversation.avatarPath,
                         size: 32,
                         live: model.conversation.isWorking
@@ -140,6 +141,9 @@ struct ChatView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         .task { await model.run() }
     }
+
+    /// A task's conversation (opened from Tasks), not a chat.
+    private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
 
     private func newReplyPill(action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -186,6 +190,7 @@ struct ChatView: View {
 
     /// The website's composer: a floating card over the page, not a system bar.
     private var headerSubtitle: String {
+        if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
         case .agent: model.conversation.isWorking ? "Working now" : "Agent"
         case .direct: "Direct message"

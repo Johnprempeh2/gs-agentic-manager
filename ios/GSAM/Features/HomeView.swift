@@ -67,13 +67,16 @@ struct HomeView: View {
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .onOpenURL { url in
-            // gsam://decisions, gsam://inbox, gsam://today… from widgets and Shortcuts.
-            switch url.host() {
-            case "decisions": tab = .needsYou
-            case "inbox": tab = .inbox
-            case "messages": tab = .messages
-            case "tasks": tab = .tasks
-            default: tab = .today
+            // gsam://decisions, gsam://agent/<id>, gsam://today… from widgets and Shortcuts.
+            switch DeepLink(url: url) {
+            case .decisions: tab = .needsYou
+            case .inbox: tab = .inbox
+            case .messages: tab = .messages
+            case .tasks: tab = .tasks
+            case .today: tab = .today
+            case let .agent(id):
+                messages.pendingAgentId = id
+                tab = .messages
             }
         }
         .environment(\.gsamClient, session.client)

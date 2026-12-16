@@ -20,6 +20,8 @@ struct TodayView: View {
     @State private var pending: DecisionsView.PendingInput?
     /// The decision opened in full from Today.
     @State private var focus: FocusedDecision?
+    /// A GSAM link from a decision, opened as an app screen.
+    @State private var link: AppLink?
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -80,6 +82,7 @@ struct TodayView: View {
                     showsCompany: session.companies.count > 1
                 )
             }
+            .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
             .sheet(item: $focus) { focus in
                 DecisionFocusSheet(
                     decisionId: focus.id, decisions: decisions, messages: messages,
@@ -355,9 +358,9 @@ struct TodayView: View {
         return messages.agents.first { $0.company.id == decision.company.id }?.agents.first { $0.id == ref.id }
     }
 
-    /// A GSAM link from a decision. ponytail: the Decisions tab until the in-app link router lands.
+    /// A GSAM link from a decision (its task, project, deal…), opened in the app.
     private func openLink(_ href: String?) {
-        go(.needsYou)
+        link = href.map { AppLink(href: $0, server: session.client.baseURL) }
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {

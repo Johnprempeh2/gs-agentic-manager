@@ -1,0 +1,172 @@
+import Foundation
+
+// Compiled into both the widget extension and the app (see the GSAMWidgets
+// folder's membership exception in the project), so the app opens exactly
+// the links the widgets make and the tests can check the widgets' rules.
+// Pure data and logic only: no WidgetKit, no networking.
+
+/// The links widgets open: `gsam://decisions`, `gsam://agent/<id>`…
+/// `gsam://agent/lead` means the lead agent, whoever it is.
+enum DeepLink: Equatable, Sendable {
+    case decisions, inbox, messages, tasks, today
+    case agent(String)
+
+    static let lead = "lead"
+
+    init(url: URL) {
+        switch url.host() {
+        case "decisions": self = .decisions
+        case "inbox": self = .inbox
+        case "messages": self = .messages
+        case "tasks": self = .tasks
+        case "agent":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .agent($0) } ?? .messages
+        default: self = .today
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .decisions: URL(string: "gsam://decisions")!
+        case .inbox: URL(string: "gsam://inbox")!
+        case .messages: URL(string: "gsam://messages")!
+        case .tasks: URL(string: "gsam://tasks")!
+        case .today: URL(string: "gsam://today")!
+        case let .agent(id):
+            URL(string: "gsam://agent/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? DeepLink.lead)")!
+        }
+    }
+}
+
+/// Just enough of the Decisions feed for a widget.
+struct WCard: Decodable, Sendable {
+    struct Action: Decodable, Sendable {
+        struct Request: Decodable, Sendable {
+            let method: String
+            let path: String
+            let body: [String: AnyJSON]?
+            let clientRequestId: Bool?
+        }
+        let id: String
+        let label: String
+        let type: String
+        let recommended: Bool?
+        let disabledReason: String?
+        let requests: [Request]
+        let input: AnyJSON?
+    }
+    struct Recommendation: Decodable, Sendable { let text: String; let actionId: String? }
+    struct Ref: Decodable, Sendable { let name: String }
+
+    let id: String
+    var kind: String? = nil
+    let title: String
+    let severity: String
+    let recommendation: Recommendation?
+    let waiting: Ref?
+    let actions: [Action]
+    let atDesk: AnyJSON?
+
+    /// The one-tap yes, as the app chooses it, when it needs no typing.
+    var oneTap: Action? {
+        let usable = actions.filter { $0.disabledReason == nil && $0.id != "not_now" && $0.type == "request" }
+        let pick = usable.first { $0.id == recommendation?.actionId }
+            ?? usable.first { $0.recommended == true }
+            ?? usable.first { $0.id == "approve" }
+        guard let pick, pick.input == nil || pick.input == .null else { return nil }
+        return pick
+    }
+
+    /// One tap from a widget only for low and medium stakes; high and
+    /// critical open the app.
+    var widgetOneTap: Action? {
+        severity == "high" || severity == "critical" ? nil : oneTap
+    }
+
+    var isApproval: Bool { kind == "approval" }
+    var isAtPhone: Bool { atDesk == nil || atDesk == .null }
+
+    static let severityRank = ["critical": 0, "high": 1, "medium": 2, "low": 3]
+
+    /// Cards for the phone (not desk-only), most urgent first.
+    static func ordered(_ cards: [WCard]) -> [WCard] {
+        cards.filter(\.isAtPhone).sorted { (severityRank[$0.severity] ?? 4) < (severityRank[$1.severity] ?? 4) }
+    }
+}
+
+/// Any JSON, passed back to the server untouched.
+indirect enum AnyJSON: Codable, Equatable, Sendable {
+    case string(String), number(Double), bool(Bool), object([String: AnyJSON]), array([AnyJSON]), null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([AnyJSON].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: AnyJSON].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case let .string(v): try c.encode(v)
+        case let .number(v): try c.encode(v)
+        case let .bool(v): try c.encode(v)
+        case let .object(v): try c.encode(v)
+        case let .array(v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+}
+
+/// Just enough of an agent for a widget.
+struct WAgent: Decodable, Sendable {
+    let id: String
+    let name: String
+    let title: String?
+    let status: String?
+    let reportsTo: String?
+    let avatarUrl: String?
+
+    var isWorking: Bool { status == "running" }
+    var isPaused: Bool { status == "paused" }
+
+    /// The gem at widget size, as the app asks for it.
+    var avatarPath: String? {
+        guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
+        return parts.string
+    }
+
+    /// The lead: the live agent nobody else manages (Everest on Greatstone).
+    static func lead(of agents: [WAgent]) -> WAgent? {
+        agents.first { $0.status != "terminated" && $0.reportsTo == nil }
+    }
+}
+
+/// Just enough of a task for a widget.
+struct WTask: Decodable, Sendable {
+    let id: String
+    let title: String
+    let status: String
+    let assigneeAgentId: String?
+    let executionRunId: String?
+
+    /// What an agent is on now: its task in progress, else one with a live run.
+    static func current(for agentId: String, in tasks: [WTask]) -> WTask? {
+        let mine = tasks.filter { $0.assigneeAgentId == agentId }
+        return mine.first { $0.status == "in_progress" } ?? mine.first { $0.executionRunId != nil }
+    }
+}
+
+extension WAgent {
+    /// "Working on …", "Working", "Paused" or "Idle".
+    func statusLine(task: WTask?) -> String {
+        if isPaused { return "Paused" }
+        if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
+        return "Idle"
+    }
+}
