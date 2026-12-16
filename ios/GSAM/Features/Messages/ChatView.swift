@@ -75,7 +75,8 @@ struct ChatView: View {
                 HStack(spacing: 8) {
                     Avatar(
                         name: model.conversation.name,
-                        symbol: model.conversation.kind == .group ? "person.2" : nil,
+                        symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
+                            : model.conversation.kind == .group ? "person.2" : nil,
                         imagePath: model.conversation.avatarPath,
                         size: 32,
                         live: model.conversation.isWorking
@@ -102,6 +103,9 @@ struct ChatView: View {
         .task { await model.run() }
     }
 
+    /// A task's conversation (opened from Tasks), not a chat.
+    private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
+
     private var emptyChat: some View {
         VStack(spacing: 12) {
             Avatar(
@@ -126,6 +130,7 @@ struct ChatView: View {
 
     /// The website's composer: a floating card over the page, not a system bar.
     private var headerSubtitle: String {
+        if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
         case .agent: model.conversation.isWorking ? "Working now" : "Agent"
         case .direct: "Direct message"

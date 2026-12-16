@@ -304,7 +304,10 @@ struct TaskDetailView: View {
             lastMessageFromMe: false,
             unreadCount: 0,
             muted: false,
-            names: row.names
+            names: row.names,
+            // The header shows who holds the task.
+            avatarPath: row.agent?.avatarPath,
+            isWorking: row.isWorking
         )
     }
 }
