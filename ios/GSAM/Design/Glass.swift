@@ -62,8 +62,8 @@ struct AuroraBackground: View {
     private var colors: [Color] {
         let base = GS.background
         if scheme == .dark {
-            let emerald = Color(red: 0.06, green: 0.25, blue: 0.17)
-            let lime = Color(red: 0.55, green: 0.70, blue: 0.0).opacity(0.35)
+            let emerald = Color(red: 0.05, green: 0.20, blue: 0.14)
+            let lime = Color(red: 0.55, green: 0.70, blue: 0.0).opacity(0.18)
             return [emerald, lime, emerald.opacity(0.7), base, emerald.opacity(0.5), base, base, base, base]
         }
         let mint = Color(red: 0.80, green: 0.93, blue: 0.82)

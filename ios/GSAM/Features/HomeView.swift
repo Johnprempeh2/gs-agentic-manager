@@ -48,7 +48,6 @@ struct HomeView: View {
 
             InboxView(model: inbox, tasks: tasks, session: session, onSessionEnded: { store.sessionEnded() })
                 .tabItem { Label("Inbox", systemImage: "tray").environment(\.symbolVariants, .none) }
-                .badge(inbox.unreadCount)
                 .tag(Tab.inbox)
 
             TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })

@@ -21,7 +21,8 @@ enum GS {
     static let destructive = dynamic(light: 0xB9262C, dark: 0xF0483E)
     /// Chat bubbles, as on the website: yours lime in both modes, theirs a
     /// near-white card with a hairline.
-    static let bubbleOut = Color(uiColor: UIColor(rgb: 0xC8FF00))
+    /// Softer at night so a long chat does not glare.
+    static let bubbleOut = dynamic(light: 0xC8FF00, dark: 0xA9D400)
     static let bubbleOutText = Color(uiColor: UIColor(rgb: 0x121212))
     static let bubbleIn = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark

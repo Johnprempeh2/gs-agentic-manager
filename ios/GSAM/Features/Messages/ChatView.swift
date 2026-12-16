@@ -70,15 +70,19 @@ struct ChatView: View {
         .navigationTitle(model.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if showsCompany {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text(model.conversation.name).font(GS.font(.headline, .bold))
-                        Text(model.conversation.company.name)
-                            .font(GS.font(.caption2))
-                            .foregroundStyle(GS.mutedForeground)
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(model.conversation.name).font(GS.font(.headline, .bold))
+                    HStack(spacing: 4) {
+                        if model.conversation.isWorking {
+                            Circle().fill(GS.live).frame(width: 6, height: 6)
+                        }
+                        Text(headerSubtitle)
                     }
+                    .font(GS.font(.caption2))
+                    .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
         .toolbar(.hidden, for: .tabBar)
@@ -109,6 +113,15 @@ struct ChatView: View {
     }
 
     /// The website's composer: a floating card over the page, not a system bar.
+    private var headerSubtitle: String {
+        let what: String = switch model.conversation.kind {
+        case .agent: model.conversation.isWorking ? "Working now" : "Agent"
+        case .direct: "Direct message"
+        case .group: "Group"
+        }
+        return showsCompany ? "\(what) · \(model.conversation.company.name)" : what
+    }
+
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(composerPrompt ?? "Message \(model.conversation.name)", text: $model.draft, axis: .vertical)

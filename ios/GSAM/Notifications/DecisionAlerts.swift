@@ -13,6 +13,7 @@ enum DecisionAlerts {
     static let refreshTask = "com.greatstone.gsam.refresh"
     static let category = "DECISION"
     static let approveAction = "APPROVE"
+    static let notNowAction = "NOT_NOW"
     static let seenKey = "gsam.alerts.seenCards"
 
     // MARK: Setup (at launch)
@@ -20,9 +21,10 @@ enum DecisionAlerts {
     @MainActor
     static func register() {
         let approve = UNNotificationAction(identifier: approveAction, title: "Approve", options: [.authenticationRequired])
+        let notNow = UNNotificationAction(identifier: notNowAction, title: "Not now", options: [])
         let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
         UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: category, actions: [approve, open], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: category, actions: [approve, notNow, open], intentIdentifiers: [], options: []),
         ])
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTask, using: nil) { task in
@@ -107,12 +109,12 @@ enum DecisionAlerts {
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(ids.count) }
     }
 
-    /// Approve from the notification: runs the card's primary action.
-    static func approve(cardId: String, companyId: String) async -> Bool {
+    /// Approve (or Not now) from the notification: runs that card action.
+    static func approve(cardId: String, companyId: String, notNow: Bool = false) async -> Bool {
         guard let client = try? SiriCommands.live().client,
               let feed = try? await client.decisionsFeed(companyId: companyId),
               let card = feed.cards.first(where: { $0.id == cardId }),
-              let action = card.primaryAction, action.input == nil
+              let action = notNow ? card.notNowAction : card.primaryAction, action.input == nil
         else { return false }
         let requestId = UUID().uuidString.lowercased()
         do {
@@ -143,7 +145,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let cardId = info["cardId"] as? String ?? ""
         let companyId = info["companyId"] as? String ?? ""
-        if response.actionIdentifier == DecisionAlerts.approveAction {
+        if response.actionIdentifier == DecisionAlerts.notNowAction {
+            _ = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true)
+        } else if response.actionIdentifier == DecisionAlerts.approveAction {
             let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId)
             let note = UNMutableNotificationContent()
             note.title = done ? "Approved" : "Could not approve"

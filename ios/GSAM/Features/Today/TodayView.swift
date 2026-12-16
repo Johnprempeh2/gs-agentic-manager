@@ -19,6 +19,7 @@ struct TodayView: View {
     @State private var askAlerts = false
     @State private var pending: DecisionsView.PendingInput?
     @Environment(\.account) private var account
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -48,6 +49,8 @@ struct TodayView: View {
                 switch route {
                 case .agents:
                     AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
+                case .blocked:
+                    BlockedListView(model: blocked, session: session)
                 case let .workspace(destination):
                     WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
                 }
@@ -94,6 +97,7 @@ struct TodayView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !typeSize.isAccessibilitySize {
             Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
                 .font(GS.font(.footnote, .semibold))
                 .textCase(.uppercase)
@@ -102,6 +106,7 @@ struct TodayView: View {
             Text(greeting)
                 .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
                 .foregroundStyle(GS.foreground)
+            }
             Text(TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total, unread: messages.unreadCount))
                 .font(GS.font(.body, .medium))
                 .foregroundStyle(GS.mutedForeground)
@@ -127,8 +132,7 @@ struct TodayView: View {
             PulseTile(value: decisions.count, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
             PulseTile(value: agents.workingCount, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
             PulseTile(value: blocked.total, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
-                tasks.filter = .blocked
-                go(.tasks)
+                path.append(TodayRoute.blocked)
             }
         }
     }
@@ -391,6 +395,7 @@ struct TodayView: View {
 
 enum TodayRoute: Hashable {
     case agents
+    case blocked
     case workspace(WorkspaceDestination)
 }
 
