@@ -139,6 +139,8 @@ enum GS {
         }
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
+        // The iOS 26 tab bar ignores the appearance's normal icon colour.
+        UITabBar.appearance().unselectedItemTintColor = dynamicUI(light: 0x4F5750, dark: 0xB4B9B3)
     }
 }
 
