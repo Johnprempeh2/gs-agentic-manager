@@ -58,6 +58,9 @@ struct HomeView: View {
         }
         .tint(GS.primary)
         .gsMinimizesTabBar()
+        .gsBottomAccessory {
+            AskLeadAccessory(messages: messages, session: session, onSessionEnded: { store.sessionEnded() })
+        }
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }

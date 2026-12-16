@@ -167,16 +167,19 @@ struct TodayView: View {
             Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
         }
         .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                icon
-                text.fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                button
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) { icon; text }
-                button
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) { icon; text }
+                    button
+                }
+            } else {
+                HStack(spacing: 12) {
+                    icon
+                    text
+                    Spacer(minLength: 4)
+                    button
+                }
             }
         }
         .padding(14)
