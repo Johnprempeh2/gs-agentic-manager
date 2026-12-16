@@ -1,0 +1,316 @@
+import AVFoundation
+import Observation
+import Speech
+import SwiftUI
+
+// MARK: Playing
+
+/// Plays one voice note. Downloads it with the app's sign-in on first show,
+/// so the length is known before it plays.
+@MainActor
+@Observable
+final class VoiceNotePlayer: NSObject, AVAudioPlayerDelegate {
+    private(set) var duration: TimeInterval?
+    private(set) var isPlaying = false
+    private(set) var failed = false
+    @ObservationIgnored private var player: AVAudioPlayer?
+    /// One note plays at a time, as in Messages.
+    @ObservationIgnored private static weak var current: VoiceNotePlayer?
+
+    var progress: Double {
+        guard let player, player.duration > 0 else { return 0 }
+        return player.currentTime / player.duration
+    }
+
+    var elapsed: TimeInterval { player?.currentTime ?? 0 }
+
+    func load(path: String, client: GSAMClient) async {
+        guard player == nil, !failed else { return }
+        do {
+            let data = try await client.imageData(path: path)
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            player.prepareToPlay()
+            self.player = player
+            duration = player.duration
+        } catch is CancellationError {
+            return
+        } catch {
+            failed = true
+        }
+    }
+
+    func toggle() {
+        guard let player else { return }
+        if player.isPlaying {
+            player.pause()
+            isPlaying = false
+            return
+        }
+        if Self.current !== self { Self.current?.stop() }
+        Self.current = self
+        // Plays out loud in silent mode, as a voice message should.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        isPlaying = player.play()
+    }
+
+    func stop() {
+        player?.stop()
+        player?.currentTime = 0
+        isPlaying = false
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.stop() }
+    }
+}
+
+/// Play, a waveform that fills as it plays, and the length. Sits at the top
+/// of a message bubble; the bubble's text is the transcript.
+struct VoiceNoteRow: View {
+    let attachment: ChatAttachment
+    let fromMe: Bool
+    @Environment(\.gsamClient) private var client
+    @State private var player = VoiceNotePlayer()
+
+    private var ink: Color { fromMe ? GS.bubbleOutText : GS.foreground }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(fromMe ? GS.bubbleOut : GS.primaryForeground)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(fromMe ? GS.bubbleOutText : GS.primary))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(player.duration == nil)
+            .accessibilityLabel(player.isPlaying ? "Pause voice note" : "Play voice note")
+
+            TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying)) { _ in
+                HStack(spacing: 8) {
+                    Waveform(seed: attachment.id, progress: player.progress, ink: ink)
+                        .frame(height: 26)
+                    Text(Self.clock(player.isPlaying ? player.elapsed : player.duration))
+                        .font(GS.font(size: 13, .medium, relativeTo: .caption))
+                        .monospacedDigit()
+                        .foregroundStyle(ink.opacity(0.75))
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .frame(minWidth: 200)
+        .overlay(alignment: .bottomLeading) {
+            if player.failed {
+                Text("Could not load the recording")
+                    .font(GS.font(.caption2))
+                    .foregroundStyle(GS.destructive)
+                    .offset(y: 14)
+            }
+        }
+        .task(id: attachment.id) {
+            guard let client else { return }
+            await player.load(path: attachment.contentPath, client: client)
+        }
+        .onDisappear { player.stop() }
+    }
+
+    static func clock(_ seconds: TimeInterval?) -> String {
+        guard let seconds, seconds.isFinite else { return "–:––" }
+        let total = Int(seconds.rounded())
+        return "\(total / 60):" + String(format: "%02d", total % 60)
+    }
+}
+
+/// Bars that look like speech. The real levels are not decoded: the shape
+/// comes from the note's id, so a note always looks the same.
+private struct Waveform: View {
+    let seed: String
+    let progress: Double
+    let ink: Color
+
+    private var heights: [CGFloat] {
+        var value = seed.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+        return (0 ..< 28).map { index in
+            value = value &* 1664525 &+ 1013904223
+            let wave = 0.55 + 0.45 * sin(Double(index) / 2.6)
+            return CGFloat(0.2 + 0.8 * wave * Double(value % 1000) / 1000)
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let bars = heights
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(bars.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(ink.opacity(Double(index) / Double(bars.count) < progress ? 1 : 0.35))
+                        .frame(height: max(3, geometry.size.height * bars[index]))
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: Recording
+
+/// Records a voice note as AAC m4a, then writes down what was said on the
+/// phone (no server transcribes uploads) so the agent can read it.
+@MainActor
+@Observable
+final class VoiceNoteRecorder {
+    enum State: Equatable {
+        case idle
+        case recording(since: Date)
+        case transcribing
+    }
+
+    private(set) var state = State.idle
+    var error: String?
+    @ObservationIgnored private var recorder: AVAudioRecorder?
+
+    var isActive: Bool { state != .idle }
+
+    func start() async {
+        guard state == .idle else { return }
+        guard await AVAudioApplication.requestRecordPermission() else {
+            error = "GSAM cannot use the microphone. Turn it on in Settings › GSAM."
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try session.setActive(true)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-note-\(UUID().uuidString).m4a")
+            let recorder = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 22_050,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+            ])
+            guard recorder.record() else { throw GSAMError.unreadableResponse }
+            self.recorder = recorder
+            state = .recording(since: Date())
+        } catch {
+            self.error = "Could not start recording. Try again."
+        }
+    }
+
+    func cancel() {
+        recorder?.stop()
+        recorder?.deleteRecording()
+        recorder = nil
+        state = .idle
+    }
+
+    /// Stops and answers the audio and its transcript; nil when too short to send.
+    func finish() async -> (audio: Data, transcript: String)? {
+        guard let recorder, case .recording = state else { return nil }
+        let length = recorder.currentTime
+        recorder.stop()
+        self.recorder = nil
+        defer { try? FileManager.default.removeItem(at: recorder.url) }
+        guard length >= 0.5, let audio = try? Data(contentsOf: recorder.url) else {
+            state = .idle
+            return nil
+        }
+        state = .transcribing
+        let transcript = await VoiceTranscriber.transcribe(recorder.url)
+        state = .idle
+        return (audio, transcript)
+    }
+}
+
+/// Speech to text on the phone (on the device when it can), so nothing but
+/// the transcript and the audio leave it.
+enum VoiceTranscriber {
+    static func transcribe(_ url: URL) async -> String {
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        guard status == .authorized, let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else { return "" }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            recognizer.recognitionTask(with: request) { result, error in
+                if let result, result.isFinal {
+                    let text = result.bestTranscription.formattedString
+                    once.run { continuation.resume(returning: text) }
+                } else if error != nil {
+                    once.run { continuation.resume(returning: "") }
+                }
+            }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func run(_ body: () -> Void) {
+            let first = lock.withLock { () -> Bool in
+                defer { done = true }
+                return !done
+            }
+            if first { body() }
+        }
+    }
+}
+
+/// The composer while recording: cancel, a live timer, and send.
+struct VoiceRecordingBar: View {
+    let recorder: VoiceNoteRecorder
+    let onSend: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { recorder.cancel() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(recorder.state == .transcribing)
+            .accessibilityLabel("Cancel recording")
+
+            switch recorder.state {
+            case let .recording(since):
+                Circle().fill(GS.destructive).frame(width: 10, height: 10)
+                TimelineView(.periodic(from: since, by: 1)) { context in
+                    Text(VoiceNoteRow.clock(context.date.timeIntervalSince(since)))
+                        .font(GS.font(.body, .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(GS.foreground)
+                }
+                Text("Recording")
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+            case .transcribing:
+                ProgressView()
+                Text("Writing it down…")
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+            case .idle:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+            Button(action: onSend) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(GS.primaryForeground)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(GS.primary))
+            }
+            .disabled(recorder.state == .transcribing)
+            .accessibilityLabel("Send voice note")
+        }
+        .frame(minHeight: 46)
+        .accessibilityElement(children: .contain)
+    }
+}

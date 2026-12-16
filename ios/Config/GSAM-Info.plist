@@ -20,10 +20,12 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
-	<!-- Decision alerts: the phone checks for new decisions in the background (GSAM/Notifications). -->
+	<!-- Decision alerts: the phone checks for new decisions in the background (GSAM/Notifications).
+	     audio: a voice call with an agent keeps going when the screen locks (GSAM/Features/Voice). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>audio</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
