@@ -174,10 +174,11 @@ struct InboxRow: View {
     var showsCompany = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(row.task.isUnreadForMe == true ? GS.primary : Color.clear)
                 .frame(width: 8, height: 8)
+                .padding(.top, 7)
                 .accessibilityHidden(true)
             TaskRowView(row: row, showsCompany: showsCompany)
                 .fontWeight(row.task.isUnreadForMe == true ? .semibold : nil)

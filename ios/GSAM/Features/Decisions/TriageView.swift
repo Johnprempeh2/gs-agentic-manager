@@ -49,6 +49,9 @@ struct TriageView: View {
     @State private var pending: DecisionsView.PendingInput?
     @State private var webPage: WebPage?
     @State private var cleared = false
+    /// The last decision, held for a few seconds so a mis-swipe can be undone.
+    @State private var held: (decision: CompanyDecision, index: Int, label: String)?
+    @State private var undoTask: Task<Void, Never>?
 
     init(model: DecisionsModel, session: Session) {
         self.model = model
@@ -74,6 +77,7 @@ struct TriageView: View {
                 finished
             }
         }
+        .overlay(alignment: .bottom) { undoBar }
         .background(GS.background.ignoresSafeArea())
         .sensoryFeedback(.success, trigger: decided)
         .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
@@ -249,7 +253,14 @@ struct TriageView: View {
     private func decide(_ verdict: TriageVerdict, send action: DecisionCardAction?, value: String?) {
         guard let decision = current else { return }
         if let action {
-            Task {
+            // Sent after a short hold, so Undo can take it back; a newer
+            // decision does not cancel this one, only Undo does.
+            let position = index
+            withAnimation(.snappy) { held = (decision, position, action.label) }
+            undoTask = Task {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                if held?.decision.id == decision.id { withAnimation(.snappy) { held = nil } }
                 if await model.run(action, on: decision, value: value) {
                     decided += 1
                 } else if model.actionError != nil {
@@ -274,6 +285,41 @@ struct TriageView: View {
                     index += 1
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var undoBar: some View {
+        if let held {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath").foregroundStyle(GS.primary)
+                Text("\(held.label): \(held.decision.card.title)")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Undo") { undo() }
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.primary)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+            .gsGlass(cornerRadius: 24)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 96)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "Undo") { undo() }
+        }
+    }
+
+    private func undo() {
+        guard let held else { return }
+        undoTask?.cancel()
+        withAnimation(.snappy) {
+            self.held = nil
+            offset = .zero
+            index = held.index
         }
     }
 

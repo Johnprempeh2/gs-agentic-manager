@@ -27,8 +27,8 @@ import Testing
 
     @Test func approveButtonOnlyWhenOneTapCanDecide() throws {
         let tap = DecisionAlerts.content(for: try Self.card("a"), company: nil)
-        #expect(tap.categoryIdentifier == DecisionAlerts.category)
-        #expect(tap.body == "Approve. Checks passed.")
+        #expect(tap.categoryIdentifier == "\(DecisionAlerts.category):Approve")
+        #expect(tap.body == "Approve it.\nEverest: Approve. Checks passed.")
         #expect(tap.interruptionLevel == .timeSensitive)
         let needsInput = DecisionAlerts.content(for: try Self.card("b", input: true, severity: "low"), company: nil)
         #expect(needsInput.categoryIdentifier.isEmpty)

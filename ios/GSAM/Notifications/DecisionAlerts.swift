@@ -18,14 +18,28 @@ enum DecisionAlerts {
 
     // MARK: Setup (at launch)
 
+    /// One category per action wording, so the button says what it does
+    /// ("Release to live"), not a bare "Approve".
+    static func category(for label: String) -> UNNotificationCategory {
+        let approve = UNNotificationAction(identifier: approveAction, title: label, options: [.authenticationRequired])
+        let notNow = UNNotificationAction(identifier: notNowAction, title: "Not now", options: [])
+        let open = UNNotificationAction(identifier: "OPEN", title: "Open GSAM", options: [.foreground])
+        return UNNotificationCategory(identifier: "\(category):\(label)", actions: [approve, notNow, open], intentIdentifiers: [], options: [])
+    }
+
+    static func ensureCategories(_ labels: Set<String>) async {
+        let center = UNUserNotificationCenter.current()
+        var categories = await center.notificationCategories()
+        let known = Set(categories.map(\.identifier))
+        let missing = labels.filter { !known.contains("\(category):\($0)") }
+        guard !missing.isEmpty else { return }
+        categories.formUnion(missing.map { category(for: $0) })
+        center.setNotificationCategories(categories)
+    }
+
     @MainActor
     static func register() {
-        let approve = UNNotificationAction(identifier: approveAction, title: "Approve", options: [.authenticationRequired])
-        let notNow = UNNotificationAction(identifier: notNowAction, title: "Not now", options: [])
-        let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
-        UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: category, actions: [approve, notNow, open], intentIdentifiers: [], options: []),
-        ])
+        UNUserNotificationCenter.current().setNotificationCategories([category(for: "Approve")])
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTask, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { return }
@@ -62,8 +76,10 @@ enum DecisionAlerts {
     static func content(for card: DecisionCard, company: Company?) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = card.title
-        content.subtitle = [card.waiting?.name, card.kindLabel].compactMap { $0 }.joined(separator: " · ")
-        content.body = card.recommendation.map { "\($0.text)" } ?? card.decision
+        content.subtitle = [card.waiting?.name, card.kindLabel, company?.name].compactMap { $0 }.joined(separator: " · ")
+        // What deciding does, then the agent's advice.
+        let advice = card.recommendation.map { "\($0.by?.name ?? "Agent"): \($0.text)" }
+        content.body = [card.decision, advice].compactMap { $0 }.joined(separator: "\n")
         content.sound = .default
         content.threadIdentifier = "decisions"
         content.interruptionLevel = card.severity == .critical || card.severity == .high ? .timeSensitive : .active
@@ -71,7 +87,7 @@ enum DecisionAlerts {
         content.userInfo = ["cardId": card.id, "companyId": company?.id ?? ""]
         // Approve only where one tap can decide it.
         if let primary = card.primaryAction, primary.input == nil, primary.type == "request" {
-            content.categoryIdentifier = category
+            content.categoryIdentifier = "\(category):\(primary.label)"
         }
         return content
     }
@@ -90,6 +106,7 @@ enum DecisionAlerts {
             let phone = all.filter { $0.1.atDesk == nil }
             let seen = defaults.array(forKey: seenKey).map { Set($0 as? [String] ?? []) }
             let fresh = Set(newCards(phone.map(\.1), seen: seen).map(\.id))
+            await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { $0.1.primaryAction?.label }))
             for (company, card) in phone where fresh.contains(card.id) {
                 let request = UNNotificationRequest(identifier: card.id, content: content(for: card, company: company), trigger: nil)
                 try? await UNUserNotificationCenter.current().add(request)
@@ -146,11 +163,17 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         let cardId = info["cardId"] as? String ?? ""
         let companyId = info["companyId"] as? String ?? ""
         if response.actionIdentifier == DecisionAlerts.notNowAction {
-            _ = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true)
+            let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true)
+            let note = UNMutableNotificationContent()
+            note.title = done ? "Hidden for a day" : "Could not snooze it"
+            note.body = response.notification.request.content.title
+            note.threadIdentifier = "decisions"
+            note.interruptionLevel = .passive
+            try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
         } else if response.actionIdentifier == DecisionAlerts.approveAction {
             let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId)
             let note = UNMutableNotificationContent()
-            note.title = done ? "Approved" : "Could not approve"
+            note.title = done ? "Done: \(response.notification.request.content.categoryIdentifier.split(separator: ":").last.map(String.init) ?? "Approved")" : "Could not do it"
             note.body = done ? response.notification.request.content.title : "Open GSAM to decide it."
             note.threadIdentifier = "decisions"
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))

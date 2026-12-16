@@ -166,7 +166,8 @@ struct NeedsYouView: View {
                         Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer(minLength: 0)
-                    if let action = top.oneTap, let company = data.topCompanyId {
+                    // One tap only for medium and low stakes; high and critical open the app.
+                    if let action = top.oneTap, let company = data.topCompanyId, top.severity != "high", top.severity != "critical" {
                         Button(intent: WidgetApproveIntent(cardId: top.id, companyId: company)) {
                             Text(action.label)
                                 .font(W.font(13, "Montserrat-SemiBold"))

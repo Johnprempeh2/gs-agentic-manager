@@ -25,18 +25,20 @@ struct TodayView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    header
+                    // At accessibility sizes the tiles say it all; the sentence would fill the screen.
+                    if !typeSize.isAccessibilitySize { header }
                     pulse
                     if askAlerts { alertsPrompt }
                     decideNext
                     workingNow
                     unread
-                    spend
                     workspace
+                    spend
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
             }
+            .contentMargins(.bottom, 24, for: .scrollContent)
             .scrollIndicators(.hidden)
             .background { AuroraBackground() }
             .refreshable { await loadAll() }
@@ -131,7 +133,8 @@ struct TodayView: View {
     // MARK: Pulse
 
     private var pulse: some View {
-        HStack(spacing: 10) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             PulseTile(value: decisions.count, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
             PulseTile(value: agents.workingCount, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
             PulseTile(value: blocked.total, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
@@ -141,30 +144,40 @@ struct TodayView: View {
     }
 
     private var alertsPrompt: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "bell.badge.fill")
-                .font(.title3)
-                .foregroundStyle(GS.primary)
-                .symbolEffect(.wiggle, options: .nonRepeating)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Know when you're needed")
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.foreground)
-                Text("Approve from the alert, without opening the app.")
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text("Know when you're needed")
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.foreground)
+            Text("Approve from the alert, without opening the app.")
+                .font(GS.font(.footnote))
+                .foregroundStyle(GS.mutedForeground)
+        }
+        let icon = Image(systemName: "bell.badge.fill")
+            .font(.title3)
+            .foregroundStyle(GS.primary)
+            .symbolEffect(.wiggle, options: .nonRepeating)
+            .accessibilityHidden(true)
+        let button = Button {
+            Task {
+                _ = await DecisionAlerts.requestPermission()
+                withAnimation { askAlerts = false }
+                await DecisionAlerts.check()
             }
-            Spacer(minLength: 4)
-            Button {
-                Task {
-                    _ = await DecisionAlerts.requestPermission()
-                    withAnimation { askAlerts = false }
-                    await DecisionAlerts.check()
-                }
-            } label: {
-                Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+        } label: {
+            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                icon
+                text.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                button
             }
-            .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) { icon; text }
+                button
+            }
         }
         .padding(14)
         .gsGlass(cornerRadius: 20)
@@ -409,7 +422,7 @@ enum TodayBrief {
         if decisions > 0 { parts.append("\(decisions) \(decisions == 1 ? "decision waits" : "decisions wait") on you") }
         if working > 0 { parts.append("\(working) \(working == 1 ? "agent is" : "agents are") working") }
         if blocked > 0 { parts.append("\(blocked) \(blocked == 1 ? "task is" : "tasks are") blocked") }
-        if unread > 0 { parts.append("\(unread) unread") }
+        if unread > 0 { parts.append("\(unread) unread \(unread == 1 ? "message" : "messages")") }
         guard !parts.isEmpty else { return "All quiet. Your agents have nothing for you." }
         if parts.count == 1 { return parts[0].prefix(1).uppercased() + parts[0].dropFirst() + "." }
         let head = parts.dropLast().joined(separator: ", ")
@@ -443,14 +456,44 @@ struct PulseTile: View {
     let hot: Bool
     var live = false
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
+            if typeSize.isAccessibilitySize { wide } else { tall }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+        .accessibilityHint("Opens \(label)")
+    }
+
+    /// At accessibility sizes: one full-width row, number then word.
+    private var wide: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
+            Text("\(value)")
+                .font(GS.font(.title, .bold))
+                .foregroundStyle(GS.foreground)
+                .contentTransition(.numericText(value: Double(value)))
+            Text(label)
+                .font(GS.font(.body, .semibold))
+                .foregroundStyle(GS.mutedForeground)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .gsGlass(cornerRadius: 20, interactive: true)
+    }
+
+    private var tall: some View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Image(systemName: symbol)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(hot ? GS.primary : GS.mutedForeground)
+                        .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
                         .symbolEffect(.pulse, isActive: live)
                     Spacer()
                     if live {
@@ -474,11 +517,6 @@ struct PulseTile: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .gsGlass(cornerRadius: 20, interactive: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(value) \(label)")
-        .accessibilityHint("Opens \(label)")
     }
 }
 
