@@ -2478,6 +2478,15 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/default-chat-agent",
+  tags: ["companies"],
+  summary: "The agent a new chat opens with: the board's choice when it can chat, else the team's lead",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/artifacts",
   tags: ["companies"],
   summary: "List company artifacts",
