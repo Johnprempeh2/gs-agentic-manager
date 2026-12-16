@@ -122,7 +122,48 @@ struct ChatView: View {
         return showsCompany ? "\(what) · \(model.conversation.company.name)" : what
     }
 
+    /// One-tap answers when an agent has the last word: reply without typing.
+    static let quickReplies = ["Go ahead", "Why?", "Make it shorter", "Show me first", "Thanks"]
+
+    private var showsQuickReplies: Bool {
+        model.conversation.kind == .agent && model.draft.isEmpty
+            && (model.messages.last.map { !$0.fromMe } ?? false)
+    }
+
     private var composer: some View {
+        VStack(spacing: 6) {
+            if showsQuickReplies {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.quickReplies, id: \.self) { reply in
+                            Button {
+                                model.draft = reply
+                                sentCount += 1
+                                Task { await model.send() }
+                            } label: {
+                                Text(reply)
+                                    .font(GS.font(.subheadline, .semibold))
+                                    .foregroundStyle(GS.foreground)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 36)
+                                    .gsGlass(cornerRadius: 18, interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Sends \(reply) to \(model.conversation.name)")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            composerCard
+        }
+        .animation(.snappy, value: showsQuickReplies)
+    }
+
+    private var composerCard: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
                 .font(GS.font(size: 16, relativeTo: .body))
