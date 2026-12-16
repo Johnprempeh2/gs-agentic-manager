@@ -139,6 +139,7 @@ struct WAgent: Decodable, Sendable {
     let name: String
     let title: String?
     let status: String?
+    var role: String? = nil
     let reportsTo: String?
     let avatarUrl: String?
 
@@ -152,9 +153,28 @@ struct WAgent: Decodable, Sendable {
         return parts.string
     }
 
-    /// The lead: the live agent nobody else manages (Everest on Greatstone).
-    static func lead(of agents: [WAgent]) -> WAgent? {
-        agents.first { $0.status != "terminated" && $0.reportsTo == nil }
+    static func lead(of agents: [WAgent]) -> WAgent? { agents.lead }
+}
+
+/// What picking the lead needs to know about an agent.
+protocol OrgMember {
+    var id: String { get }
+    var role: String? { get }
+    var status: String? { get }
+    var reportsTo: String? { get }
+}
+
+extension WAgent: OrgMember {}
+
+extension Array where Element: OrgMember {
+    /// The lead, as the server picks it (`resolveExecutives`): the `ceo` agent, else the top
+    /// of the chart with the most direct reports, else the first agent with no manager.
+    var lead: Element? {
+        let live = filter { $0.status != "terminated" }
+        if let ceo = live.first(where: { $0.role == "ceo" }) { return ceo }
+        let reports = Dictionary(grouping: live.compactMap(\.reportsTo), by: { $0 }).mapValues(\.count)
+        // Swift's sort is stable, so ties keep the server's order.
+        return live.filter { $0.reportsTo == nil }.sorted { (reports[$0.id] ?? 0) > (reports[$1.id] ?? 0) }.first
     }
 }
 

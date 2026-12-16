@@ -138,7 +138,7 @@ final class ConversationsModel {
         guard let id = pendingAgentId, case .loaded = state else { return nil }
         pendingAgentId = nil
         for group in agents {
-            if let agent = group.agents.first(where: { id == DeepLink.lead ? $0.reportsTo == nil : $0.id == id }) {
+            if let agent = id == DeepLink.lead ? group.agents.lead : group.agents.first(where: { $0.id == id }) {
                 return conversation(for: agent, in: group.company)
             }
         }
@@ -167,7 +167,7 @@ final class ConversationsModel {
         let chatsByAgent = Dictionary(agentChats.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         // The lead: the live agent nobody else manages (Everest on Greatstone).
         let live = agents.filter { $0.status != "terminated" }
-        let leadId = live.first(where: { $0.reportsTo == nil })?.id
+        let leadId = live.lead?.id
         let agentRows = live
             .filter { chatsByAgent[$0.id] != nil || $0.id == leadId }
             .map { agent -> Conversation in

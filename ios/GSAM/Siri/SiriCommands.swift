@@ -189,8 +189,13 @@ struct SiriCommands: Sendable {
     /// Every agent John can message, the lead of each company first.
     func agents() async throws -> [(company: Company, agent: Agent)] {
         try await forEachCompany { company in try await self.client.agents(companyId: company.id) }
-            .flatMap { pair in pair.result.filter { $0.status != "terminated" }.map { (company: pair.company, agent: $0) } }
-            .sorted { ($0.agent.reportsTo == nil ? 0 : 1, $0.agent.name) < ($1.agent.reportsTo == nil ? 0 : 1, $1.agent.name) }
+            .flatMap { pair in
+                let leadId = pair.result.lead?.id
+                return pair.result.filter { $0.status != "terminated" }
+                    .map { (company: pair.company, agent: $0, rank: $0.id == leadId ? 0 : 1) }
+            }
+            .sorted { ($0.rank, $0.agent.name) < ($1.rank, $1.agent.name) }
+            .map { (company: $0.company, agent: $0.agent) }
     }
 
     /// Sends `message` into John's chat with the agent (made on first use).

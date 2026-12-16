@@ -116,7 +116,7 @@ struct CreatedIssue: Decodable, Equatable, Sendable {
 // Shapes follow packages/shared/src/team-chat.ts (AgentChatSummary,
 // TeamChatSummary), types/agent.ts and IssueComment in types/issue.ts.
 
-struct Agent: Decodable, Equatable, Identifiable, Sendable {
+struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     let id: String
     let name: String
     let title: String?

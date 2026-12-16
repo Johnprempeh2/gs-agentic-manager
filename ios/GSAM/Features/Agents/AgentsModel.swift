@@ -71,7 +71,7 @@ final class AgentsModel {
                 let live = agents.filter { $0.status != "terminated" }
                 var names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
                 names[me] = myName
-                let leadId = live.first { $0.reportsTo == nil }?.id
+                let leadId = live.lead?.id
                 let byAgent = Dictionary(grouping: tasks.filter { $0.assigneeAgentId != nil }, by: { $0.assigneeAgentId! })
                 rows += live.map { agent in
                     AgentRow(
