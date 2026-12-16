@@ -225,7 +225,11 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
       );
       continue;
     }
-    if (quietDays >= MONEY_RADAR_THRESHOLDS.dealQuietDays) {
+    // A planned next step today or later means the deal is not quiet, it is
+    // waiting on a date (GRE-8779). Imported deals look quiet from the import day.
+    const nextStep = dayOnly(row.fields.nextActivityDate);
+    const nextStepPlanned = nextStep !== null && nextStep.getTime() >= now.getTime();
+    if (quietDays >= MONEY_RADAR_THRESHOLDS.dealQuietDays && !nextStepPlanned) {
       add(
         "deal_gone_quiet",
         `Nothing has happened for ${quietDays} days.`,

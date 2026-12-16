@@ -86,6 +86,22 @@ describe("money radar", () => {
     expect(kinds).toEqual({ "cold-import": "deal_gone_quiet", "person-set": "nda_waiting", native: "nda_waiting" });
     expect(radar.counts.nda_waiting).toBe(2);
   });
+
+  it("does not call a deal quiet when it has a next step planned for today or later (GRE-8779)", () => {
+    const imported = { caseKey: "pipedrive-4520", lastActivityAt: daysAgo(58) };
+    const deal = { pipedriveDealId: "4520", dealValue: 130000, dealCurrency: "GBP" };
+    const radar = classifyMoneyRadar([
+      row({ ...imported, id: "future", fields: { ...deal, nextActivityDate: "2027-01-01" } }),
+      row({ ...imported, id: "today", fields: { ...deal, nextActivityDate: "2026-12-11" } }),
+      row({ ...imported, id: "past", fields: { ...deal, nextActivityDate: "2026-12-10" } }),
+      row({ ...imported, id: "none", fields: deal }),
+      row({ ...imported, id: "garbled", fields: { ...deal, nextActivityDate: "soon" } }),
+      // A deal made in the app with no next step keeps the old rule.
+      row({ id: "native", lastActivityAt: daysAgo(20) }),
+    ], NOW);
+    const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
+    expect(kinds).toEqual({ past: "deal_gone_quiet", none: "deal_gone_quiet", garbled: "deal_gone_quiet", native: "deal_gone_quiet" });
+  });
 });
 
 describe("relationship radar", () => {
