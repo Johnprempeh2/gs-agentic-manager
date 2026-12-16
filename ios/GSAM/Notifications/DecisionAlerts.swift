@@ -107,7 +107,8 @@ enum DecisionAlerts {
             let seen = defaults.array(forKey: seenKey).map { Set($0 as? [String] ?? []) }
             let fresh = Set(newCards(phone.map(\.1), seen: seen).map(\.id))
             await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { $0.1.primaryAction?.label }))
-            for (company, card) in phone where fresh.contains(card.id) {
+            // The server's Apple push already told the phone: only keep the badge right.
+            for (company, card) in phone where fresh.contains(card.id) && !RemotePush.serverDelivers {
                 let request = UNNotificationRequest(identifier: card.id, content: content(for: card, company: company), trigger: nil)
                 try? await UNUserNotificationCenter.current().add(request)
             }
@@ -177,6 +178,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.body = done ? response.notification.request.content.title : "Open GSAM to decide it."
             note.threadIdentifier = "decisions"
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
+        } else if let path = info["url"] as? String, !path.contains("/decisions") {
+            // A server push (task, deal, summary): open the screen it is about.
+            await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))
         } else {
             await MainActor.run { openDecisions += 1 }
         }

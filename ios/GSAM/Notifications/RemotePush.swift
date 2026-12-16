@@ -1,0 +1,86 @@
+import UIKit
+import UserNotifications
+
+/// Instant alerts through Apple push. The app registers its device token with
+/// every company it can see; the server then sends each notification it
+/// would send a phone browser. Until the server has its APNs key
+/// (`delivering == false`) the app keeps its own background checks.
+enum RemotePush {
+    static let tokenKey = "gsam.apns.token"
+    static let deliveringKey = "gsam.apns.delivering"
+
+    #if DEBUG
+    static let environment = "sandbox"
+    #else
+    static let environment = "production"
+    #endif
+
+    /// True when the server is sending this phone's alerts, so local alerts would repeat them.
+    static var serverDelivers: Bool { UserDefaults.standard.bool(forKey: deliveringKey) }
+
+    /// Ask iOS for a token once alerts are allowed (cheap; iOS reuses it).
+    @MainActor
+    static func start() async {
+        guard await DecisionAlerts.permission() == .authorized else { return }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
+
+    private struct Registered: Decodable { let delivering: Bool? }
+
+    /// Saves the token with every company. `delivering` is true only if every company's server sends.
+    static func upload(token: String) async {
+        UserDefaults.standard.set(token, forKey: tokenKey)
+        guard let client = try? SiriCommands.live().client, let companies = try? await client.companies() else { return }
+        var delivering = !companies.isEmpty
+        for company in companies {
+            let reply = try? await client.send(
+                "POST", "/api/companies/\(company.id)/push/apns",
+                body: ["deviceToken": token, "environment": environment]
+            ) as Registered
+            delivering = delivering && (reply?.delivering ?? false)
+        }
+        UserDefaults.standard.set(delivering, forKey: deliveringKey)
+    }
+
+    /// At sign out: stop the server sending to a phone nobody is signed in on.
+    static func unregister(client: GSAMClient) async {
+        guard let token = UserDefaults.standard.string(forKey: tokenKey),
+              let companies = try? await client.companies() else { return }
+        for company in companies {
+            _ = try? await client.send(
+                "DELETE", "/api/companies/\(company.id)/push/apns",
+                body: ["deviceToken": token, "environment": environment]
+            ) as GSAMClient.Ignored
+        }
+        UserDefaults.standard.set(false, forKey: deliveringKey)
+    }
+
+    /// Where a push's web link opens in the app (`/GRE/inbox/mine` → inbox).
+    static func deepLink(forWebPath path: String) -> URL {
+        let parts = path.split(separator: "/").map(String.init)
+        let screen = parts.dropFirst().first ?? ""
+        let target = switch screen {
+        case "decisions": "decisions"
+        case "inbox": "inbox"
+        case "issues": "tasks"
+        case "messages", "chats": "messages"
+        default: "today"
+        }
+        return URL(string: "gsam://\(target)")!
+    }
+}
+
+/// Receives the device token from iOS.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let token = RemotePush.hex(deviceToken)
+        Task { await RemotePush.upload(token: token) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // No push entitlement or no network: background checks still run.
+        UserDefaults.standard.set(false, forKey: RemotePush.deliveringKey)
+    }
+}

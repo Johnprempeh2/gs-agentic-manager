@@ -169,6 +169,7 @@ struct TodayView: View {
         let button = Button {
             Task {
                 _ = await DecisionAlerts.requestPermission()
+                await RemotePush.start()
                 withAnimation { askAlerts = false }
                 await DecisionAlerts.check()
             }

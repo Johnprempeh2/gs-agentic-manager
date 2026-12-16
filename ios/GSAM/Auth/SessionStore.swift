@@ -204,6 +204,7 @@ final class SessionStore {
         cancelPolling()
         if case let .signedIn(session) = state {
             // Best effort: the token is gone from the phone either way.
+            await RemotePush.unregister(client: session.client)
             try? await session.client.revokeCurrentToken()
         }
         try? tokenStore.delete()

@@ -35,3 +35,16 @@ import Testing
         #expect(needsInput.interruptionLevel == .active)
     }
 }
+
+@Suite struct RemotePushTests {
+    @Test func tokenIsLowercaseHex() {
+        #expect(RemotePush.hex(Data([0x0a, 0xff, 0x00])) == "0aff00")
+    }
+
+    @Test func webLinksOpenTheMatchingScreen() {
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/inbox/mine").absoluteString == "gsam://inbox")
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/issues/GRE-12").absoluteString == "gsam://tasks")
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/decisions").absoluteString == "gsam://decisions")
+        #expect(RemotePush.deepLink(forWebPath: "/GRE/pipelines/p1/cases/c1").absoluteString == "gsam://today")
+    }
+}

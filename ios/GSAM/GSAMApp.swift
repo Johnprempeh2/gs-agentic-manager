@@ -4,6 +4,7 @@ import SwiftUI
 struct GSAMApp: App {
     @State private var store: SessionStore
     private let startTab: HomeView.Tab
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     init() {
@@ -51,6 +52,7 @@ struct RootView: View {
             case let .signedIn(session):
                 HomeView(store: store, session: session, tab: startTab)
                     .id(session.account.userId)
+                    .task(id: session.account.userId) { await RemotePush.start() }
             case let .unreachable(message):
                 ContentUnavailableView {
                     Label("Cannot reach GSAM", systemImage: "wifi.exclamationmark")
