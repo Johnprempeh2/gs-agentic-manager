@@ -54,6 +54,7 @@ import {
   addIssueCommentSchema,
   checkoutIssueSchema,
   linkIssueApprovalSchema,
+  setIssueTypingSchema,
   createIssueWorkProductSchema,
   updateIssueWorkProductSchema,
   createDeliverableSchema,
@@ -6205,6 +6206,36 @@ registry.registerPath({
   summary: "Mark an issue as unread",
   request: { params: z.object({ id: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/read-receipts",
+  tags: ["issues"],
+  summary: "List who has read an issue's messages (Seen receipts)",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/typing",
+  tags: ["issues"],
+  summary: "List who is typing on an issue",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/typing",
+  tags: ["issues"],
+  summary: "Set or clear the caller's typing state on an issue",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(setIssueTypingSchema),
+  },
+  responses: { 204: r.noContent, 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({

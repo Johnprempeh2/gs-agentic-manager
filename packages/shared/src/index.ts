@@ -552,6 +552,8 @@ export * from "./types/chat-channels.js";
 export * from "./types/chat-github.js";
 export * from "./validators/chat-github.js";
 export * from "./validators/chat-channels.js";
+export * from "./types/issue-presence.js";
+export * from "./validators/issue-presence.js";
 export {
   humanizeConnectionDisplayName,
   connectionDisplaySecondaryHint,

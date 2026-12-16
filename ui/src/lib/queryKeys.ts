@@ -370,6 +370,9 @@ export const queryKeys = {
       ["issues", "comments", issueId, "list"] as const,
     queuedComments: (issueId: string) =>
       ["issues", "queued-comments", issueId] as const,
+    typing: (issueId: string) => ["issues", "typing", issueId] as const,
+    readReceipts: (issueId: string) =>
+      ["issues", "read-receipts", issueId] as const,
     interactions: (issueId: string) =>
       ["issues", "interactions", issueId] as const,
     acceptedPlanDecompositions: (issueId: string) =>
