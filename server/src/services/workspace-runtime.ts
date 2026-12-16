@@ -2689,22 +2689,44 @@ async function refreshUnstartedWorktreeToBase(input: {
 
   // `--keep`, not `--hard`: if a file appears between the clean-tree guard
   // above and this reset, git refuses to overwrite it instead of discarding it.
-  await recordGitOperation(input.recorder, {
-    phase: "worktree_prepare",
-    args: ["reset", "--keep", input.currentBaseRefSha],
-    cwd: input.worktreePath,
-    metadata: {
-      repoRoot: input.repoRoot,
-      worktreePath: input.worktreePath,
-      branchName: input.branchName,
-      baseRef: input.baseRef,
-      previousHeadSha: headSha,
-      baseRefSha: input.currentBaseRefSha,
-      refreshedUnstartedWorktree: true,
-    },
-    successMessage: `Refreshed unstarted git worktree at ${input.worktreePath} to ${input.baseRef} (${formatShortSha(input.currentBaseRefSha)})\n`,
-    failureLabel: `git reset --keep ${input.currentBaseRefSha}`,
-  });
+  try {
+    await recordGitOperation(input.recorder, {
+      phase: "worktree_prepare",
+      args: ["reset", "--keep", input.currentBaseRefSha],
+      cwd: input.worktreePath,
+      metadata: {
+        repoRoot: input.repoRoot,
+        worktreePath: input.worktreePath,
+        branchName: input.branchName,
+        baseRef: input.baseRef,
+        previousHeadSha: headSha,
+        baseRefSha: input.currentBaseRefSha,
+        refreshedUnstartedWorktree: true,
+      },
+      successMessage: `Refreshed unstarted git worktree at ${input.worktreePath} to ${input.baseRef} (${formatShortSha(input.currentBaseRefSha)})\n`,
+      failureLabel: `git reset --keep ${input.currentBaseRefSha}`,
+    });
+  } catch (error) {
+    // GRE-8833: the lock check above and this reset are two steps, so a sibling
+    // run preparing the same worktree can take `index.lock` in between. git
+    // fails to take the lock before it changes anything, so skip the optional
+    // refresh as in the `held` case above. Any other reset failure still throws.
+    if (!gitErrorIncludes(error, "index.lock") || !gitErrorIncludes(error, "File exists")) {
+      throw error;
+    }
+    await input.recorder?.recordOperation({
+      phase: "worktree_prepare",
+      command: null,
+      cwd: input.worktreePath,
+      metadata: { reason: "git_index_locked", indexLockPath, status: "taken_during_reset" },
+      run: async () => ({
+        status: "succeeded",
+        exitCode: 0,
+        system: `Skipped refreshing git worktree at ${input.worktreePath}: another git process took the index lock during the reset. Running on the current base.\n`,
+      }),
+    }).catch(() => {});
+    return { refreshed: false, baseRefSha: null };
+  }
 
   return { refreshed: true, baseRefSha: input.currentBaseRefSha };
 }
