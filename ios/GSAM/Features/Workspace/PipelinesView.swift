@@ -50,7 +50,7 @@ struct WSPipelinesView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
-                emptySymbol: "rectangle.split.3x1", emptyMessage: "Set up a pipeline on the website to track deals here."
+                emptySymbol: "rectangle.split.3x1", emptyMessage: "Ask your lead agent to set up a pipeline to track deals here."
             )
         }
         .task { await load() }
@@ -286,7 +286,7 @@ struct WSPipelineBoardView: View {
             }
         case let .loaded(columns):
             if columns.isEmpty {
-                GSEmptyState(title: "No stages yet", symbol: "rectangle.split.3x1", message: "Add stages to this pipeline on the website.")
+                GSEmptyState(title: "No stages yet", symbol: "rectangle.split.3x1", message: "Ask your lead agent to add stages to this pipeline.")
             }
         }
     }
