@@ -244,7 +244,10 @@ A `pre-push` hook in the dev checkout (shared by every worktree) checks pushes
 only. `scripts/git-hooks/install.sh` installs it with the `pre-commit` guard
 each time a worktree is provisioned. On this machine it refuses a push to `main`, a tag push that does not come
 from the release script, a push that deletes a branch or tag, and any push to
-`public-fork`. It does not stop edits, installs or git commands under `~/GSAM/`,
+`public-fork`. In an agent run (`GSAM_WORKSPACE_BRANCH` set) it also runs the
+rebrand check (`node scripts/greatstone-rebrand.mjs --check`, about 2 s) and
+refuses the push when an old product name is left, so Fork CI's guard lane does
+not fail on it; `git push --no-verify` skips it. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on
 `Johnprempeh2/GS-Clip`. You must keep those rules yourself.
 A local agent run with managed GitHub access (the usual case here) also has a
