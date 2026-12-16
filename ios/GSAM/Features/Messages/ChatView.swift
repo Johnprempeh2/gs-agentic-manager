@@ -10,6 +10,13 @@ struct ChatView: View {
     var composerPrompt: String? = nil
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Off for the first load, so only messages that arrive later rise in.
+    @State private var animatesArrivals = false
+    /// Whether the newest message is on screen; when not, a reply shows the pill.
+    @State private var isAtBottom = true
+    @State private var unseenReply = false
+    @State private var scrollPosition = ScrollPosition(idType: String.self)
 
     var body: some View {
         ScrollView {
@@ -48,24 +55,56 @@ struct ChatView: View {
                             .padding(.top, 16)
                             .padding(.bottom, 6)
                     }
+                    let startsRun = ChatRun.starts(message, after: previous)
                     MessageBubble(
                         message: message,
-                        showsAuthor: !message.fromMe
-                            && (previous == nil || previous?.author != message.author || previous?.fromMe == true
-                                || ChatTime.startsNewDay(message, after: previous)),
-                        endsRun: next == nil || next?.fromMe != message.fromMe || next?.author != message.author,
+                        showsAuthor: !message.fromMe && startsRun,
+                        startsRun: startsRun,
+                        endsRun: ChatRun.ends(message, before: next),
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         onRetry: { Task { await model.retry(message) } }
                     )
                     .id(message.id)
+                    // Yours rises from the composer, replies rise and fade in.
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
                 }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            // Keyed on the count: a sent message swapping its local copy for the
+            // server's keeps the count, so it does not animate twice.
+            .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
         }
         .defaultScrollAnchor(header == nil ? .bottom : .top)
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
+        } action: { _, atBottom in
+            isAtBottom = atBottom
+            if atBottom { unseenReply = false }
+        }
+        .onChange(of: model.isLoading) { _, loading in
+            if !loading { animatesArrivals = true }
+        }
+        .onChange(of: model.messages.last?.id) { oldID, _ in
+            // Never for the first load: that opens at the newest message.
+            guard oldID != nil, animatesArrivals,
+                  ChatRun.showsNewReplyPill(isAtBottom: isAtBottom, newest: model.messages.last) else { return }
+            unseenReply = true
+            AccessibilityNotification.Announcement("New reply").post()
+        }
+        .scrollPosition($scrollPosition)
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if unseenReply {
+                    newReplyPill { jumpToLatest() }
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy, value: unseenReply)
+        }
         .safeAreaInset(edge: .bottom) { composer }
         .navigationTitle(model.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -105,6 +144,27 @@ struct ChatView: View {
 
     /// A task's conversation (opened from Tasks), not a chat.
     private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
+
+    private func newReplyPill(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("New reply", systemImage: "arrow.down")
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.primaryForeground)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background(Capsule().fill(GS.primary))
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the newest message")
+    }
+
+    private func jumpToLatest() {
+        unseenReply = false
+        withAnimation(reduceMotion ? nil : .snappy) { scrollPosition.scrollTo(edge: .bottom) }
+    }
 
     private var emptyChat: some View {
         VStack(spacing: 12) {
@@ -214,6 +274,7 @@ struct ChatView: View {
 struct MessageBubble: View {
     let message: ChatModel.Message
     let showsAuthor: Bool
+    var startsRun = true
     let endsRun: Bool
     /// The sender's gem beside their name (agent chats).
     var authorAvatarPath: String? = nil
@@ -221,9 +282,17 @@ struct MessageBubble: View {
 
     /// The website's bubble: 18pt corners with a 6pt tail corner.
     private var shape: UnevenRoundedRectangle {
-        message.fromMe
-            ? UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
-            : UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        UnevenRoundedRectangle(cornerRadii: Self.corners(fromMe: message.fromMe, startsRun: startsRun, endsRun: endsRun), style: .continuous)
+    }
+
+    /// One tail per run, as in Messages: yours at the bottom of your last
+    /// bubble, theirs at the top under their name. Where two bubbles of a
+    /// run meet, the sender's side stays tight so the run reads as one.
+    nonisolated static func corners(fromMe: Bool, startsRun: Bool, endsRun: Bool) -> RectangleCornerRadii {
+        let round: CGFloat = 18, tight: CGFloat = 6
+        return fromMe
+            ? RectangleCornerRadii(topLeading: round, bottomLeading: round, bottomTrailing: tight, topTrailing: startsRun ? round : tight)
+            : RectangleCornerRadii(topLeading: tight, bottomLeading: endsRun ? round : tight, bottomTrailing: round, topTrailing: round)
     }
 
     var body: some View {
@@ -286,6 +355,29 @@ struct MessageBubble: View {
             markdown: body,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(body)
+    }
+}
+
+/// Runs of bubbles from one sender on one day, and when a reply needs the pill.
+enum ChatRun {
+    static func starts(_ message: ChatModel.Message, after previous: ChatModel.Message?) -> Bool {
+        guard let previous else { return true }
+        return !sameSender(message, previous) || ChatTime.startsNewDay(message, after: previous)
+    }
+
+    static func ends(_ message: ChatModel.Message, before next: ChatModel.Message?) -> Bool {
+        guard let next else { return true }
+        return starts(next, after: message)
+    }
+
+    /// Only a reply from someone else, while you read older messages.
+    static func showsNewReplyPill(isAtBottom: Bool, newest: ChatModel.Message?) -> Bool {
+        guard let newest, !isAtBottom else { return false }
+        return !newest.fromMe
+    }
+
+    private static func sameSender(_ a: ChatModel.Message, _ b: ChatModel.Message) -> Bool {
+        a.fromMe == b.fromMe && a.author == b.author
     }
 }
 
