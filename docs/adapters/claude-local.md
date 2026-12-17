@@ -147,7 +147,7 @@ For managed sandbox runs, the same materialization step installs a
 hook through that script. The script raises the command's `oom_score_adj` to
 1000 and then runs the command in the shell that Claude Code selects. The
 kernel then kills the tool command first, and Claude sees a failed command
-(exit 137) that it can recover from. Paperclip sets the variable only after the
+(exit 137) that it can recover from. GS Agentic Manager sets the variable only after the
 sandbox confirms the install. An operator `CLAUDE_CODE_SHELL_PREFIX` in the
 adapter env is kept, and no script is installed.
 

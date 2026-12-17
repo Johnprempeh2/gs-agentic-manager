@@ -915,8 +915,8 @@ describe("claude_local ACP lane", () => {
     await fs.mkdir(remoteCwd, { recursive: true });
     await fs.mkdir(sharedClaudeConfig, { recursive: true });
     await fs.writeFile(path.join(sharedClaudeConfig, "CLAUDE.md"), "# shared guidance\n", "utf8");
-    process.env.PAPERCLIP_HOME = path.join(root, "paperclip-home");
-    process.env.PAPERCLIP_INSTANCE_ID = "test";
+    process.env.GSAM_HOME = path.join(root, "paperclip-home");
+    process.env.GSAM_INSTANCE_ID = "test";
     process.env.CLAUDE_CONFIG_DIR = sharedClaudeConfig;
 
     const meta: AdapterInvocationMeta[] = [];
