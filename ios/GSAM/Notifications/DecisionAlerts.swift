@@ -12,6 +12,8 @@ import UserNotifications
 enum DecisionAlerts {
     static let refreshTask = "com.greatstone.gsam.refresh"
     static let category = "DECISION"
+    /// The server's Apple push for one decision card (`cardId`, `companyId` in the payload).
+    static let remoteCategory = "GSAM_DECISION"
     static let approveAction = "APPROVE"
     static let notNowAction = "NOT_NOW"
     static let seenKey = "gsam.alerts.seenCards"
@@ -20,11 +22,11 @@ enum DecisionAlerts {
 
     /// One category per action wording, so the button says what it does
     /// ("Release to live"), not a bare "Approve".
-    static func category(for label: String) -> UNNotificationCategory {
+    static func category(for label: String, identifier: String? = nil) -> UNNotificationCategory {
         let approve = UNNotificationAction(identifier: approveAction, title: label, options: [.authenticationRequired])
         let notNow = UNNotificationAction(identifier: notNowAction, title: "Not now", options: [])
         let open = UNNotificationAction(identifier: "OPEN", title: "Open GSAM", options: [.foreground])
-        return UNNotificationCategory(identifier: "\(category):\(label)", actions: [approve, notNow, open], intentIdentifiers: [], options: [])
+        return UNNotificationCategory(identifier: identifier ?? "\(category):\(label)", actions: [approve, notNow, open], intentIdentifiers: [], options: [])
     }
 
     static func ensureCategories(_ labels: Set<String>) async {
@@ -37,9 +39,15 @@ enum DecisionAlerts {
         center.setNotificationCategories(categories)
     }
 
+    /// Set at launch. A server push cannot name the card's own action, so its
+    /// button says Approve and the card is checked again when it is pressed.
+    static var allCategories: Set<UNNotificationCategory> {
+        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), RemotePush.replyCategory()]
+    }
+
     @MainActor
     static func register() {
-        UNUserNotificationCenter.current().setNotificationCategories([category(for: "Approve")])
+        UNUserNotificationCenter.current().setNotificationCategories(allCategories)
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTask, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { return }
@@ -86,7 +94,7 @@ enum DecisionAlerts {
         content.relevanceScore = card.severity == .critical ? 1 : card.severity == .high ? 0.8 : 0.4
         content.userInfo = ["cardId": card.id, "companyId": company?.id ?? ""]
         // Approve only where one tap can decide it.
-        if let primary = card.primaryAction, primary.input == nil, primary.type == "request" {
+        if let primary = oneTapAction(card) {
             content.categoryIdentifier = "\(category):\(primary.label)"
         }
         return content
@@ -127,13 +135,29 @@ enum DecisionAlerts {
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(ids.count) }
     }
 
-    /// Approve (or Not now) from the notification: runs that card action.
-    static func approve(cardId: String, companyId: String, notNow: Bool = false) async -> Bool {
-        guard let client = try? SiriCommands.live().client,
+    /// The one action a notification button may run: a request with nothing
+    /// to type, that the app would not ask "are you sure" about, and that never
+    /// cancels the task. Questions and everything else open the app.
+    static func oneTapAction(_ card: DecisionCard) -> DecisionCardAction? {
+        guard let action = card.primaryAction, action.type == "request", action.input == nil,
+              !action.requests.isEmpty, !card.needsConfirmation(action),
+              !DecisionCard.taskEndingActionIds.contains(action.id)
+        else { return nil }
+        return action
+    }
+
+    /// Approve (or Not now) from the notification: reads the card again and
+    /// runs that action if one tap may. Answers the action's label, or nil.
+    static func approve(
+        cardId: String, companyId: String, notNow: Bool = false,
+        client: GSAMClient? = try? SiriCommands.live().client
+    ) async -> String? {
+        guard let client, !cardId.isEmpty, !companyId.isEmpty,
               let feed = try? await client.decisionsFeed(companyId: companyId),
               let card = feed.cards.first(where: { $0.id == cardId }),
-              let action = notNow ? card.notNowAction : card.primaryAction, action.input == nil
-        else { return false }
+              let action = notNow ? card.notNowAction : oneTapAction(card),
+              action.type == "request", action.input == nil
+        else { return nil }
         let requestId = UUID().uuidString.lowercased()
         do {
             for request in action.requests {
@@ -141,9 +165,9 @@ enum DecisionAlerts {
                 if request.clientRequestId == true { body["clientRequestId"] = .string(requestId) }
                 try await client.perform(request, body: body)
             }
-            return true
+            return action.label
         } catch {
-            return false
+            return nil
         }
     }
 }
@@ -155,16 +179,26 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
     /// Set when a notification asks to open Decisions; HomeView clears it.
     var openDecisions = 0
+    /// The card a tapped notification is about; Decisions opens it (a question in its Answer sheet) and clears it.
+    var openCardId: String?
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let info = response.notification.request.content.userInfo
-        let cardId = info["cardId"] as? String ?? ""
-        let companyId = info["companyId"] as? String ?? ""
-        if response.actionIdentifier == DecisionAlerts.notNowAction {
-            let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true)
+        // One branch per response: local and server alerts share the action ids, never a handler run twice.
+        let info = PushInfo(response.notification.request.content.userInfo)
+        let cardId = info.cardId, companyId = info.companyId
+        if response.actionIdentifier == RemotePush.replyAction {
+            let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+            guard await !RemotePush.reply(text, issueId: info.issueId) else { return }
+            let note = UNMutableNotificationContent()
+            note.title = "Reply not sent"
+            note.body = "Could not send your reply. Open GSAM to try again."
+            note.userInfo = info.url.map { ["url": $0] } ?? [:]
+            try? await center.add(UNNotificationRequest(identifier: "reply-failed-\(info.issueId)", content: note, trigger: nil))
+        } else if response.actionIdentifier == DecisionAlerts.notNowAction {
+            let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true) != nil
             let note = UNMutableNotificationContent()
             note.title = done ? "Hidden for a day" : "Could not snooze it"
             note.body = response.notification.request.content.title
@@ -172,17 +206,20 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.interruptionLevel = .passive
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
         } else if response.actionIdentifier == DecisionAlerts.approveAction {
-            let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId)
+            let label = await DecisionAlerts.approve(cardId: cardId, companyId: companyId)
             let note = UNMutableNotificationContent()
-            note.title = done ? "Done: \(response.notification.request.content.categoryIdentifier.split(separator: ":").last.map(String.init) ?? "Approved")" : "Could not do it"
-            note.body = done ? response.notification.request.content.title : "Open GSAM to decide it."
+            note.title = label.map { "Done: \($0)" } ?? "Could not do it"
+            note.body = label != nil ? response.notification.request.content.title : "Open GSAM to decide it."
             note.threadIdentifier = "decisions"
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
-        } else if let path = info["url"] as? String, !path.contains("/decisions") {
-            // A server push (task, deal, summary): open the screen it is about.
+        } else if let path = info.url, !path.contains("/decisions") {
+            // A server push (task, chat, deal, summary): open the screen it is about.
             await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))
         } else {
-            await MainActor.run { openDecisions += 1 }
+            await MainActor.run {
+                openCardId = cardId.isEmpty ? nil : cardId
+                openDecisions += 1
+            }
         }
     }
 

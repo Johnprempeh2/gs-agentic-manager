@@ -114,6 +114,20 @@ private struct TourCard: View {
     @State private var shown = false
 
     var body: some View {
+        // Scrolls only when the words outgrow the card (the largest text sizes).
+        ViewThatFits(in: .vertical) {
+            card
+            ScrollView { card }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .gsGlass(cornerRadius: 36)
+        .onChange(of: isCurrent, initial: true) { _, current in
+            guard !reduceMotion else { return }
+            withAnimation(current ? .spring(duration: 0.7, bounce: 0.25).delay(0.08) : nil) { shown = current }
+        }
+    }
+
+    private var card: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 12)
             if !typeSize.isAccessibilitySize {
@@ -146,11 +160,6 @@ private struct TourCard: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .gsGlass(cornerRadius: 36)
-        .onChange(of: isCurrent, initial: true) { _, current in
-            guard !reduceMotion else { return }
-            withAnimation(current ? .spring(duration: 0.7, bounce: 0.25).delay(0.08) : nil) { shown = current }
-        }
     }
 
     private var glyph: some View {

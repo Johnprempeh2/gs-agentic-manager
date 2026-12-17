@@ -254,18 +254,24 @@ struct TodayView: View {
         if let next = decisions.phoneCards.first {
             section("Decide next", trailing: decisions.count > 1 ? "All \(decisions.count)" : nil) { go(.needsYou) }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
-                    if let face = agent(for: next) {
-                        Avatar(name: face.name, imagePath: face.avatarPath, size: 22, live: face.isWorking)
-                            .dynamicTypeSize(.large)
-                            .accessibilityHidden(true)
+                // Stacked at the largest sizes so "APPROVAL" is not broken mid-word.
+                let header = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                header {
+                    HStack(spacing: 8) {
+                        Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
+                        if let face = agent(for: next) {
+                            Avatar(name: face.name, imagePath: face.avatarPath, size: 22, live: face.isWorking)
+                                .dynamicTypeSize(.large)
+                                .accessibilityHidden(true)
+                        }
+                        Text(next.card.kindLabel.uppercased())
+                            .font(GS.font(.caption2, .bold))
+                            .kerning(0.8)
+                            .foregroundStyle(GS.mutedForeground)
                     }
-                    Text(next.card.kindLabel.uppercased())
-                        .font(GS.font(.caption2, .bold))
-                        .kerning(0.8)
-                        .foregroundStyle(GS.mutedForeground)
-                    Spacer()
+                    if !typeSize.isAccessibilitySize { Spacer() }
                     Text(next.card.waitingLabel())
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)

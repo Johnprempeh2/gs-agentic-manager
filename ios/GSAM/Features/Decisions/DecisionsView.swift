@@ -47,6 +47,10 @@ struct DecisionsView: View {
                 await model.load()
                 // A single decision opens on its own: nothing to choose between.
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
+                openNotifiedCard()
+            }
+            .onChange(of: NotificationRouter.shared.openCardId) { _, id in
+                if id != nil { Task { await model.load(); openNotifiedCard() } }
             }
         .sheet(item: $pending) { pending in
             if pending.action.type == "answer" {
@@ -184,7 +188,16 @@ struct DecisionsView: View {
         }
     }
 
-    private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
+    /// The card a tapped notification is about: open it, and a question in its Answer sheet.
+    private func openNotifiedCard() {
+        guard let id = NotificationRouter.shared.openCardId, case .loaded = model.state else { return }
+        NotificationRouter.shared.openCardId = nil
+        guard let decision = model.phoneCards.first(where: { $0.card.id == id }) else { return }
+        expandedId = decision.id
+        if decision.card.questionRef != nil { pending = PendingInput(decision: decision, action: .answerQuestions) }
+    }
+
+        private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
         if action.type == "link" {
             open(action.href)
         } else if action.input != nil || action.type == "answer" {

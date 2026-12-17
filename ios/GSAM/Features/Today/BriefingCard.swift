@@ -8,6 +8,7 @@ struct BriefingCard: View {
     let agents: AgentsModel
     private let player = BriefingPlayer.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The lead before the briefing loads, from Today's agents.
     private var lead: Agent? {
@@ -20,17 +21,18 @@ struct BriefingCard: View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: player.phase != .playing)) { context in
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 14) {
-                    face(at: context.date)
+                    // At the largest sizes the words need the face's room.
+                    if !typeSize.isAccessibilitySize { face(at: context.date) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text("YOUR BRIEFING")
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                             .font(GS.font(.caption2, .bold))
                             .kerning(1.1)
                             .foregroundStyle(GS.mutedForeground)
                         Text(title)
                             .font(GS.font(.headline, .bold))
                             .foregroundStyle(GS.foreground)
-                            .lineLimit(2)
+                            .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         Text(subtitle)
                             .font(GS.font(.footnote, .medium))
                             .monospacedDigit()
@@ -46,7 +48,7 @@ struct BriefingCard: View {
                             Image(systemName: "gobackward.15")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .frame(width: 44, height: 32)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
