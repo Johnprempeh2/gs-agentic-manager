@@ -25,6 +25,9 @@ struct TodayView: View {
     /// The server's summary of the day (due, done, deals, where you left off).
     @State private var day: YourDayModel?
     @State private var showsTeamLive = false
+    @State private var showsSearch = false
+    /// Typed in when search opens (the demo's "deck").
+    @State private var searchQuery = ""
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -68,9 +71,16 @@ struct TodayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showsSearch = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                        .accessibilityHint("Searches tasks, agents, chats and clients")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showsTeamLive = true } label: { Label("Team live", systemImage: "circle.hexagongrid") }
                         .accessibilityHint("Shows the team as a live map")
                 }
+            }
+            .fullScreenCover(isPresented: $showsSearch) {
+                SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded, query: searchQuery)
             }
             .fullScreenCover(isPresented: $showsTeamLive) {
                 TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
@@ -126,6 +136,7 @@ struct TodayView: View {
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
             if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
+            if let query = DemoMode.opensSearch { DemoMode.opensSearch = nil; searchQuery = query; showsSearch = true }
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             if DemoMode.opensAgentProfile { DemoMode.opensAgentProfile = false; link = .agent(prefix: nil, id: "ag1") }
             #endif
