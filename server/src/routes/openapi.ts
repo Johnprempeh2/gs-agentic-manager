@@ -566,6 +566,7 @@ import {
   addTeamChatMembersSchema,
   createDirectMessageSchema,
   createTeamChatSchema,
+  updateChatSchema,
   setTeamChatListeningSchema,
   toggleTeamChatReactionSchema,
   setTeamChatPinSchema,
@@ -16826,6 +16827,25 @@ registerCurrentRoute({
   tags: ["team-chats"],
   summary: "List the caller's agent chats with the newest message preview and unread counts",
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+// A chat by its own id (GRE-8959). Its messages, cards and files still use the
+// issue routes. Only the owner archives; admins read other people's chats.
+registerCurrentRoute({
+  method: "get",
+  path: "/api/chats/{chatId}",
+  tags: ["team-chats"],
+  summary: "Get a chat by its id, with its title for the caller, the caller's access and its backing issue",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/chats/{chatId}",
+  tags: ["team-chats"],
+  summary: "Archive or bring back your own chat with an agent; cards stay open",
+  body: updateChatSchema,
+  responses: teamChatResponses,
 });
 
 registerCurrentRoute({

@@ -34,6 +34,7 @@ const apiPrefixes: Record<string, string> = {
   "intelligence.ts": "/api",
   "voice-calls.ts": "/api",
   "team-chats.ts": "/api",
+  "chats.ts": "/api",
   "agent-messages.ts": "/api",
   "agent-watches.ts": "/api",
   "agent-decisions.ts": "/api",
