@@ -33,6 +33,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // At accessibility sizes the tiles say it all; the sentence would fill the screen.
                     if !typeSize.isAccessibilitySize { header }
+                    BriefingCard(session: session, agents: agents)
                     // What needs a thumb first, above everything else.
                     decideNext
                     yourDay
