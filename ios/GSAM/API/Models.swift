@@ -23,8 +23,8 @@ struct CLIAuthChallengeStatus: Decodable, Equatable, Sendable {
     let status: Status
 }
 
-struct Account: Decodable, Equatable, Sendable {
-    struct User: Decodable, Equatable, Sendable {
+struct Account: Codable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         let id: String
         let name: String?
         let email: String?

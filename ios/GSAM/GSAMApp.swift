@@ -33,6 +33,8 @@ struct GSAMApp: App {
 struct RootView: View {
     let store: SessionStore
     let startTab: HomeView.Tab
+    @AppStorage(Tour.seenKey) private var tourSeen = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
@@ -57,6 +59,16 @@ struct RootView: View {
                 }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
+                    // After an offline start, check the sign-in once the server answers.
+                    .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
+                        if online { Task { await store.revalidate() } }
+                    }
+                    .onChange(of: phase) { _, new in
+                        if new == .active { Task { await store.revalidate() } }
+                    }
+                    .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
+                        TourView { tourSeen = true }
+                    }
             case let .unreachable(message):
                 ContentUnavailableView {
                     Label("Cannot reach GSAM", systemImage: "wifi.exclamationmark")

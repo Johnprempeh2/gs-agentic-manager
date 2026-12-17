@@ -5,9 +5,10 @@ import UIKit
 /// Sample data for simulator screenshots, with no server. Debug builds only.
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, briefing, empty or error.
 /// `offline` is Today with no server, from what an earlier demo run saved.
+/// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error, offline, briefing
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error, offline, briefing, tour, tourLast
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -23,6 +24,7 @@ struct DemoMode {
     nonisolated(unsafe) static var opensNewTask = false
     /// Today starts playing the briefing.
     nonisolated(unsafe) static var playsBriefing = false
+    nonisolated(unsafe) static var opensLastTourCard = false
 
     let screen: Screen
 
@@ -39,7 +41,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
         case .agents, .orgChart: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -53,6 +55,9 @@ struct DemoMode {
         Self.showsChatPresence = screen == .chat
         Self.opensNewTask = screen == .newTask
         Self.playsBriefing = screen == .briefing
+        Self.opensLastTourCard = screen == .tourLast
+        // Only the tour screens show the tour, so other screenshots stay clean.
+        UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)

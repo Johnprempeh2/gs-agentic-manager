@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var checkResult: String?
     @State private var confirmingSignOut = false
+    @State private var showsTour = false
     @AppStorage(LiveActivityController.enabledKey) private var liveActivity = true
 
     var body: some View {
@@ -125,6 +126,11 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        showsTour = true
+                    } label: {
+                        Label("Show the tour", systemImage: "sparkles")
+                    }
                     if let url = account.webURL {
                         Button {
                             webPage = WebPage(url: url)
@@ -161,6 +167,9 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .fullScreenCover(isPresented: $showsTour) {
+                TourView { showsTour = false }
             }
             .sheet(item: $webPage) { page in
                 SafariView(url: page.url).ignoresSafeArea()
