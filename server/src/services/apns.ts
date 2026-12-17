@@ -116,6 +116,9 @@ export function apnsPayload(message: ApnsMessage) {
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
       ...(category === APNS_CATEGORY_AGENT_MESSAGE ? { "mutable-content": 1 } : {}),
+      // A decision alert also wakes the iPhone app in the background, so its
+      // Live Activity, widgets and badge catch up at once (iOS build 47).
+      ...(decision ? { "content-available": 1 } : {}),
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),

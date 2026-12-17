@@ -65,11 +65,13 @@ describe("apns", () => {
 
   it("gives one decision card the decision category with its card and company ids", () => {
     const payload = apnsPayload({ ...message, tag: "task:b", cardId: "task:b" });
-    expect(payload.aps).toMatchObject({ category: "GSAM_DECISION" });
+    expect(payload.aps).toMatchObject({ category: "GSAM_DECISION", "content-available": 1 });
     expect(payload).toMatchObject({ cardId: "task:b", companyId: "c1" });
     expect(payload).not.toHaveProperty("issueId");
     // No company, no action: the app could not find the card.
     expect(apnsPayload({ ...message, companyId: undefined, cardId: "task:b" }).aps).not.toHaveProperty("category");
+    expect(apnsPayload({ ...message, companyId: undefined, cardId: "task:b" }).aps).not.toHaveProperty("content-available");
+    expect(apnsPayload({ ...message, tag: "chat:i1" }).aps).not.toHaveProperty("content-available");
   });
 
   it("sends nothing until configured, and drops tokens Apple no longer knows", async () => {
