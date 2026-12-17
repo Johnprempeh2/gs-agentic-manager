@@ -12,17 +12,29 @@ struct TasksView: View {
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
-    /// The task just swiped to Done and the status it had, for Undo.
-    @State private var undo: (row: TaskRow, previous: String)?
 
     var body: some View {
         NavigationStack(path: $path) {
-            content
+            Group {
+                if model.layout == .board {
+                    TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
+                } else {
+                    content
+                }
+            }
+                .safeAreaInset(edge: .bottom) { undoBar }
+                .animation(.snappy, value: model.lastMove)
+                .task(id: model.lastMove) {
+                    guard model.lastMove != nil else { return }
+                    try? await Task.sleep(for: .seconds(5))
+                    if !Task.isCancelled { model.lastMove = nil }
+                }
                 .background(GS.background)
                 .navigationTitle("Tasks")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                    ToolbarItem(placement: .topBarTrailing) { layoutMenu }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showingNewTask = true } label: { Image(systemName: "plus") }
                             .accessibilityLabel("New task")
@@ -37,7 +49,7 @@ struct TasksView: View {
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if model.search.isEmpty, !searchFocused { newTaskButton }
+                    if model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
                 }
                 .sheet(isPresented: $showingNewTask) {
                     NewTaskSheet(model: model, session: session) { row in
@@ -51,7 +63,7 @@ struct TasksView: View {
                     Text(model.actionError ?? "")
                 }
         }
-        .task(id: model.filter) { await model.load() }
+        .task(id: model.loadKey) { await model.load() }
         // New task from a quick action (gsam://new-task).
         .onChange(of: model.opensNewTask, initial: true) { _, opens in
             if opens { model.opensNewTask = false; showingNewTask = true }
@@ -85,15 +97,7 @@ struct TasksView: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     if row.task.status != "done" {
                         Button {
-                            statusChanges += 1
-                            let previous = row.task.status
-                            Task {
-                                if await model.setStatus("done", for: row) {
-                                    withAnimation(.snappy) { undo = (row, previous) }
-                                    try? await Task.sleep(for: .seconds(5))
-                                    if undo?.row.id == row.id { withAnimation(.snappy) { undo = nil } }
-                                }
-                            }
+                            move(row, to: "done")
                         } label: {
                             Label("Done", systemImage: "checkmark")
                         }
@@ -111,30 +115,51 @@ struct TasksView: View {
         .scrollContentBackground(.hidden)
         .refreshable { await model.load() }
         .overlay { stateOverlay }
-        .safeAreaInset(edge: .bottom) {
-            if let undo {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary)
-                    Text("Done: \(undo.row.task.title)")
-                        .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.foreground)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Undo") {
-                        self.undo = nil
-                        Task { await model.setStatus(undo.previous, for: undo.row) }
-                    }
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
+    }
+
+    /// Changes a task's status from a swipe or the board, with Undo.
+    private func move(_ row: TaskRow, to status: String) {
+        statusChanges += 1
+        Task { await model.move(row, to: status) }
+    }
+
+    /// The last move, with Undo: a swipe to Done or a card moved on the board.
+    @ViewBuilder
+    private var undoBar: some View {
+        if let move = model.lastMove {
+            HStack(spacing: 12) {
+                Image(systemName: move.status == "done" ? "checkmark.circle.fill" : TaskItem.statusSymbol(move.status))
+                    .foregroundStyle(move.status == "done" ? GS.primary : GS.status(move.status))
+                Text("\(TaskItem.statusLabel(move.status)): \(move.row.task.title)")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(1)
+                Spacer()
+                Button("Undo") {
+                    Task { await model.undoMove() }
                 }
-                .padding(.horizontal, 16)
-                .gsGlass(cornerRadius: 24)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.primary)
+                .frame(minWidth: 44, minHeight: 44)
             }
+            .padding(.horizontal, 16)
+            .gsGlass(cornerRadius: 24)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    private var layoutMenu: some View {
+        Menu {
+            Picker("View", selection: $model.layout) {
+                Label("List", systemImage: "list.bullet").tag(TasksModel.Layout.list)
+                Label("Board", systemImage: "rectangle.split.3x1").tag(TasksModel.Layout.board)
+            }
+        } label: {
+            Image(systemName: model.layout == .board ? "rectangle.split.3x1" : "list.bullet")
+        }
+        .accessibilityLabel("View: \(model.layout == .board ? "Board" : "List")")
     }
 
     @ViewBuilder

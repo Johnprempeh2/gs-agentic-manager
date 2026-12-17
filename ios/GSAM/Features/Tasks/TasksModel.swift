@@ -51,6 +51,18 @@ final class TasksModel {
         }
     }
 
+    /// List or Board; remembered between launches.
+    enum Layout: String, Sendable { case list, board }
+
+    /// A status change that can be undone, with the status it had before.
+    struct Move: Equatable, Sendable {
+        let row: TaskRow
+        let previous: String
+        let status: String
+    }
+
+    static let layoutKey = "tasks.layout"
+
     private(set) var state: LoadState<[TaskRow]> = .loading
     private(set) var agents: [CompanyAgents] = []
     var filter: Filter = .active
@@ -58,15 +70,29 @@ final class TasksModel {
     var actionError: String?
     /// Set by gsam://new-task; TasksView opens New task and clears it.
     var opensNewTask = false
+    var layout: Layout {
+        didSet { defaults.set(layout.rawValue, forKey: Self.layoutKey) }
+    }
+    /// The last move, while Undo shows.
+    var lastMove: Move?
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
-    @ObservationIgnored private var loadedFilter: Filter?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var loadedKey: String?
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, defaults: UserDefaults = .standard) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        self.defaults = defaults
+        layout = defaults.string(forKey: Self.layoutKey).flatMap(Layout.init) ?? .list
     }
+
+    /// What is loaded: the board shows its columns whatever the filter.
+    var loadKey: String { layout == .board ? "board" : filter.rawValue }
+
+    /// The statuses on screen; a task moved outside them leaves.
+    private var shownStatuses: [String] { layout == .board ? TaskBoard.statuses : filter.statuses }
 
     var visible: [TaskRow] {
         guard case let .loaded(rows) = state else { return [] }
@@ -83,7 +109,9 @@ final class TasksModel {
     /// to refresh keeps the rows on screen.
     func load() async {
         let filter = filter
-        if loadedFilter != filter || hasFailed {
+        let key = loadKey
+        let board = layout == .board
+        if loadedKey != key || hasFailed {
             state = .loading
         }
         let client = session.client
@@ -94,16 +122,23 @@ final class TasksModel {
                 for (index, company) in session.companies.enumerated() {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
-                        async let tasks = client.tasks(companyId: company.id, statuses: filter.statuses, mine: filter == .mine)
+                        async let tasks = board
+                            ? client.tasks(companyId: company.id, statuses: TasksModel.Filter.active.statuses)
+                            : client.tasks(companyId: company.id, statuses: filter.statuses, mine: filter == .mine)
+                        // The board's Done column: only the recent ones.
+                        async let done = board ? client.tasks(companyId: company.id, statuses: ["done"], limit: TaskBoard.recentDone) : []
                         let live = try await agents.filter { $0.status != "terminated" }
-                        return (index, CompanyAgents(company: company, agents: live), try await tasks)
+                        // A task finished between the two calls comes once.
+                        let active = try await tasks
+                        let recent = try await done.filter { task in !active.contains { $0.id == task.id } }
+                        return (index, CompanyAgents(company: company, agents: live), active + recent)
                     }
                 }
                 var results: [(Int, CompanyAgents, [TaskItem])] = []
                 for try await result in group { results.append(result) }
                 return results.sorted { $0.0 < $1.0 }
             }
-            guard filter == self.filter else { return }
+            guard key == loadKey else { return }
             agents = perCompany.map(\.1)
             var rows: [TaskRow] = []
             for (_, companyAgents, tasks) in perCompany {
@@ -115,8 +150,8 @@ final class TasksModel {
                 }
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
-            loadedFilter = filter
-            if filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
+            loadedKey = key
+            if !board, filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -135,7 +170,7 @@ final class TasksModel {
         do {
             try await session.client.setTaskStatus(id: row.id, status: status)
             // A task moved out of this filter (say, done from Active) leaves the list.
-            if !filter.statuses.contains(status), case var .loaded(rows) = state {
+            if !shownStatuses.contains(status), case var .loaded(rows) = state {
                 rows.removeAll { $0.id == row.id }
                 state = .loaded(rows)
             }
@@ -147,6 +182,33 @@ final class TasksModel {
             update(row.id) { $0.task = $0.task.with(status: before) }
             actionError = "Could not change the status. \(error.localizedDescription)"
             return false
+        }
+    }
+
+    /// Moves a task and keeps the move for Undo.
+    @discardableResult
+    func move(_ row: TaskRow, to status: String) async -> Bool {
+        let previous = row.task.status
+        guard previous != status else { return false }
+        guard await setStatus(status, for: row) else { return false }
+        lastMove = Move(row: row, previous: previous, status: status)
+        return true
+    }
+
+    /// Puts the last move back.
+    func undoMove() async {
+        guard let move = lastMove else { return }
+        lastMove = nil
+        var moved = move.row
+        moved.task.status = move.status
+        // The row may have left the list (done from Active); put it back first.
+        if case var .loaded(rows) = state, !rows.contains(where: { $0.id == moved.id }) {
+            rows.append(moved)
+            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
+        }
+        if await !setStatus(move.previous, for: moved), !shownStatuses.contains(move.status), case var .loaded(rows) = state {
+            rows.removeAll { $0.id == moved.id }
+            state = .loaded(rows)
         }
     }
 
@@ -209,7 +271,7 @@ final class TasksModel {
             let companyAgents = agents.first { $0.company.id == company.id }?.agents ?? []
             let names = Dictionary(companyAgents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             let row = TaskRow(company: company, task: task, agent: companyAgents.first { $0.id == task.assigneeAgentId }, names: names)
-            if case var .loaded(rows) = state, filter.statuses.contains(task.status) {
+            if case var .loaded(rows) = state, shownStatuses.contains(task.status) {
                 rows.removeAll { $0.id == row.id }
                 rows.insert(row, at: 0)
                 state = .loaded(rows)
