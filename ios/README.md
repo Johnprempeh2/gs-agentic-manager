@@ -83,6 +83,16 @@ that message. It reads the sign-in from the Keychain group the widgets use.
 `ShareCore.swift` and `ShareSheetView.swift` are also compiled into the app,
 so the tests cover them and `-GSAMDemo share` shows the sheet.
 
+## Notification service extension
+
+`GSAMNotify` shows an agent's chat message like iMessage: the agent's face and
+name, grouped by chat (Apple communication notifications). The server marks
+chat pushes `mutable-content` and adds `senderName`, `senderAgentId` and
+`senderAvatarUrl`. The extension downloads the gem with the Keychain sign-in
+(5 s at most), falls back to initials, and delivers the push unchanged on any
+failure. `AgentMessageSender.swift` is also compiled into the app for the tests.
+The App ID needs the Communication Notifications capability.
+
 ## TestFlight
 
 `.github/workflows/ios-testflight.yml` archives a signed Release build and

@@ -46,5 +46,10 @@
 	<!-- Agents at work on the Lock Screen and in the Dynamic Island. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<!-- Agent messages show the agent's face and name, like iMessage (GSAMNotify). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 </dict>
 </plist>
