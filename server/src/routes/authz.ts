@@ -301,14 +301,22 @@ export function assertOwnerOrAdminForPerson(req: Request, companyId: string) {
 }
 
 /**
- * Agent chats are private to the person who started them, plus the owner and
- * admins. Returns the user id whose chats this request may see, or null when
- * it may see every chat.
+ * A chat with an agent belongs to one person, like a Teams chat with a bot
+ * (John, GRE-8949; GRE-296, 17 Dec). Its owner sees it; company owners,
+ * admins and instance admins may read, never write, other people's chats.
+ * Any other member gets 404. Returns the user id whose chats this request may
+ * see, or null when it may see every chat (the local board, admins, system
+ * actors, agents acting for nobody).
  */
 export function privateChatViewerUserId(req: Request, companyId: string): string | null {
+  if (req.actor.type === "board") {
+    if (req.actor.source === "local_implicit" || !req.actor.userId || req.actor.isInstanceAdmin) return null;
+    const membership = req.actor.memberships?.find((item) => item.companyId === companyId && item.status === "active");
+    return isCompanyOwnerOrAdminRole(membership?.membershipRole) ? null : req.actor.userId;
+  }
   const person = personForRequest(req, companyId);
-  if (!person || isCompanyOwnerOrAdminRole(person.role)) return null;
-  return person.userId;
+  if (!person) return null;
+  return isCompanyOwnerOrAdminRole(person.role) ? null : person.userId;
 }
 
 export function canSeeAgentChat(
@@ -318,6 +326,37 @@ export function canSeeAgentChat(
   if (!issue.conversationAgentId || !issue.conversationUserId) return true;
   const viewer = privateChatViewerUserId(req, issue.companyId);
   return viewer === null || viewer === issue.conversationUserId;
+}
+
+export const CHAT_OWNER_ONLY_CODE = "chat_owner_only";
+
+/**
+ * Whether someone other than the owner may reply in this chat. Always false
+ * for now: John's "explicit activation for replies" (an admin visibly turns
+ * replying on and the owner sees it, GRE-296) is to be decided with the chat
+ * redesign. Build it here, not in the routes.
+ */
+function replyActivatedForReader(
+  _req: Request,
+  _issue: { conversationAgentId?: string | null; conversationUserId?: string | null },
+): boolean {
+  return false;
+}
+
+/**
+ * Only the chat's owner may write in it: messages, files and answers (GRE-8949).
+ * Agents keep posting as before. An admin who can read the chat cannot write.
+ */
+export function assertChatOwnerWrite(
+  req: Request,
+  issue: { conversationAgentId?: string | null; conversationUserId?: string | null },
+) {
+  if (req.actor.type !== "board" || !issue.conversationAgentId || !issue.conversationUserId) return;
+  if (req.actor.userId === issue.conversationUserId) return;
+  if (replyActivatedForReader(req, issue)) return;
+  throw forbidden("This is someone else's chat. Only the person it belongs to can write here.", {
+    code: CHAT_OWNER_ONLY_CODE,
+  });
 }
 
 /**

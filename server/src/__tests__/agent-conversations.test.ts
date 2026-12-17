@@ -362,6 +362,84 @@ const support = await getEmbeddedPostgresTestSupport();
       expect(comment.status).toBe(201);
       expect(comment.body.authorUserId).toBe(colleague);
     });
+    it("lets only the owner write in a personal chat; admins read it, other members cannot see it (GRE-8949)", async () => {
+      const storage = {
+        provider: "local_disk",
+        putFile: async (input: { namespace: string; originalFilename?: string; contentType: string; body: Buffer }) => ({
+          provider: "local_disk",
+          objectKey: `${input.namespace}/${input.originalFilename ?? "upload"}`,
+          contentType: input.contentType,
+          byteSize: input.body.length,
+          sha256: "sha256-sample",
+          originalFilename: input.originalFilename,
+        }),
+      };
+      const john = randomUUID();
+      const ben = randomUUID();
+      const ana = randomUUID();
+      const roles = new Map([[john, "owner"], [ben, "operator"], [ana, "operator"]] as const);
+      const appFor = (userId: string, opts: { instanceAdmin?: boolean } = {}) => {
+        const app = express();
+        app.use(express.json());
+        app.use((req, _res, next) => {
+          req.actor = {
+            type: "board", source: "session", userId, companyIds: [companyId],
+            isInstanceAdmin: opts.instanceAdmin ?? false,
+            memberships: [{ companyId, membershipRole: roles.get(userId)!, status: "active" }],
+          };
+          next();
+        });
+        app.use("/api", issueRoutes(db, storage as never));
+        app.use(errorHandler);
+        return app;
+      };
+      for (const [userId, role] of roles) {
+        await db.insert(companyMemberships).values({
+          companyId, principalType: "user", principalId: userId, status: "active", membershipRole: role,
+        });
+        await ensureHumanRoleDefaultGrants(db, { companyId, principalId: userId, membershipRole: role, grantedByUserId: null });
+      }
+      const bensChat = await create(ben);
+      const send = (app: express.Express) => request(app).post(`/api/issues/${bensChat.id}/comments`)
+        .send({ body: "Is this my chat?", clientRequestId: randomUUID() });
+      const upload = (app: express.Express) => request(app)
+        .post(`/api/companies/${companyId}/issues/${bensChat.id}/attachments`)
+        .attach("file", Buffer.from("not mine"), "note.txt");
+      const listed = async (app: express.Express) =>
+        (await request(app).get(`/api/companies/${companyId}/issues?q=Conversation`)).body.map((row: { id: string }) => row.id);
+
+      // A member who is not an admin cannot see it: not by link, list or search.
+      const other = appFor(ana);
+      expect((await request(other).get(`/api/issues/${bensChat.id}`)).status).toBe(404);
+      expect((await send(other)).status).toBe(404);
+      expect((await upload(other)).status).toBe(404);
+      expect(await listed(other)).not.toContain(bensChat.id);
+
+      // A company owner (John) and an instance admin read it, but never write.
+      for (const reader of [appFor(john), appFor(ana, { instanceAdmin: true })]) {
+        expect((await request(reader).get(`/api/issues/${bensChat.id}`)).status).toBe(200);
+        expect(await listed(reader)).toContain(bensChat.id);
+        const denied = await send(reader);
+        expect(denied.status).toBe(403);
+        expect(denied.body.details?.code).toBe("chat_owner_only");
+        const deniedUpload = await upload(reader);
+        expect(deniedUpload.status).toBe(403);
+        expect(deniedUpload.body.details?.code).toBe("chat_owner_only");
+      }
+      expect(await db.select().from(issueComments).where(eq(issueComments.issueId, bensChat.id))).toHaveLength(0);
+      const [card] = await db.insert(issueThreadInteractions).values({
+        companyId, issueId: bensChat.id, kind: "request_confirmation", status: "pending",
+        continuationPolicy: "none", payload: { version: 1, prompt: "Go ahead?" },
+      }).returning();
+      expect((await request(appFor(john)).post(`/api/issues/${bensChat.id}/interactions/${card.id}/accept`).send({})).status)
+        .toBe(403);
+
+      // The owner still writes as before.
+      const own = await send(appFor(ben));
+      expect(own.status).toBe(201);
+      expect(own.body.authorUserId).toBe(ben);
+      expect((await upload(appFor(ben))).status).toBe(201);
+    });
     it("deduplicates concurrent message retries and preserves recoverable delivery", async () => {
       const issue = await create();
       const clientRequestId = randomUUID();

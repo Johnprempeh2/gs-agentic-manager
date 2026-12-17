@@ -37,6 +37,7 @@ import { instanceSettingsService } from "./instance-settings.js";
 import { resolveVoiceCallSettings, speechClientFor } from "./voice-calls/calls.js";
 import { synthesizeVoiceNote } from "./voice-calls/voice-notes.js";
 import { teamChatService } from "./team-chats.js";
+import { personalChatTitleFor } from "./personal-chat-title.js";
 
 /**
  * Agent messages (John, 6 Dec 2026): Everest and the executive agents message
@@ -221,7 +222,7 @@ export function agentMessageService(
         {
           kind: "direct",
           issueId: direct && !direct.hiddenAt ? direct.id : null,
-          title: `Chat with ${self.name}`,
+          title: direct && !direct.hiddenAt ? direct.title : await personalChatTitleFor(db, userId, self.name),
           lastActivityAt: direct && !direct.hiddenAt ? direct.updatedAt.toISOString() : null,
         },
         ...groups.map((group) => ({
@@ -265,7 +266,7 @@ export function agentMessageService(
         if (direct?.hiddenAt) throw unprocessable("This person has closed their chat with you. Use a shared group chat instead.");
         if (!direct) {
           direct = await issuesSvc.create(companyId, {
-            title: `Chat with ${self.name}`,
+            title: await personalChatTitleFor(db, input.userId, self.name),
             assigneeAgentId: agentId,
             conversationAgentId: agentId,
             conversationUserId: input.userId,

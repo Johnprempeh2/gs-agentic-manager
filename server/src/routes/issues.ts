@@ -1,5 +1,6 @@
 import { injectReviewBridge, renderReviewImage } from "../services/prototype-review.js";
 import { previewEdits } from "../services/live-design-direct.js";
+import { personalChatTitleFor } from "../services/personal-chat-title.js";
 import {
   canStoreLiveDesignMarkup,
   endLiveDesign,
@@ -318,6 +319,7 @@ import {
   getAccessibleResource,
   getActorInfo,
   assertOwnerOrAdminForPerson,
+  assertChatOwnerWrite,
   canSeeAgentChat,
   hasCompanyAccess,
   hasCompanyBoardRole,
@@ -20472,7 +20474,7 @@ export function issueRoutes(
       if (existing || method === "get") { res.json(existing); return; }
       await assertMayChatWithAgent(req, companyId, agent.id);
       const issue = await svc.create(companyId, {
-        title: `Chat with ${agent.name}`, assigneeAgentId: agent.id,
+        title: await personalChatTitleFor(db, req.actor.userId!, agent.name), assigneeAgentId: agent.id,
         conversationAgentId: agent.id, conversationUserId: req.actor.userId,
         conversationState: "waiting", status: "in_review", createdByUserId: req.actor.userId,
       });
@@ -20501,11 +20503,8 @@ export function issueRoutes(
       if (issue.conversationAgentId && req.actor.type === "board") {
         await assertEntitled(instanceSettings, isBoardQuestionChat(issue) ? "enableStrategyBoard" : "enableAgentChat");
         if (!req.actor.userId) throw forbidden("Board user access required");
-        // Any board member may write in any chat (GRE-1688); only the owner
-        // may reset its session.
-        if (req.body.body.trim() === "/new" && req.actor.userId !== issue.conversationUserId) {
-          throw forbidden("Only the conversation owner can start a new session");
-        }
+        // Only the chat's owner may write in it or reset it (GRE-8949).
+        assertChatOwnerWrite(req, issue);
         if (!req.body.clientRequestId) throw unprocessable("Chat messages require a clientRequestId for safe retries");
         await assertMayChatWithAgent(req, issue.companyId, issue.conversationAgentId);
         if (!(await assertAgentIssueCommentAllowed(req, res, issue))) return;
@@ -21873,6 +21872,7 @@ export function issueRoutes(
         await assertEntitled(instanceSettings, "enableAgentChat");
       }
       if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return;
+      assertChatOwnerWrite(req, issue);
       if (
         !(await assertDeliverableMutationAllowedByRunContext(req, res, issue))
       )

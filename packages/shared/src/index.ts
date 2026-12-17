@@ -72,6 +72,7 @@ export {
 } from "./strategy-board.js";
 export * from "./team-chat.js";
 export * from "./default-chat-agent.js";
+export * from "./personal-chat-title.js";
 export * from "./issue-comment-reply.js";
 export * from "./agent-messages.js";
 export * from "./agent-watches.js";

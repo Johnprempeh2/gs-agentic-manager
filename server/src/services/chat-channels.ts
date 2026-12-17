@@ -269,6 +269,7 @@ import {
   type IssueAssignmentWakeupDeps,
 } from "./issue-assignment-wakeup.js";
 import { issueService } from "./issues.js";
+import { personalChatTitleFor } from "./personal-chat-title.js";
 import {
   authorizeNativeChatReviewPresentation,
   NativeChatReviewPresentationContentionError,
@@ -3161,7 +3162,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     const [agent] = await tx.select({ name: agents.name }).from(agents)
       .where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
     return issuesSvc.create(companyId, {
-      title: `Chat with ${agent?.name ?? "agent"}`,
+      title: await personalChatTitleFor(tx, userId, agent?.name ?? "agent"),
       assigneeAgentId: agentId,
       conversationAgentId: agentId,
       conversationUserId: userId,

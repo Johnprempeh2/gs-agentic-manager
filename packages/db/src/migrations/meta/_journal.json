@@ -3095,6 +3095,13 @@
       "when": 1797406804308,
       "tag": "0443_company_default_chat_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 444,
+      "version": "7",
+      "when": 1797496838548,
+      "tag": "0444_personal_agent_chat_owner",
+      "breakpoints": true
     }
   ]
 }

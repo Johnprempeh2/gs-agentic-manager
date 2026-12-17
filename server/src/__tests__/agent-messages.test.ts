@@ -144,6 +144,8 @@ describeEmbeddedPostgres("agent messages", () => {
     const [chat] = await ctx.db.select().from(issues).where(eq(issues.id, res.body.issueId));
     expect(chat!.conversationAgentId).toBe(everest.id);
     expect(chat!.conversationUserId).toBe(john);
+    // The title names whose chat it is (GRE-8949).
+    expect(chat!.title).toBe("John's chat with Everest");
     const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
     expect(comment!.authorAgentId).toBe(everest.id);
     expect(comment!.metadata?.outreach).toEqual({ priority: "urgent", subjectKey: null });
@@ -280,7 +282,7 @@ describeEmbeddedPostgres("agent messages", () => {
       { companyId, issueId: group!.id, principalType: "agent", principalId: everest.id },
     ] as never);
     const chats = await service().listChats(companyId, everest.id, john);
-    expect(chats.map((c) => [c.kind, c.title])).toEqual([["direct", "Chat with Everest"], ["group", "Website"]]);
+    expect(chats.map((c) => [c.kind, c.title])).toEqual([["direct", "John's chat with Everest"], ["group", "Website"]]);
 
     const sent = await service().send(companyId, everest.id, { userId: john, body: "New copy is up", priority: "normal", chatId: group!.id });
     expect(sent.chat).toEqual({ kind: "group", title: "Website" });
