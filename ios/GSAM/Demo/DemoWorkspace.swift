@@ -119,18 +119,24 @@ enum DemoWorkspace {
     }
 
     private static func deliverables(_ ago: (TimeInterval) -> String) -> String {
-        func item(_ id: String, _ title: String, _ kind: String, _ stage: String, _ project: String, _ seconds: TimeInterval) -> String {
+        func item(_ id: String, _ title: String, _ kind: String, _ stage: String, _ project: String, _ seconds: TimeInterval, file: String = "") -> String {
             """
-            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)","issue":{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header"},
+            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)",\(file)"issue":{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header"},
              "project":{"id":"pr1","name":"\(project)"},"createdByAgent":{"id":"ag2","name":"Mica"},"updatedAt":"\(ago(seconds))"}
             """
         }
         let items = [
-            item("w1", "Innovation Day deck", "deck", "in_review", "Innovation Day", 3600),
-            item("w2", "Q1 proposal for Hult", "proposal", "approved", "Innovation Day", 5 * 3600),
+            item("w1", "Innovation Day deck", "deck", "in_review", "Innovation Day", 3600,
+                 file: #""openPath":"/api/demo/files/w1","contentType":"application/vnd.openxmlformats-officedocument.presentationml.presentation","#),
+            item("w2", "Q1 proposal for Hult", "proposal", "approved", "Innovation Day", 5 * 3600,
+                 file: #""openPath":"/api/demo/files/w2","contentType":"application/pdf","#),
             item("w3", "T&EM event operations brief", "brief", "draft", "New business", 86_400),
-            item("w4", "iPhone app onboarding mockup", "mockup", "delivered", "GSAM iPhone app", 2 * 86_400),
-            item("w5", "Monthly agent spend report", "report", "delivered", "Operations", 3 * 86_400),
+            item("w4", "iPhone app onboarding mockup", "mockup", "delivered", "GSAM iPhone app", 2 * 86_400,
+                 file: #""openPath":"/api/demo/files/mockup.png","contentType":"image/png","#),
+            item("w5", "Monthly agent spend report", "report", "delivered", "Operations", 3 * 86_400,
+                 file: #""openPath":"/api/demo/files/w5","originalFilename":"agent-spend.xlsx","#),
+            item("w7", "Event microsite", "prototype", "in_review", "Innovation Day", 4 * 86_400,
+                 file: #""url":"https://example.com","#),
             item("w6", "Follow-up email to Proviso", "email", "draft", "Proviso onboarding", 4 * 86_400),
         ]
         return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(items.count)}"#

@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 
 struct HomeView: View {
@@ -14,6 +15,9 @@ struct HomeView: View {
     @State private var messages: ConversationsModel
     @State private var blocked: BlockedModel
     @State private var inbox: InboxModel
+    /// A GSAM screen asked for from outside (a notification, a widget).
+    @State private var link: AppLink?
+    @Environment(\.scenePhase) private var phase
 
     init(store: SessionStore, session: Session, tab: Tab = .today) {
         self.store = store
@@ -81,17 +85,22 @@ struct HomeView: View {
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
-        .onOpenURL { url in
-            // gsam://decisions, gsam://agent/<id>, gsam://today… from widgets and Shortcuts.
-            switch DeepLink(url: url) {
-            case .decisions: tab = .needsYou
-            case .inbox: tab = .inbox
-            case .messages: tab = .messages
-            case .tasks: tab = .tasks
-            case .today: tab = .today
-            case let .agent(id):
-                messages.pendingAgentId = id
-                tab = .messages
+        .task { await Spotlight.indexProjects(session) }
+        // gsam://decisions, gsam://agent/<id>, gsam://today… from widgets and Shortcuts.
+        .onOpenURL { open(DeepLink(url: $0)) }
+        // A GSAM result tapped in iPhone search: its id is the same link.
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let link = Spotlight.link(from: activity) { open(link) }
+        }
+        .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
+        // Back from the background: what was decided or said elsewhere shows at once.
+        .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
+        // While open, the counts that matter stay current.
+        .task(id: phase) {
+            while phase == .active {
+                try? await Task.sleep(for: .seconds(60))
+                if Task.isCancelled { break }
+                await refresh(full: false)
             }
         }
         .environment(\.gsamClient, session.client)
@@ -102,6 +111,38 @@ struct HomeView: View {
             webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
             signOut: { Task { await store.signOut() } }
         ))
+    }
+
+    /// Reloads quietly (no spinners): decisions, inbox and messages every
+    /// time; the rest when the app comes back.
+    private func refresh(full: Bool = true) async {
+        async let d: Void = decisions.load()
+        async let i: Void = inbox.load()
+        async let m: Void = messages.load()
+        if full {
+            async let a: Void = agents.load()
+            async let b: Void = blocked.load()
+            _ = await (a, b)
+        }
+        _ = await (d, i, m)
+    }
+
+    private func open(_ deepLink: DeepLink) {
+        switch deepLink {
+        case .decisions: tab = .needsYou
+        case .inbox: tab = .inbox
+        case .messages: tab = .messages
+        case .tasks: tab = .tasks
+        case .today: tab = .today
+        case let .agent(id):
+            messages.pendingAgentId = id
+            tab = .messages
+        case let .chat(issueId):
+            messages.pendingAgentId = "chat:\(issueId)"
+            tab = .messages
+        case let .open(href):
+            link = AppLink(href: href, server: session.client.baseURL)
+        }
     }
 
     private func issuePath(company: Company, issue: IssueRef) -> String? {

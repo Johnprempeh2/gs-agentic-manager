@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// Decisions: one card per thing that needs John, decided on the card with
 /// one thumb. The yes is the one filled button; Not now and the rest sit beside it.
@@ -12,6 +13,9 @@ struct DecisionsView: View {
     /// One tile open at a time, so the list stays a summary.
     @State private var expandedId: String?
     @State private var showsTriage = false
+    /// A high-stakes yes waiting for "are you sure".
+    @State private var confirming: PendingInput?
+    @Environment(\.scenePhase) private var scenePhase
 
     struct PendingInput: Identifiable {
         let decision: CompanyDecision
@@ -45,9 +49,15 @@ struct DecisionsView: View {
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
             }
         .sheet(item: $pending) { pending in
+            if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decidedCount += 1; Task { await model.load() }
+                }
+            } else {
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil
                 Task { await act(pending.action, on: pending.decision, value: value) }
+            }
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
@@ -56,6 +66,22 @@ struct DecisionsView: View {
         } message: {
             Text(model.actionError ?? "")
         }
+        .confirmationDialog(
+            confirming.map { "\($0.action.label): \($0.decision.card.title)?" } ?? "",
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible,
+            presenting: confirming
+        ) { pending in
+            Button(pending.action.label) { hold(pending.action, on: pending.decision) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.action.description)
+        }
+        .overlay(alignment: .bottom) { DecisionUndoBar(model: model) }
+        .animation(.snappy, value: model.held)
+        // Leaving the screen or the app sends what is held; it is never dropped.
+        .onDisappear { model.flush() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .sensoryFeedback(.success, trigger: decidedCount)
     }
 
@@ -161,11 +187,20 @@ struct DecisionsView: View {
     private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
         if action.type == "link" {
             open(action.href)
-        } else if action.input != nil {
+        } else if action.input != nil || action.type == "answer" {
             pending = PendingInput(decision: decision, action: action)
-        } else {
-            Task { await act(action, on: decision, value: nil) }
+        } else if action.type == "request", decision.card.needsConfirmation(action) {
+            confirming = PendingInput(decision: decision, action: action)
+        } else if action.type == "request" {
+            hold(action, on: decision)
         }
+    }
+
+    /// The card leaves now; the request goes when the Undo bar runs out.
+    private func hold(_ action: DecisionCardAction, on decision: CompanyDecision) {
+        decidedCount += 1
+        if expandedId == decision.id { expandedId = nil }
+        model.hold(action, on: decision)
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision, value: String?) async {
@@ -310,7 +345,7 @@ struct DecisionCardView: View {
                         .lineLimit(isLarge ? nil : 1)
                 }
                 if !isLarge { Spacer(minLength: 0) }
-                Text(card.activityAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                Text(card.waitingLabel())
                     .font(GS.font(.caption))
                     .foregroundStyle(GS.mutedForeground)
                     .lineLimit(isLarge ? nil : 1)
@@ -362,6 +397,7 @@ struct DecisionCardView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 10).fill(GS.muted))
+                DeskCommandActions(id: card.id, title: card.title, command: command)
             }
 
             if let identifier = card.task?.identifier, card.task?.href != nil {
@@ -529,5 +565,122 @@ struct ActionInputSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// "Approved: Release v2 to live" with Undo, while the model holds it.
+struct DecisionUndoBar: View {
+    let model: DecisionsModel
+    var bottomPadding: CGFloat = 8
+    var onUndo: (CompanyDecision) -> Void = { _ in }
+
+    var body: some View {
+        if let held = model.held {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath").foregroundStyle(GS.primary)
+                Text("\(held.action.label): \(held.decision.card.title)")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Undo", action: undo)
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.primary)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+            .gsGlass(cornerRadius: 24)
+            .padding(.horizontal, 16)
+            .padding(.bottom, bottomPadding)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "Undo", undo)
+        }
+    }
+
+    private func undo() {
+        withAnimation(.snappy) {
+            if let decision = model.undo() { onUndo(decision) }
+        }
+    }
+}
+
+/// A card that needs the computer: copy its command, or get a nudge at the desk.
+private struct DeskCommandActions: View {
+    let id: String
+    let title: String
+    let command: String
+    @State private var copied = false
+    @State private var reminded: String?
+    @State private var remindError: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Button {
+                UIPasteboard.general.string = command
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            } label: {
+                Label(copied ? "Copied" : "Copy command", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .sensoryFeedback(.success, trigger: copied) { _, new in new }
+            Menu {
+                Button("In 1 hour") { remind(at: Date(timeIntervalSinceNow: 3600), "in 1 hour") }
+                Button(Self.evening.label) { remind(at: Self.evening.date, Self.evening.label.lowercased()) }
+            } label: {
+                Label(reminded.map { "Reminder set \($0)" } ?? "Remind me at my desk", systemImage: reminded == nil ? "bell" : "bell.fill")
+            }
+        }
+        .font(GS.font(.subheadline, .semibold))
+        .foregroundStyle(GS.primary)
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .alert("No reminder set", isPresented: Binding(get: { remindError != nil }, set: { if !$0 { remindError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(remindError ?? "")
+        }
+    }
+
+    /// 18:00 today, or tomorrow once that has passed.
+    static var evening: (date: Date, label: String) {
+        let calendar = Calendar.current
+        let today = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: .now) ?? .now
+        return today > .now
+            ? (today, "This evening at 18:00")
+            : (calendar.date(byAdding: .day, value: 1, to: today) ?? today, "Tomorrow at 18:00")
+    }
+
+    private func remind(at date: Date, _ when: String) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else {
+                remindError = "Notifications are off for GSAM. Turn them on in Settings to get desk reminders."
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "At your desk: \(title)"
+            content.body = command
+            content.sound = .default
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            let request = UNNotificationRequest(
+                identifier: "desk-\(id)",
+                content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+            )
+            do {
+                try await center.add(request)
+                reminded = when
+            } catch {
+                remindError = error.localizedDescription
+            }
+        }
     }
 }

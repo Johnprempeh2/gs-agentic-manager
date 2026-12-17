@@ -195,7 +195,16 @@ struct AgentView: View {
             }
         default:
             VStack(alignment: .leading, spacing: 4) {
-                Face(agent: agent, data: member.face, size: 44)
+                HStack(alignment: .top) {
+                    Face(agent: agent, data: member.face, size: 44)
+                    Spacer(minLength: 0)
+                    // The whole small widget opens the chat; this says so.
+                    Label("Ask", systemImage: "arrow.up.circle.fill")
+                        .font(W.font(11, "Montserrat-SemiBold"))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(accent.opacity(0.15), in: Capsule())
+                        .foregroundStyle(accent)
+                }
                 Spacer(minLength: 0)
                 Text(agent.name).font(W.font(16)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(status).font(W.font(12, "Montserrat-Medium"))

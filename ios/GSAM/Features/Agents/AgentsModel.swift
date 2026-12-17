@@ -36,10 +36,13 @@ final class AgentsModel {
     var actionError: String?
 
     @ObservationIgnored let session: Session
+    /// The session's companies, with any lead changed here since sign-in.
+    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
+        companies = session.companies
         self.onSessionEnded = onSessionEnded
     }
 
@@ -53,9 +56,10 @@ final class AgentsModel {
         let client = session.client
         let me = session.account.userId
         let myName = session.account.user?.name ?? "You"
+        let companies = companies
         do {
             let perCompany = try await withThrowingTaskGroup(of: (Int, Company, [Agent], [TaskItem]).self) { group in
-                for (index, company) in session.companies.enumerated() {
+                for (index, company) in companies.enumerated() {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
                         async let tasks = client.tasks(companyId: company.id, statuses: ["todo", "in_progress", "in_review", "blocked"], limit: 200)
@@ -71,7 +75,7 @@ final class AgentsModel {
                 let live = agents.filter { $0.status != "terminated" }
                 var names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
                 names[me] = myName
-                let leadId = live.first { $0.reportsTo == nil }?.id
+                let leadId = live.lead(preferring: company.defaultChatAgentId)?.id
                 let byAgent = Dictionary(grouping: tasks.filter { $0.assigneeAgentId != nil }, by: { $0.assigneeAgentId! })
                 rows += live.map { agent in
                     AgentRow(
@@ -85,6 +89,7 @@ final class AgentsModel {
                 }
             }
             state = .loaded(Self.ordered(rows))
+            Spotlight.replace(.agents, with: Spotlight.agents(rows))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -120,6 +125,28 @@ final class AgentsModel {
         }
     }
 
+    /// Makes `row` its company's lead: who new chats, Ask, the widget and
+    /// Siri go to. Answers the changed company, for Messages to follow.
+    /// Nothing changes here when the server refuses or is too old.
+    func makeLead(_ row: AgentRow) async throws -> Company {
+        let client = session.client
+        do {
+            // Servers before the setting (PR 1524) have no such route.
+            try await client.defaultChatAgent(companyId: row.company.id)
+            try await client.setDefaultChatAgent(companyId: row.company.id, agentId: row.id)
+        } catch GSAMError.server(status: 404, _) {
+            throw LeadChangeError.serverTooOld
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            throw GSAMError.signedOut
+        }
+        var company = companies.first { $0.id == row.company.id } ?? row.company
+        company.defaultChatAgentId = row.id
+        if let index = companies.firstIndex(where: { $0.id == company.id }) { companies[index] = company }
+        await load()
+        return company
+    }
+
     func row(id: String) -> AgentRow? {
         guard case let .loaded(rows) = state else { return nil }
         return rows.first { $0.id == id }
@@ -140,6 +167,12 @@ final class AgentsModel {
             return l != r ? l < r : lhs.agent.name.localizedCaseInsensitiveCompare(rhs.agent.name) == .orderedAscending
         }
     }
+}
+
+enum LeadChangeError: LocalizedError {
+    case serverTooOld
+
+    var errorDescription: String? { "Your server needs an update to change the lead." }
 }
 
 extension Agent {

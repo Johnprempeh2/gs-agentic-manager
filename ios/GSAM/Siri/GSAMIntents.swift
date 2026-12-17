@@ -57,11 +57,26 @@ struct AddTaskIntent: AppIntent {
 }
 
 struct BriefIntent: AppIntent {
-    static let title: LocalizedStringResource = "Brief me"
+    static let title: LocalizedStringResource = "GSAM brief"
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let reply = try await SiriCommands.spoken { try await SiriCommands.live().brief() }
         return .result(value: reply, dialog: "\(reply)")
+    }
+}
+
+/// Opens GSAM and plays "Your briefing" in the lead agent's voice; it keeps
+/// playing with the screen locked.
+struct PlayBriefingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Brief me"
+    static let description = IntentDescription("Plays a one-minute briefing of your day, read by your lead agent.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let commands = try await SiriCommands.spoken { try SiriCommands.live() }
+        BriefingPlayer.shared.start(client: commands.client)
+        return .result()
     }
 }
 
@@ -77,6 +92,55 @@ struct ApproveTopIntent: AppIntent {
         try await requestConfirmation(dialog: "\(label) \(top.card.title)?")
         let reply = try await SiriCommands.spoken { try await commands.approve(top) }
         return .result(dialog: "\(reply)")
+    }
+}
+
+struct TellAgentIntent: AppIntent {
+    static let title: LocalizedStringResource = "Tell an agent"
+    static let description = IntentDescription("Sends a message to one of your agents, your lead agent if you do not pick one.")
+
+    @Parameter(title: "Agent", requestValueDialog: "Which agent?")
+    var agent: AgentEntity?
+
+    @Parameter(title: "Message", requestValueDialog: "What should I tell them?")
+    var message: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Tell \(\.$agent) \(\.$message)")
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let reply = try await SiriCommands.spoken { try await SiriCommands.live().tell(agentId: agent?.id, message: message) }
+        return .result(dialog: "\(reply)")
+    }
+}
+
+/// An agent John can message.
+struct AgentEntity: AppEntity, Equatable {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Agent"
+    static let defaultQuery = AgentQuery()
+
+    let id: String
+    let name: String
+    let title: String?
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", subtitle: title.map { "\($0)" })
+    }
+}
+
+struct AgentQuery: EntityStringQuery {
+    func entities(for identifiers: [AgentEntity.ID]) async throws -> [AgentEntity] {
+        try await suggestedEntities().filter { identifiers.contains($0.id) }
+    }
+
+    func entities(matching string: String) async throws -> [AgentEntity] {
+        try await suggestedEntities().filter { $0.name.localizedCaseInsensitiveContains(string) }
+    }
+
+    func suggestedEntities() async throws -> [AgentEntity] {
+        try await SiriCommands.spoken { try await SiriCommands.live().agents() }
+            .map { AgentEntity(id: $0.agent.id, name: $0.agent.name, title: $0.agent.title) }
     }
 }
 
@@ -134,13 +198,21 @@ struct GSAMShortcuts: AppShortcutsProvider {
             systemImageName: "checkmark.seal"
         )
         AppShortcut(
-            intent: BriefIntent(),
+            intent: PlayBriefingIntent(),
             phrases: [
                 "Brief me in \(.applicationName)",
+                "Play my \(.applicationName) briefing",
+            ],
+            shortTitle: "Brief me",
+            systemImageName: "waveform"
+        )
+        AppShortcut(
+            intent: BriefIntent(),
+            phrases: [
                 "\(.applicationName) brief",
                 "What's happening in \(.applicationName)",
             ],
-            shortTitle: "Brief me",
+            shortTitle: "GSAM brief",
             systemImageName: "sun.horizon"
         )
         AppShortcut(
@@ -151,6 +223,16 @@ struct GSAMShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Approve top decision",
             systemImageName: "checkmark.circle"
+        )
+        AppShortcut(
+            intent: TellAgentIntent(),
+            phrases: [
+                "Tell an agent in \(.applicationName)",
+                "Message my lead in \(.applicationName)",
+                "Send a \(.applicationName) message",
+            ],
+            shortTitle: "Tell an agent",
+            systemImageName: "bubble.left.and.text.bubble.right"
         )
         AppShortcut(
             intent: AddTaskIntent(),

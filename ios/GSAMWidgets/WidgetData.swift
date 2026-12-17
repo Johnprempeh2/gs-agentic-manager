@@ -23,8 +23,7 @@ struct WidgetCredential: Codable, Sendable {
     }
 }
 
-struct WCompany: Decodable, Sendable { let id: String; let name: String }
-struct WFeed: Decodable, Sendable { let cards: [WCard] }
+struct WCompany: Decodable, Sendable { let id: String; let name: String; let defaultChatAgentId: String? }
 struct WBlocked: Decodable, Sendable { let totalBlocked: Int }
 struct WChat: Decodable, Sendable { let agentId: String; let lastMessagePreview: String?; let lastMessageFromMe: Bool }
 
@@ -108,7 +107,7 @@ enum WidgetAPI {
             ])
             let live = try await agents.filter { $0.status != "terminated" }
             let open = try await tasks
-            let leadId = WAgent.lead(of: live)?.id
+            let leadId = WAgent.lead(of: live, preferring: company.defaultChatAgentId)?.id
             members += live
                 .map { WMember(companyId: company.id, agent: $0, task: WTask.current(for: $0.id, in: open), isLead: $0.id == leadId) }
                 .sorted { $0.isLead && !$1.isLead }
@@ -184,26 +183,29 @@ enum WidgetAPI {
         return image.pngData()
     }
 
-    /// Runs a card's one-tap action, as the app does.
-    static func approve(cardId: String, companyId: String) async -> Bool {
-        guard let credential = WidgetCredential.read(),
-              let feed: WFeed = try? await get("/api/companies/\(companyId)/decisions-feed", credential),
-              let action = feed.cards.first(where: { $0.id == cardId })?.widgetOneTap
-        else { return false }
-        let requestId = UUID().uuidString.lowercased()
-        for step in action.requests {
-            let path = step.path.hasPrefix("/api/") ? step.path : "/api" + step.path
-            var request = URLRequest(url: credential.server.appending(path: path), timeoutInterval: 15)
-            request.httpMethod = step.method
-            request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            var body = step.body ?? [:]
-            if step.clientRequestId == true { body["clientRequestId"] = .string(requestId) }
-            request.httpBody = try? JSONEncoder().encode(body)
-            guard let (_, response) = try? await URLSession.shared.data(for: request),
-                  let status = (response as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(status)
-            else { return false }
-        }
-        return true
+    /// Runs a widget button's action (WidgetActionRunner) and notes it for the "Done" moment.
+    static func run(actionId: String, cardId: String, companyId: String) async -> Bool {
+        guard let credential = WidgetCredential.read() else { return false }
+        let ok = await WidgetActionRunner.run(
+            actionId: actionId, cardId: cardId, companyId: companyId,
+            server: credential.server, token: credential.token
+        ) { try await URLSession.shared.data(for: $0) }
+        if ok { WidgetDone.mark() }
+        return ok
+    }
+}
+
+/// When a widget button last went through, so the next timeline shows "Done" briefly.
+enum WidgetDone {
+    private static let key = "widgetDoneAt"
+    static let shows: TimeInterval = 4
+
+    static func mark() { UserDefaults.standard.set(Date(), forKey: key) }
+
+    /// Still inside the Done moment: when it ends.
+    static func until(now: Date = Date()) -> Date? {
+        guard let at = UserDefaults.standard.object(forKey: key) as? Date else { return nil }
+        let end = at.addingTimeInterval(shows)
+        return end > now ? end : nil
     }
 }

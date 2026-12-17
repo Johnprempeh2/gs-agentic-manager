@@ -27,7 +27,8 @@ enum TriageStep: Equatable {
     static func `for`(_ action: DecisionCardAction?) -> TriageStep {
         guard let action else { return .skip }
         if action.type == "link" { return .open(action.href) }
-        return action.input == nil ? .run(action) : .ask(action)
+        // Answer opens the question sheet; it never sends by itself.
+        return action.input == nil && action.type != "answer" ? .run(action) : .ask(action)
     }
 }
 
@@ -50,9 +51,9 @@ struct TriageView: View {
     @State private var link: AppLink?
     @Environment(\.openURL) private var openURL
     @State private var cleared = false
-    /// The last decision, held for a few seconds so a mis-swipe can be undone.
-    @State private var held: (decision: CompanyDecision, index: Int, label: String)?
-    @State private var undoTask: Task<Void, Never>?
+    /// A high or critical yes waiting for "are you sure".
+    @State private var confirming: DecisionsView.PendingInput?
+    @Environment(\.scenePhase) private var scenePhase
 
     init(model: DecisionsModel, session: Session) {
         self.model = model
@@ -78,14 +79,40 @@ struct TriageView: View {
                 finished
             }
         }
-        .overlay(alignment: .bottom) { undoBar }
+        .overlay(alignment: .bottom) {
+            DecisionUndoBar(model: model, bottomPadding: 96) { decision in
+                offset = .zero
+                if let position = deck.firstIndex(where: { $0.id == decision.id }) { index = position }
+            }
+        }
+        .animation(.snappy, value: model.held)
+        .confirmationDialog(
+            confirming.map { "\($0.action.label): \($0.decision.card.title)?" } ?? "",
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible,
+            presenting: confirming
+        ) { pending in
+            Button(pending.action.label) { decide(.yes, send: pending.action, value: nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.action.description)
+        }
+        // Leaving Triage or the app sends what is held; it is never dropped.
+        .onDisappear { model.flush() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .background(GS.background.ignoresSafeArea())
         .sensoryFeedback(.success, trigger: decided)
         .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
         .sheet(item: $pending) { pending in
+            if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decide(.yes, send: nil, value: nil); Task { await model.load() }
+                }
+            } else {
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil
                 decide(.yes, send: pending.action, value: value)
+            }
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
@@ -234,6 +261,9 @@ struct TriageView: View {
     private func act(_ verdict: TriageVerdict) {
         guard let decision = current else { return }
         switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
+        case let .run(action) where decision.card.needsConfirmation(action):
+            withAnimation(.spring(duration: 0.3)) { offset = .zero }
+            confirming = DecisionsView.PendingInput(decision: decision, action: action)
         case let .run(action):
             decide(verdict, send: action, value: nil)
         case let .ask(action):
@@ -259,19 +289,16 @@ struct TriageView: View {
     private func decide(_ verdict: TriageVerdict, send action: DecisionCardAction?, value: String?) {
         guard let decision = current else { return }
         if let action {
-            // Sent after a short hold, so Undo can take it back; a newer
-            // decision does not cancel this one, only Undo does.
-            let position = index
-            withAnimation(.snappy) { held = (decision, position, action.label) }
-            undoTask = Task {
-                try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled else { return }
-                if held?.decision.id == decision.id { withAnimation(.snappy) { held = nil } }
-                if await model.run(action, on: decision, value: value) {
-                    decided += 1
-                } else if model.actionError != nil {
-                    deck.append(decision)
-                }
+            // A failure puts the card back at the end of the deck.
+            let onDone: @MainActor (Bool) -> Void = { ok in
+                if ok { decided += 1 } else if model.actionError != nil { deck.append(decision) }
+            }
+            if action.input == nil {
+                // Held in the model so Undo can take it back; sent when the bar runs out.
+                model.hold(action, on: decision, onDone: onDone)
+            } else {
+                // Typed answers were confirmed in their sheet: send now.
+                Task { onDone(await model.run(action, on: decision, value: value)) }
             }
         }
         if reduceMotion {
@@ -291,41 +318,6 @@ struct TriageView: View {
                     index += 1
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private var undoBar: some View {
-        if let held {
-            HStack(spacing: 12) {
-                Image(systemName: "clock.arrow.circlepath").foregroundStyle(GS.primary)
-                Text("\(held.label): \(held.decision.card.title)")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("Undo") { undo() }
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 96)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
-            .accessibilityAction(named: "Undo") { undo() }
-        }
-    }
-
-    private func undo() {
-        guard let held else { return }
-        undoTask?.cancel()
-        withAnimation(.snappy) {
-            self.held = nil
-            offset = .zero
-            index = held.index
         }
     }
 

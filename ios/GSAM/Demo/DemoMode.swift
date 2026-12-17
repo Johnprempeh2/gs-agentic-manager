@@ -3,10 +3,13 @@ import Foundation
 import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, briefing, empty or error.
+/// `team` opens Team live; add `-GSAMTeamSelect ag2` to open an agent's card.
+/// `offline` is Today with no server, from what an earlier demo run saved.
+/// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, blocked, empty, error
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -14,6 +17,21 @@ struct DemoMode {
     /// Workspace screens open from Today.
     nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
     nonisolated(unsafe) static var opensBlocked = false
+    /// Today opens Agents as the org chart, with a bigger team.
+    nonisolated(unsafe) static var opensOrgChart = false
+    /// Today opens Team live with the bigger team, several of them working.
+    nonisolated(unsafe) static var opensTeamLive = false
+    /// Team live's sample data: the bigger team and what they are on.
+    nonisolated(unsafe) static var teamDemo = false
+    /// The agent whose card Team live opens with.
+    nonisolated(unsafe) static var teamSelection: String?
+    /// The chat shows Everest typing and "Seen" under John's message.
+    nonisolated(unsafe) static var showsChatPresence = false
+    /// Tasks opens the New task sheet.
+    nonisolated(unsafe) static var opensNewTask = false
+    /// Today starts playing the briefing.
+    nonisolated(unsafe) static var playsBriefing = false
+    nonisolated(unsafe) static var opensLastTourCard = false
 
     let screen: Screen
 
@@ -28,9 +46,9 @@ struct DemoMode {
         switch screen {
         case .blocked: .tasks
         case .decisions: .needsYou
-        case .tasks: .tasks
-        case .agents: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables: .today
+        case .tasks, .newTask: .tasks
+        case .agents, .orgChart, .team: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -50,13 +68,26 @@ struct DemoMode {
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat
         Self.opensBlocked = screen == .blocked
+        Self.opensOrgChart = screen == .orgChart
+        Self.opensTeamLive = screen == .team
+        Self.teamDemo = screen == .team
+        Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
+        Self.showsChatPresence = screen == .chat
+        Self.opensNewTask = screen == .newTask
+        Self.playsBriefing = screen == .briefing
+        Self.opensLastTourCard = screen == .tourLast
+        // Only the tour screens show the tour, so other screenshots stay clean.
+        UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
+        if screen == .error { cache.clear() }
         return SessionStore(
             tokenStore: InMemoryTokenStore(token: screen == .signIn ? nil : "demo"),
             transport: DemoTransport(screen: screen),
-            defaults: defaults
+            defaults: defaults,
+            cache: cache
         )
     }
 }
@@ -67,11 +98,23 @@ private struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        if path.hasSuffix(".png") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if path.hasPrefix("/api/attachments/img") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if path.hasPrefix("/api/attachments/"), path.hasSuffix("/content") {
+            return (DemoExtra.voiceNoteAudio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
+            return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
+        }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
-        } else if screen == .error {
+        } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
             let paused = path.hasSuffix("/pause")
@@ -80,7 +123,7 @@ private struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty) {
+        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
             body = Self.agents
@@ -88,6 +131,15 @@ private struct DemoTransport: HTTPTransport {
             body = screen == .empty ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
             body = screen == .empty ? "[]" : Self.teamChats
+        } else if path.hasSuffix("/comments"), request.httpMethod == "POST" {
+            // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
+            let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
+            let comment: [String: Any] = [
+                "id": sent["clientRequestId"] ?? UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
+                "authorType": "user", "authorAgentId": NSNull(), "authorUserId": "u1",
+                "body": sent["body"] ?? "", "createdAt": Date().formatted(.iso8601),
+            ]
+            body = (try? JSONSerialization.data(withJSONObject: comment)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         } else if path.hasSuffix("/comments"), request.httpMethod == "GET" {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
@@ -108,6 +160,21 @@ private struct DemoTransport: HTTPTransport {
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         return (Data(body.utf8), response)
+    }
+
+    /// A made-up phone screen for the picture deliverable.
+    private static var samplePicture: Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 300, height: 220)).pngData { context in
+            let colors = [UIColor(rgb: 0x0E3B2A).cgColor, UIColor(rgb: 0x1B5039).cgColor, UIColor(rgb: 0x9BCB00).cgColor]
+            let gradient = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 0.6, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 300, y: 220), options: [])
+            UIColor.white.withAlphaComponent(0.92).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 110, y: 28, width: 80, height: 164), cornerRadius: 14).fill()
+            UIColor(rgb: 0xC8FF00).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 120, y: 150, width: 60, height: 18), cornerRadius: 9).fill()
+            UIColor(rgb: 0x1B5039).withAlphaComponent(0.25).setFill()
+            for row in 0..<4 { UIBezierPath(roundedRect: CGRect(x: 120, y: 48 + row * 22, width: 60 - row * 8, height: 10), cornerRadius: 5).fill() }
+        }
     }
 
     private static func ago(_ seconds: TimeInterval) -> String {
@@ -165,7 +232,7 @@ private struct DemoTransport: HTTPTransport {
 
     private static var tasks: String {
         """
-        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
+        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
          {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
          {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false}]

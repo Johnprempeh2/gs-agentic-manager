@@ -57,6 +57,17 @@ import Testing
         #expect(all.filter { $0.widgetOneTap != nil }.map(\.id) == ["low", "medium"])
     }
 
+    @Test func leadIsTheCeoEvenWhenAnotherAgentHasNoManagerAndIsListedFirst() {
+        // John's Today showed Hermes: a second top-level agent listed before Everest.
+        let hermes = Agent(id: "h", name: "Hermes", title: nil, role: "general", status: "idle", reportsTo: nil)
+        let everest = Agent(id: "e", name: "Everest", title: nil, role: "ceo", status: "idle", reportsTo: nil)
+        let mica = Agent(id: "m", name: "Mica", title: nil, role: "engineer", status: "idle", reportsTo: "e")
+        #expect([hermes, everest, mica].lead?.name == "Everest")
+        // With no ceo, the top of the chart with the most reports.
+        let plain = [hermes, Agent(id: "e", name: "Everest", title: nil, role: nil, status: "idle", reportsTo: nil), mica]
+        #expect(plain.lead?.name == "Everest")
+    }
+
     @Test func leadIsTheLiveAgentNobodyManagesAndStatusSaysWhatItIsOn() throws {
         let agents = try JSONDecoder().decode([WAgent].self, from: Data("""
         [{"id":"old","name":"Old","status":"terminated","reportsTo":null},

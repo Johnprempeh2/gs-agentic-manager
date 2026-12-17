@@ -10,7 +10,7 @@ struct AskLeadAccessory: View {
 
     private var lead: (Agent, Company)? {
         for group in messages.agents {
-            if let lead = group.agents.first(where: { $0.reportsTo == nil }) { return (lead, group.company) }
+            if let lead = group.agents.lead(preferring: group.company.defaultChatAgentId) { return (lead, group.company) }
         }
         return nil
     }
@@ -24,7 +24,7 @@ struct AskLeadAccessory: View {
                     Avatar(name: agent.name, imagePath: agent.avatarPath, size: 26, live: agent.isWorking)
                     Text("Ask \(agent.name)…")
                         .font(GS.font(.subheadline, .semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .foregroundStyle(GS.foreground)
                 } else {
                     Avatar(name: "?", symbol: "sparkles", size: 26)
@@ -39,6 +39,7 @@ struct AskLeadAccessory: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }

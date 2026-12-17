@@ -34,21 +34,30 @@ final class SessionStore {
 
     @ObservationIgnored private let tokenStore: TokenStore
     @ObservationIgnored private let transport: HTTPTransport
+    @ObservationIgnored private let cache: ResponseCache?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingChallenge: (client: GSAMClient, challenge: CLIAuthChallenge)?
+    /// Signed in from the saved account because the server did not answer;
+    /// checked with the server again once it does.
+    @ObservationIgnored private(set) var isOfflineSession = false
 
     static let serverAddressKey = "gsam.serverAddress"
+    /// Who signed in last (id, name, email), for opening the app offline.
+    /// Never the token: that stays in the token store.
+    static let savedAccountKey = "gsam.savedAccount"
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
         transport: HTTPTransport = URLSession.shared,
         defaults: UserDefaults = .standard,
+        cache: ResponseCache? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.tokenStore = tokenStore
         self.transport = transport
+        self.cache = cache
         self.defaults = defaults
         self.sleep = sleep
         serverAddress = defaults.string(forKey: Self.serverAddressKey) ?? ""
@@ -77,20 +86,67 @@ final class SessionStore {
             state = .signedOut(message: nil)
             return
         }
-        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport))
+        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache), offlineFallback: true)
     }
 
-    private func loadSession(client: GSAMClient) async {
-        do {
-            async let account = client.account()
-            async let companies = client.companies()
-            state = try await .signedIn(Session(client: client, account: account, companies: companies))
-        } catch GSAMError.signedOut {
-            try? tokenStore.delete()
-            state = .signedOut(message: GSAMError.signedOut.localizedDescription)
-        } catch {
+    private func loadSession(client: GSAMClient, offlineFallback: Bool = false) async {
+        // Both answers, even when one fails, so an offline start can use the saved companies.
+        async let accountRead = Self.result { try await client.account() }
+        async let companiesRead = Self.result { try await client.companies() }
+        let (account, companies) = await (accountRead, companiesRead)
+        switch (account, companies) {
+        case let (.success(account), .success(companies)):
+            saveAccount(account)
+            isOfflineSession = false
+            state = .signedIn(Session(client: client, account: account, companies: companies))
+        case (.failure(GSAMError.signedOut), _), (_, .failure(GSAMError.signedOut)):
+            sessionEnded()
+        case let (.failure(GSAMError.cannotReach), .success(companies)) where offlineFallback:
+            // No network at a cold start: the saved account and the saved
+            // company list open Home with the Offline banner. Changes still
+            // go to the server, and fail, until it answers.
+            if let saved = savedAccount() {
+                isOfflineSession = true
+                state = .signedIn(Session(client: client, account: saved, companies: companies))
+            } else {
+                state = .unreachable(message: GSAMError.cannotReach.localizedDescription)
+            }
+        case let (.failure(error), _), let (_, .failure(error)):
             state = .unreachable(message: error.localizedDescription)
         }
+    }
+
+    private nonisolated static func result<T: Sendable>(_ read: @Sendable () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await read()) } catch { return .failure(error) }
+    }
+
+    /// After an offline start, once the server answers again: check the
+    /// sign-in. A 401 signs out; no answer yet keeps the offline session.
+    func revalidate() async {
+        guard isOfflineSession, case let .signedIn(session) = state else { return }
+        do {
+            async let account = session.client.account()
+            async let companies = session.client.companies()
+            let fresh = try await Session(client: session.client, account: account, companies: companies)
+            saveAccount(fresh.account)
+            isOfflineSession = false
+            if fresh != session { state = .signedIn(fresh) }
+        } catch GSAMError.signedOut {
+            sessionEnded()
+        } catch {}
+    }
+
+    private func saveAccount(_ account: Account) {
+        defaults.set(try? JSONEncoder().encode(account), forKey: Self.savedAccountKey)
+    }
+
+    private func savedAccount() -> Account? {
+        defaults.data(forKey: Self.savedAccountKey).flatMap { try? JSONDecoder().decode(Account.self, from: $0) }
+    }
+
+    private func forgetAccount() {
+        defaults.removeObject(forKey: Self.savedAccountKey)
+        isOfflineSession = false
     }
 
     // MARK: Sign in
@@ -106,7 +162,7 @@ final class SessionStore {
             state = .signedOut(message: reason.localizedDescription)
             return
         }
-        let client = GSAMClient(baseURL: url, transport: transport)
+        let client = GSAMClient(baseURL: url, transport: transport, cache: cache)
         let challenge: CLIAuthChallenge
         do {
             challenge = try await client.createSignInChallenge()
@@ -200,6 +256,7 @@ final class SessionStore {
 
     func signOut() async {
         WidgetBridge.publish(server: nil, token: nil)
+        Spotlight.clear()
         LiveActivityController.endAll()
         cancelPolling()
         if case let .signedIn(session) = state {
@@ -208,12 +265,17 @@ final class SessionStore {
             try? await session.client.revokeCurrentToken()
         }
         try? tokenStore.delete()
+        forgetAccount()
+        cache?.clear()
         state = .signedOut(message: nil)
     }
 
     /// A screen got 401: the token expired or was revoked on the server.
     func sessionEnded() {
+        Spotlight.clear()
         try? tokenStore.delete()
+        forgetAccount()
+        cache?.clear()
         state = .signedOut(message: GSAMError.signedOut.localizedDescription)
     }
 }

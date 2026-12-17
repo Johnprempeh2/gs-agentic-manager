@@ -17,7 +17,7 @@ struct GSAMApp: App {
             return
         }
         #endif
-        _store = State(initialValue: SessionStore())
+        _store = State(initialValue: SessionStore(cache: .shared))
         startTab = .today
     }
 
@@ -36,6 +36,8 @@ struct GSAMApp: App {
 struct RootView: View {
     let store: SessionStore
     let startTab: HomeView.Tab
+    @AppStorage(Tour.seenKey) private var tourSeen = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
@@ -53,9 +55,23 @@ struct RootView: View {
             case .signedOut, .waitingForApproval:
                 SignInView(store: store)
             case let .signedIn(session):
-                HomeView(store: store, session: session, tab: startTab)
+                // Above Home, not over it, so each screen's bar sits below the banner.
+                VStack(spacing: 0) {
+                    OfflineBanner()
+                    HomeView(store: store, session: session, tab: startTab)
+                }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
+                    // After an offline start, check the sign-in once the server answers.
+                    .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
+                        if online { Task { await store.revalidate() } }
+                    }
+                    .onChange(of: phase) { _, new in
+                        if new == .active { Task { await store.revalidate() } }
+                    }
+                    .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
+                        TourView { tourSeen = true }
+                    }
             case let .unreachable(message):
                 ContentUnavailableView {
                     Label("Cannot reach GSAM", systemImage: "wifi.exclamationmark")

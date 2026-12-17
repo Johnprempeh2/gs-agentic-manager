@@ -114,4 +114,74 @@ import Testing
         #expect(model.actionError?.hasPrefix("Approve did not go through.") == true)
         #expect(model.working.isEmpty)
     }
+
+    // MARK: Undo window
+
+    func loadedApprovals(_ ids: [String] = ["a"]) async -> DecisionsModel {
+        transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed(ids.map {
+            Self.card(id: $0, severity: "medium", at: "2026-12-15T12:00:00.000Z", actions: "[\(Self.approve)]")
+        }))
+        transport.on("POST /api/approvals/ap1/approve", json: "{}")
+        let model = DecisionsModel(session: session)
+        await model.load()
+        return model
+    }
+
+    var posts: Int { transport.sent.filter { $0.httpMethod == "POST" }.count }
+
+    @Test func aHeldDecisionHidesTheCardAndSendsWhenTheWindowRunsOut() async throws {
+        let model = await loadedApprovals()
+        model.holdDelay = .milliseconds(30)
+        let decision = try #require(model.phoneCards.first)
+
+        model.hold(decision.card.actions[0], on: decision)
+
+        #expect(model.phoneCards.isEmpty)
+        #expect(model.held?.decision.id == decision.id)
+        #expect(posts == 0)
+        for _ in 0 ..< 100 where posts == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(posts == 1)
+        #expect(model.held == nil)
+    }
+
+    @Test func undoBringsTheCardBackAndSendsNothing() async throws {
+        let model = await loadedApprovals()
+        model.holdDelay = .milliseconds(30)
+        let decision = try #require(model.phoneCards.first)
+
+        model.hold(decision.card.actions[0], on: decision)
+        #expect(model.undo()?.id == decision.id)
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(posts == 0)
+        #expect(model.held == nil)
+        #expect(model.phoneCards.map(\.id) == [decision.id])
+    }
+
+    @Test func flushSendsNowAndOnlyOnce() async throws {
+        let model = await loadedApprovals(["a", "b"])
+        model.holdDelay = .milliseconds(40)
+        let first = try #require(model.phoneCards.first)
+        let second = try #require(model.phoneCards.last)
+
+        model.hold(first.card.actions[0], on: first)
+        // A newer hold sends the earlier one at once rather than dropping it.
+        model.hold(second.card.actions[0], on: second)
+        #expect(model.held?.decision.id == second.id)
+        await model.flush()?.value
+        #expect(model.flush() == nil)
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(posts == 2)
+        #expect(model.held == nil)
+    }
+
+    @Test func waitingAgeUsesWaitingSinceLikeToday() throws {
+        let card = try GSAMClient.decoder.decode(DecisionCard.self, from: Data(Self.card(
+            id: "a", severity: "low", at: "2026-12-15T12:00:00.000Z", actions: "[]"
+        ).utf8))
+        let now = try #require(card.why.waitingSince).addingTimeInterval(2 * 3600 + 120)
+        #expect(card.waitingLabel(now: now).hasPrefix("Waiting 2"))
+        #expect(!card.waitingLabel(now: now).contains("ago"))
+    }
 }

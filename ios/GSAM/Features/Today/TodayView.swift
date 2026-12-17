@@ -22,6 +22,9 @@ struct TodayView: View {
     @State private var focus: FocusedDecision?
     /// A GSAM link from a decision, opened as an app screen.
     @State private var link: AppLink?
+    /// The server's summary of the day (due, done, deals, where you left off).
+    @State private var day: YourDayModel?
+    @State private var showsTeamLive = false
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -31,10 +34,13 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // At accessibility sizes the tiles say it all; the sentence would fill the screen.
                     if !typeSize.isAccessibilitySize { header }
-                    pulse
-                    if askAlerts { alertsPrompt }
+                    BriefingCard(session: session, agents: agents)
+                    // What needs a thumb first, above everything else.
                     decideNext
+                    yourDay
+                    pulse
                     workingNow
+                    if askAlerts { alertsPrompt }
                     unread
                     workspace
                     spend
@@ -48,7 +54,8 @@ struct TodayView: View {
             // never sits under a chat's own composer.
             .safeAreaInset(edge: .bottom) {
                 AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
-                    .frame(height: 48)
+                    .frame(minHeight: 48)
+                    .fixedSize(horizontal: false, vertical: true)
                     .gsGlass(cornerRadius: 24, interactive: true)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
@@ -59,6 +66,13 @@ struct TodayView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showsTeamLive = true } label: { Label("Team live", systemImage: "circle.hexagongrid") }
+                        .accessibilityHint("Shows the team as a live map")
+                }
+            }
+            .fullScreenCover(isPresented: $showsTeamLive) {
+                TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
             }
             .navigationDestination(for: TodayRoute.self) { route in
                 switch route {
@@ -94,16 +108,24 @@ struct TodayView: View {
                 .presentationDetents([.large])
             }
             .sheet(item: $pending) { pending in
-                ActionInputSheet(decision: pending.decision, action: pending.action) { value in
+                if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decided += 1; Task { await decisions.load() }
+                }
+            } else {
+            ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                     self.pending = nil
                     Task { if await decisions.run(pending.action, on: pending.decision, value: value) { decided += 1 } }
                 }
+            }
             }
         }
         .task {
             askAlerts = await DecisionAlerts.permission() == .notDetermined
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
+            if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
+            if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             #endif
             await loadAll()
         }
@@ -116,9 +138,22 @@ struct TodayView: View {
         async let c: Void = blocked.load()
         async let d: Void = messages.load()
         async let e: Void = inbox.load()
-        _ = await (a, b, c, d, e)
+        let day = day ?? YourDayModel(session: session, onSessionEnded: onSessionEnded)
+        self.day = day
+        async let f: Void = day.load()
+        _ = await (a, b, c, d, e, f)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
+        }
+    }
+
+    // MARK: Your day
+
+    @ViewBuilder
+    private var yourDay: some View {
+        if let day, day.loaded, !day.lines.isEmpty {
+            section("Your day", trailing: day.doneCount > 0 ? "\(day.doneCount) done" : nil, action: nil)
+            YourDayCard(model: day) { href in openLink(href) }
         }
     }
 
@@ -231,11 +266,9 @@ struct TodayView: View {
                         .kerning(0.8)
                         .foregroundStyle(GS.mutedForeground)
                     Spacer()
-                    if let since = next.card.why.waitingSince {
-                        Text("waiting \(since, format: .relative(presentation: .named))")
-                            .font(GS.font(.caption))
-                            .foregroundStyle(GS.mutedForeground)
-                    }
+                    Text(next.card.waitingLabel())
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
                 }
                 Text(next.card.title)
                     .font(GS.font(.headline, .bold))
@@ -364,7 +397,7 @@ struct TodayView: View {
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
-        if action.input != nil {
+        if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
             Task { if await decisions.run(action, on: decision) { decided += 1 } }
@@ -570,13 +603,17 @@ struct PulseTile: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
-            Text("\(value)")
-                .font(GS.font(.title, .bold))
-                .foregroundStyle(GS.foreground)
-                .contentTransition(.numericText(value: Double(value)))
-            Text(label)
-                .font(GS.font(.body, .semibold))
-                .foregroundStyle(GS.mutedForeground)
+            // Number above the word, so a long word never breaks mid-way.
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(value)")
+                    .font(GS.font(.title, .bold))
+                    .foregroundStyle(GS.foreground)
+                    .contentTransition(.numericText(value: Double(value)))
+                Text(label)
+                    .font(GS.font(.body, .semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
         }
         .padding(14)

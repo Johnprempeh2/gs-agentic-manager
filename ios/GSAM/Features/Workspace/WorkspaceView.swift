@@ -214,7 +214,7 @@ struct WSListOverlay<Item: Equatable & Identifiable & Sendable>: View where Item
                 GSEmptyState(
                     title: "\(noun.capitalized) are off for this company",
                     symbol: "power.circle",
-                    message: "Switch them on in GSAM settings on the website, then pull to refresh."
+                    message: "They are switched off in this company's GSAM settings. Once they are on, pull to refresh."
                 )
             } else if isEmpty {
                 if isFiltered {
@@ -421,13 +421,18 @@ struct WSClientsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "clients", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !status.isEmpty,
-                emptySymbol: "building.2", emptyMessage: "Organisations you add on the website show here."
+                emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
             )
         }
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New client", isEnabled: !model.isOff, reload: model.load) { created in
+            NewClientSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 
@@ -719,13 +724,18 @@ struct WSProjectsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "folder", emptyMessage: "Projects you start on the website show here."
+                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
             )
         }
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSProject>.self) { link in
             WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New project", reload: model.load) { created in
+            NewProjectSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 
@@ -956,13 +966,18 @@ struct WSGoalsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "target", emptyMessage: "Goals you set on the website show here."
+                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
             )
         }
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSGoal>.self) { link in
             WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New goal", reload: model.load) { created in
+            NewGoalSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 

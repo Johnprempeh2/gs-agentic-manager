@@ -141,7 +141,8 @@ networking, so TestFlight does not ask the export-compliance question.
 ## Demo mode (screenshots)
 
 Debug builds take `-GSAMDemo <screen>` (`signIn`, `messages`, `chat`, `decisions`, `tasks`, `agents`, `blocked`,
-`empty`, `error`) and show sample data with no server. CI uses it for the light
+`empty`, `error`, `tour`, `tourLast`) and show sample data with no server. `tour` shows the
+first-run tour; `tourLast` opens it on the last card. CI uses it for the light
 and dark screenshots it uploads as the `ios-screenshots` artifact.
 
 ## Rules

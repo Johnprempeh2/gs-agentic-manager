@@ -23,8 +23,8 @@ struct CLIAuthChallengeStatus: Decodable, Equatable, Sendable {
     let status: Status
 }
 
-struct Account: Decodable, Equatable, Sendable {
-    struct User: Decodable, Equatable, Sendable {
+struct Account: Codable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         let id: String
         let name: String?
         let email: String?
@@ -39,6 +39,9 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
     let issuePrefix: String?
+    /// The agent new chats, Ask, the widget and Siri go to; nil means the
+    /// team's lead. Older servers leave it out.
+    var defaultChatAgentId: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.
@@ -116,7 +119,7 @@ struct CreatedIssue: Decodable, Equatable, Sendable {
 // Shapes follow packages/shared/src/team-chat.ts (AgentChatSummary,
 // TeamChatSummary), types/agent.ts and IssueComment in types/issue.ts.
 
-struct Agent: Decodable, Equatable, Identifiable, Sendable {
+struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     let id: String
     let name: String
     let title: String?
@@ -268,6 +271,24 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     let activityAt: Date
     let actions: [DecisionCardAction]
     let atDesk: AtDesk?
+    /// The attention rows behind the card; a question card carries the agent's
+    /// open question here (`issue_thread_interaction`, metadata kind `ask_user_questions`).
+    var items: [Item]? = nil
+
+    struct Item: Decodable, Equatable, Sendable {
+        struct ItemSubject: Decodable, Equatable, Sendable {
+            struct Metadata: Decodable, Equatable, Sendable {
+                let kind: String?
+                let issueId: String?
+            }
+            let id: String
+            let metadata: Metadata?
+        }
+        struct Related: Decodable, Equatable, Sendable { let id: String }
+        let sourceKind: String
+        let subject: ItemSubject
+        let relatedIssue: Related?
+    }
 }
 
 struct DecisionsFeed: Decodable, Equatable, Sendable {
@@ -285,10 +306,10 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let identifier: String?
     let title: String
     let description: String?
-    let status: String
-    let priority: String?
-    let assigneeAgentId: String?
-    let assigneeUserId: String?
+    var status: String
+    var priority: String?
+    var assigneeAgentId: String?
+    var assigneeUserId: String?
     /// Set while an agent is working on it right now.
     let executionRunId: String?
     let updatedAt: Date

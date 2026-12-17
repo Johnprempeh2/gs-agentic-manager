@@ -1,4 +1,5 @@
 import QuickLook
+import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -34,6 +35,34 @@ extension WSDeliverable {
         }
     }
 
+    /// What the file is, from its content type, else its name.
+    var fileType: UTType? {
+        contentType.flatMap { UTType(mimeType: $0) }
+            ?? originalFilename.flatMap { UTType(filenameExtension: ($0 as NSString).pathExtension) }
+    }
+
+    /// Pictures get a real thumbnail.
+    var isImage: Bool { openPath != nil && url == nil && fileType?.conforms(to: .image) == true }
+
+    /// The big symbol on a card with no picture: by file type, else by kind.
+    var fileSymbol: String {
+        if url != nil { return "link" }
+        guard let type = fileType else { return Self.kindSymbol(kind) }
+        if type.conforms(to: .pdf) { return "doc.richtext" }
+        if type.conforms(to: .spreadsheet) || type.conforms(to: .commaSeparatedText) { return "tablecells" }
+        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
+        if type.conforms(to: .movie) { return "film" }
+        if type.conforms(to: .image) { return "photo" }
+        return Self.kindSymbol(kind)
+    }
+
+    /// Where a download is kept, so Quick Look and the thumbnail share it.
+    var localFile: URL {
+        let ext = fileType?.preferredFilenameExtension
+        let name = originalFilename ?? (title.replacingOccurrences(of: "/", with: "-") + (ext.map { ".\($0)" } ?? ""))
+        return FileManager.default.temporaryDirectory.appending(path: id).appending(path: name)
+    }
+
     func matches(_ query: String) -> Bool {
         query.isEmpty
             || title.localizedCaseInsensitiveContains(query)
@@ -49,6 +78,7 @@ struct WSDeliverablesView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSDeliverable>
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var search = ""
     @State private var kind = ""
     @State private var link: AppLink?
@@ -78,7 +108,8 @@ struct WSDeliverablesView: View {
                 SearchField(text: $search, prompt: "Search deliverables", focused: $searchFocused)
                     .padding(.horizontal, 16)
                 WSChips(chips: chips, selection: $kind)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                // One column at accessibility sizes, so titles have room to wrap.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                     ForEach(visible) { link in
                         Button { open(link) } label: {
                             WSDeliverableCard(deliverable: link.item, company: session.companies.count > 1 ? link.company.name : nil)
@@ -135,11 +166,8 @@ struct WSDeliverablesView: View {
         defer { opening = nil }
         do {
             let data = try await session.client.imageData(path: path)
-            let ext = item.contentType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
-            let name = item.originalFilename ?? (item.title.replacingOccurrences(of: "/", with: "-") + (ext.map { ".\($0)" } ?? ""))
-            let folder = FileManager.default.temporaryDirectory.appending(path: item.id)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appending(path: name)
+            let file = item.localFile
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: file)
             preview = file
         } catch {
@@ -159,47 +187,53 @@ private struct WSPressStyle: ButtonStyle {
 struct WSDeliverableCard: View {
     let deliverable: WSDeliverable
     var company: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.gsamClient) private var client
+    @Environment(\.displayScale) private var displayScale
     @State private var thumbnail: UIImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if deliverable.screenshotPath != nil {
-                ZStack {
+            ZStack {
+                if let thumbnail {
                     Rectangle().fill(GS.muted)
-                    if let thumbnail {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .scaledToFill()
-                    }
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    // No picture: the file type's symbol on a glass tile over a
+                    // wash in the kind's own tint.
+                    LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: deliverable.fileSymbol)
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(ink)
+                        .dynamicTypeSize(.large)
+                        .frame(width: 56, height: 56)
+                        .gsGlass(cornerRadius: 16)
+                        .padding(.top, 18)
                 }
-                .frame(height: 104)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(alignment: .topLeading) {
-                    kindLabel
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(GS.card.opacity(0.92)))
-                        .padding(8)
-                }
-                .accessibilityHidden(true)
-            } else {
-                // No picture: a slim tinted band with the kind, not a big
-                // placeholder that crowds out the title.
-                kindLabel
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(GS.primary.opacity(0.08))
-                    .accessibilityHidden(true)
             }
+            .frame(height: 104)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                kindLabel
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(GS.card.opacity(0.92)))
+                    .padding(8)
+                    // Read out with the card; capped so it never covers the picture.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            }
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(deliverable.title)
                     .font(GS.font(size: 14, .bold, relativeTo: .subheadline))
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(3)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let context = deliverable.project?.name ?? company {
                     Text(context)
                         .font(GS.font(.caption))
@@ -230,10 +264,24 @@ struct WSDeliverableCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint(deliverable.canOpen ? "Opens it" : "Nothing to open yet")
-        .task(id: deliverable.screenshotPath) {
-            guard let path = deliverable.screenshotPath, let client else { return }
-            thumbnail = await AvatarCache.shared.image(path: path, client: client)
+        // Runs as the card scrolls into view: the grid is lazy.
+        .task(id: deliverable.id) { await loadThumbnail() }
+    }
+
+    private var tint: Color { AvatarTint.fill(for: deliverable.kind ?? "other") }
+    private var ink: Color { AvatarTint.ink(for: deliverable.kind ?? "other") }
+
+    /// The site's screenshot, else the picture itself, else a Quick Look
+    /// thumbnail of a file already downloaded. Never downloads other files.
+    private func loadThumbnail() async {
+        if let client, let path = deliverable.screenshotPath ?? (deliverable.isImage ? deliverable.openPath : nil) {
+            thumbnail = await AvatarCache.shared.image(path: path, client: client, maxSide: 600)
+            return
         }
+        let file = deliverable.localFile
+        guard FileManager.default.fileExists(atPath: file.path()) else { return }
+        let request = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 300, height: 208), scale: displayScale, representationTypes: .thumbnail)
+        thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
     }
 
     private var kindLabel: some View {

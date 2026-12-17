@@ -7,6 +7,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var status = 200
         var body = "{}"
         var error: Error?
+        var headers: [String: String]?
     }
 
     private let lock = NSLock()
@@ -39,7 +40,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
             return replies[0]
         }
         if let error = reply.error { throw error }
-        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         return (Data(reply.body.utf8), response)
     }
 }

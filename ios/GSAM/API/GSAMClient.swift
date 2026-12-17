@@ -3,11 +3,42 @@ import Foundation
 /// Sends one HTTP request. `URLSession` is the real one; tests pass a fake.
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse)
+    /// The answer's lines as they arrive (a voice call's answer stream).
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse)
+}
+
+extension HTTPTransport {
+    /// Fakes and the demo answer all at once: their lines arrive together.
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {
+        let (data, response) = try await send(request)
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        return (AsyncThrowingStream { continuation in
+            lines.forEach { continuation.yield($0) }
+            continuation.finish()
+        }, response)
+    }
 }
 
 extension URLSession: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         try await data(for: request)
+    }
+
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {
+        let (bytes, response) = try await bytes(for: request)
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            // Cancelling the reader cancels the request, so the server stops the answer.
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (stream, response)
     }
 }
 
@@ -42,15 +73,18 @@ struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
     let transport: HTTPTransport
+    /// Saved list answers for when the server cannot be reached; nil saves nothing.
+    let cache: ResponseCache?
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
+        self.cache = cache
     }
 
     func withToken(_ token: String) -> GSAMClient {
-        GSAMClient(baseURL: baseURL, token: token, transport: transport)
+        GSAMClient(baseURL: baseURL, token: token, transport: transport, cache: cache)
     }
 
     // MARK: Sign-in (the same challenge flow the gsam CLI uses)
@@ -186,6 +220,16 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/agents/\(id)/resume")
     }
 
+    /// Who new chats open with. Servers without the setting answer 404.
+    func defaultChatAgent(companyId: String) async throws {
+        let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
+    }
+
+    /// Makes an agent the company's lead (its default chat agent).
+    func setDefaultChatAgent(companyId: String, agentId: String) async throws {
+        let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+    }
+
     // MARK: Tasks
 
     /// One page of a company's tasks, most recently updated first (the
@@ -210,11 +254,21 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send("PATCH", "/api/issues/\(id)", body: ["status": status])
     }
 
-    /// A new task, optionally handed straight to an agent.
-    func createTask(companyId: String, title: String, description: String?, assigneeAgentId: String?) async throws -> CreatedIssue {
+    /// Changes other fields of a task (priority, assignee); nulls clear a field.
+    func updateTask(id: String, fields: [String: JSONValue]) async throws {
+        let _: Ignored = try await send("PATCH", "/api/issues/\(id)", rawBody: try JSONEncoder().encode(fields))
+    }
+
+    /// A new task, optionally handed straight to an agent and filed in a project.
+    func createTask(
+        companyId: String, title: String, description: String?, assigneeAgentId: String?,
+        priority: String? = nil, projectId: String? = nil
+    ) async throws -> CreatedIssue {
         var body = ["title": title]
         if let description, !description.isEmpty { body["description"] = description }
         if let assigneeAgentId { body["assigneeAgentId"] = assigneeAgentId }
+        body["priority"] = priority
+        body["projectId"] = projectId
         return try await send("POST", "/api/companies/\(companyId)/issues", body: body)
     }
 
@@ -237,8 +291,65 @@ struct GSAMClient: Sendable {
         _ path: String,
         query: [String: String] = [:],
         body: [String: String]? = nil,
-        rawBody: Data? = nil
+        rawBody: Data? = nil,
+        contentType: String = "application/json"
     ) async throws -> Response {
+        let request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await transport.send(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // No answer at all (not a 401/403/404): show the last good one, if saved.
+            if let url = request.url, let saved = cache?.answer(for: url),
+               let value = try? Self.decode(Response.self, from: saved.data) {
+                await OfflineStatus.shared.servedSaved(from: saved.savedAt)
+                return value
+            }
+            throw GSAMError.cannotReach
+        }
+        guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
+        if self.cache != nil { await OfflineStatus.shared.reachedServer() }
+        try Self.check(http, data: data)
+        let value = try Self.decode(Response.self, from: data)
+        if let url = request.url { cache?.store(data, for: url) }
+        return value
+    }
+
+    private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
+        do {
+            return try decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
+        } catch {
+            throw GSAMError.unreadableResponse
+        }
+    }
+
+    /// Throws the app's error for a status other than 2xx.
+    static func check(_ http: HTTPURLResponse, data: Data) throws {
+        switch http.statusCode {
+        case 200 ..< 300:
+            return
+        case 401:
+            throw GSAMError.signedOut
+        case 403:
+            throw GSAMError.forbidden
+        default:
+            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
+            throw GSAMError.server(status: http.statusCode, message: message)
+        }
+    }
+
+    func makeRequest(
+        _ method: String,
+        _ path: String,
+        query: [String: String] = [:],
+        body: [String: String]? = nil,
+        rawBody: Data? = nil,
+        contentType: String = "application/json"
+    ) throws -> URLRequest {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw GSAMError.cannotReach
         }
@@ -255,7 +366,7 @@ struct GSAMClient: Sendable {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let rawBody {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
             request.httpBody = rawBody
         } else if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -264,33 +375,7 @@ struct GSAMClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data("{}".utf8)
         }
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await transport.send(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GSAMError.cannotReach
-        }
-        guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
-
-        switch http.statusCode {
-        case 200 ..< 300:
-            do {
-                return try Self.decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
-            } catch {
-                throw GSAMError.unreadableResponse
-            }
-        case 401:
-            throw GSAMError.signedOut
-        case 403:
-            throw GSAMError.forbidden
-        default:
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
-            throw GSAMError.server(status: http.statusCode, message: message)
-        }
+        return request
     }
 
     static let decoder: JSONDecoder = {

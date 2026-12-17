@@ -6,7 +6,7 @@ struct TaskRow: Equatable, Hashable, Identifiable, Sendable {
     let company: Company
     var task: TaskItem
     /// The agent holding it, for the gem and name.
-    let agent: Agent?
+    var agent: Agent?
     /// Ids to names (agents and the signed-in user), for comment authors.
     let names: [String: String]
 
@@ -114,6 +114,7 @@ final class TasksModel {
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
             loadedFilter = filter
+            if filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -147,11 +148,60 @@ final class TasksModel {
         }
     }
 
+    /// The live agents of a company, loaded once when this model has not
+    /// listed tasks yet (a task opened from a link).
+    func agents(for company: Company) -> [Agent] {
+        agents.first { $0.company.id == company.id }?.agents ?? []
+    }
+
+    func loadAgents(for company: Company) async {
+        guard !agents.contains(where: { $0.company.id == company.id }) else { return }
+        guard let list = try? await session.client.agents(companyId: company.id) else { return }
+        agents.append(CompanyAgents(company: company, agents: list.filter { $0.status != "terminated" }))
+    }
+
+    @discardableResult
+    func setPriority(_ priority: String, for row: TaskRow) async -> Bool {
+        var edited = row
+        edited.task.priority = priority
+        return await edit(row, to: edited, fields: ["priority": .string(priority)], failure: "Could not change the priority.")
+    }
+
+    /// Gives a task to an agent, or to a person (`userId`); one assignee, so the other side is cleared.
+    @discardableResult
+    func assign(_ row: TaskRow, agent: Agent?, userId: String?) async -> Bool {
+        let edited = row.assigned(agent: agent, userId: userId)
+        return await edit(row, to: edited, fields: [
+            "assigneeAgentId": agent.map { .string($0.id) } ?? .null,
+            "assigneeUserId": userId.map { .string($0) } ?? .null,
+        ], failure: "Could not change who has it.")
+    }
+
+    /// The row changes at once; a failure puts it back with the reason.
+    private func edit(_ row: TaskRow, to edited: TaskRow, fields: [String: JSONValue], failure: String) async -> Bool {
+        update(row.id) { $0 = edited }
+        do {
+            try await session.client.updateTask(id: row.id, fields: fields)
+            return true
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            return false
+        } catch {
+            update(row.id) { $0 = row }
+            actionError = "\(failure) \(error.localizedDescription)"
+            return false
+        }
+    }
+
     /// Creates a task and puts it at the top of the list.
-    func create(title: String, description: String, company: Company, agentId: String?) async -> TaskRow? {
+    func create(
+        title: String, description: String, company: Company, agentId: String?,
+        priority: String? = nil, projectId: String? = nil
+    ) async -> TaskRow? {
         do {
             let created = try await session.client.createTask(
-                companyId: company.id, title: title, description: description, assigneeAgentId: agentId
+                companyId: company.id, title: title, description: description, assigneeAgentId: agentId,
+                priority: priority, projectId: projectId
             )
             let task = try await session.client.task(id: created.id)
             let companyAgents = agents.first { $0.company.id == company.id }?.agents ?? []
@@ -189,13 +239,42 @@ final class TasksModel {
     }
 }
 
+extension TaskRow {
+    func assigned(agent: Agent?, userId: String?) -> TaskRow {
+        var row = self
+        row.agent = agent
+        row.task.assigneeAgentId = agent?.id
+        row.task.assigneeUserId = userId
+        return row
+    }
+
+    /// An agent holds it but is not on it right now: worth a nudge.
+    var canNudge: Bool {
+        agent != nil && !isWorking && !["done", "cancelled"].contains(task.status)
+    }
+
+    /// The comment that wakes the agent holding the task (a GSAM @mention).
+    var nudgeText: String? {
+        agent.map { "[@\($0.name)](agent://\($0.id)) any update on this?" }
+    }
+}
+
 extension TaskItem {
     func with(status: String) -> TaskItem {
-        TaskItem(
-            id: id, companyId: companyId, identifier: identifier, title: title, description: description,
-            status: status, priority: priority, assigneeAgentId: assigneeAgentId, assigneeUserId: assigneeUserId,
-            executionRunId: executionRunId, updatedAt: updatedAt, lastActivityAt: lastActivityAt, isUnreadForMe: isUnreadForMe
-        )
+        var task = self
+        task.status = status
+        return task
+    }
+
+    static let priorityOrder = ["critical", "high", "medium", "low"]
+
+    static func prioritySymbol(_ priority: String?) -> String {
+        switch priority {
+        case "critical": "exclamationmark.3"
+        case "high": "exclamationmark.2"
+        case "low": "arrow.down"
+        default: "minus"
+        }
     }
 
     static let statusOrder = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]
