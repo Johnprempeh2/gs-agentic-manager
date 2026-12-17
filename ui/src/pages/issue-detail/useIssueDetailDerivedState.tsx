@@ -25,6 +25,7 @@ import { buildSubIssueDefaultsForViewer } from "../../lib/subIssueDefaults";
 import {
   type Agent,
   ONBOARDING_FIRST_TASK_ORIGIN_KIND,
+  personalChatTitleForViewer,
   type Issue,
   type IssueAttachment,
   type IssueWorkProduct,
@@ -358,7 +359,8 @@ export function useIssueDetailDerivedState({
       }),
     [comments, optimisticComments],
   );
-  const breadcrumbTitle = issue?.title ?? issueId ?? "Task";
+  // The owner reads "Your chat with Everest"; others see whose it is (GRE-8949).
+  const breadcrumbTitle = (issue ? personalChatTitleForViewer(issue, currentUserId) : null) ?? issueId ?? "Task";
   const breadcrumbIdentifier =
     issue?.identifier ?? issueHeaderSeed?.identifier ?? undefined;
   const breadcrumbStatus = issue?.status;

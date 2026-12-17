@@ -7,7 +7,8 @@ export function agentChatDraft(
   return {
     id: `chat:${agent.id}`,
     companyId: agent.companyId,
-    title: `Chat with ${agent.name}`,
+    // An unsent chat is always the viewer's own (GRE-8949).
+    title: `Your chat with ${agent.name}`,
     conversationAgentId: agent.id,
     conversationUserId: "draft",
     conversationState: "waiting",

@@ -6,6 +6,7 @@ import { EmailTaskActivity } from "../../components/EmailTaskActivity";
 import { useChatConnectorsEnabled } from "@/hooks/useChatConnectorsEnabled";
 import { TabledBanner } from "../../components/decisions-feed/TabledBanner";
 import { VoiceCallBar } from "../../components/VoiceCallBar";
+import { ChatOwnerBanner, isReadingOthersChat } from "../../components/ChatOwnerBanner";
 import { queryKeys } from "../../lib/queryKeys";
 import { createIssueDetailPath } from "../../lib/issueDetailBreadcrumb";
 import { reviewerChatRecipientValue, reviewReplyTarget } from "../../lib/assignees";
@@ -281,6 +282,8 @@ export function IssueDetailChatPanel({
       <ProjectAccessNotice companyId={issue.companyId} issueId={issue.id} projectId={issue.projectId} assigneeAgentId={issue.assigneeAgentId} onRetried={invalidateIssueDetail} />
       {/* Agent chats hide the task header, so its tabled banner too (GRE-1475). */}
       {issue.conversationAgentId ? <TabledBanner issue={issue} chat /> : null}
+      {/* Someone else's chat is read-only (GRE-8949). */}
+      <ChatOwnerBanner issue={issue} currentUserId={currentUserId} userLabelMap={userLabelMap} />
       {issue.conversationAgentId && conversationAgent ? <VoiceCallBar key={conversationAgent.id} companyId={issue.companyId} agent={conversationAgent} isMobile={isMobile} /> : null}
       {resolvedDetailTab === "chat" ? (
         <DispositionRecoveryProvider value={{
@@ -436,6 +439,7 @@ export function IssueDetailChatPanel({
           reviewReply={reviewReplyTarget(issue, currentUserId, threadComments)}
           mentions={mentionOptions}
           conversationMode={!!issue.conversationAgentId}
+          showComposer={!isReadingOthersChat(issue, currentUserId)}
           composerPause={activePauseHold ? {
             scope: activePauseHold.isRoot && childIssues.length === 0 ? "leaf" : "subtree",
             pending: executeTreeControl.isPending && executeTreeControl.variables?.mode === "resume",
