@@ -71,6 +71,7 @@
 		6A5A00000000000000000055 /* Exceptions for "GSAMWidgets" folder in "GSAM" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				AgentActivityAttributes.swift,
 				WidgetShared.swift,
 			);
 			target = 6A5A00000000000000000010 /* GSAM */;
