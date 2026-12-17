@@ -301,14 +301,26 @@ export function assertOwnerOrAdminForPerson(req: Request, companyId: string) {
 }
 
 /**
- * Agent chats are private to the person who started them, plus the owner and
- * admins. Returns the user id whose chats this request may see, or null when
- * it may see every chat.
+ * A chat with an agent belongs to one person, like a Teams chat with a bot
+ * (John, GRE-8949). Only that person sees it, unless the company turns on chat
+ * oversight: then its owners and admins may read, never write, other people's
+ * chats. Returns the user id whose chats this request may see, or null when it
+ * may see every chat (the local board, system actors, agents acting for nobody).
  */
 export function privateChatViewerUserId(req: Request, companyId: string): string | null {
+  const oversight = req.agentChatOversightCompanyIds?.has(companyId) ?? false;
+  if (req.actor.type === "board") {
+    if (req.actor.source === "local_implicit" || !req.actor.userId) return null;
+    if (oversight) {
+      if (req.actor.isInstanceAdmin) return null;
+      const membership = req.actor.memberships?.find((item) => item.companyId === companyId && item.status === "active");
+      if (isCompanyOwnerOrAdminRole(membership?.membershipRole)) return null;
+    }
+    return req.actor.userId;
+  }
   const person = personForRequest(req, companyId);
-  if (!person || isCompanyOwnerOrAdminRole(person.role)) return null;
-  return person.userId;
+  if (!person) return null;
+  return oversight && isCompanyOwnerOrAdminRole(person.role) ? null : person.userId;
 }
 
 export function canSeeAgentChat(
@@ -318,6 +330,23 @@ export function canSeeAgentChat(
   if (!issue.conversationAgentId || !issue.conversationUserId) return true;
   const viewer = privateChatViewerUserId(req, issue.companyId);
   return viewer === null || viewer === issue.conversationUserId;
+}
+
+export const CHAT_OWNER_ONLY_CODE = "chat_owner_only";
+
+/**
+ * Only the chat's owner may write in it: messages, files and answers (GRE-8949).
+ * Agents keep posting as before. Even with oversight on, a reader cannot write.
+ */
+export function assertChatOwnerWrite(
+  req: Request,
+  issue: { conversationAgentId?: string | null; conversationUserId?: string | null },
+) {
+  if (req.actor.type !== "board" || !issue.conversationAgentId || !issue.conversationUserId) return;
+  if (req.actor.userId === issue.conversationUserId) return;
+  throw forbidden("This is someone else's chat. Only the person it belongs to can write here.", {
+    code: CHAT_OWNER_ONLY_CODE,
+  });
 }
 
 /**

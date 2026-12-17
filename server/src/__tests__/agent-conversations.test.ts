@@ -362,6 +362,79 @@ const support = await getEmbeddedPostgresTestSupport();
       expect(comment.status).toBe(201);
       expect(comment.body.authorUserId).toBe(colleague);
     });
+    it("lets only the owner write in a personal chat, even for company owners (GRE-8949)", async () => {
+      const storage = {
+        provider: "local_disk",
+        putFile: async (input: { namespace: string; originalFilename?: string; contentType: string; body: Buffer }) => ({
+          provider: "local_disk",
+          objectKey: `${input.namespace}/${input.originalFilename ?? "upload"}`,
+          contentType: input.contentType,
+          byteSize: input.body.length,
+          sha256: "sha256-sample",
+          originalFilename: input.originalFilename,
+        }),
+      };
+      const appFor = (userId: string, opts: { oversight?: boolean; instanceAdmin?: boolean } = {}) => {
+        const app = express();
+        app.use(express.json());
+        app.use((req, _res, next) => {
+          req.actor = {
+            type: "board", source: "session", userId, companyIds: [companyId],
+            isInstanceAdmin: opts.instanceAdmin ?? false,
+            memberships: [{ companyId, membershipRole: userId === ben ? "admin" : "owner", status: "active" }],
+          };
+          if (opts.oversight) req.agentChatOversightCompanyIds = new Set([companyId]);
+          next();
+        });
+        app.use("/api", issueRoutes(db, storage as never));
+        app.use(errorHandler);
+        return app;
+      };
+      const john = randomUUID();
+      const ben = randomUUID();
+      for (const [userId, role] of [[john, "owner"], [ben, "admin"]] as const) {
+        await db.insert(companyMemberships).values({
+          companyId, principalType: "user", principalId: userId, status: "active", membershipRole: role,
+        });
+        await ensureHumanRoleDefaultGrants(db, { companyId, principalId: userId, membershipRole: role, grantedByUserId: null });
+      }
+      const bensChat = await create(ben);
+      const send = (app: express.Express) => request(app).post(`/api/issues/${bensChat.id}/comments`)
+        .send({ body: "Is this my chat?", clientRequestId: randomUUID() });
+      const upload = (app: express.Express) => request(app)
+        .post(`/api/companies/${companyId}/issues/${bensChat.id}/attachments`)
+        .attach("file", Buffer.from("not mine"), "note.txt");
+
+      // Private by default: a company owner, even an instance admin, cannot see it.
+      for (const app of [appFor(john), appFor(john, { instanceAdmin: true })]) {
+        expect((await request(app).get(`/api/issues/${bensChat.id}`)).status).toBe(404);
+        expect((await send(app)).status).toBe(404);
+        expect((await upload(app)).status).toBe(404);
+        const listed = await request(app).get(`/api/companies/${companyId}/issues?q=Conversation`);
+        expect(listed.body.map((row: { id: string }) => row.id)).not.toContain(bensChat.id);
+      }
+
+      // With oversight on, an owner may read it but still not write.
+      const reader = appFor(john, { oversight: true });
+      expect((await request(reader).get(`/api/issues/${bensChat.id}`)).status).toBe(200);
+      const denied = await send(reader);
+      expect(denied.status).toBe(403);
+      expect(denied.body.details?.code).toBe("chat_owner_only");
+      expect((await upload(reader)).status).toBe(403);
+      expect(await db.select().from(issueComments).where(eq(issueComments.issueId, bensChat.id))).toHaveLength(0);
+      const [card] = await db.insert(issueThreadInteractions).values({
+        companyId, issueId: bensChat.id, kind: "request_confirmation", status: "pending",
+        continuationPolicy: "none", payload: { version: 1, prompt: "Go ahead?" },
+      }).returning();
+      expect((await request(reader).post(`/api/issues/${bensChat.id}/interactions/${card.id}/accept`).send({})).status)
+        .toBe(403);
+
+      // The owner still writes as before.
+      const own = await send(appFor(ben));
+      expect(own.status).toBe(201);
+      expect(own.body.authorUserId).toBe(ben);
+      expect((await upload(appFor(ben))).status).toBe(201);
+    });
     it("deduplicates concurrent message retries and preserves recoverable delivery", async () => {
       const issue = await create();
       const clientRequestId = randomUUID();

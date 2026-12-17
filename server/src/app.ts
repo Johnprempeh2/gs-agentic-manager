@@ -32,6 +32,7 @@ import type { InspectLiveBackupHealthOptions } from "./services/live-backup-heal
 import type { StorageService } from "./storage/types.js";
 import { httpLogger, errorHandler } from "./middleware/index.js";
 import { qaLoginGuard } from "./middleware/qa-login-guard.js";
+import { agentChatOversight } from "./middleware/agent-chat-oversight.js";
 import { actorMiddleware } from "./middleware/auth.js";
 import { localOperatorCredential } from "./middleware/local-operator-credential.js";
 import { twoStepRequiredGuard } from "./auth/two-step-requirement.js";
@@ -690,6 +691,8 @@ export async function createApp(
   // REPLACES whatever actor the request otherwise resolved to, and only on
   // the one endpoint it authorizes (see the middleware for the contract).
   app.use(cloudControlMiddleware());
+  // Whether owners and admins may read other people's agent chats (GRE-8949).
+  app.use(agentChatOversight(db));
   // An agent's browser QA log-in never approves, publishes or moves money (GRE-2387).
   app.use("/api", qaLoginGuard());
   // A memory_only key reaches organization memory and nothing else (GRE-958),
