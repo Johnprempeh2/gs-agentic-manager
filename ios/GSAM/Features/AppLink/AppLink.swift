@@ -40,7 +40,7 @@ enum AppLink: Hashable, Identifiable {
         case let ("projects", id?): self = .project(prefix: prefix, id: id)
         case let ("goals", id?): self = .goal(prefix: prefix, id: id)
         case let ("pipelines", id?):
-            let deal = parts.count > 3 && parts[2] == "cases" ? parts[3] : nil
+            let deal = parts.count > 3 && ["cases", "items"].contains(parts[2]) ? parts[3] : nil
             self = .pipeline(prefix: prefix, id: id, dealId: deal)
         case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
         // An agent or one of its runs; its setup pages stay on the web.
