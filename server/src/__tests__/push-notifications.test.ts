@@ -87,7 +87,7 @@ describe("decision push notifications", () => {
     await service().subscribe(companyId, "john", phone(1));
     feedCards = [card("task:a"), card("task:b", "Approve the new hire")];
     expect(await service().notifyNewDecisions()).toBe(1);
-    expect(sent[0]!.message).toEqual({ title: "A decision needs you", body: "Approve the new hire", url: "/PSH/decisions", tag: "task:b", badge: 2 });
+    expect(sent[0]!.message).toEqual({ title: "A decision needs you", body: "Approve the new hire", url: "/PSH/decisions", tag: "task:b", badge: 2, cardId: "task:b" });
     // The next round has nothing new.
     expect(await service().notifyNewDecisions()).toBe(0);
     expect(sent).toHaveLength(1);

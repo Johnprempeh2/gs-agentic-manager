@@ -13,3 +13,14 @@ The app registers its device token with `POST /api/companies/:companyId/push/apn
 4. Restart the server.
 
 Until the key is set, phones stay registered and nothing is sent to Apple. A token Apple reports as gone (`410`, `Unregistered`, `BadDeviceToken`) is deleted; the app registers again the next time it opens.
+
+## Acting from the notification
+
+The payload has `url` (the page to open) and `companyId`. Two kinds of push also have a category, so a long press shows actions:
+
+| Push | `aps.category` | Extra keys |
+| --- | --- | --- |
+| A chat message (tag `chat:<issueId>`) | `GSAM_AGENT_MESSAGE` | `issueId`: the chat issue the reply goes to |
+| One decision card | `GSAM_DECISION` | `cardId`, `companyId` |
+
+A summary of several decisions, an outage notice and the other pushes have no category. Web push does not get `cardId`.
