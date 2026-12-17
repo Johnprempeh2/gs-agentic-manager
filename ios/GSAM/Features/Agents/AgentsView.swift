@@ -21,6 +21,7 @@ struct AgentsView: View {
     var body: some View {
         if embedded {
             content
+                .gsReadableWidth()
                 .background(GS.background)
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
