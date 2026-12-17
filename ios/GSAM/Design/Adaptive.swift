@@ -8,6 +8,8 @@ enum Adaptive {
     static let readableWidth: CGFloat = 720
     /// The widest a chat bubble gets, so long messages don't run edge to edge on iPad.
     static let bubbleMaxWidth: CGFloat = 560
+    /// The widest a deliverable under review gets: a page, centred.
+    static let documentWidth: CGFloat = 760
 }
 
 extension View {

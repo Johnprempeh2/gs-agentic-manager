@@ -25,6 +25,8 @@ struct ReviewView: View {
                 .padding(16)
                 .padding(.bottom, 24)
             }
+            // A page, not a banner, on iPad: the document stays centred and readable.
+            .gsReadableWidth(Adaptive.documentWidth)
             .background(GS.background)
             .navigationTitle("Review")
             .navigationBarTitleDisplayMode(.inline)
@@ -40,7 +42,9 @@ struct ReviewView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) { verdictBar }
+            .safeAreaInset(edge: .bottom) {
+                verdictBar.frame(maxWidth: Adaptive.documentWidth)
+            }
         }
         .task { await model.load() }
         .quickLookPreview($quickLook)
