@@ -31,6 +31,7 @@ import {
   mergeDirectoryWithBaseline,
   type DirectorySnapshot,
 } from "./workspace-restore-merge.js";
+import { formatStrippedGitSettingsLog, stripRestoredGitHooksAndSettings } from "./restored-git-settings.js";
 import {
   createRuntimeProgressReporter,
   type RuntimeProgressDirection,
@@ -1922,6 +1923,14 @@ export async function prepareSandboxManagedRuntime(input: {
                     archivePath: localArchivePath,
                     localDir: extractedDir,
                   });
+                }
+                // Neither the remote tar's --exclude nor a provider's syncOut
+                // exclude is trusted to drop nested Git directories, so every Git
+                // directory that came back keeps only ordinary settings and no
+                // hooks (upstream 5086e09f2a, #25487).
+                const strippedGitEntries = await stripRestoredGitHooksAndSettings(extractedDir);
+                if (strippedGitEntries.length > 0) {
+                  await restoreSink?.(formatStrippedGitSettingsLog(strippedGitEntries));
                 }
                 const gitHeadToIntegrate = importedHead;
                 await mergeDirectoryWithBaseline({
