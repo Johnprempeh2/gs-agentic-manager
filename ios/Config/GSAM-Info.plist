@@ -20,12 +20,14 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
-	<!-- Decision alerts: the phone checks for new decisions in the background (GSAM/Notifications).
+	<!-- fetch: background refresh keeps alerts, Live Activity, widgets and badge current (GSAM/Notifications/BackgroundRefresh).
+	     remote-notification: a silent push (content-available) runs the same refresh.
 	     audio: a voice call with an agent keeps going when the screen locks (GSAM/Features/Voice). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
 		<string>audio</string>
+		<string>remote-notification</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>

@@ -79,6 +79,8 @@ struct RootView: View {
                     }
                     .onChange(of: phase) { _, new in
                         if new == .active { Task { await store.revalidate() } }
+                        // Keeps the Live Activity, widgets and badge current once the app is closed.
+                        if new == .background { BackgroundRefresh.schedule() }
                     }
                     .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
                         TourView { tourSeen = true }

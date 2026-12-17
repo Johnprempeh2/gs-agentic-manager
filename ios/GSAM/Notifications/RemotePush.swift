@@ -150,6 +150,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { await RemotePush.upload(token: token) }
     }
 
+    /// A silent push (`content-available`) runs the background refresh.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1 else { return .noData }
+        switch await BackgroundRefresh.run() {
+        case .refreshed, .signedOut: return .newData
+        case .offline: return .failed
+        case nil: return .noData
+        }
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // No push entitlement or no network: background checks still run.
         UserDefaults.standard.set(false, forKey: RemotePush.deliveringKey)
