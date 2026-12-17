@@ -252,6 +252,7 @@ import {
   routineService,
   workProductService,
 } from "../services/index.js";
+import { handleBlockerParkTransition } from "../services/parked-blocker.js";
 import {
   runnerGoalService,
   RunnerGoalActionError,
@@ -17604,6 +17605,21 @@ export function issueRoutes(
               },
             });
           }
+        }
+
+        // GRE-8958: parking a task asks each task blocked on it for another
+        // way; un-parking it brings back the tasks parked behind it.
+        if (existing.status !== issue.status) {
+          await handleBlockerParkTransition(db, { svc, heartbeat }, {
+            issue,
+            previousStatus: existing.status,
+            actor: {
+              actorType: actor.actorType,
+              actorId: actor.actorId,
+              agentId: actor.agentId,
+              runId: actor.runId,
+            },
+          });
         }
 
         const wakeDeliveries: Promise<unknown>[] = [];

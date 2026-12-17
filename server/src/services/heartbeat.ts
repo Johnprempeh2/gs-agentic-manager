@@ -440,6 +440,7 @@ import { createToolGatewayService } from "./tool-gateway.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
+import { isParkedBlockerWake } from "./parked-blocker.js";
 import {
   buildIssueMonitorClearedPatch,
   buildIssueMonitorDeferredPatch,
@@ -18715,6 +18716,7 @@ export function heartbeatService(
       if (
         unresolvedBlockerCount > 0 &&
         !blockedAgentQuestionWake &&
+        !isParkedBlockerWake(context) &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -30887,8 +30889,17 @@ export function heartbeatService(
                 contextSnapshot: enrichedContextSnapshot,
               })));
 
-          if (blockedInteractionWake) {
-            enrichedContextSnapshot.dependencyBlockedInteraction = true;
+          // GRE-8958: a parked-blocker wake asks the agent to find another
+          // way round the open blocker, so it must reach the blocked task.
+          const parkedBlockerWake =
+            dependencyReadiness &&
+            !dependencyReadiness.isDependencyReady &&
+            isParkedBlockerWake(enrichedContextSnapshot);
+
+          if (blockedInteractionWake || parkedBlockerWake) {
+            if (blockedInteractionWake) {
+              enrichedContextSnapshot.dependencyBlockedInteraction = true;
+            }
             enrichedContextSnapshot.unresolvedBlockerIssueIds =
               dependencyReadiness.unresolvedBlockerIssueIds;
             enrichedContextSnapshot.unresolvedBlockerCount =
@@ -30906,7 +30917,8 @@ export function heartbeatService(
             !activeExecutionRun &&
             dependencyReadiness &&
             !dependencyReadiness.isDependencyReady &&
-            !blockedInteractionWake
+            !blockedInteractionWake &&
+            !parkedBlockerWake
           ) {
             await recordExecutionWait(tx as unknown as Db, {
               issueId: issue.id,
