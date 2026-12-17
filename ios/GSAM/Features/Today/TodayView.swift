@@ -51,8 +51,9 @@ struct TodayView: View {
             .contentMargins(.bottom, 24, for: .scrollContent)
             .scrollIndicators(.hidden)
             // Ask the lead agent, by the thumb; on this screen only, so it
-            // never sits under a chat's own composer.
-            .safeAreaInset(edge: .bottom) {
+            // never sits under a chat's own composer. A bar, not a plain
+            // inset, so the content under it fades instead of showing through.
+            .gsBottomBar {
                 AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
                     .frame(minHeight: 48)
                     .fixedSize(horizontal: false, vertical: true)

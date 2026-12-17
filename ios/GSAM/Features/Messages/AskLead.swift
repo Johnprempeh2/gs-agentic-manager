@@ -93,4 +93,21 @@ extension View {
         self
         #endif
     }
+
+    /// A bar pinned to the bottom of a scroll view. It insets the content by
+    /// its height, and on iOS 26 also masks what scrolls under it.
+    @ViewBuilder
+    func gsBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // A hard edge: what scrolls under the bar is masked, not seen through the glass.
+            safeAreaBar(edge: .bottom) { bar() }
+                .scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            safeAreaInset(edge: .bottom) { bar() }
+        }
+        #else
+        safeAreaInset(edge: .bottom) { bar() }
+        #endif
+    }
 }
