@@ -537,6 +537,7 @@
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows your next meetings on Today so your lead agent can prepare you for them. Nothing leaves your phone unless you ask.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
@@ -571,6 +572,7 @@
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows your next meetings on Today so your lead agent can prepare you for them. Nothing leaves your phone unless you ask.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";

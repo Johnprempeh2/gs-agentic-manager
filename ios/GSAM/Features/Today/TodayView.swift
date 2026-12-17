@@ -46,6 +46,7 @@ struct TodayView: View {
                     BriefingCard(session: session, agents: agents)
                     // What needs a thumb first, above everything else.
                     decideNext
+                    MeetingsCard(session: session, agents: agents)
                     yourDay
                     WeekEntryCard { week.isPresented = true }
                     pulse

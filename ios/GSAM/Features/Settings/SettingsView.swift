@@ -113,6 +113,8 @@ struct SettingsView: View {
                     .listRowInsets(EdgeInsets())
                 }
 
+                Section("Today") { MeetingsSettingsToggle() }
+
                 Section {
                     Button {
                         showsTour = true

@@ -16,9 +16,10 @@ import UIKit
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 /// `timeline` opens Projects as a timeline, with a fuller set of projects.
+/// `meetings` is Today with a sample calendar on the Next meetings card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -60,6 +61,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensReview = false
     /// Projects come back as the timeline's fuller sample.
     nonisolated(unsafe) static var timelineDemo = false
+    /// Today's meetings card reads a sample calendar.
+    nonisolated(unsafe) static var meetingsDemo = false
 
     let screen: Screen
 
@@ -76,7 +79,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -114,6 +117,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
         Self.timelineDemo = screen == .timeline
+        Self.meetingsDemo = screen == .meetings
+        if screen == .meetings { UserDefaults.standard.set(true, forKey: MeetingsModel.showKey) }
         // Timeline for the timeline screen; the list everywhere else.
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
