@@ -10,9 +10,10 @@ import UIKit
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 /// `call` is a voice call with Everest, mid-answer.
 /// `agentProfile` opens Everest's profile with a rich week.
+/// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -41,6 +42,13 @@ struct DemoMode {
     nonisolated(unsafe) static var opensAgentProfile = false
     /// The profile's sample data: a team under Everest, its week and runs.
     nonisolated(unsafe) static var profileDemo = false
+    /// Today opens the "Your week" recap, once, with its sample week.
+    nonisolated(unsafe) static var opensWeek = false
+    nonisolated(unsafe) static var weekDemo = false
+    /// The recap card to start on (`-GSAMWeekCard 2`).
+    nonisolated(unsafe) static var weekCard = 0
+    /// With `-GSAMWeekCard`, the recap holds still on its card for a screenshot.
+    nonisolated(unsafe) static var weekHold = false
 
     let screen: Screen
 
@@ -57,7 +65,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -78,6 +86,10 @@ struct DemoMode {
         Self.showsCall = screen == .call
         Self.opensAgentProfile = screen == .agentProfile
         Self.profileDemo = screen == .agentProfile
+        Self.opensWeek = screen == .week
+        Self.weekDemo = screen == .week
+        Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")
+        Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)

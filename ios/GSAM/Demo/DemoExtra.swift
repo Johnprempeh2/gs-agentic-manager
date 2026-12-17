@@ -115,6 +115,7 @@ enum DemoExtra {
     static func body(path: String, query: String, method: String, empty: Bool, requestBody: Data? = nil) -> String? {
         if method == "POST", let made = created(path: path, body: requestBody) { return made }
         if DemoMode.profileDemo, method == "GET", let profile = profile(path: path, query: query) { return profile }
+        if DemoMode.weekDemo, method == "GET", let week = DemoWeek.body(path: path, query: query) { return week }
         if DemoMode.teamDemo, path.hasSuffix("/issues"), method == "GET" { return teamTasks }
         // The org chart: a bigger team, one agent whose manager was removed.
         if DemoMode.opensOrgChart || DemoMode.teamDemo, path.hasSuffix("/agents") {

@@ -317,6 +317,8 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let isUnreadForMe: Bool?
     /// When it was marked done; nil on servers that leave it out.
     var completedAt: Date? = nil
+    /// A plan action's deadline, "YYYY-MM-DD"; most tasks have none.
+    var dueDate: String? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
 }

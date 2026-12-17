@@ -15,6 +15,8 @@ enum DeepLink: Equatable, Sendable {
     case briefing
     /// Tasks, with New task open.
     case newTask
+    /// Today, playing the "Your week" recap.
+    case week
     /// Decisions, opened on one card.
     case decision(String)
     case agent(String)
@@ -33,6 +35,7 @@ enum DeepLink: Equatable, Sendable {
         case "tasks": self = .tasks
         case "briefing": self = .briefing
         case "new-task": self = .newTask
+        case "week": self = .week
         case "decision":
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .decision($0) } ?? .decisions
@@ -58,6 +61,7 @@ enum DeepLink: Equatable, Sendable {
         case .today: URL(string: "gsam://today")!
         case .briefing: URL(string: "gsam://briefing")!
         case .newTask: URL(string: "gsam://new-task")!
+        case .week: URL(string: "gsam://week")!
         case let .decision(id):
             URL(string: "gsam://decision/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
         case let .agent(id):
