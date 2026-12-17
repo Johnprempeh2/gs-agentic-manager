@@ -9,9 +9,10 @@ import UIKit
 /// `share` is the share extension's "Send to GSAM" sheet, with a shared link.
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 /// `call` is a voice call with Everest, mid-answer.
+/// `agentProfile` opens Everest's profile with a rich week.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -36,6 +37,10 @@ struct DemoMode {
     nonisolated(unsafe) static var opensLastTourCard = false
     /// Shows the voice call screen over the app.
     nonisolated(unsafe) static var showsCall = false
+    /// Today opens Everest's profile, once.
+    nonisolated(unsafe) static var opensAgentProfile = false
+    /// The profile's sample data: a team under Everest, its week and runs.
+    nonisolated(unsafe) static var profileDemo = false
 
     let screen: Screen
 
@@ -51,7 +56,7 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
-        case .agents, .orgChart, .team: .today
+        case .agents, .orgChart, .team, .agentProfile: .today
         case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call: .today
         case .inbox: .inbox
         default: .messages
@@ -71,6 +76,8 @@ struct DemoMode {
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
+        Self.opensAgentProfile = screen == .agentProfile
+        Self.profileDemo = screen == .agentProfile
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)

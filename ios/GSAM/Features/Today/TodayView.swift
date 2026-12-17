@@ -127,6 +127,7 @@ struct TodayView: View {
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
             if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
+            if DemoMode.opensAgentProfile { DemoMode.opensAgentProfile = false; link = .agent(prefix: nil, id: "ag1") }
             #endif
             await loadAll()
         }
