@@ -3,11 +3,11 @@ import Foundation
 import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, briefing, empty or error.
 /// `offline` is Today with no server, from what an earlier demo run saved.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error, offline
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error, offline, briefing
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -21,6 +21,8 @@ struct DemoMode {
     nonisolated(unsafe) static var showsChatPresence = false
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
+    /// Today starts playing the briefing.
+    nonisolated(unsafe) static var playsBriefing = false
 
     let screen: Screen
 
@@ -37,7 +39,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
         case .agents, .orgChart: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -50,6 +52,7 @@ struct DemoMode {
         Self.opensOrgChart = screen == .orgChart
         Self.showsChatPresence = screen == .chat
         Self.opensNewTask = screen == .newTask
+        Self.playsBriefing = screen == .briefing
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
@@ -78,6 +81,9 @@ private struct DemoTransport: HTTPTransport {
         }
         if path.hasPrefix("/api/attachments/"), path.hasSuffix("/content") {
             return (DemoExtra.voiceNoteAudio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
+            return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
         }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#

@@ -57,11 +57,26 @@ struct AddTaskIntent: AppIntent {
 }
 
 struct BriefIntent: AppIntent {
-    static let title: LocalizedStringResource = "Brief me"
+    static let title: LocalizedStringResource = "GSAM brief"
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let reply = try await SiriCommands.spoken { try await SiriCommands.live().brief() }
         return .result(value: reply, dialog: "\(reply)")
+    }
+}
+
+/// Opens GSAM and plays "Your briefing" in the lead agent's voice; it keeps
+/// playing with the screen locked.
+struct PlayBriefingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Brief me"
+    static let description = IntentDescription("Plays a one-minute briefing of your day, read by your lead agent.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let commands = try await SiriCommands.spoken { try SiriCommands.live() }
+        BriefingPlayer.shared.start(client: commands.client)
+        return .result()
     }
 }
 
@@ -183,13 +198,21 @@ struct GSAMShortcuts: AppShortcutsProvider {
             systemImageName: "checkmark.seal"
         )
         AppShortcut(
-            intent: BriefIntent(),
+            intent: PlayBriefingIntent(),
             phrases: [
                 "Brief me in \(.applicationName)",
+                "Play my \(.applicationName) briefing",
+            ],
+            shortTitle: "Brief me",
+            systemImageName: "waveform"
+        )
+        AppShortcut(
+            intent: BriefIntent(),
+            phrases: [
                 "\(.applicationName) brief",
                 "What's happening in \(.applicationName)",
             ],
-            shortTitle: "Brief me",
+            shortTitle: "GSAM brief",
             systemImageName: "sun.horizon"
         )
         AppShortcut(

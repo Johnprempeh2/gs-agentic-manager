@@ -98,6 +98,21 @@ enum DemoExtra {
         return WAV.encode(samples, inputRate: rate)
     }()
 
+    /// The read-aloud for the briefing: a voice-like hum as long as the text
+    /// would take to say, so the caption keeps pace. Nil when there is no text.
+    static func speech(_ body: Data?) -> Data? {
+        guard let sent = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }),
+              let text = sent["text"] as? String, !text.isEmpty else { return nil }
+        let rate = 8_000.0
+        let seconds = Double(text.count) / BriefingPlayer.charactersPerSecond
+        let samples = (0 ..< Int(rate * seconds)).map { index -> Float in
+            let time = Double(index) / rate
+            let syllables = max(0, sin(time * .pi * 3.1)) * (0.6 + 0.4 * sin(time * 1.7))
+            return Float(0.12 * syllables * sin(2 * .pi * 160 * time))
+        }
+        return WAV.encode(samples, inputRate: rate, targetRate: 8_000)
+    }
+
     /// New tasks, projects, goals, clients and deals: what was sent, with an id.
     private static func created(path: String, body: Data?) -> String? {
         let sent = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
