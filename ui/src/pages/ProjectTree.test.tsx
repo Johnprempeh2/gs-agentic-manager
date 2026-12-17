@@ -147,7 +147,7 @@ describe("Project tree page", () => {
     expect(header.querySelector("[data-project-lead]")?.textContent).not.toContain("covering");
     expect(setBreadcrumbsMock).toHaveBeenLastCalledWith([
       { label: "Projects", href: "/projects" },
-      { label: "Platform", href: "/projects/platform/issues" },
+      { label: "Platform", href: "/projects/platform" },
       { label: "Tree" },
     ]);
 
