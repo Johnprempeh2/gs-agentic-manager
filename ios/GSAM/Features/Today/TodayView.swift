@@ -99,10 +99,16 @@ struct TodayView: View {
                 .presentationDetents([.large])
             }
             .sheet(item: $pending) { pending in
-                ActionInputSheet(decision: pending.decision, action: pending.action) { value in
+                if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decided += 1; Task { await decisions.load() }
+                }
+            } else {
+            ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                     self.pending = nil
                     Task { if await decisions.run(pending.action, on: pending.decision, value: value) { decided += 1 } }
                 }
+            }
             }
         }
         .task {
@@ -381,7 +387,7 @@ struct TodayView: View {
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
-        if action.input != nil {
+        if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
             Task { if await decisions.run(action, on: decision) { decided += 1 } }

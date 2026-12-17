@@ -188,10 +188,24 @@ final class DecisionsModel {
 }
 
 extension DecisionCard {
-    /// The one filled button: the agent's recommendation, else Approve, else
-    /// the first request action that is not "Not now".
+    /// The agent's open questions on this card, answered in the app (as the website's pop-up, GSAM PR #1525).
+    var questionRef: QuestionRef? {
+        for item in items ?? [] where item.sourceKind == "issue_thread_interaction" && item.subject.metadata?.kind == "ask_user_questions" {
+            if let issueId = item.subject.metadata?.issueId ?? item.relatedIssue?.id {
+                return QuestionRef(issueId: issueId, interactionId: item.subject.id)
+            }
+        }
+        return nil
+    }
+
+    /// Options that stop or table the task: never the default (John, 17 Dec 2026).
+    static let taskEndingActionIds: Set<String> = ["cancel_task", "not_now"]
+
+    /// The one filled button: Answer on a question, else the agent's recommendation,
+    /// else Approve, else the first request action that does not end or table the task.
     var primaryAction: DecisionCardAction? {
-        let usable = actions.filter { $0.disabledReason == nil && $0.id != "not_now" }
+        if questionRef != nil { return .answerQuestions }
+        let usable = actions.filter { $0.disabledReason == nil && !Self.taskEndingActionIds.contains($0.id) }
         if let recommended = recommendation?.actionId, let match = usable.first(where: { $0.id == recommended }) {
             return match
         }
@@ -242,4 +256,18 @@ extension DecisionCard {
         default: kind.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
+}
+
+/// Where a question card's questions live.
+struct QuestionRef: Equatable, Hashable, Sendable {
+    let issueId: String
+    let interactionId: String
+}
+
+extension DecisionCardAction {
+    /// The app's own Answer button for a question card: opens the answer sheet, sends nothing by itself.
+    static let answerQuestions = DecisionCardAction(
+        id: "answer_questions", label: "Answer", description: "Answer the agent's questions so it can carry on",
+        recommended: true, disabledReason: nil, type: "answer", requests: [], href: nil, input: nil
+    )
 }

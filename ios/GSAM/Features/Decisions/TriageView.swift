@@ -27,7 +27,8 @@ enum TriageStep: Equatable {
     static func `for`(_ action: DecisionCardAction?) -> TriageStep {
         guard let action else { return .skip }
         if action.type == "link" { return .open(action.href) }
-        return action.input == nil ? .run(action) : .ask(action)
+        // Answer opens the question sheet; it never sends by itself.
+        return action.input == nil && action.type != "answer" ? .run(action) : .ask(action)
     }
 }
 
@@ -103,9 +104,15 @@ struct TriageView: View {
         .sensoryFeedback(.success, trigger: decided)
         .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
         .sheet(item: $pending) { pending in
+            if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decide(.yes, send: nil, value: nil); Task { await model.load() }
+                }
+            } else {
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil
                 decide(.yes, send: pending.action, value: value)
+            }
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)

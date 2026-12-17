@@ -84,10 +84,16 @@ struct DecisionFocusSheet: View {
                 )
             }
             .sheet(item: $pending) { pending in
-                ActionInputSheet(decision: pending.decision, action: pending.action) { value in
+                if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decided += 1; Task { await decisions.load() }; dismiss()
+                }
+            } else {
+            ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                     self.pending = nil
                     Task { await run(pending.action, on: pending.decision, value: value) }
                 }
+            }
             }
             .sensoryFeedback(.success, trigger: decided)
         }
@@ -95,7 +101,7 @@ struct DecisionFocusSheet: View {
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
-        if action.input != nil {
+        if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
             Task { await run(action, on: decision, value: nil) }

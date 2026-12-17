@@ -271,6 +271,24 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     let activityAt: Date
     let actions: [DecisionCardAction]
     let atDesk: AtDesk?
+    /// The attention rows behind the card; a question card carries the agent's
+    /// open question here (`issue_thread_interaction`, metadata kind `ask_user_questions`).
+    var items: [Item]? = nil
+
+    struct Item: Decodable, Equatable, Sendable {
+        struct ItemSubject: Decodable, Equatable, Sendable {
+            struct Metadata: Decodable, Equatable, Sendable {
+                let kind: String?
+                let issueId: String?
+            }
+            let id: String
+            let metadata: Metadata?
+        }
+        struct Related: Decodable, Equatable, Sendable { let id: String }
+        let sourceKind: String
+        let subject: ItemSubject
+        let relatedIssue: Related?
+    }
 }
 
 struct DecisionsFeed: Decodable, Equatable, Sendable {

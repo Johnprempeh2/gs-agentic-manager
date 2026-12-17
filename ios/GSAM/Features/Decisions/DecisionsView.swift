@@ -48,9 +48,15 @@ struct DecisionsView: View {
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
             }
         .sheet(item: $pending) { pending in
+            if pending.action.type == "answer" {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                    decidedCount += 1; Task { await model.load() }
+                }
+            } else {
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil
                 Task { await act(pending.action, on: pending.decision, value: value) }
+            }
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
@@ -180,7 +186,7 @@ struct DecisionsView: View {
     private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
         if action.type == "link" {
             open(action.href)
-        } else if action.input != nil {
+        } else if action.input != nil || action.type == "answer" {
             pending = PendingInput(decision: decision, action: action)
         } else if action.type == "request", decision.card.needsConfirmation(action) {
             confirming = PendingInput(decision: decision, action: action)
