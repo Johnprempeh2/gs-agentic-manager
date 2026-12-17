@@ -4,8 +4,9 @@ import Foundation
 /// The "agents at work" Live Activity: starts when an agent is working, updates
 /// whenever the app loads the team, and ends on a short "All done" when nobody
 /// works and nothing needs you.
-/// ponytail: updates only while the app runs; after `staleAfter` the activity
-/// says when it was last updated. APNs live-activity pushes would keep it current.
+/// ponytail: updates while the app runs and on background refresh (when iOS
+/// allows, often 15-60 min); after `staleAfter` the activity says when it was
+/// last updated. APNs live-activity pushes would keep it current.
 @MainActor
 enum LiveActivityController {
     static let enabledKey = "gsam.liveActivity"
@@ -47,7 +48,9 @@ enum LiveActivityController {
 
     static func staleDate(_ now: Date) -> Date { now.addingTimeInterval(staleAfter) }
 
-    static func sync(rows: [AgentRow], decisions: Int, now: Date = Date()) {
+    /// Answers the update's task; a background refresh waits for it before iOS suspends the app.
+    @discardableResult
+    static func sync(rows: [AgentRow], decisions: Int, now: Date = Date()) -> Task<Void, Never> {
         let activities = Activity<AgentActivityAttributes>.activities
         let previous = Dictionary((activities.first?.content.state.workers ?? []).map { ($0.id, $0.since) }, uniquingKeysWith: min)
         let state = state(rows: rows, decisions: decisions, previous: previous, now: now)
@@ -58,7 +61,7 @@ enum LiveActivityController {
         if step == .start {
             _ = try? Activity.request(attributes: AgentActivityAttributes(title: "Agents at work"), content: content)
         }
-        Task {
+        return Task {
             for extra in activities.dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
             switch step {
             case .none, .start: break
@@ -69,9 +72,10 @@ enum LiveActivityController {
         }
     }
 
-    static func endAll() {
+    @discardableResult
+    static func endAll() -> Task<Void, Never> {
         let current = Activity<AgentActivityAttributes>.activities
-        Task { for activity in current { await activity.end(nil, dismissalPolicy: .immediate) } }
+        return Task { for activity in current { await activity.end(nil, dismissalPolicy: .immediate) } }
     }
 
     private static func short(_ title: String) -> String {

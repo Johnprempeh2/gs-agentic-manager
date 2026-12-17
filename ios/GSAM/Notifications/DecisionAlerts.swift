@@ -1,4 +1,3 @@
-import BackgroundTasks
 import Foundation
 import UIKit
 import UserNotifications
@@ -10,7 +9,6 @@ import UserNotifications
 /// ponytail: background refresh runs when iOS allows (often 15-60 min);
 /// APNs from the server's push `deliver()` would make it instant.
 enum DecisionAlerts {
-    static let refreshTask = "com.greatstone.gsam.refresh"
     static let category = "DECISION"
     /// The server's Apple push for one decision card (`cardId`, `companyId` in the payload).
     static let remoteCategory = "GSAM_DECISION"
@@ -49,19 +47,7 @@ enum DecisionAlerts {
     static func register() {
         UNUserNotificationCenter.current().setNotificationCategories(allCategories)
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTask, using: nil) { task in
-            guard let task = task as? BGAppRefreshTask else { return }
-            schedule()
-            let work = Task { await check(); task.setTaskCompleted(success: true) }
-            task.expirationHandler = { work.cancel() }
-        }
-        schedule()
-    }
-
-    static func schedule() {
-        let request = BGAppRefreshTaskRequest(identifier: refreshTask)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(request)
+        BackgroundRefresh.register()
     }
 
     static func requestPermission() async -> Bool {
@@ -111,21 +97,28 @@ enum DecisionAlerts {
                 let feed = try await client.decisionsFeed(companyId: company.id)
                 all += feed.cards.map { (company, $0) }
             }
-            let phone = all.filter { $0.1.atDesk == nil }
-            let seen = defaults.array(forKey: seenKey).map { Set($0 as? [String] ?? []) }
-            let fresh = Set(newCards(phone.map(\.1), seen: seen).map(\.id))
-            await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { $0.1.primaryAction?.label }))
-            // The server's Apple push already told the phone: only keep the badge right.
-            for (company, card) in phone where fresh.contains(card.id) && !RemotePush.serverDelivers {
-                let request = UNNotificationRequest(identifier: card.id, content: content(for: card, company: company), trigger: nil)
-                try? await UNUserNotificationCenter.current().add(request)
-            }
-            defaults.set(phone.map(\.1.id), forKey: seenKey)
-            try? await UNUserNotificationCenter.current().setBadgeCount(phone.count)
-            return fresh.count
+            return await post(all, defaults: defaults)
         } catch {
             return 0
         }
+    }
+
+    /// Alerts for the phone cards not seen before, and the badge at how many
+    /// wait. Answers how many were new.
+    @discardableResult
+    static func post(_ all: [(Company, DecisionCard)], defaults: UserDefaults = .standard) async -> Int {
+        let phone = all.filter { $0.1.atDesk == nil }
+        let seen = defaults.array(forKey: seenKey).map { Set($0 as? [String] ?? []) }
+        let fresh = Set(newCards(phone.map(\.1), seen: seen).map(\.id))
+        await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { $0.1.primaryAction?.label }))
+        // The server's Apple push already told the phone: only keep the badge right.
+        for (company, card) in phone where fresh.contains(card.id) && !RemotePush.serverDelivers {
+            let request = UNNotificationRequest(identifier: card.id, content: content(for: card, company: company), trigger: nil)
+            try? await UNUserNotificationCenter.current().add(request)
+        }
+        defaults.set(phone.map(\.1.id), forKey: seenKey)
+        try? await UNUserNotificationCenter.current().setBadgeCount(phone.count)
+        return fresh.count
     }
 
     /// The app saw these cards on screen: no alert for them later.
