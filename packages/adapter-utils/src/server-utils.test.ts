@@ -2162,9 +2162,9 @@ describe("renderPaperclipWakePrompt", () => {
   it("asks the agent of a task whose blocker was parked to look for another way first", () => {
     const prompt = renderPaperclipWakePrompt({
       reason: "issue_blocker_parked",
-      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Omni sync", status: "blocked" },
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
       unresolvedBlockerSummaries: [
-        { id: "blocker-1", identifier: "PAP-1015", title: "Omni contract", status: "backlog", priority: "medium" },
+        { id: "blocker-1", identifier: "PAP-1015", title: "Acme contract", status: "backlog", priority: "medium" },
       ],
       commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
       comments: [],
@@ -2174,13 +2174,13 @@ describe("renderPaperclipWakePrompt", () => {
     expect(prompt).toContain("- reason: issue_blocker_parked");
     expect(prompt).toContain("Look for another way first");
     expect(prompt).toContain("/park-behind-blocker");
-    expect(prompt).toContain("- open blockers: PAP-1015 Omni contract (backlog) id blocker-1");
+    expect(prompt).toContain("- open blockers: PAP-1015 Acme contract (backlog) id blocker-1");
   });
 
   it("tells the agent of a task brought back from behind a parked blocker that it waits again", () => {
     const prompt = renderPaperclipWakePrompt({
       reason: "issue_blocker_unparked",
-      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Omni sync", status: "blocked" },
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
       commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
       comments: [],
       fallbackFetchNeeded: false,
