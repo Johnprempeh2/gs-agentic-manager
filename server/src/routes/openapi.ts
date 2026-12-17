@@ -254,6 +254,7 @@ import {
   // Issue tree
   createIssueTreeHoldSchema,
   tableIssueSchema,
+  parkBehindBlockerSchema,
   previewIssueTreeControlSchema,
   releaseIssueTreeHoldSchema,
   // Issue interactions
@@ -11567,6 +11568,24 @@ registry.registerPath({
     body: jsonBody(tableIssueSchema),
   },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+// GRE-8958: park a blocked task behind its parked blocker.
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/park-behind-blocker",
+  tags: ["issues"],
+  summary: "Park a blocked task behind its parked blocker; it returns to blocked and its agent is woken when the blocker leaves backlog",
+  description: [
+    "Use this only after checking for another way to do the task without the blocker.",
+    "The task must be blocked, and `blockerIssueId` must be one of its blockers that is parked in backlog.",
+    "Agents may call this only for a task assigned to them.",
+  ].join(" "),
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(parkBehindBlockerSchema),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
 });
 
 registry.registerPath({

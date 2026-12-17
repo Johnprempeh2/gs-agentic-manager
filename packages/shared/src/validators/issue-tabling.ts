@@ -12,3 +12,15 @@ export const tableIssueSchema = z.object({
 }).strict();
 
 export type TableIssue = z.infer<typeof tableIssueSchema>;
+
+/**
+ * GRE-8958: body for POST /api/issues/{id}/park-behind-blocker. Parks a
+ * blocked task behind a blocker that is parked in backlog.
+ */
+export const parkBehindBlockerSchema = z.object({
+  blockerIssueId: z.string().uuid(),
+  /** One line: why the task cannot be done another way. */
+  reason: z.string().trim().min(1).max(500),
+}).strict();
+
+export type ParkBehindBlocker = z.infer<typeof parkBehindBlockerSchema>;

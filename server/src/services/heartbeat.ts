@@ -440,6 +440,7 @@ import { createToolGatewayService } from "./tool-gateway.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
+import { isParkedBlockerWake } from "./parked-blocker.js";
 import {
   buildIssueMonitorClearedPatch,
   buildIssueMonitorDeferredPatch,
@@ -674,10 +675,16 @@ import {
   removeChildOutputCaptureFiles,
   unregisterActiveOutputCapture,
   selectPaperclipTaskMarkdown,
+  readOpenBackgroundTasks,
   UNMANAGED_BACKGROUND_TASK_LIVENESS_REASON,
   UNMANAGED_BACKGROUND_TASK_STOP_REASON,
   writePaperclipSkillSyncPreference,
 } from "@greatstone/adapter-utils/server-utils";
+import {
+  BACKGROUND_TASK_ENDED_WAKE_REASON,
+  buildBackgroundTaskEndedNotice,
+  decideBackgroundTaskWake,
+} from "./recovery/background-task-wake.js";
 import { extractSkillMentionIds, isUuidLike } from "@greatstone/shared";
 import { isIssueTabledById } from "./issue-tabling.js";
 import { isPracticeIssueById } from "./practice-issues.js";
@@ -14520,6 +14527,109 @@ export function heartbeatService(
     });
   }
 
+  // GRE-8955: an ACPX run that ended with a background job still open wakes its
+  // agent once on the issue, naming the job. It runs after the issue lock is
+  // released and before disposition repair, so repair sees a live path.
+  async function handleOpenBackgroundTaskWake(
+    run: typeof heartbeatRuns.$inferSelect,
+    agent: typeof agents.$inferSelect,
+  ) {
+    if (run.status !== "succeeded") return;
+    const tasks = readOpenBackgroundTasks(parseObject(run.resultJson));
+    if (tasks.length === 0) return;
+    const context = parseObject(run.contextSnapshot);
+    const issueId =
+      readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
+    if (!issueId) return;
+    const issue = await db
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+        projectId: issues.projectId,
+        status: issues.status,
+        assigneeAgentId: issues.assigneeAgentId,
+        assigneeUserId: issues.assigneeUserId,
+        monitorNextCheckAt: issues.monitorNextCheckAt,
+      })
+      .from(issues)
+      .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+      .then((rows) => rows[0] ?? null);
+    const decision = decideBackgroundTaskWake({ run, issue, tasks });
+    if (decision.kind !== "enqueue" || !issue) {
+      await appendRunEvent(run, {
+        eventType: "lifecycle",
+        stream: "system",
+        level: "info",
+        message: "Background job wake skipped",
+        payload: { reason: decision.kind === "skip" ? decision.reason : "no_issue", tasks },
+      });
+      return;
+    }
+    const [budgetBlock, pauseHold] = await Promise.all([
+      budgets.getInvocationBlock(issue.companyId, run.agentId, {
+        issueId: issue.id,
+        projectId: issue.projectId,
+      }),
+      treeControlSvc.getActivePauseHoldGate(issue.companyId, issue.id),
+    ]);
+    if (budgetBlock || pauseHold) return;
+
+    await db
+      .update(heartbeatRuns)
+      .set({ livenessReason: decision.livenessReason, updatedAt: new Date() })
+      .where(eq(heartbeatRuns.id, run.id));
+    const notice = buildBackgroundTaskEndedNotice({ run, tasks });
+    const comment = await issuesSvc.addComment(
+      issue.id,
+      notice.body,
+      { runId: run.id },
+      {
+        authorType: "system",
+        presentation: notice.presentation,
+        metadata: notice.metadata,
+      },
+    );
+    const wakeRun = await enqueueWakeup(agent.id, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+      payload: {
+        issueId: issue.id,
+        sourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id } : {}),
+      },
+      contextSnapshot: {
+        issueId: issue.id,
+        taskId: issue.id,
+        wakeReason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+        source: "issue.background_task_ended",
+        parentRunId: run.id,
+        backgroundTaskSourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id, wakeCommentId: comment.id } : {}),
+      },
+      idempotencyKey: decision.idempotencyKey,
+      requestedByActorType: "system",
+      requestedByActorId: "heartbeat",
+    });
+    await logActivity(db, {
+      companyId: issue.companyId,
+      actorType: "system",
+      actorId: "heartbeat",
+      agentId: run.agentId,
+      runId: run.id,
+      action: "issue.background_task_wake_queued",
+      entityType: "issue",
+      entityId: issue.id,
+      details: {
+        sourceRunId: run.id,
+        wakeRunId: wakeRun?.id ?? null,
+        backgroundTasks: tasks,
+      },
+    });
+  }
+
   async function handleIssueReviewPathDisposition(
     run: typeof heartbeatRuns.$inferSelect,
   ) {
@@ -18606,6 +18716,7 @@ export function heartbeatService(
       if (
         unresolvedBlockerCount > 0 &&
         !blockedAgentQuestionWake &&
+        !isParkedBlockerWake(context) &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -23229,6 +23340,11 @@ export function heartbeatService(
             .resumeSessionGoalHeartbeat === true,
       });
       if (!conversationSettled) {
+        try {
+          await handleOpenBackgroundTaskWake(livenessRun, agent);
+        } catch (err) {
+          logger.error({ err, runId: livenessRun.id }, "failed to wake the agent for an open background job");
+        }
         await handleIssueReviewPathDisposition(livenessRun);
         if (livenessRun.runtimeMode !== "native") {
           await recovery.reconcileLegacyContinuation(livenessRun.id);
@@ -30773,8 +30889,17 @@ export function heartbeatService(
                 contextSnapshot: enrichedContextSnapshot,
               })));
 
-          if (blockedInteractionWake) {
-            enrichedContextSnapshot.dependencyBlockedInteraction = true;
+          // GRE-8958: a parked-blocker wake asks the agent to find another
+          // way round the open blocker, so it must reach the blocked task.
+          const parkedBlockerWake =
+            dependencyReadiness &&
+            !dependencyReadiness.isDependencyReady &&
+            isParkedBlockerWake(enrichedContextSnapshot);
+
+          if (blockedInteractionWake || parkedBlockerWake) {
+            if (blockedInteractionWake) {
+              enrichedContextSnapshot.dependencyBlockedInteraction = true;
+            }
             enrichedContextSnapshot.unresolvedBlockerIssueIds =
               dependencyReadiness.unresolvedBlockerIssueIds;
             enrichedContextSnapshot.unresolvedBlockerCount =
@@ -30792,7 +30917,8 @@ export function heartbeatService(
             !activeExecutionRun &&
             dependencyReadiness &&
             !dependencyReadiness.isDependencyReady &&
-            !blockedInteractionWake
+            !blockedInteractionWake &&
+            !parkedBlockerWake
           ) {
             await recordExecutionWait(tx as unknown as Db, {
               issueId: issue.id,

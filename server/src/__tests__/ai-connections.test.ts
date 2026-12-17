@@ -727,6 +727,78 @@ describe("managed AI connections", () => {
     }
   });
 
+  // GRE-8963: Connectors said a saved ChatGPT sign-in worked while Codex got
+  // a 401 on it, and the agent switch only said "Run the agent test".
+  describe("a saved subscription sign-in the provider refuses", () => {
+    const refusedProbe = {
+      adapterType: "codex_local", status: "warn" as const, testedAt: new Date(0).toISOString(),
+      checks: [
+        { code: "codex_native_auth_present", level: "info" as const, message: "Logged in as fixture@example.com" },
+        { code: "codex_hello_probe_auth_required", level: "warn" as const, message: "Codex CLI is installed, but authentication is not ready.", detail: "workspace routing discovery unauthorized (401)" },
+      ],
+    };
+    const refusal = "OpenAI refused the saved sign-in (401). Reconnect it in Connectors.";
+    async function setup(userId: string) {
+      const { agentRoutes } = await import("../routes/agents.js");
+      const { requireServerAdapter } = await import("../adapters/index.js");
+      await db.insert(companyMemberships).values({ companyId, principalId: userId, principalType: "user", status: "active", membershipRole: "member" });
+      const id = randomUUID();
+      await db.insert(agents).values({ id, companyId, name: `Codex ${userId}`, adapterType: "codex_local", adapterConfig: { cwd: home } });
+      const token = JSON.stringify({ tokens: { access_token: "fixture-refused", refresh_token: "fixture-refresh", id_token: "fixture-id", account_id: "fixture-account" } });
+      const account = await service.save(companyId, userId, { provider: "openai", method: "subscription", ownership: "personal", name: `ChatGPT ${userId}`, loginSessionId: "fixture", agentIds: [id], allAgents: false }, token);
+      await service.setDefault(companyId, userId, account.grantId);
+      const probe = vi.spyOn(requireServerAdapter("codex_local"), "testEnvironment").mockResolvedValue(structuredClone(refusedProbe));
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => { req.actor = { type: "board", source: "local_implicit", userId, companyIds: [companyId] }; next(); });
+      app.use("/api", agentRoutes(db));
+      app.use((error: { status?: number; message: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(error.status ?? 500).json({ error: error.message }); });
+      const shown = async () => (await service.list(companyId, userId)).find(item => item.id === account.connectionId);
+      return { id, account, probe, app, shown };
+    }
+    const selected = { provider: "openai", method: "subscription", mode: "responsible_user" } as const;
+
+    it("names the refusal on the agent switch and marks the account in Connectors", async () => {
+      const { id, probe, app, shown } = await setup("refused-switch");
+      try {
+        expect(await shown()).toMatchObject({ status: "connected" });
+        const switched = await request(app).patch(`/api/agents/${id}`).send({ runtimeConfig: { aiConnection: selected } });
+        expect(switched.status, JSON.stringify(switched.body)).toBe(422);
+        expect(switched.body.error).toBe(refusal);
+        expect(await shown()).toMatchObject({ status: "needs_attention", unavailableReason: refusal });
+        // The next try is refused up front with the same words, without a probe.
+        const again = await request(app).patch(`/api/agents/${id}`).send({ runtimeConfig: { aiConnection: selected } });
+        expect(again.status).toBe(422);
+        expect(again.body.error).toBe(refusal);
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect((await db.select().from(agents).where(eq(agents.id, id)))[0].runtimeConfig.aiConnection).toBeUndefined();
+      } finally { probe.mockRestore(); }
+    });
+
+    it("marks the account from the agent test as well", async () => {
+      const { probe, app, shown } = await setup("refused-test");
+      try {
+        const tested = await request(app).post(`/api/companies/${companyId}/adapters/codex_local/test-environment`).send({ adapterConfig: { cwd: home }, aiConnection: selected });
+        expect(tested.status, JSON.stringify(tested.body)).toBe(200);
+        expect(tested.body.status).toBe("fail");
+        expect(tested.body.checks).toContainEqual(expect.objectContaining({ code: "ai_connection_sign_in_refused", level: "error", message: refusal }));
+        expect(await shown()).toMatchObject({ status: "needs_attention", unavailableReason: refusal });
+      } finally { probe.mockRestore(); }
+    });
+
+    it("keeps the account connected when a direct provider check still accepts it", async () => {
+      const userId = "refused-but-valid";
+      await db.insert(companyMemberships).values({ companyId, principalId: userId, principalType: "user", status: "active", membershipRole: "member" });
+      const checked = aiConnectionService(db, { checkCredential: async () => "valid" });
+      const account = await checked.save(companyId, userId, { provider: "openai", method: "subscription", ownership: "personal", name: "Still valid", loginSessionId: "fixture", agentIds: [], allAgents: true }, JSON.stringify({ tokens: { access_token: "fixture-valid" } }));
+      await checked.setDefault(companyId, userId, account.grantId);
+      const runtime = await prepareManagedAiRuntime(db, { ...input, adapterType: "codex_local", binding: selected, responsibleUserId: userId, config: {} });
+      await runtime.cleanup();
+      expect(await checked.recordSignInRefused({ companyId, connectionId: account.connectionId, grantId: account.grantId, identity: runtime.identity, message: refusal })).toBe(false);
+      expect((await checked.list(companyId, userId)).find(item => item.id === account.connectionId)).toMatchObject({ status: "connected" });
+    });
+  });
+
   it("creates and hires agents with an authorized restricted shared connection", async () => {
     const { agentRoutes } = await import("../routes/agents.js");
     await db.update(companies).set({ requireBoardApprovalForNewAgents: false }).where(eq(companies.id, companyId));
