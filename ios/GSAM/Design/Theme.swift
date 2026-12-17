@@ -183,28 +183,8 @@ private extension Font.TextStyle {
 
 // MARK: Shared pieces
 
-/// A stable tint per name, so clients and people are told apart at a glance.
-/// A fixed hash (FNV-1a), not `Hasher`: that is seeded per launch.
-enum AvatarTint {
-    /// Disc and letters, by day and by night: pastel and deep ink, or deep and bright.
-    /// emerald, lime, teal, amber, slate, clay.
-    static let palette: [(lightFill: UInt32, lightInk: UInt32, darkFill: UInt32, darkInk: UInt32)] = [
-        (0xD3EBDD, 0x1B5039, 0x163A2A, 0x7EE0A8),
-        (0xE8F7BD, 0x3D5000, 0x2C380A, 0xC8FF00),
-        (0xCDEDEA, 0x0B5E57, 0x103A37, 0x5EEAD4),
-        (0xF8E6C4, 0x744600, 0x3B2C0F, 0xFBBF24),
-        (0xDDE2E6, 0x33404B, 0x262D33, 0xC4CDD5),
-        (0xF4DCD2, 0x7A3420, 0x3D2219, 0xF4A58A),
-    ]
-
-    static func index(for name: String) -> Int {
-        var hash: UInt32 = 2_166_136_261
-        for byte in name.lowercased().utf8 {
-            hash = (hash ^ UInt32(byte)) &* 16_777_619
-        }
-        return Int(hash % UInt32(palette.count))
-    }
-
+/// Fill and ink as colours; the palette is in GSAMNotify/AgentMessageSender.swift.
+extension AvatarTint {
     static func fill(for name: String) -> Color {
         let tint = palette[index(for: name)]
         return Color(uiColor: GS.dynamicUI(light: tint.lightFill, dark: tint.darkFill))
@@ -272,11 +252,7 @@ struct Avatar: View {
         }
     }
 
-    private var initials: String {
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "-" }).prefix(2)
-        let letters = words.compactMap(\.first).map(String.init).joined()
-        return letters.isEmpty ? "?" : letters.uppercased()
-    }
+    private var initials: String { AvatarTint.initials(name) }
 }
 
 /// A slow comet of light around an agent that is working. Still (a plain
