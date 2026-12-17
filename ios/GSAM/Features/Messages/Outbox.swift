@@ -262,6 +262,7 @@ struct OutboxStatusLabel: View {
                     .frame(minHeight: 44)
             }
             .accessibilityHint("Shows why")
+            .sensoryFeedback(.warning, trigger: showingReason) { _, new in new }
             .alert("Couldn't send", isPresented: $showingReason) {
                 Button("Delete", role: .destructive, action: onDelete)
                 Button("OK", role: .cancel) {}

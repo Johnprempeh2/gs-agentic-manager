@@ -65,6 +65,7 @@ struct ReviewView: View {
         } message: {
             Text(model.actionError ?? "")
         }
+        .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
     }
 
     // MARK: Parts
@@ -327,6 +328,7 @@ struct RequestChangesSheet: View {
                     }
                 }
             }
+            .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
             .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -443,7 +445,19 @@ struct MarkdownDocument: View {
 }
 
 extension View {
-    /// A short note at the bottom that goes away on its own.
+    /// A review card's full-screen review. `onDone` hears the toast once a verdict went.
+    func reviewCover(_ decision: Binding<CompanyDecision?>, session: Session,
+                     onSessionEnded: @escaping @MainActor () -> Void, onDone: @escaping (String) -> Void) -> some View {
+        fullScreenCover(item: decision) { decision in
+            ReviewView(
+                model: ReviewModel(company: decision.company, decision: decision, session: session, onSessionEnded: onSessionEnded),
+                onDone: onDone
+            )
+        }
+    }
+
+    /// A short note at the bottom that goes away on its own, with the success tap
+    /// (it only shows once a verdict went).
     func reviewToast(_ message: Binding<String?>) -> some View {
         overlay(alignment: .bottom) {
             if let text = message.wrappedValue {
@@ -466,5 +480,6 @@ extension View {
             }
         }
         .animation(.snappy, value: message.wrappedValue)
+        .sensoryFeedback(.success, trigger: message.wrappedValue) { _, new in new != nil }
     }
 }

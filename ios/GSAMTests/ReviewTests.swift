@@ -118,17 +118,15 @@ import Testing
     @Test func aReviewCardOpensTheReviewScreenInsteadOfABareApprove() throws {
         let card = try decision(Self.card()).card
         #expect(card.opensReview)
-        #expect(card.decisionsPrimary?.id == DecisionCard.reviewActionId)
-        #expect(card.decisionsPrimary?.type == "review")
-        #expect(card.decisionsOtherActions.map(\.id) == ["approve", "request_changes"])
-        // Elsewhere (Today, Triage, Siri) the card's own yes stays.
-        #expect(card.primaryAction?.id == "approve")
+        #expect(card.primaryAction?.id == DecisionCard.reviewActionId)
+        #expect(card.primaryAction?.type == "review")
+        #expect(card.otherActions.map(\.id) == ["approve", "request_changes"])
     }
 
     @Test func anApprovalOrAReviewWithNoVerdictIsNotAReview() throws {
         let approval = try decision(DecisionsTests.card(id: "a", severity: "high", at: "2026-12-15T12:00:00.000Z", actions: "[\(DecisionsTests.approve)]")).card
         #expect(!approval.opensReview)
-        #expect(approval.decisionsPrimary?.id == "approve")
+        #expect(approval.primaryAction?.id == "approve")
 
         let waitingOnSomeoneElse = try decision(Self.card(actions: "[]")).card
         #expect(!waitingOnSomeoneElse.opensReview)

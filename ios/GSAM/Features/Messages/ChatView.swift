@@ -154,11 +154,13 @@ struct ChatView: View {
                 }
             }
         }
+        .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
         .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(recorder.error ?? "")
         }
+        .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
         .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -169,7 +171,7 @@ struct ChatView: View {
         // Typing takes over from the voice.
         .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }
         .toolbar(.hidden, for: .tabBar)
-        .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
+        .sensoryFeedback(.success, trigger: sentCount)
         // Links in messages (and the task card) open in the app, not Safari;
         // the presenter outside keeps the system handler for what is left.
         .environment(\.openURL, OpenURLAction { url in

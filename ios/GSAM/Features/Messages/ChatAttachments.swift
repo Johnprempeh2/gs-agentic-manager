@@ -96,6 +96,7 @@ struct ChatAttachButton: View {
             }
             .ignoresSafeArea()
         }
+        .sensoryFeedback(.warning, trigger: error) { _, new in new != nil }
         .alert("Not attached", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -199,6 +200,7 @@ struct MessageAttachments: View {
             }
         }
         .quickLookPreview($preview)
+        .sensoryFeedback(.warning, trigger: failed) { _, new in new }
         .alert("Could not open it", isPresented: $failed) { Button("OK", role: .cancel) {} }
     }
 

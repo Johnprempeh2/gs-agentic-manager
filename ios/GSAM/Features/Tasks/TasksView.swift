@@ -57,6 +57,7 @@ struct TasksView: View {
                         path.append(row)
                     }
                 }
+                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
                 .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -81,6 +82,7 @@ struct TasksView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: model.filter)
                 .controlSize(.large)
             }
             .listRowBackground(GS.background)

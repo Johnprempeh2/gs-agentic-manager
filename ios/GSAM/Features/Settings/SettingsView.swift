@@ -108,6 +108,7 @@ struct SettingsView: View {
                         ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: appearance)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }

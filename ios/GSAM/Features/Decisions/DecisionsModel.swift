@@ -209,10 +209,11 @@ extension DecisionCard {
     /// Options that stop or table the task: never the default (John, 17 Dec 2026).
     static let taskEndingActionIds: Set<String> = ["cancel_task", "not_now"]
 
-    /// The one filled button: Answer on a question, else the agent's recommendation,
-    /// else Approve, else the first request action that does not end or table the task.
+    /// The one filled button: Answer on a question, Review on a review card, else the
+    /// agent's recommendation, else Approve, else the first request action that does not end or table the task.
     var primaryAction: DecisionCardAction? {
         if questionRef != nil { return .answerQuestions }
+        if opensReview { return .review }
         let usable = actions.filter { $0.disabledReason == nil && !Self.taskEndingActionIds.contains($0.id) }
         if let recommended = recommendation?.actionId, let match = usable.first(where: { $0.id == recommended }) {
             return match

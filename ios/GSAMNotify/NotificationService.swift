@@ -3,7 +3,8 @@ import UIKit
 import UserNotifications
 
 /// Shows an agent's chat message like iMessage: the agent's face and name,
-/// grouped by chat. Anything else, or any failure, is delivered as sent.
+/// grouped by chat. A decision push for a review card loses its one-tap
+/// Approve (Review opens the app). Anything else, or any failure, is delivered as sent.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
@@ -15,6 +16,13 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         lock.withLock {
             self.contentHandler = contentHandler
             original = content
+        }
+        if content.categoryIdentifier == Self.decisionCategory {
+            work = Task { [weak self] in
+                guard let self, let content = lock.withLock({ self.original }) else { return }
+                finish(await Self.reviewChecked(content))
+            }
+            return
         }
         guard let sender = AgentMessageSender(userInfo: content.userInfo, category: content.categoryIdentifier) else {
             return finish(content)
@@ -39,6 +47,25 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             return contentHandler
         }
         if let handler, let content { handler(content) }
+    }
+
+    /// The server's decision push (DecisionAlerts.remoteCategory).
+    static let decisionCategory = "GSAM_DECISION"
+
+    /// The card read fresh (5 s): a review card gets the review category, so no Approve.
+    private static func reviewChecked(_ content: UNNotificationContent) async -> UNNotificationContent {
+        let info = content.userInfo
+        guard let cardId = info["cardId"] as? String, let companyId = info["companyId"] as? String,
+              let credential = WidgetCredential.read(),
+              let card = await WidgetActionRunner.card(
+                  cardId: cardId, companyId: companyId, server: credential.server, token: credential.token,
+                  send: { var request = $0; request.timeoutInterval = 5; return try await URLSession.shared.data(for: request) }
+              ),
+              card.opensReview,
+              let updated = content.mutableCopy() as? UNMutableNotificationContent
+        else { return content }
+        updated.categoryIdentifier = ReviewCard.notificationCategory
+        return updated
     }
 
     /// The gem from the server, signed in as the app; initials when there is none.

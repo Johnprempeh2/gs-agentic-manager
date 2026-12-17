@@ -45,14 +45,9 @@ struct DecisionsView: View {
             .fullScreenCover(isPresented: $showsTriage) {
                 TriageView(model: model, session: session)
             }
-            .fullScreenCover(item: $reviewing) { decision in
-                ReviewView(
-                    model: ReviewModel(company: decision.company, decision: decision, session: session, onSessionEnded: model.onSessionEnded)
-                ) { message in
-                    decidedCount += 1
-                    toast = message
-                    Task { await model.load() }
-                }
+            .reviewCover($reviewing, session: session, onSessionEnded: model.onSessionEnded) { message in
+                toast = message
+                Task { await model.load() }
             }
             .reviewToast($toast)
             .task {
@@ -89,6 +84,7 @@ struct DecisionsView: View {
         .onDisappear { model.flush() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .sensoryFeedback(.success, trigger: decidedCount)
+        .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
     }
 
     /// One ScrollView from the first frame so the large title stays large;
@@ -150,7 +146,7 @@ struct DecisionsView: View {
         if #available(iOS 27, *) {
             card
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if let primary = decision.card.decisionsPrimary, primary.type == "request", primary.input == nil {
+                    if let primary = decision.card.primaryAction, primary.type == "request", primary.input == nil {
                         Button(primary.label, systemImage: "checkmark") { handle(primary, on: decision) }
                             .tint(SwipeContainer.emerald)
                     }
@@ -197,6 +193,7 @@ struct DecisionsView: View {
         guard let decision = model.phoneCards.first(where: { $0.card.id == id }) else { return }
         expandedId = decision.id
         if decision.card.questionRef != nil { pending = PendingInput(decision: decision, action: .answerQuestions) }
+        else if decision.card.opensReview { reviewing = decision }
     }
 
         private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
@@ -293,7 +290,7 @@ struct DecisionCardView: View {
             .buttonStyle(.plain)
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
             .accessibilityActions {
-                if card.atDesk == nil, let primary = card.decisionsPrimary {
+                if card.atDesk == nil, let primary = card.primaryAction {
                     Button(primary.label) { onAction(primary) }
                 }
                 if let notNow = card.notNowAction {
@@ -303,10 +300,10 @@ struct DecisionCardView: View {
 
             if isExpanded {
                 details
-            } else if card.atDesk == nil, card.decisionsPrimary != nil || card.notNowAction != nil {
+            } else if card.atDesk == nil, card.primaryAction != nil || card.notNowAction != nil {
                 // One tap decides or snoozes; the rest is behind Details.
                 row {
-                    if let primary = card.decisionsPrimary { primaryButton(primary) }
+                    if let primary = card.primaryAction { primaryButton(primary) }
                     if let notNow = card.notNowAction { secondaryButton(notNow) }
                     if !isLarge { Spacer(minLength: 0) }
                     Button(action: onToggle) {
@@ -432,16 +429,16 @@ struct DecisionCardView: View {
 
     private var actions: some View {
         row {
-            if let primary = card.decisionsPrimary {
+            if let primary = card.primaryAction {
                 primaryButton(primary)
             }
             if let notNow = card.notNowAction {
                 secondaryButton(notNow)
             }
             if !isLarge { Spacer(minLength: 0) }
-            if !card.decisionsOtherActions.isEmpty {
+            if !card.otherActions.isEmpty {
                 Menu {
-                    ForEach(card.decisionsOtherActions) { action in
+                    ForEach(card.otherActions) { action in
                         Button {
                             onAction(action)
                         } label: {
@@ -657,6 +654,7 @@ private struct DeskCommandActions: View {
         .foregroundStyle(GS.primary)
         .buttonStyle(.plain)
         .frame(minHeight: 44)
+        .sensoryFeedback(.warning, trigger: remindError) { _, new in new != nil }
         .alert("No reminder set", isPresented: Binding(get: { remindError != nil }, set: { if !$0 { remindError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

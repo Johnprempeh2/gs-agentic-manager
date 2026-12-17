@@ -89,6 +89,9 @@ private struct BoardColumn: View {
     let model: TasksModel
     let onMove: (TaskRow, String) -> Void
     @State private var targeted = false
+    /// Counted for the light taps when a card is picked up and dropped.
+    @State private var pickups = 0
+    @State private var drops = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -120,8 +123,11 @@ private struct BoardColumn: View {
         .dropDestination(for: String.self) { ids, _ in
             let rows = ids.compactMap { model.row(id: $0) }.filter { $0.task.status != column.status }
             rows.forEach { onMove($0, column.status) }
+            if !rows.isEmpty { drops += 1 }
             return !rows.isEmpty
         } isTargeted: { targeted = $0 }
+        .sensoryFeedback(.impact(weight: .light), trigger: pickups)
+        .sensoryFeedback(.impact(weight: .light), trigger: drops)
     }
 
     private var header: some View {
@@ -171,7 +177,11 @@ private struct BoardColumn: View {
             BoardCard(row: row, showsCompany: showsCompany)
         }
         .buttonStyle(.plain)
-        .draggable(row.id) {
+        // onDrag, not draggable: its item closure runs at pickup, for the tap.
+        .onDrag {
+            pickups += 1
+            return NSItemProvider(object: row.id as NSString)
+        } preview: {
             BoardCard(row: row, showsCompany: showsCompany)
                 .frame(width: 260)
         }

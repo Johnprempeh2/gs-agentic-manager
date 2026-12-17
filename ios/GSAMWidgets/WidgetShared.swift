@@ -96,6 +96,20 @@ enum LockText {
     }
 }
 
+/// The one rule for a deliverable review card, shared by the app
+/// (DecisionCard.opensReview), the widgets and the notification extension:
+/// it opens the review screen, never a one-tap Approve.
+enum ReviewCard {
+    /// The notification category for a review card: Review opens the app, no Approve.
+    static let notificationCategory = "GSAM_DECISION_REVIEW"
+
+    /// A review (by kind or by its review row) of a task, with a verdict the
+    /// server offers this person (`verdictIds`: enabled request actions).
+    static func opensReview(kind: String?, hasReviewItem: Bool, hasTask: Bool, verdictIds: [String]) -> Bool {
+        (kind == "review" || hasReviewItem) && hasTask && verdictIds.contains { $0 == "approve" || $0 == "request_changes" }
+    }
+}
+
 /// Just enough of the Decisions feed for a widget.
 struct WCard: Decodable, Sendable {
     struct Action: Decodable, Sendable {
@@ -136,6 +150,16 @@ struct WCard: Decodable, Sendable {
     let actions: [Action]
     let atDesk: AnyJSON?
     var items: [Item]? = nil
+    var task: AnyJSON? = nil
+
+    /// A review card: Review opens the app, as DecisionCard.opensReview.
+    var opensReview: Bool {
+        ReviewCard.opensReview(
+            kind: kind, hasReviewItem: (items ?? []).contains { $0.sourceKind == "review" },
+            hasTask: task != nil && task != .null,
+            verdictIds: actions.filter { $0.type == "request" && $0.disabledReason == nil }.map(\.id)
+        )
+    }
 
     /// The agent asked questions: answered in the app (DecisionCard.questionRef).
     var isQuestion: Bool {
@@ -159,9 +183,9 @@ struct WCard: Decodable, Sendable {
     }
 
     /// The yes a widget may send in one tap: a plain request with nothing to
-    /// type that the app would not confirm first. Questions open the app.
+    /// type that the app would not confirm first. Questions and reviews open the app.
     var widgetOneTap: Action? {
-        guard !isQuestion, !needsConfirmation, let pick = primary, pick.isPlainRequest else { return nil }
+        guard !isQuestion, !opensReview, !needsConfirmation, let pick = primary, pick.isPlainRequest else { return nil }
         return pick
     }
 
@@ -211,9 +235,7 @@ enum WidgetActionRunner {
         }
         func ok(_ response: URLResponse) -> Bool { (200 ..< 300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) }
 
-        guard let (data, response) = try? await send(request("GET", "/companies/\(companyId)/decisions-feed")), ok(response),
-              let feed = try? JSONDecoder().decode(WFeed.self, from: data),
-              let action = feed.cards.first(where: { $0.id == cardId })?.widgetAction(actionId)
+        guard let action = await card(cardId: cardId, companyId: companyId, server: server, token: token, send: send)?.widgetAction(actionId)
         else { return false }
         let requestId = UUID().uuidString.lowercased()
         for step in action.requests {
@@ -222,6 +244,18 @@ enum WidgetActionRunner {
             guard let (_, response) = try? await send(request(step.method, step.path, body: body)), ok(response) else { return false }
         }
         return true
+    }
+}
+
+extension WidgetActionRunner {
+    /// One card from its company's feed, read fresh; nil when it is gone or unreachable.
+    static func card(cardId: String, companyId: String, server: URL, token: String, send: Send) async -> WCard? {
+        var request = URLRequest(url: server.appending(path: "/api/companies/\(companyId)/decisions-feed"), timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await send(request), (200 ..< 300).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
+              let feed = try? JSONDecoder().decode(WFeed.self, from: data)
+        else { return nil }
+        return feed.cards.first { $0.id == cardId }
     }
 }
 

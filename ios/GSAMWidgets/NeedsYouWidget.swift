@@ -254,7 +254,7 @@ struct NeedsYouView: View {
         }
     }
 
-    /// Answer opens the app; a plain low-stakes yes and Not now go from here.
+    /// Answer and Review open the app; a plain low-stakes yes and Not now go from here.
     /// High and critical open the app, as the app asks before those.
     @ViewBuilder private func buttons(_ top: WCard) -> some View {
         let company = data.topCompanyId ?? ""
@@ -262,6 +262,9 @@ struct NeedsYouView: View {
             if top.isQuestion {
                 Link(destination: DeepLink.decisions.url) { pill("Answer", filled: true) }
                     .accessibilityLabel("Answer: \(top.title)")
+            } else if top.opensReview {
+                Link(destination: DeepLink.decision(top.id).url) { pill("Review", filled: true) }
+                    .accessibilityLabel("Review: \(top.title)")
             } else if let action = top.widgetOneTap {
                 Button(intent: WidgetDecisionIntent(cardId: top.id, companyId: company, actionId: action.id)) {
                     pill(action.label, filled: true)

@@ -74,7 +74,7 @@ import UserNotifications
 
     @Test func registersReplyAndServerDecisionCategories() {
         let categories = Dictionary(uniqueKeysWithValues: DecisionAlerts.allCategories.map { ($0.identifier, $0) })
-        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_AGENT_MESSAGE"])
+        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE"])
         #expect(categories["GSAM_DECISION"]?.actions.map(\.identifier) == ["APPROVE", "NOT_NOW", "OPEN"])
         #expect(categories["GSAM_DECISION"]?.actions.first?.options.contains(.authenticationRequired) == true)
         let reply = categories["GSAM_AGENT_MESSAGE"]?.actions.first as? UNTextInputNotificationAction

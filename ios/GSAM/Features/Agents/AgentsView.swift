@@ -53,6 +53,7 @@ struct AgentsView: View {
                         showsCompany: session.companies.count > 1
                     )
                 }
+                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
                 .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: {

@@ -148,7 +148,10 @@ struct SiriCommands: Sendable {
 
     // MARK: "Approve the top decision in GSAM"
 
-    /// The decision one tap can settle, most severe first, or nil.
+    /// What Siri says instead of approving a review card: it needs looking at.
+    static let reviewRefusal = "Open GSAM to review it."
+
+    /// The decision one tap can settle (or a review, which Siri refuses), most severe first, or nil.
     func topApprovable() async throws -> CompanyDecision? {
         let client = client
         let perCompany = try await forEachCompany { company in
@@ -156,12 +159,14 @@ struct SiriCommands: Sendable {
         }
         let all = perCompany.flatMap { entry in entry.result.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }
         return DecisionsModel.ordered(all).first {
-            $0.card.atDesk == nil && $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request"
+            $0.card.atDesk == nil && ($0.card.opensReview || $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request")
         }
     }
 
+    /// Approves the card. Never a review card: that needs looking at first.
     func approve(_ decision: CompanyDecision) async throws -> String {
-        guard let action = decision.card.primaryAction else { return "There is nothing to approve." }
+        if decision.card.opensReview { return "\(Self.sentence(decision.card.title)) \(Self.reviewRefusal)" }
+        guard let action = decision.card.primaryAction, action.type == "request" else { return "There is nothing to approve." }
         let requestId = UUID().uuidString.lowercased()
         for request in action.requests {
             var body = request.body

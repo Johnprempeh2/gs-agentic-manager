@@ -47,21 +47,17 @@ extension DecisionCard {
         actions.first { $0.id == "request_changes" && $0.type == "request" && $0.disabledReason == nil }
     }
 
-    /// A review card opens the review screen instead of a bare Approve.
+    /// A review card opens the review screen instead of a bare Approve,
+    /// everywhere: Decisions, Today, Triage, alerts, widgets and Siri (ReviewCard, the one rule).
     var opensReview: Bool {
-        (kind == "review" || reviewItem != nil) && task != nil && (approveAction != nil || requestChangesAction != nil)
+        ReviewCard.opensReview(
+            kind: kind, hasReviewItem: reviewItem != nil, hasTask: task != nil,
+            verdictIds: [approveAction, requestChangesAction].compactMap { $0?.id }
+        )
     }
 
     /// The app's own Review button for a review card: opens the review screen, sends nothing.
     static let reviewActionId = "review_deliverable"
-
-    /// Decisions' filled button: Review on a review card, else the card's own.
-    var decisionsPrimary: DecisionCardAction? { opensReview ? .review : primaryAction }
-
-    /// Decisions' More menu: on a review card the verdicts stay there too.
-    var decisionsOtherActions: [DecisionCardAction] {
-        opensReview ? actions.filter { $0.id != notNowAction?.id } : otherActions
-    }
 }
 
 extension DecisionCardAction {

@@ -72,6 +72,7 @@ struct AgentDetailView: View {
             )
             .environment(\.gsamClient, session.client)
         }
+        .sensoryFeedback(.warning, trigger: leadError) { _, new in new != nil }
         .alert("Lead not changed", isPresented: Binding(get: { leadError != nil }, set: { if !$0 { leadError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

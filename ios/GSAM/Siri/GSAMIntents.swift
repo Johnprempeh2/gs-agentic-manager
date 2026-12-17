@@ -89,6 +89,10 @@ struct ApproveTopIntent: AppIntent {
         guard let top = try await SiriCommands.spoken({ try await commands.topApprovable() }) else {
             return .result(dialog: "Nothing is waiting for a one-tap yes.")
         }
+        // A review is never approved by voice: no confirmation, just where to do it.
+        if top.card.opensReview {
+            return .result(dialog: "\(try await commands.approve(top))")
+        }
         let label = top.card.primaryAction?.label ?? "Approve"
         try await requestConfirmation(dialog: "\(label) \(top.card.title)?")
         let reply = try await SiriCommands.spoken { try await commands.approve(top) }
