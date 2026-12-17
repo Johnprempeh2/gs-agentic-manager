@@ -11,6 +11,7 @@ struct GSAMWidgetBundle: WidgetBundle {
         PulseWidget()
         TeamWidget()
         AskLeadControl()
+        PlayBriefingControl()
         AgentLiveActivity()
     }
 }
@@ -81,7 +82,6 @@ struct NeedsYouWidget: Widget {
         StaticConfiguration(kind: "NeedsYou", provider: NeedsYouProvider()) { entry in
             NeedsYouView(entry: entry)
                 .containerBackground(for: .widget) { WidgetBackground() }
-                .widgetURL(DeepLink.decisions.url)
         }
         .configurationDisplayName("Needs you")
         .description("What your agents are waiting on, with one-tap Approve.")
@@ -95,7 +95,6 @@ struct ApprovalsWidget: Widget {
         StaticConfiguration(kind: "Approvals", provider: NeedsYouProvider(approvals: true)) { entry in
             NeedsYouView(entry: entry)
                 .containerBackground(for: .widget) { WidgetBackground() }
-                .widgetURL(DeepLink.decisions.url)
         }
         .configurationDisplayName("Approvals")
         .description("Approvals waiting on you. Low-stakes ones approve in one tap.")
@@ -133,30 +132,61 @@ struct NeedsYouView: View {
     private var data: NeedsYou { entry.data }
     private var noun: String { entry.approvals ? (data.count == 1 ? "approval" : "approvals") : (data.count == 1 ? "decision" : "decisions") }
 
+    /// The rectangular widget opens its top card; the rest open Decisions.
+    private var link: URL {
+        if family == .accessoryRectangular, let top = data.top { return DeepLink.decision(top.id).url }
+        return DeepLink.decisions.url
+    }
+
+    private var problem: String? {
+        if !data.signedIn { return "Sign in to GSAM" }
+        if data.failed { return "Can't reach GSAM" }
+        return nil
+    }
+
     var body: some View {
+        content.widgetURL(link)
+    }
+
+    @ViewBuilder private var content: some View {
         switch family {
         case .accessoryCircular:
+            // A ring that fills as decisions pile up (full at 10), the count inside.
             ZStack {
                 AccessoryWidgetBackground()
-                VStack(spacing: -2) {
-                    Text("\(data.count)").font(W.font(22))
-                    Image(systemName: entry.approvals ? "checkmark.seal" : "checklist").font(.system(size: 10, weight: .semibold))
+                Gauge(value: Double(min(data.count, 10)), in: 0 ... 10) {
+                    Image(systemName: entry.approvals ? "checkmark.seal" : "checklist")
+                } currentValueLabel: {
+                    VStack(spacing: -1) {
+                        Image(systemName: entry.approvals ? "checkmark.seal" : "checklist").font(.system(size: 9, weight: .semibold))
+                        Text("\(data.count)").font(W.font(17)).minimumScaleFactor(0.6)
+                    }
                 }
+                .gaugeStyle(.accessoryCircularCapacity)
+                .widgetAccentable()
             }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(data.count) \(noun) need you")
         case .accessoryRectangular:
+            let text = LockText.rectangular(count: data.count, top: data.top?.title)
+            // "2 waiting" over the top card's title; "Nothing needs you" alone.
+            let head = problem == nil ? (text.detail ?? text.title) : "GSAM"
+            let line = problem ?? (text.detail == nil ? nil : text.title)
             VStack(alignment: .leading, spacing: 1) {
-                Text(data.count == 0 ? "All clear" : entry.approvals ? "\(data.count) to approve" : "\(data.count) need\(data.count == 1 ? "s" : "") you")
-                    .font(W.font(15))
-                    .widgetAccentable()
-                Text(data.top?.title ?? (data.signedIn ? "No agent is waiting." : "Open GSAM to sign in."))
-                    .font(W.font(12, "Montserrat-Medium"))
-                    .lineLimit(2)
+                Label {
+                    Text(head).font(W.font(13, "Montserrat-SemiBold"))
+                } icon: {
+                    Image(systemName: entry.approvals ? "checkmark.seal" : "checklist")
+                }
+                .widgetAccentable()
+                if let line {
+                    Text(line).font(W.font(14)).lineLimit(2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
         case .accessoryInline:
-            Label(data.count == 0 ? "GSAM: all clear" : "GSAM: \(data.count) need you", systemImage: "checklist")
+            Label(problem ?? LockText.inline(decisions: data.count), systemImage: "checklist")
         case .systemMedium:
             medium
         default:

@@ -10,6 +10,12 @@ import Foundation
 /// `gsam://agent/lead` means the lead agent, whoever it is.
 enum DeepLink: Equatable, Sendable {
     case decisions, inbox, messages, tasks, today
+    /// Today, playing "Your briefing".
+    case briefing
+    /// Tasks, with New task open.
+    case newTask
+    /// Decisions, opened on one card.
+    case decision(String)
     case agent(String)
     /// A group or direct chat, by its task id.
     case chat(String)
@@ -24,6 +30,11 @@ enum DeepLink: Equatable, Sendable {
         case "inbox": self = .inbox
         case "messages": self = .messages
         case "tasks": self = .tasks
+        case "briefing": self = .briefing
+        case "new-task": self = .newTask
+        case "decision":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .decision($0) } ?? .decisions
         case "open":
             let href = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "href" }?.value
             self = href.map { .open($0) } ?? .today
@@ -44,6 +55,10 @@ enum DeepLink: Equatable, Sendable {
         case .messages: URL(string: "gsam://messages")!
         case .tasks: URL(string: "gsam://tasks")!
         case .today: URL(string: "gsam://today")!
+        case .briefing: URL(string: "gsam://briefing")!
+        case .newTask: URL(string: "gsam://new-task")!
+        case let .decision(id):
+            URL(string: "gsam://decision/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
         case let .agent(id):
             URL(string: "gsam://agent/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? DeepLink.lead)")!
         case let .chat(id):
@@ -55,6 +70,24 @@ enum DeepLink: Equatable, Sendable {
                 return parts.url!
             }()
         }
+    }
+}
+
+/// The words on the Lock Screen widgets. Pure, so the tests can check them.
+enum LockText {
+    /// "3 decisions · 2 working", "1 decision", "All clear · 2 working".
+    static func inline(decisions: Int, working: Int? = nil) -> String {
+        let head = decisions == 0 ? "All clear" : decisions == 1 ? "1 decision" : "\(decisions) decisions"
+        guard let working, working > 0 else { return head }
+        return "\(head) · \(working) working"
+    }
+
+    /// The top decision's title and "N waiting", or "Nothing needs you".
+    static func rectangular(count: Int, top: String?) -> (title: String, detail: String?) {
+        guard count > 0 else { return ("Nothing needs you", nil) }
+        let title = top?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        let short = title.count > 80 ? title.prefix(79).trimmingCharacters(in: .whitespaces) + "…" : title
+        return (short.isEmpty ? "Decisions" : short, "\(count) waiting")
     }
 }
 

@@ -71,8 +71,12 @@ struct HomeView: View {
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .task { await Spotlight.indexProjects(session) }
-        // gsam://decisions, gsam://agent/<id>, gsam://today… from widgets and Shortcuts.
-        .onOpenURL { open(DeepLink(url: $0)) }
+        // A link or quick action, including one that came in while signing in (RootView takes the URLs).
+        .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { _, link in
+            guard let link else { return }
+            NotificationRouter.shared.pendingLink = nil
+            open(link)
+        }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             if let link = Spotlight.link(from: activity) { open(link) }
@@ -119,6 +123,15 @@ struct HomeView: View {
         case .messages: tab = .messages
         case .tasks: tab = .tasks
         case .today: tab = .today
+        case .briefing:
+            tab = .today
+            BriefingPlayer.shared.start(client: session.client)
+        case .newTask:
+            tasks.opensNewTask = true
+            tab = .tasks
+        case let .decision(id):
+            NotificationRouter.shared.openCardId = id
+            tab = .needsYou
         case let .agent(id):
             messages.pendingAgentId = id
             tab = .messages

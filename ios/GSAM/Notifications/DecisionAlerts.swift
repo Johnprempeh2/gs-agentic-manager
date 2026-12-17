@@ -181,6 +181,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var openDecisions = 0
     /// The card a tapped notification is about; Decisions opens it (a question in its Answer sheet) and clears it.
     var openCardId: String?
+    /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
+    /// HomeView opens it once it shows, so one picked while signing in still lands.
+    var pendingLink: DeepLink?
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,

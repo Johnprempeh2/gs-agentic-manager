@@ -56,6 +56,8 @@ final class TasksModel {
     var filter: Filter = .active
     var search = ""
     var actionError: String?
+    /// Set by gsam://new-task; TasksView opens New task and clears it.
+    var opensNewTask = false
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
