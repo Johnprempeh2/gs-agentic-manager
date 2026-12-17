@@ -2158,6 +2158,38 @@ describe("renderPaperclipWakePrompt", () => {
     expect(prompt).toContain("say what you did in a comment.");
   });
 
+  // GRE-8958
+  it("asks the agent of a task whose blocker was parked to look for another way first", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_parked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Omni sync", status: "blocked" },
+      unresolvedBlockerSummaries: [
+        { id: "blocker-1", identifier: "PAP-1015", title: "Omni contract", status: "backlog", priority: "medium" },
+      ],
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_parked");
+    expect(prompt).toContain("Look for another way first");
+    expect(prompt).toContain("/park-behind-blocker");
+    expect(prompt).toContain("- open blockers: PAP-1015 Omni contract (backlog) id blocker-1");
+  });
+
+  it("tells the agent of a task brought back from behind a parked blocker that it waits again", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_unparked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Omni sync", status: "blocked" },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_unparked");
+    expect(prompt).toContain("this task is back in blocked and waits on it again");
+  });
+
   it("tells an agent asked a question how to answer it", () => {
     const prompt = renderPaperclipWakePrompt({
       reason: "agent_question",
