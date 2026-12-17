@@ -22,11 +22,6 @@ export const companies = pgTable(
      * paused agent is skipped when read, and the lead agent is used instead.
      */
     defaultChatAgentId: uuid("default_chat_agent_id"),
-    /**
-     * Lets owners and admins read, never write, other people's chats with
-     * agents (GRE-8949). Off: each chat is private to its owner.
-     */
-    agentChatOversight: boolean("agent_chat_oversight").notNull().default(false),
     requireBoardApprovalForNewAgents: boolean("require_board_approval_for_new_agents")
       .notNull()
       .default(false),

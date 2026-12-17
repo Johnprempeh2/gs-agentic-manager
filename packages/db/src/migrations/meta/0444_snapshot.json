@@ -13319,13 +13319,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "agent_chat_oversight": {
-          "name": "agent_chat_oversight",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "require_board_approval_for_new_agents": {
           "name": "require_board_approval_for_new_agents",
           "type": "boolean",

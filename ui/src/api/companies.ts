@@ -112,7 +112,6 @@ export const companiesApi = {
         | "logoAssetId"
         | "minimumWageHourlyCents"
         | "defaultChatAgentId"
-        | "agentChatOversight"
       >
     >,
   ) => api.patch<Company>(`/companies/${companyId}`, data),

@@ -5,11 +5,6 @@ import type { AgentApiKeyScope } from "@greatstone/shared";
 declare global {
   namespace Express {
     interface Request {
-      /**
-       * Companies that let owners and admins read other people's agent chats
-       * (GRE-8949). Missing means none: every chat is private to its owner.
-       */
-      agentChatOversightCompanyIds?: ReadonlySet<string>;
       actor: {
         type: "board" | "agent" | "none";
         userId?: string;

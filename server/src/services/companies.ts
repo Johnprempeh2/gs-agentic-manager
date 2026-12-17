@@ -174,7 +174,6 @@ export function companyService(db: Db) {
     minimumWageHourlyCents: companies.minimumWageHourlyCents,
     defaultResponsibleUserId: companies.defaultResponsibleUserId,
     defaultChatAgentId: companies.defaultChatAgentId,
-    agentChatOversight: companies.agentChatOversight,
     requireBoardApprovalForNewAgents: companies.requireBoardApprovalForNewAgents,
     interactionResolverGovernance: companies.interactionResolverGovernance,
     feedbackDataSharingEnabled: companies.feedbackDataSharingEnabled,

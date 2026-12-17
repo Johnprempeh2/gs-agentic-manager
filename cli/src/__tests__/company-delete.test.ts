@@ -24,7 +24,6 @@ function makeCompany(overrides: Partial<Company>): Company {
     logoUrl: null,
     defaultResponsibleUserId: null,
     defaultChatAgentId: null,
-    agentChatOversight: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

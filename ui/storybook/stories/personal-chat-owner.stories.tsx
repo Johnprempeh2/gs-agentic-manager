@@ -1,17 +1,14 @@
 import { useEffect } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatOwnerBanner } from "@/components/ChatOwnerBanner";
 import { CommandPalette } from "@/components/CommandPalette";
-import { DefaultChatAgentSection } from "@/components/DefaultChatAgentSection";
 import { openCommandPalette } from "@/lib/global-search";
-import { queryKeys } from "@/lib/queryKeys";
-import { storybookAgents, storybookIssues } from "../fixtures/paperclipData";
+import { storybookIssues } from "../fixtures/paperclipData";
 
 /**
  * A chat with an agent belongs to one person (GRE-8949). Its title names the
- * owner, only the owner can write in it, and other people see it only when
- * the company turns on "Owners and admins can read other people's chats".
+ * owner, only the owner can write in it, and company owners and admins may
+ * read it (John, GRE-296). Other members cannot see it.
  */
 
 const COMPANY_ID = "company-storybook";
@@ -53,26 +50,19 @@ function SearchChats() {
   return <CommandPalette />;
 }
 
-function ReaderView({ oversight }: { oversight: boolean }) {
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  client.setQueryData(queryKeys.agents.list(COMPANY_ID), [
-    ...storybookAgents.map((agent) => (agent.id === "agent-cto" ? { ...agent, name: "Everest", urlKey: "everest" } : agent)),
-  ]);
+function ReaderView() {
   return (
-    <QueryClientProvider client={client}>
-      <div className="mx-auto max-w-2xl space-y-4 p-4 sm:p-6">
-        <div className="text-sm font-medium">Ben's chat with Everest</div>
-        <ChatOwnerBanner
-          issue={bensChat}
-          currentUserId="user-john"
-          userLabelMap={new Map([["user-ben", "Ben Example"]])}
-        />
-        <p className="text-sm text-muted-foreground">
-          The messages show here as usual. There is no message box: only Ben can write in this chat.
-        </p>
-        <DefaultChatAgentSection company={{ id: COMPANY_ID, defaultChatAgentId: null, agentChatOversight: oversight }} />
-      </div>
-    </QueryClientProvider>
+    <div className="mx-auto max-w-2xl space-y-4 p-4 sm:p-6">
+      <div className="text-sm font-medium">Ben's chat with Everest</div>
+      <ChatOwnerBanner
+        issue={bensChat}
+        currentUserId="user-john"
+        userLabelMap={new Map([["user-ben", "Ben Example"]])}
+      />
+      <p className="text-sm text-muted-foreground">
+        The messages show here as usual. There is no message box: only Ben can write in this chat.
+      </p>
+    </div>
   );
 }
 
@@ -84,11 +74,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** John reads Ben's chat with oversight on: a banner, and no message box. */
-export const ReadingSomeoneElsesChat: Story = { render: () => <ReaderView oversight /> };
-
-/** The company switch, off by default: each chat is private to its owner. */
-export const PrivateByDefault: Story = { render: () => <ReaderView oversight={false} /> };
+/** John, an admin, reads Ben's chat: a banner, and no message box. */
+export const ReadingSomeoneElsesChat: Story = { render: () => <ReaderView /> };
 
 /** Search names whose chat each result is. */
 export const SearchShowsWhoseChat: Story = { render: () => <SearchChats /> };

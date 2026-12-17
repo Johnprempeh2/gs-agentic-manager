@@ -1,11 +1,8 @@
-import express from "express";
-import request from "supertest";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { agents, authUsers, companies, issues } from "@greatstone/db";
-import { agentChatOversight } from "../middleware/agent-chat-oversight.js";
+import { agents, authUsers, issues } from "@greatstone/db";
 import { privateChatViewerUserId } from "../routes/authz.js";
 import {
   describeEmbeddedPostgres,
@@ -48,9 +45,8 @@ describeEmbeddedPostgres("personal agent chat owner", () => {
       new URL("../../../packages/db/src/migrations/0444_personal_agent_chat_owner.sql", import.meta.url),
       "utf8",
     );
-    const backfill = migration.split("--> statement-breakpoint")[1]!;
-    await ctx.db.execute(sql.raw(backfill));
-    await ctx.db.execute(sql.raw(backfill)); // safe to run twice
+    await ctx.db.execute(sql.raw(migration));
+    await ctx.db.execute(sql.raw(migration)); // safe to run twice
 
     const titleOf = async (id: string) => (await ctx.db.select({ title: issues.title }).from(issues).where(eq(issues.id, id)))[0]!.title;
     expect(await titleOf(johns.id)).toBe("John's chat with Everest");
@@ -63,31 +59,40 @@ describeEmbeddedPostgres("personal agent chat owner", () => {
     const [after] = await ctx.db.select().from(issues).where(eq(issues.id, bens.id));
     expect(after!.conversationUserId).toBe(ben);
   });
-
-  it("loads which companies allow oversight, so chats stay private unless the company says otherwise", async () => {
-    const { companyId: open } = await seedCompanyWithBoardAccess(ctx.db, "OversightOn");
-    const { companyId: closed } = await seedCompanyWithBoardAccess(ctx.db, "OversightOff");
-    await ctx.db.update(companies).set({ agentChatOversight: true }).where(eq(companies.id, open));
-    const app = express();
-    app.use((req, _res, next) => {
-      req.actor = {
-        type: "board", source: "session", userId: "u-john", companyIds: [open, closed],
-        memberships: [open, closed].map((companyId) => ({ companyId, membershipRole: "owner", status: "active" })),
-      };
-      next();
-    });
-    app.use(agentChatOversight(ctx.db));
-    app.get("/viewer/:companyId", (req, res) => {
-      res.json({ viewer: privateChatViewerUserId(req, req.params.companyId!) });
-    });
-    // With oversight on, an owner may read everyone's chats (null = all).
-    expect((await request(app).get(`/viewer/${open}`)).body.viewer).toBeNull();
-    // Without it, even a company owner sees only their own.
-    expect((await request(app).get(`/viewer/${closed}`)).body.viewer).toBe("u-john");
-  });
 });
 
-describe("chat privacy without a person", () => {
+describe("who may read a personal chat (GRE-8949)", () => {
+  const board = (role: string, extra: Record<string, unknown> = {}) => ({
+    actor: {
+      type: "board", source: "session", userId: "u-1", companyIds: ["c1"],
+      memberships: [{ companyId: "c1", membershipRole: role, status: "active" }], ...extra,
+    },
+  }) as never;
+
+  it("lets company owners, admins and instance admins read every chat", () => {
+    expect(privateChatViewerUserId(board("owner"), "c1")).toBeNull();
+    expect(privateChatViewerUserId(board("admin"), "c1")).toBeNull();
+    expect(privateChatViewerUserId(board("operator", { isInstanceAdmin: true }), "c1")).toBeNull();
+  });
+
+  it("limits other members to their own chats", () => {
+    expect(privateChatViewerUserId(board("operator"), "c1")).toBe("u-1");
+    expect(privateChatViewerUserId(board("viewer"), "c1")).toBe("u-1");
+    // An admin elsewhere is not an admin here.
+    expect(privateChatViewerUserId(board("admin"), "c2")).toBe("u-1");
+  });
+
+  it("follows the person an agent acts for", () => {
+    const forPerson = (role: string) => ({
+      actor: {
+        type: "agent", agentId: "a1", onBehalfOfUserId: "u-2",
+        onBehalfOfMemberships: [{ companyId: "c1", membershipRole: role, status: "active" }],
+      },
+    }) as never;
+    expect(privateChatViewerUserId(forPerson("operator"), "c1")).toBe("u-2");
+    expect(privateChatViewerUserId(forPerson("admin"), "c1")).toBeNull();
+  });
+
   it("leaves the local board and system actors unrestricted", () => {
     const local = { actor: { type: "board", source: "local_implicit", userId: "local-board" } } as never;
     expect(privateChatViewerUserId(local, "c1")).toBeNull();

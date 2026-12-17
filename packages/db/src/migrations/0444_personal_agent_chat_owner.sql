@@ -1,4 +1,3 @@
-ALTER TABLE "companies" ADD COLUMN "agent_chat_oversight" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 -- GRE-8949: name the owner in each personal chat's title ("Ben's chat with
 -- Everest"). Only untouched default titles change; nothing is deleted.
 UPDATE "issues" AS i
