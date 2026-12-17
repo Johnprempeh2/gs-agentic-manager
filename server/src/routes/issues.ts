@@ -94,6 +94,7 @@ import {
   chatConversations,
   chatEndpoints,
   chatPublications,
+  chats,
   companyMemberships,
   documents,
   executionWorkspaces,
@@ -20368,16 +20369,22 @@ export function issueRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
     const userId = req.actor.userId;
+    // Archived chats leave the list until a new message arrives (GRE-8959).
     const rows = (await db
-      .select({ id: issueRows.id, agentId: issueRows.conversationAgentId, originKind: issueRows.originKind })
+      .select({ id: issueRows.id, chatId: chats.id, agentId: issueRows.conversationAgentId, originKind: issueRows.originKind })
       .from(issueRows)
-      .where(and(eq(issueRows.companyId, companyId), eq(issueRows.conversationUserId, userId), isNull(issueRows.hiddenAt))))
+      .innerJoin(chats, eq(chats.issueId, issueRows.id))
+      .where(and(
+        eq(issueRows.companyId, companyId), eq(issueRows.conversationUserId, userId), isNull(issueRows.hiddenAt),
+        isNull(chats.archivedAt),
+      )))
       .filter((row) => row.agentId && !isBoardQuestionChat({ conversationAgentId: row.agentId, originKind: row.originKind }));
     const stats = await chatStats(db, rows.map((row) => row.id), userId);
     const summaries: AgentChatSummary[] = rows.map((row) => {
       const stat = stats.get(row.id);
       return {
         agentId: row.agentId!,
+        chatId: row.chatId,
         issueId: row.id,
         lastMessageAt: stat?.lastMessageAt ?? null,
         lastMessagePreview: stat?.lastMessagePreview ?? null,

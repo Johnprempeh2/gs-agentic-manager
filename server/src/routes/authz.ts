@@ -319,13 +319,35 @@ export function privateChatViewerUserId(req: Request, companyId: string): string
   return isCompanyOwnerOrAdminRole(person.role) ? null : person.userId;
 }
 
+/** The part of a chat its access rules read: the chat record, or a chat issue mapped onto it. */
+export type ChatAccessSubject = { companyId: string; ownerUserId: string | null; agentId: string | null };
+
+/** A chat issue as the chat record it backs (GRE-8959). */
+export function chatSubjectOfIssue(
+  issue: { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null },
+): ChatAccessSubject {
+  return { companyId: issue.companyId, ownerUserId: issue.conversationUserId ?? null, agentId: issue.conversationAgentId ?? null };
+}
+
+/**
+ * Who this request is in a chat (GRE-8959; rules from GRE-8949): its "owner",
+ * an "agent" (agents keep posting as before), a "reader" (company owners,
+ * admins and instance admins looking in, read only), or null when it may not
+ * see the chat at all. A chat without one owner and one agent is open to all.
+ */
+export function chatRoleFor(req: Request, chat: ChatAccessSubject): "owner" | "agent" | "reader" | null {
+  if (!chat.agentId || !chat.ownerUserId) return req.actor.type === "board" ? "owner" : "agent";
+  if (req.actor.type === "board" && req.actor.userId === chat.ownerUserId) return "owner";
+  const viewer = privateChatViewerUserId(req, chat.companyId);
+  if (viewer !== null && viewer !== chat.ownerUserId) return null;
+  return req.actor.type === "board" ? "reader" : "agent";
+}
+
 export function canSeeAgentChat(
   req: Request,
   issue: { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null },
 ) {
-  if (!issue.conversationAgentId || !issue.conversationUserId) return true;
-  const viewer = privateChatViewerUserId(req, issue.companyId);
-  return viewer === null || viewer === issue.conversationUserId;
+  return chatRoleFor(req, chatSubjectOfIssue(issue)) !== null;
 }
 
 export const CHAT_OWNER_ONLY_CODE = "chat_owner_only";
@@ -336,27 +358,30 @@ export const CHAT_OWNER_ONLY_CODE = "chat_owner_only";
  * replying on and the owner sees it, GRE-296) is to be decided with the chat
  * redesign. Build it here, not in the routes.
  */
-function replyActivatedForReader(
-  _req: Request,
-  _issue: { conversationAgentId?: string | null; conversationUserId?: string | null },
-): boolean {
+function replyActivatedForReader(_req: Request, _chat: ChatAccessSubject): boolean {
   return false;
 }
 
 /**
- * Only the chat's owner may write in it: messages, files and answers (GRE-8949).
- * Agents keep posting as before. An admin who can read the chat cannot write.
+ * Only the chat's owner may write in it: messages, files, answers and archive
+ * (GRE-8949, GRE-8959). Agents keep posting as before. An admin who can read
+ * the chat cannot write.
  */
-export function assertChatOwnerWrite(
-  req: Request,
-  issue: { conversationAgentId?: string | null; conversationUserId?: string | null },
-) {
-  if (req.actor.type !== "board" || !issue.conversationAgentId || !issue.conversationUserId) return;
-  if (req.actor.userId === issue.conversationUserId) return;
-  if (replyActivatedForReader(req, issue)) return;
+export function assertChatWrite(req: Request, chat: ChatAccessSubject) {
+  const role = chatRoleFor(req, chat);
+  if (role === "owner" || role === "agent") return;
+  if (replyActivatedForReader(req, chat)) return;
   throw forbidden("This is someone else's chat. Only the person it belongs to can write here.", {
     code: CHAT_OWNER_ONLY_CODE,
   });
+}
+
+/** `assertChatWrite` for a chat issue. */
+export function assertChatOwnerWrite(
+  req: Request,
+  issue: { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null },
+) {
+  assertChatWrite(req, chatSubjectOfIssue(issue));
 }
 
 /**
