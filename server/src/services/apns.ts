@@ -15,6 +15,10 @@ import type { PushSendResult } from "./web-push.js";
  * - GSAM_APNS_KEY_ID, GSAM_APNS_TEAM_ID: from the Apple developer portal key
  * - GSAM_APNS_KEY_FILE: the .p8 file (default `<instance>/secrets/apns-key.p8`)
  * - GSAM_APNS_TOPIC: the app's bundle id (default com.greatstone.gsam)
+ *
+ * Or, with no restart of a long-running server (whose environment a hot
+ * release keeps), `<instance>/secrets/apns.json`: `{ "keyId", "teamId", "topic"? }`.
+ * The environment wins when both are set.
  */
 
 export const APNS_SCHEME = "apns:";
@@ -37,12 +41,24 @@ export interface ApnsConfig {
   key: KeyObject;
 }
 
-export function loadApnsConfig(env: NodeJS.ProcessEnv = process.env): ApnsConfig | null {
-  const keyId = env.GSAM_APNS_KEY_ID?.trim();
-  const teamId = env.GSAM_APNS_TEAM_ID?.trim();
+function readSettingsFile(file: string): { keyId?: string; teamId?: string; topic?: string } {
+  try {
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadApnsConfig(env: NodeJS.ProcessEnv = process.env, secretsDir = path.dirname(resolveDefaultSecretsKeyFilePath())): ApnsConfig | null {
+  const saved = readSettingsFile(path.join(secretsDir, "apns.json"));
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const keyId = env.GSAM_APNS_KEY_ID?.trim() || text(saved.keyId);
+  const teamId = env.GSAM_APNS_TEAM_ID?.trim() || text(saved.teamId);
   if (!keyId || !teamId) return null;
-  const file = env.GSAM_APNS_KEY_FILE?.trim() || path.join(path.dirname(resolveDefaultSecretsKeyFilePath()), "apns-key.p8");
-  return { keyId, teamId, topic: env.GSAM_APNS_TOPIC?.trim() || "com.greatstone.gsam", key: createPrivateKey(readFileSync(file, "utf8")) };
+  const file = env.GSAM_APNS_KEY_FILE?.trim() || path.join(secretsDir, "apns-key.p8");
+  const topic = env.GSAM_APNS_TOPIC?.trim() || text(saved.topic) || "com.greatstone.gsam";
+  return { keyId, teamId, topic, key: createPrivateKey(readFileSync(file, "utf8")) };
 }
 
 /** Whether the operator set an APNs key the server can read. */
