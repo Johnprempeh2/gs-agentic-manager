@@ -18,7 +18,7 @@ enum ExplainDecision {
     static let instructions = """
     You explain a decision an AI agent is asking its manager to make. You only explain: \
     never decide, recommend an action of your own, or say anything was done. \
-    Write each answer as one short plain sentence, using only what the card says.
+    Write each answer as one short plain sentence, using only what the card says.     For "watch out", name a concrete risk or a thing to check before saying yes, such as     something that cannot be undone, a cost, a deadline, or a missing detail. Do not repeat     the reason for the decision. If the card shows no risk, say "Nothing stands out on this card."
     """
 
     /// The card as the model reads it: what, why, the agent's advice, questions and choices.
@@ -159,7 +159,7 @@ struct GeneratedExplanation {
     var asked: String
     @Guide(description: "What happens if the reader says yes. One short sentence.")
     var ifYes: String
-    @Guide(description: "One risk or thing to check before saying yes. One short sentence.")
+    @Guide(description: "A concrete risk or a thing to check before saying yes (cannot be undone, cost, deadline, missing detail). Not the reason for the decision. One short sentence.")
     var watchOut: String
 }
 
