@@ -22,6 +22,9 @@ struct TodayView: View {
     @State private var gate = DecisionGate()
     /// The decision opened in full from Today.
     @State private var focus: FocusedDecision?
+    /// A review card open on the full-screen review.
+    @State private var reviewing: CompanyDecision?
+    @State private var toast: String?
     /// A GSAM link from a decision, opened as an app screen.
     @State private var link: AppLink?
     /// The server's summary of the day (due, done, deals, where you left off).
@@ -117,6 +120,11 @@ struct TodayView: View {
                 )
             }
             .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
+            .reviewCover($reviewing, session: session, onSessionEnded: onSessionEnded) { message in
+                toast = message
+                Task { await decisions.load() }
+            }
+            .reviewToast($toast)
             .sheet(item: $focus) { focus in
                 DecisionFocusSheet(
                     decisionId: focus.id, decisions: decisions, messages: messages,
@@ -150,6 +158,7 @@ struct TodayView: View {
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             if DemoMode.opensWeek { DemoMode.opensWeek = false; week.isPresented = true }
             if DemoMode.opensAgentProfile { DemoMode.opensAgentProfile = false; link = .agent(prefix: nil, id: "ag1") }
+            if DemoMode.opensReview { DemoMode.opensReview = false; link = .deliverable(prefix: "GRE", id: "w8") }
             #endif
             await loadAll()
         }
@@ -427,7 +436,9 @@ struct TodayView: View {
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
-        if action.input != nil || action.type == "answer" {
+        if action.type == "review" {
+            reviewing = decision
+        } else if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
             gate.ask(action, on: decision) {

@@ -84,6 +84,7 @@ struct NotificationSettingsView: View {
         .background(GS.background)
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.warning, trigger: saveError) { _, new in new != nil }
         .alert("Not saved", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(saveError ?? "") }

@@ -21,12 +21,15 @@ enum TriageStep: Equatable {
     case ask(DecisionCardAction)
     /// A link opens; the card stays.
     case open(String?)
+    /// A review card: the review screen opens; nothing is sent from the swipe.
+    case review
     /// No action of that kind: move on without sending anything.
     case skip
 
     static func `for`(_ action: DecisionCardAction?) -> TriageStep {
         guard let action else { return .skip }
         if action.type == "link" { return .open(action.href) }
+        if action.type == "review" { return .review }
         // Answer opens the question sheet; it never sends by itself.
         return action.input == nil && action.type != "answer" ? .run(action) : .ask(action)
     }
@@ -53,6 +56,8 @@ struct TriageView: View {
     @State private var cleared = false
     /// High or critical yeses ask for Face ID first.
     @State private var gate = DecisionGate()
+    /// A review card open on the full-screen review.
+    @State private var reviewing: CompanyDecision?
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: DecisionsModel, session: Session) {
@@ -106,6 +111,12 @@ struct TriageView: View {
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
+        // A verdict went from the review screen: count it and move on.
+        .reviewCover($reviewing, session: session, onSessionEnded: model.onSessionEnded) { _ in
+            decided += 1
+            decide(.yes, send: nil, value: nil)
+            Task { await model.load() }
+        }
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -232,7 +243,8 @@ struct TriageView: View {
             .buttonStyle(.plain)
             .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
             Button { act(.yes) } label: {
-                Label(yesLabel, systemImage: card?.primaryAction?.input == nil ? "checkmark" : "square.and.pencil")
+                Label(yesLabel, systemImage: card?.primaryAction?.type == "review" ? "doc.text.magnifyingglass"
+                      : card?.primaryAction?.input == nil ? "checkmark" : "square.and.pencil")
                     .multilineTextAlignment(.center)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 56)
@@ -269,6 +281,9 @@ struct TriageView: View {
             } else {
                 link = target
             }
+        case .review:
+            withAnimation(.spring(duration: 0.3)) { offset = .zero }
+            reviewing = decision
         case .skip:
             decide(verdict, send: nil, value: nil)
         }

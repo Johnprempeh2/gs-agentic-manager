@@ -15,6 +15,9 @@ struct DecisionsView: View {
     @State private var showsTriage = false
     /// High-stakes yeses ask for Face ID first.
     @State private var gate = DecisionGate()
+    /// A review card open on the full-screen review.
+    @State private var reviewing: CompanyDecision?
+    @State private var toast: String?
     @Environment(\.scenePhase) private var scenePhase
 
     struct PendingInput: Identifiable {
@@ -43,6 +46,11 @@ struct DecisionsView: View {
             .fullScreenCover(isPresented: $showsTriage) {
                 TriageView(model: model, session: session)
             }
+            .reviewCover($reviewing, session: session, onSessionEnded: model.onSessionEnded) { message in
+                toast = message
+                Task { await model.load() }
+            }
+            .reviewToast($toast)
             .task {
                 await model.load()
                 // A single decision opens on its own: nothing to choose between.
@@ -77,6 +85,7 @@ struct DecisionsView: View {
         .onDisappear { model.flush() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .sensoryFeedback(.success, trigger: decidedCount)
+        .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
     }
 
     /// One ScrollView from the first frame so the large title stays large;
@@ -185,11 +194,14 @@ struct DecisionsView: View {
         guard let decision = model.phoneCards.first(where: { $0.card.id == id }) else { return }
         expandedId = decision.id
         if decision.card.questionRef != nil { pending = PendingInput(decision: decision, action: .answerQuestions) }
+        else if decision.card.opensReview { reviewing = decision }
     }
 
         private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
         if action.type == "link" {
             open(action.href)
+        } else if action.type == "review" {
+            reviewing = decision
         } else if action.input != nil || action.type == "answer" {
             pending = PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
@@ -643,6 +655,7 @@ private struct DeskCommandActions: View {
         .foregroundStyle(GS.primary)
         .buttonStyle(.plain)
         .frame(minHeight: 44)
+        .sensoryFeedback(.warning, trigger: remindError) { _, new in new != nil }
         .alert("No reminder set", isPresented: Binding(get: { remindError != nil }, set: { if !$0 { remindError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

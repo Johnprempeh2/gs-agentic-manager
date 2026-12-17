@@ -49,7 +49,7 @@ import Testing
     func loaded() async throws -> (TasksModel, TaskRow) {
         transport.on("GET /api/companies/c1/agents", json: TasksTests.agents)
         transport.on("GET /api/companies/c1/issues", json: "[" + TasksTests.task("1", "A", at: "2026-12-15T10:00:00.000Z") + "]")
-        let model = TasksModel(session: session)
+        let model = TasksModel(session: session, defaults: .fresh)
         await model.load()
         return (model, try #require(model.visible.first))
     }
@@ -102,7 +102,7 @@ import Testing
         var ended = false
         transport.on("GET /api/companies/c1/agents", json: TasksTests.agents)
         transport.on("GET /api/companies/c1/issues", json: "[" + TasksTests.task("1", "A", at: "2026-12-15T10:00:00.000Z") + "]")
-        let model = TasksModel(session: session) { ended = true }
+        let model = TasksModel(session: session, onSessionEnded: { ended = true }, defaults: .fresh)
         await model.load()
         let row = try #require(model.visible.first)
 

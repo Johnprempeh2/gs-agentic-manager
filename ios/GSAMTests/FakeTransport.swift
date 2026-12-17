@@ -80,3 +80,9 @@ enum Fixtures {
 
     static let emptyBlocked = #"{"totalBlocked":0,"oldestWaitingSince":null,"items":[],"truncated":false,"rootCauses":[]}"#
 }
+
+extension UserDefaults {
+    /// Empty settings for one test, so nothing saved on the simulator (such as
+    /// a demo's Tasks board layout) leaks into it.
+    static var fresh: UserDefaults { UserDefaults(suiteName: "test-\(UUID().uuidString)")! }
+}

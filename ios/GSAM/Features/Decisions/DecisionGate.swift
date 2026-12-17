@@ -101,6 +101,7 @@ private struct DecisionGateDialogs: ViewModifier {
             } message: { pending in
                 Text(pending.action.description)
             }
+            .sensoryFeedback(.warning, trigger: gate.notApproved) { _, new in new }
             .alert("Not approved", isPresented: $gate.notApproved) {
                 Button("OK", role: .cancel) {}
             }

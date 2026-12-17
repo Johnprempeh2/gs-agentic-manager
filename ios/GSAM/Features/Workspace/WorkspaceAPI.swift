@@ -171,6 +171,8 @@ struct WSProject: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let doneTaskCount: Int?
     let archivedAt: Date?
     let updatedAt: Date?
+    /// Projects have no start date on the server; the timeline starts here.
+    var createdAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
@@ -220,6 +222,11 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Detail only.
     let subGoals: [WSGoal]?
     let milestones: [WSMilestone]?
+    /// For the timeline: the agent who owns it, and where its bar starts
+    /// (the KPI baseline date when it has one, else when it was made).
+    var ownerAgentId: String? = nil
+    var baselineDate: String? = nil
+    var createdAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
@@ -276,6 +283,9 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let project: NamedRef?
     let createdByAgent: NamedRef?
     let updatedAt: Date?
+    /// Which version this is, of `versionCount`.
+    var version: Int? = nil
+    var versionCount: Int? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
@@ -343,6 +353,10 @@ extension GSAMClient {
         var query = ["sort": "newest", "limit": "50"]
         if let kind { query["kind"] = kind }
         return try await send("GET", "/api/companies/\(companyId)/deliverables", query: query)
+    }
+
+    func wsDeliverable(companyId: String, id: String) async throws -> WSDeliverable {
+        try await send("GET", "/api/companies/\(companyId)/deliverables/\(id)")
     }
 
     func wsMarkDeliverableOpened(companyId: String, id: String) async throws {

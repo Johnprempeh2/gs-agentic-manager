@@ -114,6 +114,7 @@ struct QuestionAnswerSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 }
+                .sensoryFeedback(.warning, trigger: error) { _, new in new != nil }
                 .alert("Could not send", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text(error ?? "") }

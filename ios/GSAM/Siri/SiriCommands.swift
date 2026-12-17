@@ -19,6 +19,7 @@ struct SiriError: Error, Equatable, CustomLocalizedStringResourceConvertible {
 struct SiriCommands: Sendable {
     let client: GSAMClient
     var now: @Sendable () -> Date = { Date() }
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     /// How many approval items Siri reads out.
     static let itemsToRead = 3
@@ -147,7 +148,10 @@ struct SiriCommands: Sendable {
 
     // MARK: "Approve the top decision in GSAM"
 
-    /// The decision one tap can settle, most severe first, or nil.
+    /// What Siri says instead of approving a review card: it needs looking at.
+    static let reviewRefusal = "Open GSAM to review it."
+
+    /// The decision one tap can settle (or a review, which Siri refuses), most severe first, or nil.
     func topApprovable() async throws -> CompanyDecision? {
         let client = client
         let perCompany = try await forEachCompany { company in
@@ -155,12 +159,14 @@ struct SiriCommands: Sendable {
         }
         let all = perCompany.flatMap { entry in entry.result.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }
         return DecisionsModel.ordered(all).first {
-            $0.card.atDesk == nil && $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request"
+            $0.card.atDesk == nil && ($0.card.opensReview || $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request")
         }
     }
 
+    /// Approves the card. Never a review card: that needs looking at first.
     func approve(_ decision: CompanyDecision) async throws -> String {
-        guard let action = decision.card.primaryAction else { return "There is nothing to approve." }
+        if decision.card.opensReview { return "\(Self.sentence(decision.card.title)) \(Self.reviewRefusal)" }
+        guard let action = decision.card.primaryAction, action.type == "request" else { return "There is nothing to approve." }
         let requestId = UUID().uuidString.lowercased()
         for request in action.requests {
             var body = request.body
@@ -203,13 +209,77 @@ struct SiriCommands: Sendable {
     func tell(agentId: String?, message: String) async throws -> String {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw SiriError(message: "What should I tell them?") }
+        let target = try await agent(agentId)
+        let chat = try await client.openAgentChat(companyId: target.company.id, agentId: target.agent.id)
+        _ = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
+        return "Sent to \(target.agent.name)."
+    }
+
+    /// The agent named, else the lead.
+    private func agent(_ agentId: String?) async throws -> (company: Company, agent: Agent) {
         let all = try await agents()
         guard let target = agentId.flatMap({ id in all.first { $0.agent.id == id } }) ?? all.first else {
             throw SiriError(message: "No agent can take messages yet.")
         }
+        return target
+    }
+
+    // MARK: "Ask Everest in GSAM"
+
+    struct Answer: Equatable, Sendable {
+        let agent: Agent
+        let companyId: String
+        let question: String
+        /// The reply as it should sound; nil when it did not come in time.
+        let reply: String?
+        /// What Siri says.
+        let spoken: String
+    }
+
+    /// How long Siri waits for a reply, and how often it looks.
+    static let askWait: TimeInterval = 25
+    static let askEvery: Duration = .seconds(2)
+    /// About 40 seconds of speech.
+    static let replyLimit = 600
+
+    /// Sends `question` into John's chat with the agent (the lead when none is
+    /// named), then checks the chat every 2 s for up to 25 s for the agent's reply.
+    func ask(agentId: String?, question: String) async throws -> Answer {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw SiriError(message: "What do you want to ask?") }
+        let target = try await agent(agentId)
         let chat = try await client.openAgentChat(companyId: target.company.id, agentId: target.agent.id)
-        _ = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
-        return "Sent to \(target.agent.name)."
+        let asked = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
+
+        let deadline = now().addingTimeInterval(Self.askWait)
+        while now() < deadline {
+            try await sleep(Self.askEvery)
+            let newer: [ChatComment]
+            do {
+                newer = try await client.comments(issueId: chat.id, after: asked.id)
+            } catch GSAMError.signedOut {
+                throw GSAMError.signedOut
+            } catch {
+                continue // A dropped check: try again on the next one.
+            }
+            if let reply = newer.first(where: {
+                $0.authorType == "agent" && $0.deletedAt == nil && $0.id != asked.id && $0.createdAt >= asked.createdAt
+            }) {
+                var spoken = Self.spokenReply(reply.body)
+                if spoken.isEmpty { spoken = "\(target.agent.name) replied. It's in your chat." }
+                return Answer(agent: target.agent, companyId: target.company.id, question: text, reply: spoken, spoken: spoken)
+            }
+        }
+        let waiting = "\(target.agent.name) is working on it. I'll let you know when they reply."
+        return Answer(agent: target.agent, companyId: target.company.id, question: text, reply: nil, spoken: waiting)
+    }
+
+    /// A chat message as Siri should read it: no markdown, links or IDs, and
+    /// about 600 characters at most, the rest left in the chat.
+    static func spokenReply(_ body: String) -> String {
+        let full = BriefingScript.clean(body, limit: .max)
+        guard full.count > replyLimit else { return sentence(full) }
+        return sentence(BriefingScript.clean(body, limit: replyLimit)) + " I put the rest in your chat."
     }
 
     // MARK: Helpers

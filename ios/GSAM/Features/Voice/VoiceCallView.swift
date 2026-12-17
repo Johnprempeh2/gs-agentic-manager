@@ -27,6 +27,7 @@ struct VoiceCallButton: View {
         .accessibilityHidden(status == nil)
         .accessibilityLabel("Call \(conversation.name)")
         .accessibilityHint(enabled ? "Starts a voice call" : (status?.detail ?? "Calls are off"))
+        .sensoryFeedback(.warning, trigger: showsReason) { _, new in new }
         .alert("Calls are off", isPresented: $showsReason) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -127,6 +128,9 @@ struct VoiceCallView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background.ignoresSafeArea())
         .task { await engine.start() }
+        // A soft tap when the call connects and when it ends.
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.startedAt) { old, new in old == nil && new != nil }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.phase) { _, new in new == .ended }
         .onChange(of: engine.phase) { _, phase in
             // The agent hung up: show "Call ended" for a moment, then close.
             guard phase == .ended else { return }

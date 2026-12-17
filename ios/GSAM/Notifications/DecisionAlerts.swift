@@ -14,6 +14,8 @@ enum DecisionAlerts {
     static let remoteCategory = "GSAM_DECISION"
     static let approveAction = "APPROVE"
     static let notNowAction = "NOT_NOW"
+    /// A review card's button: opens its review screen (no one-tap Approve).
+    static let reviewAction = "REVIEW"
     static let seenKey = "gsam.alerts.seenCards"
 
     // MARK: Setup (at launch)
@@ -37,10 +39,18 @@ enum DecisionAlerts {
         center.setNotificationCategories(categories)
     }
 
+    /// A review card: Review opens the app on its review screen; Not now still works.
+    static func reviewCategory() -> UNNotificationCategory {
+        let review = UNNotificationAction(identifier: reviewAction, title: "Review", options: [.foreground])
+        let notNow = UNNotificationAction(identifier: notNowAction, title: "Not now", options: [])
+        return UNNotificationCategory(identifier: ReviewCard.notificationCategory, actions: [review, notNow], intentIdentifiers: [], options: [])
+    }
+
     /// Set at launch. A server push cannot name the card's own action, so its
-    /// button says Approve and the card is checked again when it is pressed.
+    /// button says Approve and the card is checked again when it is pressed;
+    /// GSAMNotify switches a review card's push to the review category.
     static var allCategories: Set<UNNotificationCategory> {
-        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), RemotePush.replyCategory()]
+        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), reviewCategory(), RemotePush.replyCategory()]
     }
 
     @MainActor
@@ -79,9 +89,11 @@ enum DecisionAlerts {
         content.interruptionLevel = card.severity == .critical || card.severity == .high ? .timeSensitive : .active
         content.relevanceScore = card.severity == .critical ? 1 : card.severity == .high ? 0.8 : 0.4
         content.userInfo = ["cardId": card.id, "companyId": company?.id ?? ""]
-        // Approve only where one tap can decide it.
+        // Approve only where one tap can decide it; a review opens its review screen.
         if let primary = oneTapAction(card) {
             content.categoryIdentifier = "\(category):\(primary.label)"
+        } else if card.opensReview {
+            content.categoryIdentifier = ReviewCard.notificationCategory
         }
         return content
     }
@@ -110,7 +122,7 @@ enum DecisionAlerts {
         let phone = all.filter { $0.1.atDesk == nil }
         let seen = defaults.array(forKey: seenKey).map { Set($0 as? [String] ?? []) }
         let fresh = Set(newCards(phone.map(\.1), seen: seen).map(\.id))
-        await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { $0.1.primaryAction?.label }))
+        await ensureCategories(Set(phone.filter { fresh.contains($0.1.id) }.compactMap { oneTapAction($0.1)?.label }))
         // The server's Apple push already told the phone: only keep the badge right.
         for (company, card) in phone where fresh.contains(card.id) && !RemotePush.serverDelivers {
             let request = UNNotificationRequest(identifier: card.id, content: content(for: card, company: company), trigger: nil)
@@ -130,7 +142,7 @@ enum DecisionAlerts {
 
     /// The one action a notification button may run: a request with nothing
     /// to type, that the app would not ask "are you sure" about, and that never
-    /// cancels the task. Questions and everything else open the app.
+    /// cancels the task. Questions, reviews and everything else open the app.
     static func oneTapAction(_ card: DecisionCard) -> DecisionCardAction? {
         guard let action = card.primaryAction, action.type == "request", action.input == nil,
               !action.requests.isEmpty, !card.needsConfirmation(action),
@@ -174,6 +186,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var openDecisions = 0
     /// The card a tapped notification is about; Decisions opens it (a question in its Answer sheet) and clears it.
     var openCardId: String?
+    /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
+    var decided = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
     /// HomeView opens it once it shows, so one picked while signing in still lands.
     var pendingLink: DeepLink?
@@ -208,6 +222,11 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.body = label != nil ? response.notification.request.content.title : "Open GSAM to decide it."
             note.threadIdentifier = "decisions"
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
+        } else if response.actionIdentifier == DecisionAlerts.reviewAction {
+            await MainActor.run {
+                openCardId = cardId.isEmpty ? nil : cardId
+                openDecisions += 1
+            }
         } else if let path = info.url, !path.contains("/decisions") {
             // A server push (task, chat, deal, summary): open the screen it is about.
             await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))

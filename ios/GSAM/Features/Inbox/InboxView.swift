@@ -33,6 +33,7 @@ struct InboxView: View {
                         .task { if row.task.isUnreadForMe == true { await model.setRead(true, row) } }
                 }
                 .overlay(alignment: .bottom) { undoBar }
+                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
                 .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -51,6 +52,7 @@ struct InboxView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .sensoryFeedback(.selection, trigger: model.filter)
             .controlSize(.large)
             .listRowBackground(GS.background)
             .listRowSeparator(.hidden)

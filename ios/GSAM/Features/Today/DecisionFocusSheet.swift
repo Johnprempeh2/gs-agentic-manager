@@ -16,6 +16,8 @@ struct DecisionFocusSheet: View {
     @State private var gate = DecisionGate()
     @State private var chat: Conversation?
     @State private var decided = 0
+    /// A review card open on the full-screen review.
+    @State private var reviewing: CompanyDecision?
 
     private var decision: CompanyDecision? { decisions.phoneCards.first { $0.id == decisionId } }
 
@@ -97,6 +99,9 @@ struct DecisionFocusSheet: View {
                 }
             }
             }
+            .reviewCover($reviewing, session: session, onSessionEnded: onSessionEnded) { _ in
+                decided += 1; Task { await decisions.load() }; dismiss()
+            }
             .sensoryFeedback(.success, trigger: decided)
             .decisionGate(gate)
         }
@@ -104,7 +109,9 @@ struct DecisionFocusSheet: View {
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {
-        if action.input != nil || action.type == "answer" {
+        if action.type == "review" {
+            reviewing = decision
+        } else if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
             gate.ask(action, on: decision) { Task { await run(action, on: decision, value: nil) } }

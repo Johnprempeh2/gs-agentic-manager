@@ -95,18 +95,8 @@ final class DecisionsModel {
         guard action.type == "request", !working.contains(decision.id) else { return false }
         working.insert(decision.id)
         defer { working.remove(decision.id) }
-        let requestId = UUID().uuidString.lowercased()
         do {
-            for request in action.requests {
-                var body = request.body
-                if let input = action.input, let value, !value.isEmpty {
-                    body[input.field] = .string(value)
-                }
-                if request.clientRequestId == true {
-                    body["clientRequestId"] = .string(requestId)
-                }
-                try await session.client.perform(request, body: body)
-            }
+            try await session.client.run(action, value: value)
             if case var .loaded(rows) = state {
                 rows.removeAll { $0.id == decision.id }
                 state = .loaded(rows)
@@ -187,6 +177,24 @@ final class DecisionsModel {
     }
 }
 
+extension GSAMClient {
+    /// Sends a card action's requests in order, as the website does: the
+    /// typed value goes in the input's field, and a fresh id where asked.
+    func run(_ action: DecisionCardAction, value: String? = nil) async throws {
+        let requestId = UUID().uuidString.lowercased()
+        for request in action.requests {
+            var body = request.body
+            if let input = action.input, let value, !value.isEmpty {
+                body[input.field] = .string(value)
+            }
+            if request.clientRequestId == true {
+                body["clientRequestId"] = .string(requestId)
+            }
+            try await perform(request, body: body)
+        }
+    }
+}
+
 extension DecisionCard {
     /// The agent's open questions on this card, answered in the app (as the website's pop-up, GSAM PR #1525).
     var questionRef: QuestionRef? {
@@ -201,10 +209,11 @@ extension DecisionCard {
     /// Options that stop or table the task: never the default (John, 17 Dec 2026).
     static let taskEndingActionIds: Set<String> = ["cancel_task", "not_now"]
 
-    /// The one filled button: Answer on a question, else the agent's recommendation,
-    /// else Approve, else the first request action that does not end or table the task.
+    /// The one filled button: Answer on a question, Review on a review card, else the
+    /// agent's recommendation, else Approve, else the first request action that does not end or table the task.
     var primaryAction: DecisionCardAction? {
         if questionRef != nil { return .answerQuestions }
+        if opensReview { return .review }
         let usable = actions.filter { $0.disabledReason == nil && !Self.taskEndingActionIds.contains($0.id) }
         if let recommended = recommendation?.actionId, let match = usable.first(where: { $0.id == recommended }) {
             return match

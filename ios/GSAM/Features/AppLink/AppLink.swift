@@ -11,6 +11,9 @@ enum AppLink: Hashable, Identifiable {
     /// A pipeline's board, opened on one deal when the link names it.
     case pipeline(prefix: String?, id: String, dealId: String? = nil)
     case agent(prefix: String?, id: String)
+    /// A deliverable (or a task's work product), on the review screen; a
+    /// work product that is no deliverable opens `taskId` instead.
+    case deliverable(prefix: String?, id: String, taskId: String? = nil)
     /// A tab, opened with the app's own `gsam://` link.
     case tab(String)
     /// No native screen: the last resort, in Safari inside the app.
@@ -20,7 +23,7 @@ enum AppLink: Hashable, Identifiable {
 
     private static let sections: Set<String> = [
         "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
-        "agents", "decisions", "approvals", "inbox", "messages", "chats",
+        "agents", "decisions", "approvals", "inbox", "messages", "chats", "deliverables",
     ]
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
@@ -32,8 +35,14 @@ enum AppLink: Hashable, Identifiable {
         let prefix = parts.first.flatMap { Self.sections.contains($0) ? nil : $0 }
         if prefix != nil { parts.removeFirst() }
         let id = parts.count > 1 ? parts[1] : nil
+        let workProduct = components.fragment.flatMap { $0.hasPrefix("work-product-") ? String($0.dropFirst(13)) : nil }
+        let opened = components.queryItems?.first { $0.name == "open" }?.value
 
         switch (parts.first, id) {
+        case let ("issues", task?) where workProduct?.isEmpty == false:
+            self = .deliverable(prefix: prefix, id: workProduct!, taskId: task)
+        case ("deliverables", nil) where opened?.isEmpty == false:
+            self = .deliverable(prefix: prefix, id: opened!)
         case (nil, _), ("dashboard", _): self = .tab("today")
         case ("issues", nil), ("tasks", nil): self = .tab("tasks")
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
@@ -93,7 +102,7 @@ enum AppLink: Hashable, Identifiable {
 
     var isScreen: Bool {
         switch self {
-        case .tab, .web: false
+        case .tab, .web, .deliverable: false
         default: true
         }
     }
@@ -190,7 +199,7 @@ struct AppLinkView: View {
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }
                 guard let row = agents.row(id: id) else { throw NotFound() }
                 state = .loaded(.agent(row))
-            case .tab, .web:
+            case .tab, .web, .deliverable:
                 throw NotFound()
             }
         } catch is CancellationError {
@@ -261,9 +270,14 @@ private struct AppLinkPresenter: ViewModifier {
     let onSessionEnded: @MainActor () -> Void
     let push: Bool
     @Environment(\.openURL) private var openURL
+    @State private var toast: String?
 
     private var screen: Binding<AppLink?> {
         Binding(get: { link?.isScreen == true ? link : nil }, set: { link = $0 })
+    }
+
+    private var review: Binding<AppLink?> {
+        Binding(get: { if case .deliverable? = link { link } else { nil } }, set: { if $0 == nil, case .deliverable? = link { link = nil } })
     }
 
     private var webPage: Binding<WebPage?> {
@@ -286,6 +300,14 @@ private struct AppLinkPresenter: ViewModifier {
             }
         }
         .sheet(item: webPage) { page in SafariView(url: page.url).ignoresSafeArea() }
+        .fullScreenCover(item: review) { target in
+            if case let .deliverable(prefix, id, taskId) = target {
+                ReviewLinkView(prefix: prefix, id: id, session: session, onSessionEnded: onSessionEnded,
+                               onNotDeliverable: taskId.map { task in { link = .task(prefix: prefix, id: task) } },
+                               onDone: { toast = $0 })
+            }
+        }
+        .reviewToast($toast)
         .onChange(of: link) {
             guard let url = link?.tabURL else { return }
             link = nil

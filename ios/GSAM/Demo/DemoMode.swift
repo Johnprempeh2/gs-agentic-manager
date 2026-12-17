@@ -12,10 +12,13 @@ import UIKit
 /// `agentProfile` opens Everest's profile with a rich week.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
+/// `board` opens Tasks as a board, with a fuller set of tasks.
+/// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
+/// `timeline` opens Projects as a timeline, with a fuller set of projects.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -53,6 +56,10 @@ struct DemoMode {
     nonisolated(unsafe) static var weekHold = false
     /// Today opens Search with this typed, once.
     nonisolated(unsafe) static var opensSearch: String?
+    /// Today opens the review screen on the sample brief, once.
+    nonisolated(unsafe) static var opensReview = false
+    /// Projects come back as the timeline's fuller sample.
+    nonisolated(unsafe) static var timelineDemo = false
 
     let screen: Screen
 
@@ -67,9 +74,9 @@ struct DemoMode {
         switch screen {
         case .blocked: .tasks
         case .decisions: .needsYou
-        case .tasks, .newTask: .tasks
+        case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -86,6 +93,8 @@ struct DemoMode {
         Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
         Self.showsChatPresence = screen == .chat
         Self.opensNewTask = screen == .newTask
+        // Board for the board screen; the list everywhere else.
+        UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
@@ -95,6 +104,7 @@ struct DemoMode {
         Self.weekDemo = screen == .week
         Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")
         Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
+        Self.opensReview = screen == .review
         Self.opensSearch = screen == .search ? "deck" : screen == .searchEmpty ? "" : nil
         if screen == .search || screen == .searchEmpty {
             RecentSearches().clear()
@@ -102,7 +112,11 @@ struct DemoMode {
         }
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
-        Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
+        Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
+        Self.timelineDemo = screen == .timeline
+        // Timeline for the timeline screen; the list everywhere else.
+        UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
+        UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
@@ -151,6 +165,9 @@ private struct DemoTransport: HTTPTransport {
         if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
             return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
         }
+        if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
@@ -188,7 +205,7 @@ private struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = screen == .empty ? "[]" : Self.tasks
+            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "") : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
@@ -281,6 +298,35 @@ private struct DemoTransport: HTTPTransport {
          {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false}]
         """
+    }
+
+    /// The board's tasks, a few per column, for the statuses asked for.
+    private static func boardTasks(query: String) -> String {
+        let statuses = query.split(separator: "&").first { $0.hasPrefix("status=") }
+            .map { String($0.dropFirst(7)).removingPercentEncoding?.split(separator: ",").map(String.init) ?? [] } ?? []
+        func task(
+            _ id: String, _ number: Int, _ title: String, _ status: String, _ priority: String,
+            agent: String?, user: String? = nil, run: String? = nil, ago seconds: TimeInterval
+        ) -> String {
+            let quote: (String?) -> String = { $0.map { "\"\($0)\"" } ?? "null" }
+            return #"{"id":"\#(id)","companyId":"c1","identifier":"GRE-\#(number)","title":"\#(title)","description":null,"status":"\#(status)","priority":"\#(priority)","assigneeAgentId":\#(quote(agent)),"assigneeUserId":\#(quote(user)),"executionRunId":\#(quote(run)),"updatedAt":"\#(ago(seconds))","lastActivityAt":"\#(ago(seconds))","isUnreadForMe":false,"completedAt":"\#(ago(seconds))"}"#
+        }
+        let all = [
+            task("b1", 4222, "Book the venue for Innovation Day", "todo", "low", agent: nil, user: "u1", ago: 172_800),
+            task("b2", 4231, "Draft the January client newsletter", "todo", "medium", agent: "ag1", ago: 7_200),
+            task("b3", 4234, "Renew the SSL certificates before they lapse", "todo", "high", agent: "ag3", ago: 14_400),
+            task("b4", 4101, "Build the new board header in the design system", "in_progress", "medium", agent: "ag2", run: "run1", ago: 300),
+            task("b5", 4218, "Migrate the pipeline reports to the new warehouse", "in_progress", "critical", agent: "ag1", run: "run2", ago: 900),
+            task("b6", 4225, "Tidy last month's expense receipts", "in_progress", "low", agent: "ag3", ago: 10_800),
+            task("b7", 4210, "Release v2026.12.2 to live", "in_review", "high", agent: "ag1", ago: 1_800),
+            task("b8", 4199, "New pricing slide for the Northwind deck", "in_review", "medium", agent: "ag2", ago: 21_600),
+            task("b9", 4150, "Move the backups to the new disk", "blocked", "medium", agent: "ag3", ago: 86_400),
+            task("b10", 4190, "Send the November cost report", "done", "medium", agent: "ag1", ago: 3_600),
+            task("b11", 4188, "Fix the login loop on the client portal", "done", "high", agent: "ag3", ago: 28_800),
+            task("b12", 4176, "Write the onboarding guide for new agents", "done", "low", agent: "ag2", ago: 90_000),
+        ]
+        let shown = all.filter { row in statuses.contains { row.contains(#""status":"\#($0)""#) } }
+        return "[" + shown.joined(separator: ",") + "]"
     }
 
     private static func taskJSON(_ path: String) -> String {

@@ -103,15 +103,20 @@ enum BriefingScript {
     }
 
     /// A title as it should sound: no links, task IDs or markdown, at most a short line.
-    static func clean(_ text: String) -> String {
+    static func clean(_ text: String) -> String { clean(text, limit: 90) }
+
+    /// The same, at most `limit` characters.
+    static func clean(_ text: String, limit: Int) -> String {
         var text = text
+            .replacing(/\[([^\]]*)\]\([^)]*\)/) { String($0.output.1) }
             .replacing(/https?:\/\/\S+/, with: "")
+            .replacing(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/, with: "")
             .replacing(/\b[A-Z][A-Z0-9]+-\d+\b:?/, with: "")
             .replacing(/[*_`#\[\]<>|~\\]/, with: "")
             .replacing(/\s+/, with: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " .:;,-"))
-        if text.count > 90 {
-            let head = text.prefix(90)
+        if text.count > limit {
+            let head = text.prefix(limit)
             text = String(head[..<(head.lastIndex(of: " ") ?? head.endIndex)])
         }
         return text
@@ -176,10 +181,10 @@ enum BriefingVoice: Equatable {
     /// Speech is off or failed: this iPhone reads it.
     case device
 
-    static func choose(client: GSAMClient, companyId: String?, text: String) async -> BriefingVoice {
+    static func choose(client: GSAMClient, companyId: String?, text: String, timeout: TimeInterval = 120) async -> BriefingVoice {
         guard let companyId else { return .device }
         do {
-            let spoken = try await client.speech(companyId: companyId, text: text)
+            let spoken = try await client.speech(companyId: companyId, text: text, timeout: timeout)
             return .server(spoken.audio, truncated: spoken.truncated)
         } catch {
             return .device
@@ -190,10 +195,10 @@ enum BriefingVoice: Equatable {
 extension GSAMClient {
     /// Reads text aloud in the voice-note voice (server/src/routes/voice-calls.ts):
     /// WAV, with `X-Speech-Truncated: 1` when the text was cut.
-    func speech(companyId: String, text: String) async throws -> (audio: Data, truncated: Bool) {
+    func speech(companyId: String, text: String, timeout: TimeInterval = 120) async throws -> (audio: Data, truncated: Bool) {
         var request = try makeRequest("POST", "/api/companies/\(companyId)/speech", body: ["text": text])
         request.setValue("audio/wav", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeout
         let data: Data
         let response: URLResponse
         do {
@@ -226,6 +231,7 @@ final class BriefingPlayer: NSObject {
     private(set) var onDevice = false
 
     @ObservationIgnored private var script = ""
+    @ObservationIgnored private var title = "Your briefing"
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var utterance: AVSpeechUtterance?
@@ -285,6 +291,7 @@ final class BriefingPlayer: NSObject {
                 let script = BriefingScript.build(source.facts, hour: Calendar.current.component(.hour, from: Date()))
                 let voice = await BriefingVoice.choose(client: client, companyId: source.companyId, text: script)
                 guard !Task.isCancelled else { return }
+                title = "Your briefing"
                 lead = source.lead
                 artwork = nil
                 if let path = source.lead?.avatarPath { artwork = await AvatarCache.shared.image(path: path, client: client) }
@@ -297,6 +304,20 @@ final class BriefingPlayer: NSObject {
                 phase = .failed("Could not get your briefing. \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Reads an agent's reply in the server voice, for "Ask an agent".
+    /// False when the server has no voice to give in time: Siri reads it then.
+    func playReply(_ text: String, from agent: Agent, companyId: String, client: GSAMClient) async -> Bool {
+        guard case let .server(data, _) = await BriefingVoice.choose(client: client, companyId: companyId, text: text, timeout: 10) else {
+            return false
+        }
+        stop()
+        title = "\(agent.name)'s answer"
+        lead = agent
+        artwork = nil
+        play(text, voice: .server(data, truncated: false))
+        return phase == .playing
     }
 
     func toggle(client: GSAMClient) {
@@ -408,7 +429,7 @@ final class BriefingPlayer: NSObject {
 
     private func updateNowPlaying() {
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: "Your briefing",
+            MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: lead?.name ?? "GSAM",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,

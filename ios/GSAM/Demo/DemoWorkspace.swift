@@ -23,7 +23,7 @@ enum DemoWorkspace {
         case "/api/pipelines/p1/cases":
             return empty ? "[]" : deals(ago)
         case "/api/companies/c1/projects":
-            return empty ? "[]" : projects
+            return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
         case "/api/companies/c1/goals":
             return empty ? "[]" : "[\(goals.joined(separator: ","))]"
         case let p where p.hasPrefix("/api/goals/"):
@@ -104,6 +104,35 @@ enum DemoWorkspace {
      {"id":"pr3","name":"Website refresh","status":"planned","taskCount":8,"doneTaskCount":0},
      {"id":"pr4","name":"Proviso onboarding","status":"completed","taskCount":12,"doneTaskCount":12}]
     """
+
+    /// Dates around today, so the statuses hold whenever the demo runs:
+    /// on track, at risk, late, done and ongoing.
+    private static var timelineProjects: String {
+        let ago = DemoExtra.ago
+        func day(_ offset: Int) -> String {
+            let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        }
+        func project(_ id: String, _ name: String, status: String, started: Int, due: Int?, done: Int, of total: Int, lead: String, color: String) -> String {
+            let target = due.map { #""targetDate":"\#(day($0))","# } ?? ""
+            return """
+            {"id":"\(id)","name":"\(name)","status":"\(status)",\(target)"createdAt":"\(ago(TimeInterval(started) * 86_400))",
+             "taskCount":\(total),"doneTaskCount":\(done),"leadAgentId":"\(lead)","color":"\(color)"}
+            """
+        }
+        return "[" + [
+            project("pr1", "Innovation Day", status: "in_progress", started: 42, due: 29, done: 15, of: 25, lead: "ag1", color: "#10B981"),
+            project("pr2", "GSAM iPhone app", status: "in_progress", started: 64, due: 58, done: 22, of: 40, lead: "ag2", color: "#6366F1"),
+            project("pr3", "Hult telesales automation", status: "in_progress", started: 50, due: 6, done: 4, of: 12, lead: "ag3", color: "#F59E0B"),
+            project("pr4", "Proviso agent rollout", status: "in_progress", started: 70, due: -4, done: 11, of: 14, lead: "ag1", color: "#0EA5E9"),
+            project("pr5", "T&EM event operations", status: "in_progress", started: 24, due: 3, done: 3, of: 10, lead: "ag2", color: "#F43F5E"),
+            project("pr6", "Website refresh", status: "planned", started: 9, due: 84, done: 2, of: 18, lead: "ag2", color: "#8B5CF6"),
+            project("pr7", "Brand guidelines v2", status: "completed", started: 55, due: -9, done: 12, of: 12, lead: "ag2", color: "#84CC16"),
+            project("pr8", "Weekly ops reporting", status: "in_progress", started: 30, due: nil, done: 6, of: 9, lead: "ag3", color: "#14B8A6"),
+            project("pr9", "Agent knowledge base", status: "in_progress", started: 12, due: nil, done: 2, of: 10, lead: "ag1", color: "#A855F7"),
+        ].joined(separator: ",") + "]"
+    }
 
     private static let goals = [
         #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"2027-03-31","targetValue":"5","currentValue":"3","unit":"clients","ragRollup":{"status":"green","red":0,"amber":0,"green":1},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,

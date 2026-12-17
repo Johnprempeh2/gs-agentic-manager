@@ -235,6 +235,7 @@ struct NewClientSheet: View {
                     ForEach(Self.statuses, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: status)
             }
             CreateCompanyPicker(session: session, companyId: $companyId)
         }
