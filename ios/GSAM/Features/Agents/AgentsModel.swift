@@ -89,6 +89,7 @@ final class AgentsModel {
                 }
             }
             state = .loaded(Self.ordered(rows))
+            QuickAction.update(lead: rows.first(where: \.isLead)?.agent.name)
             Spotlight.replace(.agents, with: Spotlight.agents(rows))
         } catch is CancellationError {
             return

@@ -39,7 +39,7 @@ struct PulseWidget: Widget {
         }
         .configurationDisplayName("Today")
         .description("Decisions waiting, agents working and tasks blocked.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -61,6 +61,8 @@ struct PulseView: View {
 
     var body: some View {
         switch family {
+        case .accessoryInline:
+            Label(problem ?? LockText.inline(decisions: data.count, working: entry.working), systemImage: "checklist")
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 1) {
                 Text("Today").font(W.font(15)).widgetAccentable()

@@ -90,7 +90,7 @@ struct Face: View {
         ZStack {
             Circle().fill(.primary.opacity(0.08))
             if let data, let image = UIImage(data: data) {
-                Image(uiImage: image).resizable().scaledToFit().padding(size * 0.08)
+                Image(uiImage: image).resizable().widgetAccentedRenderingMode(.desaturated).scaledToFit().padding(size * 0.08)
             } else {
                 Text(initials).font(.custom("Montserrat-Bold", fixedSize: size * 0.36))
             }
@@ -100,6 +100,7 @@ struct Face: View {
             if live, agent.isWorking {
                 Circle().fill(W.lime).frame(width: size * 0.26, height: size * 0.26)
                     .overlay(Circle().stroke(.black.opacity(0.3), lineWidth: 1))
+                    .widgetAccentable()
             }
         }
         .accessibilityHidden(true)
@@ -151,7 +152,7 @@ struct AgentView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                Face(agent: agent, data: member.face, size: 44, live: false)
+                Face(agent: agent, data: member.face, size: 44)
             }
             .accessibilityElement()
             .accessibilityLabel(label)
@@ -231,6 +232,20 @@ struct AskLeadControl: ControlWidget {
         }
         .displayName("Ask your lead agent")
         .description("Opens a chat with your lead agent, such as Everest.")
+    }
+}
+
+/// "Play briefing" in Control Center: opens GSAM on Today and plays
+/// "Your briefing", as Siri's "Brief me" does (gsam://briefing).
+struct PlayBriefingControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "PlayBriefing") {
+            ControlWidgetButton(action: OpenURLIntent(DeepLink.briefing.url)) {
+                Label("Play briefing", systemImage: "waveform")
+            }
+        }
+        .displayName("Play briefing")
+        .description("Opens GSAM and plays your one-minute briefing.")
     }
 }
 

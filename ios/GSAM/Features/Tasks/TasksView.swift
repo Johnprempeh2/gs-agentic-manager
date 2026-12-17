@@ -57,6 +57,10 @@ struct TasksView: View {
             }
         }
         .task(id: model.filter) { await model.load() }
+        // New task from a quick action (gsam://new-task).
+        .onChange(of: model.opensNewTask, initial: true) { _, opens in
+            if opens { model.opensNewTask = false; showingNewTask = true }
+        }
         .sensoryFeedback(.success, trigger: statusChanges)
     }
 
