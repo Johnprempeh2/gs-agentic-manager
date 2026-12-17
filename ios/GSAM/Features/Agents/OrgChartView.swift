@@ -49,6 +49,7 @@ struct OrgChartView: View {
     let showsCompany: Bool
     @State private var changing: String?
     @State private var leadError: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var companies: [(company: Company, rows: [AgentRow])] {
         var order: [Company] = []
@@ -122,17 +123,23 @@ struct OrgChartView: View {
                 .disabled(row.isLead)
             }
         } label: {
-            HStack(spacing: 8) {
+            // Stacked at the largest sizes so "Lead agent" is not broken mid-word.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
                 Label("Lead agent", systemImage: "star.circle")
                     .foregroundStyle(GS.foreground)
-                Spacer(minLength: 8)
-                if changing != nil { ProgressView() }
-                Text(lead?.agent.name ?? "None")
-                    .foregroundStyle(GS.mutedForeground)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption)
-                    .foregroundStyle(GS.mutedForeground)
-                    .accessibilityHidden(true)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                HStack(spacing: 8) {
+                    if changing != nil { ProgressView() }
+                    Text(lead?.agent.name ?? "None")
+                        .foregroundStyle(GS.mutedForeground)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(GS.mutedForeground)
+                        .accessibilityHidden(true)
+                }
             }
             .font(GS.font(.subheadline, .semibold))
             .contentShape(Rectangle())
@@ -196,9 +203,12 @@ private struct OrgChartRow: View {
                         .foregroundStyle(GS.mutedForeground)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
+                // At the largest sizes the pill sits under the name so
+                // names are not broken mid-word.
+                if typeSize.isAccessibilitySize { AgentStatusPill(agent: row.agent) }
             }
             Spacer(minLength: 4)
-            AgentStatusPill(agent: row.agent)
+            if !typeSize.isAccessibilitySize { AgentStatusPill(agent: row.agent) }
         }
         .padding(.leading, CGFloat(levels) * step)
         .accessibilityElement(children: .ignore)

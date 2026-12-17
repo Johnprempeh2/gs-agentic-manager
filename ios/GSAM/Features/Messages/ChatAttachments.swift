@@ -146,11 +146,12 @@ struct PendingAttachmentsRow: View {
                                 .font(.system(size: 20))
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, .black.opacity(0.7))
-                                .frame(width: 32, height: 32)
+                                // A 44pt target; the glyph stays where it was.
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .offset(x: 8, y: -8)
+                        .offset(x: 14, y: -14)
                         .accessibilityLabel("Remove \(file.filename)")
                     }
                 }

@@ -328,7 +328,8 @@ private struct TeamLiveStar: View {
                 }
             }
             .frame(width: 136)
-            .opacity(node.activity == .paused ? 0.42 : 1)
+            // Dimmed, not faded out: the name still reads at about 3:1.
+            .opacity(node.activity == .paused ? 0.6 : 1)
             .saturation(node.activity == .paused ? 0 : 1)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .contentShape(Rectangle())
@@ -399,6 +400,9 @@ private struct TeamLiveCard: View {
                         .foregroundStyle(GS.mutedForeground)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(GS.muted.opacity(0.6)))
+                        // A 44pt target around the 32pt disc.
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close card")
             }

@@ -157,8 +157,10 @@ struct AgentRowView: View {
                             .background(Capsule().fill(GS.primary))
                     }
                     Spacer(minLength: 0)
-                    AgentStatusPill(agent: row.agent)
+                    if !typeSize.isAccessibilitySize { AgentStatusPill(agent: row.agent) }
                 }
+                // Under the name at the largest sizes, so the name keeps the row.
+                if typeSize.isAccessibilitySize { AgentStatusPill(agent: row.agent) }
                 if let title = row.agent.title ?? (showsCompany ? row.company.name : nil) {
                     Text(title)
                         .font(GS.font(.footnote))

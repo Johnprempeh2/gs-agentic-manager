@@ -47,31 +47,34 @@ enum GS {
             : UIColor(rgb: 0xF1FEC4)
     })
 
-    /// Task status hues (ui/src status tokens).
+    /// Task status hues (ui/src status tokens). The day shades are deepened
+    /// so status words keep 4.5:1 on the stone background.
     static func status(_ status: String) -> Color {
         switch status {
         case "backlog": dynamic(light: 0x52585D, dark: 0x9A958A)
-        case "todo": dynamic(light: 0xCC7A00, dark: 0xFBBF24)
-        case "in_progress": dynamic(light: 0x0C7C3F, dark: 0x87AD0C)
+        case "todo": dynamic(light: 0x8F5400, dark: 0xFBBF24)
+        case "in_progress": dynamic(light: 0x0A7337, dark: 0x87AD0C)
         case "in_review": dynamic(light: 0x704FC0, dark: 0xA18CE7)
-        case "blocked": dynamic(light: 0xD8263B, dark: 0xF0483E)
-        case "done": dynamic(light: 0x0AA08F, dark: 0x19DAC4)
+        case "blocked": dynamic(light: 0xC0202F, dark: 0xF0483E)
+        case "done": dynamic(light: 0x0A6F63, dark: 0x19DAC4)
         default: dynamic(light: 0x52585D, dark: 0x9A958A)
         }
     }
 
-    /// Severity accents for decision tiles.
+    /// Severity accents for decision tiles and priority marks. Deeper by day
+    /// so amber and orange keep 3:1 against white cards.
     static func severity(_ severity: AttentionItem.Severity) -> Color {
         switch severity {
-        case .critical: Color(uiColor: UIColor(rgb: 0xEC444E))
-        case .high: Color(uiColor: UIColor(rgb: 0xFF6900))
-        case .medium: Color(uiColor: UIColor(rgb: 0xF0B100))
-        case .low: Color(uiColor: UIColor(rgb: 0x339657))
+        case .critical: dynamic(light: 0xD8263B, dark: 0xEC444E)
+        case .high: dynamic(light: 0xC2410C, dark: 0xFF6900)
+        case .medium: dynamic(light: 0xA16207, dark: 0xF0B100)
+        case .low: dynamic(light: 0x2F7D4C, dark: 0x339657)
         }
     }
 
-    /// The live dot on an agent that is working right now.
-    static let live = dynamic(light: 0x0F9F8F, dark: 0x2DD4BF)
+    /// The live dot (and "Working" label) on an agent that is working right
+    /// now. Deep teal by day so the label keeps 4.5:1.
+    static let live = dynamic(light: 0x0B766A, dark: 0x2DD4BF)
 
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: dynamicUI(light: light, dark: dark))
