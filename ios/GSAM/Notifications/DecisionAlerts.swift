@@ -174,6 +174,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var openDecisions = 0
     /// The card a tapped notification is about; Decisions opens it (a question in its Answer sheet) and clears it.
     var openCardId: String?
+    /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
+    var decided = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
     /// HomeView opens it once it shows, so one picked while signing in still lands.
     var pendingLink: DeepLink?

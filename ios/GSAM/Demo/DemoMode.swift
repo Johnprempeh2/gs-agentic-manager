@@ -13,10 +13,11 @@ import UIKit
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
+/// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -54,6 +55,8 @@ struct DemoMode {
     nonisolated(unsafe) static var weekHold = false
     /// Today opens Search with this typed, once.
     nonisolated(unsafe) static var opensSearch: String?
+    /// Today opens the review screen on the sample brief, once.
+    nonisolated(unsafe) static var opensReview = false
 
     let screen: Screen
 
@@ -70,7 +73,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -98,6 +101,7 @@ struct DemoMode {
         Self.weekDemo = screen == .week
         Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")
         Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
+        Self.opensReview = screen == .review
         Self.opensSearch = screen == .search ? "deck" : screen == .searchEmpty ? "" : nil
         if screen == .search || screen == .searchEmpty {
             RecentSearches().clear()
@@ -153,6 +157,9 @@ private struct DemoTransport: HTTPTransport {
         }
         if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
             return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
+        }
+        if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#

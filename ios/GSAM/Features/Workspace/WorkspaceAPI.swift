@@ -276,6 +276,9 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let project: NamedRef?
     let createdByAgent: NamedRef?
     let updatedAt: Date?
+    /// Which version this is, of `versionCount`.
+    var version: Int? = nil
+    var versionCount: Int? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
@@ -343,6 +346,10 @@ extension GSAMClient {
         var query = ["sort": "newest", "limit": "50"]
         if let kind { query["kind"] = kind }
         return try await send("GET", "/api/companies/\(companyId)/deliverables", query: query)
+    }
+
+    func wsDeliverable(companyId: String, id: String) async throws -> WSDeliverable {
+        try await send("GET", "/api/companies/\(companyId)/deliverables/\(id)")
     }
 
     func wsMarkDeliverableOpened(companyId: String, id: String) async throws {

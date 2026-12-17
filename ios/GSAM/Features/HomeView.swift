@@ -69,6 +69,7 @@ struct HomeView: View {
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
+        .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .task { await Spotlight.indexProjects(session) }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).

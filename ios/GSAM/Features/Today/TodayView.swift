@@ -148,6 +148,7 @@ struct TodayView: View {
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             if DemoMode.opensWeek { DemoMode.opensWeek = false; week.isPresented = true }
             if DemoMode.opensAgentProfile { DemoMode.opensAgentProfile = false; link = .agent(prefix: nil, id: "ag1") }
+            if DemoMode.opensReview { DemoMode.opensReview = false; link = .deliverable(prefix: "GRE", id: "w8") }
             #endif
             await loadAll()
         }

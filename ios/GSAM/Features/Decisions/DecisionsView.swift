@@ -15,6 +15,9 @@ struct DecisionsView: View {
     @State private var showsTriage = false
     /// High-stakes yeses ask for Face ID first.
     @State private var gate = DecisionGate()
+    /// A review card open on the full-screen review.
+    @State private var reviewing: CompanyDecision?
+    @State private var toast: String?
     @Environment(\.scenePhase) private var scenePhase
 
     struct PendingInput: Identifiable {
@@ -42,6 +45,16 @@ struct DecisionsView: View {
             .fullScreenCover(isPresented: $showsTriage) {
                 TriageView(model: model, session: session)
             }
+            .fullScreenCover(item: $reviewing) { decision in
+                ReviewView(
+                    model: ReviewModel(company: decision.company, decision: decision, session: session, onSessionEnded: model.onSessionEnded)
+                ) { message in
+                    decidedCount += 1
+                    toast = message
+                    Task { await model.load() }
+                }
+            }
+            .reviewToast($toast)
             .task {
                 await model.load()
                 // A single decision opens on its own: nothing to choose between.
@@ -137,7 +150,7 @@ struct DecisionsView: View {
         if #available(iOS 27, *) {
             card
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if let primary = decision.card.primaryAction, primary.type == "request", primary.input == nil {
+                    if let primary = decision.card.decisionsPrimary, primary.type == "request", primary.input == nil {
                         Button(primary.label, systemImage: "checkmark") { handle(primary, on: decision) }
                             .tint(SwipeContainer.emerald)
                     }
@@ -189,6 +202,8 @@ struct DecisionsView: View {
         private func handle(_ action: DecisionCardAction, on decision: CompanyDecision) {
         if action.type == "link" {
             open(action.href)
+        } else if action.type == "review" {
+            reviewing = decision
         } else if action.input != nil || action.type == "answer" {
             pending = PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
@@ -278,7 +293,7 @@ struct DecisionCardView: View {
             .buttonStyle(.plain)
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
             .accessibilityActions {
-                if card.atDesk == nil, let primary = card.primaryAction {
+                if card.atDesk == nil, let primary = card.decisionsPrimary {
                     Button(primary.label) { onAction(primary) }
                 }
                 if let notNow = card.notNowAction {
@@ -288,10 +303,10 @@ struct DecisionCardView: View {
 
             if isExpanded {
                 details
-            } else if card.atDesk == nil, card.primaryAction != nil || card.notNowAction != nil {
+            } else if card.atDesk == nil, card.decisionsPrimary != nil || card.notNowAction != nil {
                 // One tap decides or snoozes; the rest is behind Details.
                 row {
-                    if let primary = card.primaryAction { primaryButton(primary) }
+                    if let primary = card.decisionsPrimary { primaryButton(primary) }
                     if let notNow = card.notNowAction { secondaryButton(notNow) }
                     if !isLarge { Spacer(minLength: 0) }
                     Button(action: onToggle) {
@@ -417,16 +432,16 @@ struct DecisionCardView: View {
 
     private var actions: some View {
         row {
-            if let primary = card.primaryAction {
+            if let primary = card.decisionsPrimary {
                 primaryButton(primary)
             }
             if let notNow = card.notNowAction {
                 secondaryButton(notNow)
             }
             if !isLarge { Spacer(minLength: 0) }
-            if !card.otherActions.isEmpty {
+            if !card.decisionsOtherActions.isEmpty {
                 Menu {
-                    ForEach(card.otherActions) { action in
+                    ForEach(card.decisionsOtherActions) { action in
                         Button {
                             onAction(action)
                         } label: {
