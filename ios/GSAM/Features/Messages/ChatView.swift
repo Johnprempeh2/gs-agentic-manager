@@ -226,7 +226,7 @@ struct ChatView: View {
     static let quickReplies = ["Go ahead", "Why?", "Make it shorter", "Show me first", "Thanks"]
 
     private var showsQuickReplies: Bool {
-        model.conversation.kind == .agent && model.draft.isEmpty
+        model.conversation.kind == .agent && model.draft.isEmpty && model.pending.isEmpty
             && (model.messages.last.map { !$0.fromMe } ?? false)
     }
 
@@ -258,9 +258,13 @@ struct ChatView: View {
                 .scrollClipDisabled()
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if !model.pending.isEmpty, !recorder.isActive {
+                PendingAttachmentsRow(model: model)
+            }
             composerCard
         }
         .animation(.snappy, value: showsQuickReplies)
+        .animation(.snappy, value: model.pending.count)
     }
 
     private var composerCard: some View {
@@ -288,6 +292,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var typingRow: some View {
+        ChatAttachButton(model: model)
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
             .lineLimit(1 ... 6)
@@ -367,6 +372,9 @@ struct MessageBubble: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if let note = message.voiceNote {
                         VoiceNoteRow(attachment: note, fromMe: message.fromMe)
+                    }
+                    if !message.files.isEmpty {
+                        MessageAttachments(files: message.files, fromMe: message.fromMe)
                     }
                     Text(Self.render(message.body, issuePrefixes: issuePrefixes))
                         .font(GS.font(message.voiceNote == nil ? .body : .subheadline))

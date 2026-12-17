@@ -238,6 +238,7 @@ struct WSPipelineBoardView: View {
 
     /// A deal to open as soon as the board shows (a link to one deal).
     @State private var openDeal: WSDealRef?
+    @State private var showingNewDeal = false
 
     init(link: WSLink<WSPipeline>, session: Session, onSessionEnded: @escaping @MainActor () -> Void, dealId: String? = nil) {
         _model = State(initialValue: PipelineBoardModel(pipeline: link.item, session: session, company: link.company, onSessionEnded: onSessionEnded))
@@ -265,6 +266,23 @@ struct WSPipelineBoardView: View {
         }
         .navigationDestination(item: $openDeal) { ref in
             WSDealDetailView(dealId: ref.id, model: model)
+        }
+        .toolbar {
+            if model.company != nil, !model.columns.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingNewDeal = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("New deal")
+                }
+            }
+        }
+        .sheet(isPresented: $showingNewDeal) {
+            NewDealSheet(model: model) { deal in
+                showingNewDeal = false
+                Task {
+                    await model.load()
+                    openDeal = WSDealRef(id: deal.id)
+                }
+            }
         }
         .sensoryFeedback(.success, trigger: model.moves)
         .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
