@@ -7,6 +7,7 @@
 #                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
 #                               [--not-live [--now <unix seconds>]]
 #   scripts/upstream-pending.sh --sort-append <file>
+#   scripts/upstream-pending.sh --check-range <range>
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -117,6 +118,13 @@
 # Exit 3, nothing written: the document changed between the read and the save
 # (409); read the new revision and check it before you run it again. Needs no
 # git. --sort-issue <id> and --sort-key <key> change the document (for tests).
+# --check-range <range> (GRE-9008) runs the "no taken|partial word" check on
+# the commits in <range> only (for example origin/main..HEAD), for CI on a port
+# pull request. It prints "no taken|partial word: <commit> <line>" for each
+# Upstream-Commit or Upstream-PR line with no taken|partial word and exits 1,
+# or prints "ok: ..." and exits 0. A commit with no Upstream line passes. The
+# taken and skip files do not excuse a line here: a new commit must be right.
+# Needs no upstream ref.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -138,6 +146,7 @@ WATCH_DIFF=""
 SORT_APPEND=""
 SORT_ISSUE="GRE-82"
 SORT_KEY="upstream-sort"
+CHECK_RANGE=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -159,7 +168,8 @@ while [ "$#" -gt 0 ]; do
     --sort-append) SORT_APPEND="$2"; shift 2 ;;
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
-    -h|--help) sed -n '2,119p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check-range) CHECK_RANGE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,127p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -254,6 +264,33 @@ ADVISORY_FILE="$ROOT/doc/upstream-advisories.txt"
 WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
+
+# "<our full sha> <line>" for each Upstream-Commit or Upstream-PR line with no
+# taken|partial word in the messages of the commits in range $1.
+bare_trailers() {
+  git log --format='%x1e%H%n%B' "$1" | awk '
+    /^\036/ { c = substr($0, 2); next }
+    /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
+      sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
+    }'
+}
+
+# --check-range: the bare-line check on <range> only, with no exceptions.
+if [ -n "$CHECK_RANGE" ]; then
+  if ! lines="$(bare_trailers "$CHECK_RANGE")"; then
+    echo "error: --check-range $CHECK_RANGE is not a commit range here." >&2
+    exit 2
+  fi
+  if [ -z "$lines" ]; then
+    echo "ok: no Upstream-Commit or Upstream-PR line in $CHECK_RANGE lacks taken|partial."
+    exit 0
+  fi
+  while read -r ours line; do
+    echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
+  done <<< "$lines"
+  echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  exit 1
+fi
 
 # --watch-diff: watch and decided lines on <branch> that the file here lacks.
 if [ -n "$WATCH_DIFF" ]; then
@@ -618,11 +655,7 @@ while read -r ours line; do
   read -r key named _ <<< "$line"
   [ "$key" != "Upstream-Commit:" ] || ! prefix_in "$named" "$DECIDED" || continue
   OVERLAP+=("no taken|partial word: $(git rev-parse --short "$ours") $line")
-done < <(git log --format='%x1e%H%n%B' "$BASE..$MAIN" | awk '
-  /^\036/ { c = substr($0, 2); next }
-  /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
-    sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
-  }')
+done < <(bare_trailers "$BASE..$MAIN")
 # A commit on $MAIN with a line that is an upstream PR URL on its own (after an
 # optional label such as "Upstream:") but no Upstream-Commit or Upstream-PR
 # line: the script does not see the port at all. A URL inside prose does not

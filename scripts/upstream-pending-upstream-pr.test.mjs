@@ -65,6 +65,40 @@ test("--check warns on an Upstream-Commit or Upstream-PR line with no taken|part
   }
 });
 
+test("--check-range fails on a bare Upstream line in the range only; correct or no trailers pass", () => {
+  const { dir, up } = fixture();
+  try {
+    const checkRange = (range) => spawnSync("bash", [SCRIPT, "--check-range", range], { cwd: dir, encoding: "utf8" });
+    const commit = (name, msg) => {
+      writeFileSync(join(dir, name), `${name}\n`);
+      git(dir, "add", name);
+      git(dir, "commit", "--quiet", "-m", msg);
+      return git(dir, "rev-parse", "--short", "HEAD");
+    };
+    // A bare line already on main is outside the range and does not count.
+    commit("old-bare", "port: old\n\nUpstream-PR: #41");
+    const start = git(dir, "rev-parse", "HEAD");
+    commit("plain", "fix: no upstream line");
+    commit("good", `port: right\n\nUpstream-Commit: ${up.plain.slice(0, 10)} taken\nUpstream-PR: #42 partial`);
+    const ok = checkRange(`${start}..HEAD`);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.match(ok.stdout, /^ok: /);
+    const bad = commit("bad", `port: wrong\n\nUpstream-PR: #43\nUpstream-Commit: ${up.security.slice(0, 10)} adapted`);
+    const r = checkRange(`${start}..HEAD`);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(
+      r.stdout,
+      [
+        `no taken|partial word: ${bad} Upstream-PR: #43`,
+        `no taken|partial word: ${bad} Upstream-Commit: ${up.security.slice(0, 10)} adapted`,
+        "",
+      ].join("\n"),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("--check lists a port that names an upstream PR URL with no Upstream line until the taken file covers it", () => {
   const { dir, base } = fixture();
   try {
