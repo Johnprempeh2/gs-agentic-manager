@@ -17,9 +17,10 @@ import UIKit
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 /// `timeline` opens Projects as a timeline, with a fuller set of projects.
 /// `meetings` is Today with a sample calendar on the Next meetings card.
+/// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -63,6 +64,8 @@ struct DemoMode {
     nonisolated(unsafe) static var timelineDemo = false
     /// Today's meetings card reads a sample calendar.
     nonisolated(unsafe) static var meetingsDemo = false
+    /// Catch me up uses the fake summariser, so it shows without Apple Intelligence.
+    nonisolated(unsafe) static var catchUpDemo = false
 
     let screen: Screen
 
@@ -87,7 +90,8 @@ struct DemoMode {
 
     @MainActor
     func makeStore() -> SessionStore {
-        Self.opensFirstChat = screen == .chat || screen == .outbox
+        Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup
+        Self.catchUpDemo = screen == .catchup
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -169,6 +173,9 @@ private struct DemoTransport: HTTPTransport {
         }
         if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
             return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
+        }
+        if screen == .catchup, let data = DemoCatchUp.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

@@ -62,9 +62,12 @@ final class InboxModel {
         self.onSessionEnded = onSessionEnded
     }
 
-    var unreadCount: Int {
-        guard case let .loaded(rows) = state else { return 0 }
-        return rows.filter { $0.task.isUnreadForMe == true }.count
+    var unreadCount: Int { unreadRows.count }
+
+    /// Unread rows, newest first: what Catch me up reads.
+    var unreadRows: [TaskRow] {
+        guard case let .loaded(rows) = state else { return [] }
+        return rows.filter { $0.task.isUnreadForMe == true }
     }
 
     /// Rows grouped by day, newest first: Today, Yesterday, then dates.

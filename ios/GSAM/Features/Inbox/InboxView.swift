@@ -58,6 +58,8 @@ struct InboxView: View {
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
 
+            InboxCatchUp(rows: model.unreadRows)
+
             ForEach(model.sections, id: \.title) { section in
                 Section {
                     ForEach(section.rows) { row in

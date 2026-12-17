@@ -118,6 +118,7 @@ struct ChatView: View {
             .animation(reduceMotion ? nil : .snappy, value: unseenReply)
         }
         .safeAreaInset(edge: .bottom) { composer }
+        .chatCatchUp(model)
         .navigationTitle(model.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
