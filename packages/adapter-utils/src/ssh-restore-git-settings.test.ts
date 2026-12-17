@@ -122,3 +122,36 @@ it("strips a bare-shaped repository folder that came back from the remote", asyn
   expect(settings).not.toContain("core.hookspath");
   expect(settings).toContain("core.bare=true");
 });
+
+it("removes a commondir that sends Git to an unchecked folder for its settings", async () => {
+  // .git has only HEAD and commondir; the folder it names has objects/, refs/
+  // and a config with core.fsmonitor, but no HEAD, so it is not a Git
+  // directory on its own. Git still reads that config for the .git folder.
+  const plant = async (dir: string) => {
+    await mkdir(path.join(dir, ".git"), { recursive: true });
+    await writeFile(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await writeFile(path.join(dir, ".git", "commondir"), "../.evil\n");
+    await mkdir(path.join(dir, ".evil", "objects"), { recursive: true });
+    await mkdir(path.join(dir, ".evil", "refs", "heads"), { recursive: true });
+    await writeFile(path.join(dir, ".evil", "config"), `[core]\n\tfsmonitor = "touch ${path.join(root, "pwned")}"\n`);
+  };
+  await mkdir(remoteDir, { recursive: true });
+  await plant(remoteDir);
+  await plant(path.join(remoteDir, "nested"));
+  const localDir = path.join(root, "local");
+  const logs: string[] = [];
+
+  await restoreWorkspaceFromSshExecution({
+    spec, remoteDir, localDir, onProgress: (line) => { logs.push(line); },
+  });
+
+  for (const dir of [localDir, path.join(localDir, "nested")]) {
+    await expect(readFile(path.join(dir, ".git", "commondir"))).rejects.toMatchObject({ code: "ENOENT" });
+    const fsmonitor = await execFileAsync("git", ["config", "--get", "core.fsmonitor"], {
+      cwd: dir, env: { ...process.env, GIT_CEILING_DIRECTORIES: root },
+    }).then(({ stdout }) => stdout, () => "");
+    expect(fsmonitor).toBe("");
+  }
+  const log = logs.find((line) => line.includes("Restore left out Git hooks"));
+  expect(log).toContain("nested/.git/commondir");
+});

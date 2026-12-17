@@ -6,7 +6,7 @@ import path from "node:path";
 // Files restored from an SSH or sandbox target can hold Git repositories, and
 // the server later runs Git in that workspace. Hooks and settings such as
 // core.hooksPath or core.fsmonitor run commands, so only ordinary settings may
-// come back. The allowlist is ported from upstream Paperclip 5086e09f2a
+// come back. The allowlist is ported from upstream 5086e09f2a
 // (#25487, packages/adapter-utils/src/repository-settings.ts).
 
 type RepositorySetting = { key: string; value: string };
@@ -78,9 +78,14 @@ async function lstatOrNull(target: string) {
   return await fs.lstat(target).catch(() => null);
 }
 
-async function isBareShapedGitDir(dir: string): Promise<boolean> {
-  const [head, objects, refs] = await Promise.all(["HEAD", "objects", "refs"].map((entry) => lstatOrNull(path.join(dir, entry))));
-  return Boolean(head?.isFile() && objects?.isDirectory() && refs?.isDirectory());
+// Git opens a folder as a Git directory when it has HEAD and either a
+// `commondir` file (objects, refs and config then come from the folder it
+// names) or objects/ and refs/. Symbolic links count, because Git follows them.
+async function isGitDirShaped(dir: string): Promise<boolean> {
+  const [head, commondir, objects, refs] = await Promise.all(
+    ["HEAD", "commondir", "objects", "refs"].map((entry) => lstatOrNull(path.join(dir, entry))),
+  );
+  return Boolean(head && (commondir || (objects && refs)));
 }
 
 async function sanitizeSettingsFile(file: string, label: string, removed: string[]): Promise<void> {
@@ -104,6 +109,12 @@ async function sanitizeSettingsFile(file: string, label: string, removed: string
 }
 
 async function sanitizeGitDir(dir: string, label: string, removed: string[]): Promise<void> {
+  // `commondir` sends Git to another folder for config and hooks, which this
+  // walk would not check, so it never comes back.
+  if (await lstatOrNull(path.join(dir, "commondir"))) {
+    await fs.rm(path.join(dir, "commondir"), { recursive: true, force: true });
+    removed.push(`${label}/commondir`);
+  }
   if (await lstatOrNull(path.join(dir, "hooks"))) {
     await fs.rm(path.join(dir, "hooks"), { recursive: true, force: true });
     removed.push(`${label}/hooks/`);
@@ -125,15 +136,16 @@ async function sanitizeGitDir(dir: string, label: string, removed: string[]): Pr
  * Walks a restored tree (never following symbolic links) and, in every Git
  * directory at any depth, removes `hooks/` and every setting outside the
  * ordinary allowlist. A Git directory is a folder named `.git` or a folder
- * that Git would open as a bare repository (HEAD, objects/ and refs/), which
- * also covers submodule folders under `.git/modules/`. A `.git` symbolic link
- * is removed because its target cannot be checked. Returns what was removed,
- * as paths relative to `rootDir`.
+ * that Git would open as one (HEAD plus objects/ and refs/, or HEAD plus
+ * `commondir`), which also covers `.git/modules/*` and `.git/worktrees/*`.
+ * Every `commondir` file is removed. A `.git` symbolic link is removed because
+ * its target cannot be checked. Returns what was removed, as paths relative
+ * to `rootDir`.
  */
 export async function stripRestoredGitHooksAndSettings(rootDir: string): Promise<string[]> {
   const removed: string[] = [];
   const visit = async (dir: string, label: string): Promise<void> => {
-    if (await isBareShapedGitDir(dir)) await sanitizeGitDir(dir, label || ".", removed);
+    if (await isGitDirShaped(dir)) await sanitizeGitDir(dir, label || ".", removed);
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const child = path.join(dir, entry.name);
@@ -144,7 +156,7 @@ export async function stripRestoredGitHooksAndSettings(rootDir: string): Promise
         continue;
       }
       if (!entry.isDirectory()) continue;
-      if (entry.name === ".git" && !(await isBareShapedGitDir(child))) {
+      if (entry.name === ".git" && !(await isGitDirShaped(child))) {
         await sanitizeGitDir(child, childLabel, removed);
       }
       await visit(child, childLabel);
