@@ -63,7 +63,7 @@ struct OnDeviceSummariser: CatchUpSummarising {
         }
     }
 
-    private func stream<Content: Generable, Summary: Sendable>(
+    func stream<Content: Generable, Summary: Sendable>(
         instructions: String,
         input: String,
         generating: Content.Type,

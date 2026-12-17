@@ -18,9 +18,11 @@ import UIKit
 /// `timeline` opens Projects as a timeline, with a fuller set of projects.
 /// `meetings` is Today with a sample calendar on the Next meetings card.
 /// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
+/// `smartReplies` opens Everest's chat with replies written by the fake summariser.
+/// `explain` opens Needs you with the release card explained by the fake summariser.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -66,6 +68,8 @@ struct DemoMode {
     nonisolated(unsafe) static var meetingsDemo = false
     /// Catch me up uses the fake summariser, so it shows without Apple Intelligence.
     nonisolated(unsafe) static var catchUpDemo = false
+    /// The first decision opens and explains itself.
+    nonisolated(unsafe) static var explainDemo = false
 
     let screen: Screen
 
@@ -79,7 +83,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         switch screen {
         case .blocked: .tasks
-        case .decisions: .needsYou
+        case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
         case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
@@ -90,8 +94,9 @@ struct DemoMode {
 
     @MainActor
     func makeStore() -> SessionStore {
-        Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup
-        Self.catchUpDemo = screen == .catchup
+        Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
+        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
+        Self.explainDemo = screen == .explain
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart

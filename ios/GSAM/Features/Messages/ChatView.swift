@@ -14,6 +14,8 @@ struct ChatView: View {
     var listensOnAppear = false
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
+    /// Replies written on the iPhone for the agent's last message, when it can.
+    @State private var smartReplies = SmartRepliesModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Off for the first load, so only messages that arrive later rise in.
     @State private var animatesArrivals = false
@@ -252,11 +254,14 @@ struct ChatView: View {
     private var composer: some View {
         VStack(spacing: 6) {
             if showsQuickReplies {
+                // Generated ones fill the composer to edit; the static ones send.
+                let smart = smartReplies.replies(for: model.messages.last?.id)
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(Self.quickReplies, id: \.self) { reply in
+                        ForEach(smart ?? Self.quickReplies, id: \.self) { reply in
                             Button {
                                 model.draft = reply
+                                if smart != nil { composerFocused = true; return }
                                 sentCount += 1
                                 Task { await model.send() }
                             } label: {
@@ -268,7 +273,7 @@ struct ChatView: View {
                                     .gsGlass(cornerRadius: 18, interactive: true)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint("Sends \(reply) to \(model.conversation.name)")
+                            .accessibilityHint(smart != nil ? "Puts \(reply) in the message box" : "Sends \(reply) to \(model.conversation.name)")
                         }
                     }
                     .padding(.horizontal, 12)
@@ -284,6 +289,9 @@ struct ChatView: View {
         }
         .animation(.snappy, value: showsQuickReplies)
         .animation(.snappy, value: model.pending.count)
+        .task(id: model.messages.last?.id) {
+            if model.conversation.kind == .agent { await smartReplies.update(model.messages) }
+        }
     }
 
     private var composerCard: some View {

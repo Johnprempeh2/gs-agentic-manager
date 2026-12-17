@@ -22,6 +22,10 @@ protocol CatchUpSummarising: Sendable {
     var wordCap: Int { get }
     func chat(_ input: String) -> AsyncThrowingStream<ChatSummary, any Error>
     func inbox(_ input: String) -> AsyncThrowingStream<InboxSummary, any Error>
+    /// Three short replies to the chat's last message (SmartReplies.swift).
+    func replies(_ input: String) async throws -> [String]
+    /// What a decision card asks, in plain words (ExplainDecision.swift).
+    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error>
 }
 
 /// "Catch me up": what goes in to the model and what comes out, as pure functions.
@@ -233,6 +237,8 @@ final class CatchUpModel<Summary: Equatable & Sendable> {
 struct FakeCatchUpSummariser: CatchUpSummarising {
     var chatAnswer = ChatSummary()
     var inboxAnswer = InboxSummary()
+    var repliesAnswer: [String] = []
+    var explainAnswer = DecisionExplanation()
     var error: (any Error)? = nil
     var step: Duration = .zero
     var wordCap = CatchUp.maxWords
@@ -251,7 +257,7 @@ struct FakeCatchUpSummariser: CatchUpSummarising {
         stream([InboxSummary(paragraph: inboxAnswer.paragraph), inboxAnswer])
     }
 
-    private func stream<T: Sendable>(_ steps: [T]) -> AsyncThrowingStream<T, any Error> {
+    func stream<T: Sendable>(_ steps: [T]) -> AsyncThrowingStream<T, any Error> {
         let error = error, step = step
         return AsyncThrowingStream { continuation in
             let task = Task {
@@ -275,6 +281,12 @@ struct FakeCatchUpSummariser: CatchUpSummarising {
         inboxAnswer: InboxSummary(
             paragraph: "Three tasks moved overnight. The deck is ready for review and one task is blocked on you.",
             top: [1, 2, 3]
+        ),
+        repliesAnswer: ["Looks good, send it", "Show me the pricing slide", "Hold until Monday"],
+        explainAnswer: DecisionExplanation(
+            asked: "Whether Everest can put the December release live tonight.",
+            ifYes: "Everest ships it at 8 PM, then the client dashboard note can go out.",
+            watchOut: "It goes to every client at once; staging passed, but nobody has tried it live yet."
         ),
         step: .milliseconds(400)
     )

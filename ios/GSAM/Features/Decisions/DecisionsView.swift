@@ -54,6 +54,9 @@ struct DecisionsView: View {
                 await model.load()
                 // A single decision opens on its own: nothing to choose between.
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
+                #if DEBUG
+                if DemoMode.explainDemo { expandedId = model.phoneCards.first?.id }
+                #endif
                 openNotifiedCard()
             }
             .onChange(of: NotificationRouter.shared.openCardId) { _, id in
@@ -390,6 +393,8 @@ struct DecisionCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
             }
+
+            DecisionExplainBox(card: card)
 
             ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
                 VStack(alignment: .leading, spacing: 6) {
