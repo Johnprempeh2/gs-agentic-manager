@@ -8,7 +8,7 @@ struct ChatView: View {
     /// Shown above the messages (a task's card when this is a task's comments).
     var header: AnyView? = nil
     var composerPrompt: String? = nil
-    /// The composer's mic dictates into the text instead of recording a note (the Ask sheet).
+    /// Kept for callers; every chat's mic now dictates.
     var dictates = false
     /// Starts dictating as soon as the chat shows (a long press on the Ask bar).
     var listensOnAppear = false
@@ -308,14 +308,20 @@ struct ChatView: View {
 
     @ViewBuilder
     private var typingRow: some View {
-        ChatAttachButton(model: model)
+        ChatAttachButton(model: model) {
+            // A voice note is an attachment (John, 17 Dec 2026); the mic dictates.
+            composerFocused = false
+            dictation.stop()
+            Task { await recorder.start() }
+        }
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
             .lineLimit(1 ... 6)
             .focused($composerFocused)
             .padding(.horizontal, 8)
             .padding(.vertical, 11)
-        if dictates {
+        // The mic dictates into the message in every chat (John, 17 Dec 2026).
+        if !model.canSend || dictation.isListening {
             Button { dictation.isListening ? dictation.stop() : dictate() } label: {
                 Image(systemName: dictation.isListening ? "stop.circle.fill" : "mic.fill")
                     .font(.system(size: 18, weight: .semibold))
@@ -338,22 +344,7 @@ struct ChatView: View {
         }
         .disabled(!model.canSend)
         .accessibilityLabel("Send")
-        .opacity(model.canSend ? 1 : 0)
-        .overlay {
-            // Messages' mic: an empty composer records a voice note instead.
-            if !model.canSend, !dictates {
-                Button {
-                    composerFocused = false
-                    Task { await recorder.start() }
-                } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(GS.primary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Record a voice note")
-            }
-        }
+        .opacity(model.canSend ? 1 : 0.35)
     }
 }
 
