@@ -905,6 +905,13 @@ const support = await getEmbeddedPostgresTestSupport();
       const stale = await post(agentId, staleRun.id, "Late old reply");
       expect(stale.status, JSON.stringify(stale.body)).toBe(409);
       expect(stale.body.error).toMatch(/earlier session/);
+      // The chat's own agent on a run with no task: point it at the messages path (GRE-8956).
+      const [timerRun] = await db.insert(heartbeatRuns).values({
+        companyId, agentId, status: "running", contextSnapshot: { wakeReason: "timer" },
+      }).returning();
+      const timer = await post(agentId, timerRun.id, "Hourly notice");
+      expect(timer.status, JSON.stringify(timer.body)).toBe(422);
+      expect(timer.body.error).toContain("POST /api/agents/me/messages");
       // A different agent's run is not a turn of this chat; say so plainly.
       const otherAgentId = randomUUID();
       await db.insert(agents).values({ id: otherAgentId, companyId, name: "Other", role: "engineer", status: "idle", adapterType: "process" });
@@ -917,7 +924,7 @@ const support = await getEmbeddedPostgresTestSupport();
         "This is Planner's chat; only Planner can post here. Hand the message to Planner on one of their tasks.",
       );
       expect((await db.select().from(issueComments).where(eq(issueComments.issueId, chat.id)))
-        .some((row) => row.body === "Not my chat" || row.body === "Late old reply")).toBe(false);
+        .some((row) => ["Not my chat", "Late old reply", "Hourly notice"].includes(row.body))).toBe(false);
     });
     it("ignores execution dependency wakes during active and idle chat turns", async () => {
       const chat = await create();

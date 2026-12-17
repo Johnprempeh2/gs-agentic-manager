@@ -9,13 +9,14 @@ import {
   approvals,
   authUsers,
   companyMemberships,
+  heartbeatRuns,
   issueComments,
   issueParticipants,
   issueReadStates,
   issues,
   principalPermissionGrants,
 } from "@greatstone/db";
-import { TEAM_CHAT_ORIGIN_KIND } from "@greatstone/shared";
+import { AGENT_MESSAGE_HOURLY_SAFETY_LIMIT, TEAM_CHAT_ORIGIN_KIND } from "@greatstone/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { agentMessageRoutes } from "../routes/agent-messages.js";
@@ -75,6 +76,7 @@ describeEmbeddedPostgres("agent messages", () => {
       await db.delete(issueParticipants);
       await db.delete(issueComments);
       await db.delete(issues);
+      await db.delete(heartbeatRuns);
       await db.delete(agents);
       await resetCompanyIssueFixtures(db);
     },
@@ -120,11 +122,11 @@ describeEmbeddedPostgres("agent messages", () => {
     return { companyId, john, ben, everest, sales, rep };
   }
 
-  function agentApp(companyId: string, agentId: string) {
+  function agentApp(companyId: string, agentId: string, runId?: string) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      (req as any).actor = { type: "agent", agentId, companyId, source: "agent_key" };
+      (req as any).actor = { type: "agent", agentId, companyId, runId, source: "agent_key" };
       next();
     });
     app.use("/api", agentMessageRoutes(ctx.db, { service: service() }));
@@ -202,6 +204,46 @@ describeEmbeddedPostgres("agent messages", () => {
     // Agents below the executives cannot start groups, and nobody can add an outsider.
     expect((await request(agentApp(companyId, rep.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: [john] })).status).toBe(403);
     expect((await request(agentApp(companyId, everest.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: ["user-stranger"] })).status).toBe(403);
+  });
+
+  it("lets Everest's timer run message the person in its own chat after the chat's session moved on (GRE-8956)", async () => {
+    const { companyId, john, everest, sales } = await seed();
+    const opened = await service().send(companyId, everest.id, { userId: john, body: "Hello", priority: "normal" });
+    // John typed /new twice: the chat's replies now belong to session 2.
+    await ctx.db.update(issues).set({ conversationSessionGeneration: 2 }).where(eq(issues.id, opened.issueId));
+    const [timerRun] = await ctx.db.insert(heartbeatRuns)
+      .values({ companyId, agentId: everest.id, status: "running", contextSnapshot: { wakeReason: "timer" } })
+      .returning();
+    const res = await request(agentApp(companyId, everest.id, timerRun!.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "The phone fix is live. Text me anything to test it." });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.issueId).toBe(opened.issueId);
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
+    // No run binding, so the phone mirror sends it at once instead of waiting for the run.
+    expect(comment).toMatchObject({ authorAgentId: everest.id, createdByRunId: null });
+    const logged = await ctx.db.select().from(activityLog).where(eq(activityLog.action, "agent.message_sent"));
+    expect(logged.at(-1)!.runId).toBe(timerRun!.id);
+    // Another executive reaches John only in its own chat, never in Everest's.
+    const other = await service().send(companyId, sales.id, { userId: john, body: "From sales", priority: "normal" });
+    expect(other.issueId).not.toBe(opened.issueId);
+  });
+
+  it("refuses the next message once one agent has sent the hourly safety limit to one person", async () => {
+    const { companyId, john, everest } = await seed();
+    const first = await service().send(companyId, everest.id, { userId: john, body: "Message 1", priority: "normal" });
+    await ctx.db.insert(issueComments).values(Array.from({ length: AGENT_MESSAGE_HOURLY_SAFETY_LIMIT - 1 }, (_, index) => ({
+      companyId, issueId: first.issueId, authorAgentId: everest.id, authorType: "agent" as const,
+      body: `Message ${index + 2}`, metadata: { version: 1 as const, sections: [], outreach: { priority: "normal" as const, subjectKey: null } },
+    })));
+    const res = await request(agentApp(companyId, everest.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "One more" });
+    expect(res.status).toBe(429);
+    expect(res.body.error).toContain(`${AGENT_MESSAGE_HOURLY_SAFETY_LIMIT} messages`);
+    clock = new Date(clock.getTime() + 61 * 60_000);
+    const later = await service().send(companyId, everest.id, { userId: john, body: "One more", priority: "normal" });
+    expect(later.issueId).toBe(first.issueId);
   });
 
   it("refuses agents below the executives and names who to report to", async () => {
