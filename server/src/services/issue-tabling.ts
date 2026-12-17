@@ -6,6 +6,7 @@ import { notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
+import { handleBlockerParkTransition } from "./parked-blocker.js";
 
 // "Not now" (GRE-262). Tabling parks a whole task: it moves to backlog,
 // remembers the status it came from, gets no agent wakes, and leaves the
@@ -261,6 +262,12 @@ export async function bringBackTabledIssue(
       tabledAt: result.tabledAt.toISOString(),
       tabledUntil: result.tabledUntil?.toISOString() ?? null,
     },
+  });
+  // GRE-8958: tasks parked behind this one come back with it.
+  await handleBlockerParkTransition(db, { heartbeat: deps.heartbeat, now: deps.now }, {
+    issue,
+    previousStatus: TABLED_STATUS,
+    actor: { actorType: input.actorType, actorId: input.actorId, agentId: input.agentId, runId: input.runId },
   });
   if (WAKE_ON_RETURN_STATUSES.has(result.restoredStatus)) {
     await queueIssueAssignmentWakeup({

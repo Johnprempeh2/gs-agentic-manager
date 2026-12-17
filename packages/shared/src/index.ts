@@ -2485,6 +2485,8 @@ export {
   setIssueDocumentApprovedRevisionSchema,
   tableIssueSchema,
   type TableIssue,
+  parkBehindBlockerSchema,
+  type ParkBehindBlocker,
   createIssueTreeHoldSchema,
   issueTreeControlModeSchema,
   issueTreeHoldReleasePolicySchema,
