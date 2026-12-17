@@ -141,6 +141,10 @@ final class VoiceCallEngine {
     }
     /// "Played" confirmations still being sent; hanging up waits for them.
     @ObservationIgnored private var confirmations: [UUID: Task<Void, Never>] = [:]
+    #if DEBUG
+    /// A screenshot call: fixed state, nothing connects.
+    @ObservationIgnored private var isDemo = false
+    #endif
 
     init(client: GSAMClient, companyId: String, agentId: String, audio: CallAudio = PhoneCallAudio()) {
         self.client = client
@@ -150,6 +154,9 @@ final class VoiceCallEngine {
     }
 
     func start() async {
+        #if DEBUG
+        if isDemo { return }
+        #endif
         guard !isLive else { return }
         phase = .connecting
         error = nil
@@ -179,6 +186,19 @@ final class VoiceCallEngine {
             fail(error.localizedDescription)
         }
     }
+
+    #if DEBUG
+    /// `-GSAMDemo call`: Everest mid-answer, with a bit of transcript.
+    static func demo() -> VoiceCallEngine {
+        let engine = VoiceCallEngine(client: GSAMClient(baseURL: URL(string: "https://gsam.example.ts.net:3100")!), companyId: "c1", agentId: "ag1")
+        engine.isDemo = true
+        engine.phase = .speaking
+        engine.startedAt = Date().addingTimeInterval(-94)
+        engine.heard = "What's left before the December release can go out?"
+        engine.reply = "Just your approval. All 412 checks passed on staging, and Mica finished the release notes this morning. Once you approve, I ship it at 8 PM."
+        return engine
+    }
+    #endif
 
     func toggleMute() {
         muted.toggle()
