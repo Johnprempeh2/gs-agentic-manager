@@ -11,10 +11,11 @@ import UIKit
 /// `call` is a voice call with Everest, mid-answer.
 /// `agentProfile` opens Everest's profile with a rich week.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
+/// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -76,7 +77,8 @@ struct DemoMode {
 
     @MainActor
     func makeStore() -> SessionStore {
-        Self.opensFirstChat = screen == .chat
+        Self.opensFirstChat = screen == .chat || screen == .outbox
+        if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
         Self.opensTeamLive = screen == .team
@@ -109,8 +111,25 @@ struct DemoMode {
             tokenStore: InMemoryTokenStore(token: screen == .signIn ? nil : "demo"),
             transport: DemoTransport(screen: screen),
             defaults: defaults,
-            cache: cache
+            cache: cache,
+            outbox: Outbox.shared
         )
+    }
+
+    /// A demo outbox for Everest's chat: one waiting, one refused.
+    @MainActor
+    private static func seedOutbox() {
+        let outbox = Outbox(directory: Outbox.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-outbox"))
+        outbox.clear()
+        let everest = Conversation(
+            id: "agent:ag1", kind: .agent, company: Company(id: "c1", name: "Greatstone International", issuePrefix: "GRE"),
+            name: "Everest", agentId: "ag1", issueId: "chat1", lastMessageAt: nil, lastMessagePreview: nil,
+            lastMessageFromMe: true, unreadCount: 0, muted: false, names: [:]
+        )
+        try? outbox.add(id: "demo-refused", conversation: everest, body: "Send the deck to Northwind as well.", files: [])
+        outbox.markFailed("demo-refused", reason: "GSAM said: This chat was closed. Start a new one to send it.")
+        try? outbox.add(id: "demo-waiting", conversation: everest, body: "Great. Ship it tonight after the checks pass.", files: [])
+        Outbox.shared = outbox
     }
 }
 
@@ -137,6 +156,9 @@ private struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/api/companies") {
             body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if screen == .error || screen == .offline {
+            throw URLError(.cannotConnectToHost)
+        } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
+            // Tailscale is off for sending: the waiting message stays waiting.
             throw URLError(.cannotConnectToHost)
         } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
             let paused = path.hasSuffix("/pause")

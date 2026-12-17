@@ -86,7 +86,7 @@ import Testing
     }
 
     @Test func aFailedSendStaysWithTheReasonAndRetries() async {
-        transport.on("POST /api/issues/chat2/comments", .init(error: URLError(.timedOut)), .init(body: """
+        transport.on("POST /api/issues/chat2/comments", .init(status: 500), .init(body: """
         {"id":"m9","issueId":"chat2","authorType":"user","authorAgentId":null,"authorUserId":"u1","body":"Hi","createdAt":"2026-12-15T12:00:00.000Z"}
         """))
         let conversation = Conversation(

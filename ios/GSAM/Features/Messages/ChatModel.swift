@@ -10,6 +10,17 @@ final class ChatModel {
             case sent
             case sending
             case failed(String)
+            /// In the outbox: no connection yet.
+            case queued
+            /// The outbox gave up: GSAM refused it (a 4xx).
+            case unsendable(String)
+
+            var isInOutbox: Bool {
+                switch self {
+                case .queued, .unsendable: true
+                default: false
+                }
+            }
         }
 
         let id: String
@@ -44,16 +55,19 @@ final class ChatModel {
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored let outbox: Outbox
 
     init(
         conversation: Conversation,
         session: Session,
         pollInterval: Duration = .seconds(3),
+        outbox: Outbox = .shared,
         onSessionEnded: @escaping @MainActor () -> Void = {}
     ) {
         self.conversation = conversation
         self.session = session
         self.pollInterval = pollInterval
+        self.outbox = outbox
         self.onSessionEnded = onSessionEnded
     }
 
@@ -68,6 +82,7 @@ final class ChatModel {
         var tick = 0
         while !Task.isCancelled {
             do { try await Task.sleep(for: pollInterval) } catch { break }
+            syncOutbox()
             await loadNewer()
             tick += 1
             // Typing on every check, receipts every third (the website: 3 s and 10 s).
@@ -115,6 +130,7 @@ final class ChatModel {
             messages = comments.reversed().compactMap(message(from:))
             loadError = nil
             isLoading = false
+            syncOutbox()
             await attachFiles(issueId: issueId)
             try? await session.client.markRead(issueId: issueId)
         } catch is CancellationError {
@@ -124,6 +140,7 @@ final class ChatModel {
         } catch {
             isLoading = false
             loadError = error.localizedDescription
+            syncOutbox()
         }
     }
 
@@ -158,10 +175,7 @@ final class ChatModel {
         let body = text.isEmpty ? Self.filesBody(files) : text
         let requestId = UUID().uuidString
         messages.append(Message(id: requestId, body: body, createdAt: Date(), fromMe: true, author: nil, status: .sending))
-        guard let commentId = await deliver(body, requestId: requestId) else {
-            undelivered[requestId] = files
-            return
-        }
+        guard let commentId = await deliver(body, requestId: requestId, files: files) else { return }
         await upload(files, to: commentId)
     }
 
@@ -192,10 +206,7 @@ final class ChatModel {
         let requestId = UUID().uuidString
         messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending))
         let note = ChatUpload(data: audio, filename: "voice-note.m4a", contentType: "audio/mp4")
-        guard let commentId = await deliver(text, requestId: requestId) else {
-            undelivered[requestId] = [note]
-            return false
-        }
+        guard let commentId = await deliver(text, requestId: requestId, files: [note]) else { return false }
         return await upload([note], to: commentId)
     }
 
@@ -267,15 +278,69 @@ final class ChatModel {
         if let files = unsentUploads[message.id] {
             // Sent, but its files did not upload: only the files go again.
             await upload(files, to: message.id)
-        } else if let commentId = await deliver(message.body, requestId: message.id),
-                  let files = undelivered.removeValue(forKey: message.id) {
-            await upload(files, to: commentId)
+        } else {
+            let files = undelivered.removeValue(forKey: message.id) ?? []
+            if let commentId = await deliver(message.body, requestId: message.id, files: files), !files.isEmpty {
+                await upload(files, to: commentId)
+            }
         }
     }
 
-    /// Posts one message; answers its id once sent.
+    /// Long-press "Send now" on a waiting message: the chat's queue goes in order.
+    func sendNow() async {
+        await outbox.flush(client: session.client)
+        syncOutbox()
+    }
+
+    func deleteQueued(_ message: Message) {
+        outbox.delete(message.id)
+        syncOutbox()
+    }
+
+    /// Matches this chat's queued messages to the outbox: sent ones become
+    /// the real message, deleted ones go, new ones (from before) show last.
+    func syncOutbox() {
+        let mine = outbox.items.filter { $0.conversationId == conversation.id }
+        messages = messages.compactMap { message in
+            guard message.status.isInOutbox else { return message }
+            if let item = mine.first(where: { $0.id == message.id }) {
+                var message = message
+                message.status = item.failure.map { .unsendable($0) } ?? .queued
+                return message
+            }
+            guard let comment = outbox.sent[message.id], !messages.contains(where: { $0.id == comment.id }) else { return nil }
+            if conversation.issueId == nil { conversation.issueId = comment.issueId }
+            return self.message(from: comment)
+        }
+        for item in mine where !messages.contains(where: { $0.id == item.id }) {
+            messages.append(Message(
+                id: item.id, body: item.body, createdAt: item.createdAt, fromMe: true, author: nil,
+                status: item.failure.map { .unsendable($0) } ?? .queued
+            ))
+        }
+    }
+
+    /// Keeps a message (and its files) in the outbox for when GSAM answers again.
+    private func queue(_ text: String, requestId: String, files: [ChatUpload]) {
+        guard let index = messages.firstIndex(where: { $0.id == requestId }) else { return }
+        do {
+            try outbox.add(id: requestId, conversation: conversation, body: text, files: files)
+            messages[index].status = .queued
+        } catch {
+            messages[index].status = .failed(error.localizedDescription)
+            if !files.isEmpty { undelivered[requestId] = files }
+        }
+    }
+
+    /// Posts one message; answers its id once sent. With no connection, or
+    /// behind messages already waiting, it (and `files`) go to the outbox.
     @discardableResult
-    private func deliver(_ text: String, requestId: String) async -> String? {
+    private func deliver(_ text: String, requestId: String, files: [ChatUpload] = []) async -> String? {
+        if outbox.isWaiting(conversation.id) {
+            queue(text, requestId: requestId, files: files)
+            await sendNow()
+            return nil
+        }
         do {
             let issueId = try await chatIssueId()
             let comment = try await session.client.postComment(issueId: issueId, body: text, clientRequestId: requestId)
@@ -288,10 +353,14 @@ final class ChatModel {
         } catch GSAMError.signedOut {
             onSessionEnded()
             return nil
+        } catch GSAMError.cannotReach {
+            queue(text, requestId: requestId, files: files)
+            return nil
         } catch {
             if let index = messages.firstIndex(where: { $0.id == requestId }) {
                 messages[index].status = .failed(error.localizedDescription)
             }
+            if !files.isEmpty { undelivered[requestId] = files }
             return nil
         }
     }

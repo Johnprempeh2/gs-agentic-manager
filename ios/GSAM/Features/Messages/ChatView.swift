@@ -71,7 +71,9 @@ struct ChatView: View {
                         endsRun: ChatRun.ends(message, before: next),
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         issuePrefixes: model.issuePrefixes,
-                        onRetry: { Task { await model.retry(message) } }
+                        onRetry: { Task { await model.retry(message) } },
+                        onSendNow: { Task { await model.sendNow() } },
+                        onDelete: { model.deleteQueued(message) }
                     )
                     .id(message.id)
                     // Yours rises from the composer, replies rise and fade in.
@@ -373,6 +375,8 @@ struct MessageBubble: View {
     /// Company prefixes whose task ids ("GRE-12") become links.
     var issuePrefixes: Set<String> = []
     let onRetry: () -> Void
+    var onSendNow: () -> Void = {}
+    var onDelete: () -> Void = {}
 
     /// The website's bubble: 18pt corners with a 6pt tail corner.
     private var shape: UnevenRoundedRectangle {
@@ -421,10 +425,18 @@ struct MessageBubble: View {
                 .overlay {
                     if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
                 }
-                .opacity(message.status == .sending ? 0.6 : 1)
+                .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
+                .contextMenu {
+                    if message.status.isInOutbox {
+                        if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
+                        Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+                    }
+                }
                 if !message.fromMe { Spacer(minLength: 40) }
             }
-            if case let .failed(reason) = message.status {
+            if message.status.isInOutbox {
+                OutboxStatusLabel(status: message.status, onDelete: onDelete)
+            } else if case let .failed(reason) = message.status {
                 Button(action: onRetry) {
                     Label("Not sent. Tap to try again.", systemImage: "exclamationmark.circle.fill")
                         .font(GS.font(.caption, .semibold))

@@ -17,7 +17,7 @@ struct GSAMApp: App {
             return
         }
         #endif
-        _store = State(initialValue: SessionStore(cache: .shared))
+        _store = State(initialValue: SessionStore(cache: .shared, outbox: .shared))
         startTab = .today
     }
 
@@ -72,6 +72,7 @@ struct RootView: View {
                 }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
+                    .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.
                     .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
                         if online { Task { await store.revalidate() } }
