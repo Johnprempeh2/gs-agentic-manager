@@ -30,6 +30,8 @@ export interface Company {
   defaultResponsibleUserId: string | null;
   /** The agent a new chat opens with; null uses the lead agent (GRE-8806). */
   defaultChatAgentId: string | null;
+  /** Owners and admins may read, not write, other people's agent chats (GRE-8949). */
+  agentChatOversight: boolean;
   requireBoardApprovalForNewAgents: boolean;
   interactionResolverGovernance: InteractionResolverGovernance;
   feedbackDataSharingEnabled: boolean;
