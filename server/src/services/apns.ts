@@ -85,19 +85,35 @@ export interface ApnsMessage {
   tag: string;
   badge?: number;
   companyId?: string;
+  /** Set for a push about one decision card. */
+  cardId?: string;
 }
 
-/** What the phone gets. `url` and `companyId` let the app open the right screen. */
+/** The app's notification categories, which give the long-press actions. */
+export const APNS_CATEGORY_AGENT_MESSAGE = "GSAM_AGENT_MESSAGE";
+export const APNS_CATEGORY_DECISION = "GSAM_DECISION";
+const CHAT_TAG = "chat:";
+
+/**
+ * What the phone gets. `url` and `companyId` let the app open the right screen.
+ * A chat message (tag `chat:<issueId>`) gets the reply category and `issueId`;
+ * one decision card gets the decision category, `cardId` and `companyId`.
+ */
 export function apnsPayload(message: ApnsMessage) {
+  const issueId = message.tag.startsWith(CHAT_TAG) ? message.tag.slice(CHAT_TAG.length) : "";
+  const decision = Boolean(message.cardId && message.companyId);
+  const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : null;
   return {
     aps: {
       alert: { title: message.title, body: message.body },
       sound: "default",
       "thread-id": message.tag,
       ...(message.badge === undefined ? {} : { badge: message.badge }),
+      ...(category ? { category } : {}),
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),
+    ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : {}),
   };
 }
 

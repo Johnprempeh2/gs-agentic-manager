@@ -34,6 +34,22 @@ describe("apns", () => {
     });
   });
 
+  it("gives a chat message the reply category and its chat issue id", () => {
+    const payload = apnsPayload({ title: "Ava", body: "Draft ready", url: "/GRE/chats/GRE-9#comment-1", tag: "chat:issue-9", companyId: "c1" });
+    expect(payload.aps).toMatchObject({ category: "GSAM_AGENT_MESSAGE", "thread-id": "chat:issue-9" });
+    expect(payload).toMatchObject({ issueId: "issue-9", companyId: "c1" });
+    expect(payload).not.toHaveProperty("cardId");
+  });
+
+  it("gives one decision card the decision category with its card and company ids", () => {
+    const payload = apnsPayload({ ...message, tag: "task:b", cardId: "task:b" });
+    expect(payload.aps).toMatchObject({ category: "GSAM_DECISION" });
+    expect(payload).toMatchObject({ cardId: "task:b", companyId: "c1" });
+    expect(payload).not.toHaveProperty("issueId");
+    // No company, no action: the app could not find the card.
+    expect(apnsPayload({ ...message, companyId: undefined, cardId: "task:b" }).aps).not.toHaveProperty("category");
+  });
+
   it("sends nothing until configured, and drops tokens Apple no longer knows", async () => {
     const calls: Array<{ env: string; headers: Record<string, string> }> = [];
     const unconfigured = apnsSender({ config: () => null, post: async () => { throw new Error("should not post"); } });

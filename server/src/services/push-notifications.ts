@@ -28,6 +28,8 @@ export interface DecisionPushMessage {
   badge?: number;
   /** Lets the phone offer "Pause for an hour" on the notification itself. Set by `deliver`. */
   companyId?: string;
+  /** The one decision card this push is about, so the iPhone can act on it. Sent to the iPhone only. */
+  cardId?: string;
 }
 
 /**
@@ -179,7 +181,7 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
     return { title: "GSAM lost the internet", body: first.reason, url, tag: first.id, badge: count };
   }
   if (fresh.length === 1) {
-    return { title: "A decision needs you", body: first.title, url, tag: first.id, badge: count };
+    return { title: "A decision needs you", body: first.title, url, tag: first.id, badge: count, cardId: first.id };
   }
   return {
     title: `${fresh.length} decisions need you`,
@@ -188,6 +190,11 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
     tag: "decisions",
     badge: count,
   };
+}
+
+/** Web push gets the same message as before `cardId` existed. */
+function withoutCardId({ cardId: _cardId, ...message }: DecisionPushMessage) {
+  return message;
 }
 
 export function pushNotificationService(
@@ -264,7 +271,7 @@ export function pushNotificationService(
   // An iPhone app registration is an `apns://` endpoint; everything else is a browser.
   const send: Sender = options.send ?? ((target, message) => target.endpoint.startsWith(APNS_SCHEME)
     ? sendApns(target.endpoint, message)
-    : sendWebPush(target, message, keys(), { subject: PUSH_SUBJECT }));
+    : sendWebPush(target, withoutCardId(message), keys(), { subject: PUSH_SUBJECT }));
 
   async function rememberCards(companyId: string, userId: string, cardIds: string[]) {
     if (cardIds.length === 0) return;
