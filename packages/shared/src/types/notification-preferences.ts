@@ -118,3 +118,22 @@ export interface RecentNotification {
   url: string;
   sentAt: string;
 }
+
+/**
+ * The daily brief shown at the top of the phone app on the first open each
+ * day: what needs you, what finished since you last opened the app, and what
+ * is stuck. `brief` is null when it was dismissed today.
+ */
+export interface DailyBrief {
+  companyId: string;
+  /** The person's local date (YYYY-MM-DD) the brief is for. */
+  localDate: string;
+  /** Start of the "finished" window: the open before today's first, or 24 hours ago on a first ever open. */
+  since: string;
+  brief: {
+    needsYou: { count: number; items: MorningSummaryTask[] };
+    finished: { count: number; items: MorningSummaryTask[] };
+    /** Tasks blocked, or in progress with no change for 24 hours. */
+    stuck: { count: number; items: MorningSummaryTask[] };
+  } | null;
+}
