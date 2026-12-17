@@ -1456,7 +1456,7 @@ describe("IssueDetail", () => {
     // Messages: the thread header is under Messages, so a phone's back arrow returns to the list.
     expect(mockSetBreadcrumbs).toHaveBeenLastCalledWith([
       { label: "Messages", href: "/messages" },
-      expect.objectContaining({ label: agent.name, trailingKey: `conversation:${agent.id}` }),
+      expect.objectContaining({ label: agent.name, trailingKey: `conversation:${agent.id}:${canonical.id}` }),
     ]);
   });
 
