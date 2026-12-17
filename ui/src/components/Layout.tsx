@@ -36,6 +36,7 @@ import { PluginAppShellOverlays } from "./PluginAppShellOverlays";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { isSettingsWindowFrame } from "./SettingsWindow";
 import { AddToHomeScreen } from "./AddToHomeScreen";
+import { DailyBrief } from "./DailyBrief";
 import { PageSkeleton } from "./PageSkeleton";
 import { ShellBootProbe } from "./ShellBootProbe";
 import { PullToRefresh } from "./PullToRefresh";
@@ -918,6 +919,7 @@ export function Layout({ sidebarSections }: { sidebarSections?: ReactNode }) {
               ) : (
                 <RouteErrorBoundary>
                   {isMobile && !isMobileChatRoute ? <AddToHomeScreen /> : null}
+                  {isMobile && !isMobileChatRoute ? <DailyBrief /> : null}
                   {/* Pages load when opened; keep the shell up while one arrives. */}
                   <Suspense fallback={<PageSkeleton variant="detail" />}>
                     <Outlet />

@@ -99,6 +99,7 @@ export function AskEverestPanel() {
         setDraft("");
         addTurn(preset, [], null, true);
       }
+      if (!preset && detail.draft) setDraft(detail.draft);
     }
     document.addEventListener("keydown", handleKey);
     window.addEventListener(OPEN_ASK_EVEREST_EVENT, handleOpen);
