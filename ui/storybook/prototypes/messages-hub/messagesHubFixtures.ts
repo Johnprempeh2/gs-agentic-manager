@@ -22,10 +22,10 @@ export function asMessagesTeam<T extends { id: string; name: string }>(agents: T
 
 export function messagesAgentChats(chatIssueId: (agentId: string) => string): AgentChatSummary[] {
   return [
-    { agentId: "agent-cto", issueId: chatIssueId("agent-cto"), lastMessageAt: minutesAgo(3), lastMessagePreview: "Morning brief: three decisions wait on you, the first is the hiring plan.", lastMessageFromMe: false, unreadCount: 2 },
-    { agentId: "agent-codex", issueId: chatIssueId("agent-codex"), lastMessageAt: minutesAgo(12), lastMessagePreview: "I saved the launch plan and onboarding notes alongside this conversation.", lastMessageFromMe: false, unreadCount: 0 },
-    { agentId: "chat-design", issueId: chatIssueId("chat-design"), lastMessageAt: daysAgo(1), lastMessagePreview: "Can you try the lighter header?", lastMessageFromMe: true, unreadCount: 0 },
-    { agentId: "agent-qa", issueId: chatIssueId("agent-qa"), lastMessageAt: daysAgo(3), lastMessagePreview: "All 214 checks passed on the release candidate.", lastMessageFromMe: false, unreadCount: 1 },
+    { agentId: "agent-cto", chatId: "record-agent-cto", issueId: chatIssueId("agent-cto"), lastMessageAt: minutesAgo(3), lastMessagePreview: "Morning brief: three decisions wait on you, the first is the hiring plan.", lastMessageFromMe: false, unreadCount: 2 },
+    { agentId: "agent-codex", chatId: "record-agent-codex", issueId: chatIssueId("agent-codex"), lastMessageAt: minutesAgo(12), lastMessagePreview: "I saved the launch plan and onboarding notes alongside this conversation.", lastMessageFromMe: false, unreadCount: 0 },
+    { agentId: "chat-design", chatId: "record-chat-design", issueId: chatIssueId("chat-design"), lastMessageAt: daysAgo(1), lastMessagePreview: "Can you try the lighter header?", lastMessageFromMe: true, unreadCount: 0 },
+    { agentId: "agent-qa", chatId: "record-agent-qa", issueId: chatIssueId("agent-qa"), lastMessageAt: daysAgo(3), lastMessagePreview: "All 214 checks passed on the release candidate.", lastMessageFromMe: false, unreadCount: 1 },
   ];
 }
 

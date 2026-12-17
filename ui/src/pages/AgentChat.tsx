@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentChatsApi } from "@/api/agentChats";
+import { chatsApi } from "@/api/chats";
 import { agentsApi } from "@/api/agents";
 import { authApi } from "@/api/auth";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
@@ -13,6 +14,12 @@ import { ErrorState } from "@/components/ErrorState";
 import { agentRouteRef } from "@/lib/utils";
 import { TaskDetailSurface } from "./IssueDetail";
 import type { Issue } from "@greatstone/shared";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isNotFound(error: unknown) {
+  return (error as { status?: number } | null)?.status === 404;
+}
 
 export function AgentChat() {
   const { agentRef = "" } = useParams<{ agentRef: string }>();
@@ -31,14 +38,22 @@ export function AgentChat() {
   });
   const userId =
     session.data?.user?.id ?? session.data?.session?.userId ?? null;
-  const agent = agents.data?.find(
+  const byAgent = agents.data?.find(
     (item) => item.id === agentRef || agentRouteRef(item) === agentRef,
   );
+  // `/chats/:chatId` opens a chat by its own id (GRE-8959), including someone
+  // else's chat for an admin, read only. `/chats/:agentRef` is your own chat.
+  const byId = useQuery({
+    queryKey: queryKeys.agentChats.byId(agentRef),
+    queryFn: () => chatsApi.get(agentRef),
+    enabled: !!agents.data && !byAgent && UUID_RE.test(agentRef),
+  });
+  const agent = byAgent ?? agents.data?.find((item) => item.id === byId.data?.chat.agentId);
   const chatKey = queryKeys.agentChats.detail(selectedCompanyId, userId, agent?.id);
   const chat = useQuery({
     queryKey: chatKey,
     queryFn: () => agentChatsApi.get(selectedCompanyId!, agent!.id),
-    enabled: enabled && !!agent && session.isFetched,
+    enabled: enabled && !!byAgent && session.isFetched,
   });
   const creating = useRef<Promise<Issue> | null>(null);
   useEffect(() => {
@@ -49,6 +64,7 @@ export function AgentChat() {
       recordAgentChatVisit(agent.companyId, userId, agent.id);
   }, [enabled, agent?.id, agent?.companyId, userId, session.isFetched]);
   const ensureIssue = useCallback(async () => {
+    if (byId.data) return byId.data.issue;
     if (!agent || !selectedCompanyId) throw new Error("Agent not found");
     if (chat.data) return chat.data;
     const promise = (creating.current ??= agentChatsApi.ensure(
@@ -64,8 +80,8 @@ export function AgentChat() {
       creating.current = null;
       throw error;
     }
-  }, [agent, selectedCompanyId, chat.data, client, userId]);
-  const disabled = loaded && !enabled && !chat.data;
+  }, [agent, selectedCompanyId, chat.data, byId.data, client, userId]);
+  const disabled = loaded && !enabled && !chat.data && !byId.data;
   const agentName = agent?.name ?? (agents.isPending ? null : agentRef);
   // The chat surface sets its own header; when it is not shown, keep the
   // normal Agents header so a phone still gets a title and a back arrow.
@@ -73,11 +89,18 @@ export function AgentChat() {
     if (disabled && agentName)
       setBreadcrumbs([{ label: "Agents", href: "/agents" }, { label: agentName }]);
   }, [disabled, agentName, setBreadcrumbs]);
-  if (!loaded || agents.isPending || session.isPending)
+  if (!loaded || agents.isPending || session.isPending || byId.isLoading)
     return (
       <p className="text-sm text-muted-foreground">Loading conversation…</p>
     );
-  if (!enabled && !chat.data)
+  if (byId.error && isNotFound(byId.error))
+    return (
+      <p className="text-sm text-muted-foreground">
+        We could not find this chat. It may belong to someone else.{" "}
+        <Link to="/messages" className="underline underline-offset-2">Back to messages</Link>
+      </p>
+    );
+  if (!enabled && !chat.data && !byId.data)
     return (
       // Agent Chat graduated (GRE-1621); only a managed config or the
       // entitlement document can turn it off (GRE-1633), so there is no switch to link.
@@ -85,14 +108,15 @@ export function AgentChat() {
         Agent Chat is not part of this plan. Existing history remains available through task links.
       </p>
     );
-  if (agents.error || chat.error)
+  if (agents.error || chat.error || (byId.error && !isNotFound(byId.error)))
     return (
       <ErrorState
-        error={agents.error ?? chat.error}
+        error={agents.error ?? chat.error ?? byId.error}
         title="We could not open this chat"
         onRetry={() => {
           void agents.refetch();
           void chat.refetch();
+          void byId.refetch();
         }}
       />
     );
@@ -102,6 +126,13 @@ export function AgentChat() {
         We could not find this agent. It may have been removed.{" "}
         <Link to="/agents" className="underline underline-offset-2">Back to agents</Link>
       </p>
+    );
+  if (byId.data)
+    return (
+      <TaskDetailSurface
+        key={`chat:${byId.data.chat.id}`}
+        conversation={{ agent, issue: byId.data.issue, ensureIssue }}
+      />
     );
   if (chat.isPending)
     return (

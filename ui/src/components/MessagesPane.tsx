@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, Pin, PinOff, Plus, UserRound } from "lucide-react";
+import { Archive, Bell, BellOff, Pin, PinOff, Plus, UserRound } from "lucide-react";
 import type { TeamChatSummary } from "@greatstone/shared";
 import { accessApi } from "@/api/access";
+import { chatsApi } from "@/api/chats";
 import { teamChatsApi } from "@/api/teamChats";
 import { ConversationList, TypingDots } from "@/components/ConversationList";
 import { ErrorState } from "@/components/ErrorState";
@@ -14,7 +15,7 @@ import { useCompany } from "@/context/CompanyContext";
 import { useToastActions } from "@/context/ToastContext";
 import { useConversations } from "@/hooks/useConversations";
 import { buildCompanyUserLabelMap, isAgentTaskTarget } from "@/lib/company-members";
-import { agentConversationKey, chatConversationKey, conversationStatus } from "@/lib/conversations";
+import { agentConversationKey, canArchiveChat, chatConversationKey, conversationStatus } from "@/lib/conversations";
 import { queryKeys } from "@/lib/queryKeys";
 import { Link, useLocation, useNavigate } from "@/lib/router";
 import { agentRouteRef } from "@/lib/utils";
@@ -128,14 +129,30 @@ export function MessagesPane({ className, heading = true }: { className?: string
 /**
  * The thread header's right side in Messages (a breadcrumb trailing node, so
  * it reads its own data): what the agent is doing, pin, mute for team chats,
- * and the agent's profile.
+ * archive for your own agent chat, and the agent's profile.
  */
-export function ConversationHeaderActions({ conversationKey }: { conversationKey: string }) {
+export function ConversationHeaderActions({ conversationKey, issueId }: {
+  conversationKey: string;
+  /** The chat on screen; Archive shows only when it is this row's chat. */
+  issueId?: string | null;
+}) {
   const { rows, isPinned, togglePin } = useConversations();
   const client = useQueryClient();
   const { pushToast } = useToastActions();
   const row = rows.find((candidate) => candidate.key === conversationKey);
   if (!row) return null;
+  const archivable = canArchiveChat(row, issueId);
+  const archive = () => {
+    if (!row.chatId) return;
+    chatsApi.setArchived(row.chatId, true).then(
+      () => {
+        // The agent chat list sits under "team-chats", so this reaches it too.
+        void client.invalidateQueries({ queryKey: queryKeys.teamChats.all });
+        pushToast({ title: "Chat archived", body: "It comes back when a new message arrives. Open cards stay open.", tone: "success" });
+      },
+      () => pushToast({ title: "Could not archive this chat", body: "Try again in a moment.", tone: "error" }),
+    );
+  };
   const pinned = isPinned(row);
   const icon = "size-8 text-muted-foreground hover:text-foreground pointer-coarse:size-11";
   const toggleMute = () => {
@@ -160,6 +177,11 @@ export function ConversationHeaderActions({ conversationKey }: { conversationKey
       {row.kind !== "agent" ? (
         <Button type="button" variant="ghost" size="icon-sm" className={icon} aria-pressed={row.muted} aria-label={row.muted ? "Unmute" : "Mute"} title={row.muted ? "Muted: you hear only @mentions" : "Mute: alert only when you are @mentioned"} onClick={toggleMute}>
           {row.muted ? <BellOff aria-hidden="true" className="size-4" /> : <Bell aria-hidden="true" className="size-4" />}
+        </Button>
+      ) : null}
+      {archivable ? (
+        <Button type="button" variant="ghost" size="icon-sm" className={icon} aria-label={`Archive your chat with ${row.name}`} title="Archive: hide this chat until a new message arrives" onClick={archive}>
+          <Archive aria-hidden="true" className="size-4" />
         </Button>
       ) : null}
       {row.agent ? (

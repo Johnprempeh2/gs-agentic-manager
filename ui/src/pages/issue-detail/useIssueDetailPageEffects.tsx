@@ -2,6 +2,7 @@ import type { useNavigationType } from "@/lib/router";
 import { Settings as ChatSettings } from "lucide-react";
 import { agentDetailHref } from "../agent-detail-navigation";
 import { ConversationHeaderActions } from "@/components/MessagesPane";
+import { isReadingOthersChat } from "@/components/ChatOwnerBanner";
 import { agentConversationKey } from "@/lib/conversations";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useEffect, useMemo, useCallback, useLayoutEffect, useRef } from "react";
@@ -170,6 +171,10 @@ export function useIssueDetailPageEffects({
   const questionsOnly = Boolean(conversation?.questionsOnly || issue?.originKind === "strategy_board_question");
   const conversationAgent = conversation?.agent ?? agents?.find(agent => agent.id === issue?.conversationAgentId);
   const inMessages = Boolean(conversation) && !questionsOnly;
+  // An admin reading someone else's chat (GRE-8959): the header names whose it
+  // is and carries none of the reader's own chat actions.
+  const readingOthers = Boolean(issue && isReadingOthersChat(issue, currentUserId));
+  const othersChatTitle = readingOthers ? issue?.title ?? null : null;
   useEffect(() => {
     if (conversationAgent) {
       const crumb = {
@@ -181,10 +186,10 @@ export function useIssueDetailPageEffects({
       // back arrow returns to the list.
       setBreadcrumbs(inMessages ? [
         { label: "Messages", href: "/messages" },
-        {
+        othersChatTitle ? { ...crumb, label: othersChatTitle } : {
           ...crumb,
-          trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} /></>,
-          trailingKey: `conversation:${conversationAgent.id}`,
+          trailing: <><VoiceCallHeaderButton companyId={conversationAgent.companyId} agent={conversationAgent} isMobile={isMobile} /><ConversationHeaderActions conversationKey={agentConversationKey(conversationAgent.id)} issueId={issue?.id ?? null} /></>,
+          trailingKey: `conversation:${conversationAgent.id}:${issue?.id ?? ""}`,
         },
       ] : [{
         ...crumb,
@@ -207,6 +212,8 @@ export function useIssueDetailPageEffects({
   }, [
     conversationAgent,
     inMessages,
+    othersChatTitle,
+    issue?.id,
     isMobile,
     breadcrumbTitle,
     breadcrumbIdentifier,
