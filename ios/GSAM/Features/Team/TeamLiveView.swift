@@ -16,6 +16,10 @@ struct TeamLiveView: View {
     @State private var showsList = false
     @State private var path = NavigationPath()
     @Environment(\.dismiss) private var dismiss
+    /// On a wide iPad the card sits beside the map instead of over its bottom.
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    private var cardBeside: Bool { sizeClass == .regular && width >= 1000 }
 
     init(agents: AgentsModel, tasks: TasksModel, messages: ConversationsModel, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.agents = agents
@@ -57,16 +61,19 @@ struct TeamLiveView: View {
                 } else {
                     TeamLiveMap(nodes: nodes, leadId: rows.first(where: \.isLead)?.id, selected: $selected)
                         .padding(.top, 96)
-                        .padding(.bottom, selected == nil ? 24 : 220)
+                        .padding(.bottom, selected == nil || cardBeside ? 24 : 220)
+                        .padding(.trailing, selected != nil && cardBeside ? Self.panelWidth + 24 : 0)
                 }
             }
             .overlay(alignment: .top) { header(nodes) }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: cardBeside ? .topTrailing : .bottom) {
                 if let node = nodes.first(where: { $0.id == selected }) {
                     TeamLiveCard(node: node, messages: messages) { selected = nil }
-                        .padding(.horizontal, 12)
+                        .frame(maxWidth: cardBeside ? Self.panelWidth : 560)
+                        .padding(.horizontal, cardBeside ? 16 : 12)
+                        .padding(.top, cardBeside ? 76 : 0)
                         .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.move(edge: cardBeside ? .trailing : .bottom).combined(with: .opacity))
                         .id(node.id)
                 }
             }
@@ -86,6 +93,7 @@ struct TeamLiveView: View {
                 }
             }
             .animation(.smooth(duration: 0.45), value: selected)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: TaskRow.self) { row in
                 TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
@@ -111,6 +119,8 @@ struct TeamLiveView: View {
             }
         }
     }
+
+    private static let panelWidth: CGFloat = 380
 
     private func header(_ nodes: [TeamLiveNode]) -> some View {
         HStack(spacing: 10) {
@@ -206,10 +216,12 @@ private struct TeamLiveMap: View {
     @State private var pan: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
     @ScaledMetric(relativeTo: .caption) private var spacing: CGFloat = 104
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         GeometryReader { geo in
-            let layout = TeamLive.layout(nodes.map(\.row.agent), leadId: leadId, in: geo.size, spacing: spacing, margin: 76)
+            // On iPad the rings open out to use the space; fit still shrinks it if needed.
+            let layout = TeamLive.layout(nodes.map(\.row.agent), leadId: leadId, in: geo.size, spacing: sizeClass == .regular ? spacing * 1.5 : spacing, margin: 76)
             // Start with the whole team in view.
             let fit = min(1, geo.size.width / layout.size.width, geo.size.height / layout.size.height)
             let scale = fit * zoom * pinch
