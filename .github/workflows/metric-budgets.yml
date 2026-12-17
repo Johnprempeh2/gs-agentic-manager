@@ -9,10 +9,15 @@ name: Metric budgets
 # R1, R2 and S1 need a real instance's run history, so their budgets are enforced
 # by the weekly routine (`pnpm metrics:collect && pnpm metrics:budgets --group weekly`).
 
-# Manual runs only in the private Greatstone repo: the ui-budgets job takes up
-# to 45 minutes of the repo's Actions allowance, and a daily cron would spend
-# it with nobody asking.
+# Weekly, plus manual runs. ui-budgets is the only check of the S2, task-chat
+# and skill-prep budgets, so it runs once a week (GRE-9023; John accepted the
+# Actions cost, about 45 minutes a week). Monday 04:00 UTC finishes before the
+# weekly tracked-numbers routine at 06:00, which runs
+# `node scripts/metric-budgets-breach-task.mjs`: a failed run opens or updates one
+# task for the owner, not one per run.
 on:
+  schedule:
+    - cron: "0 4 * * 1"
   workflow_dispatch:
 
 permissions:
