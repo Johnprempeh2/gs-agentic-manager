@@ -9,7 +9,8 @@ struct AppLinkTests {
         #expect(AppLink(href: "/GRE/issues/GRE-123") == .task(prefix: "GRE", id: "GRE-123"))
         #expect(AppLink(href: "/GRE/issues/9f1c2d3e-0000-4000-8000-000000000000#interaction-i1")
             == .task(prefix: "GRE", id: "9f1c2d3e-0000-4000-8000-000000000000"))
-        #expect(AppLink(href: "/GRE/issues/GRE-4#work-product-w1") == .task(prefix: "GRE", id: "GRE-4"))
+        // A work product opens the review screen, falling back to its task.
+        #expect(AppLink(href: "/GRE/issues/GRE-4#work-product-w1") == .deliverable(prefix: "GRE", id: "w1", taskId: "GRE-4"))
         #expect(AppLink(href: "/GRE/projects/innovation-day/issues?x=1") == .project(prefix: "GRE", id: "innovation-day"))
         #expect(AppLink(href: "/GRE/goals/g1") == .goal(prefix: "GRE", id: "g1"))
         #expect(AppLink(href: "/GRE/pipelines/p1/cases/c9") == .pipeline(prefix: "GRE", id: "p1", dealId: "c9"))

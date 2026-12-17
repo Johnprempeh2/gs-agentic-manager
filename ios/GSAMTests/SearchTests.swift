@@ -201,7 +201,7 @@ import Testing
             .screen(.task(prefix: "GRE", id: "GRE-12")),
             .screen(.project(prefix: "GRE", id: "p1")),
             .screen(.agent(prefix: "GRE", id: "ag1")),
-            .screen(.task(prefix: "GRE", id: "GRE-12")),
+            .screen(.deliverable(prefix: "GRE", id: "w1", taskId: "GRE-12")),
             .screen(.task(prefix: "GRE", id: "GRE-12")),
             .screen(.client(prefix: "GRE", id: "o1")),
             .screen(.pipeline(prefix: "GRE", id: "pl1", dealId: "c7")),

@@ -285,9 +285,29 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
             let metadata: Metadata?
         }
         struct Related: Decodable, Equatable, Sendable { let id: String }
+        /// What the row shows; a stalled review carries the agent's hand-off
+        /// and the work product (`AttentionItemDetail`, kind `review`).
+        struct Detail: Decodable, Equatable, Sendable {
+            struct LastUpdate: Decodable, Equatable, Sendable {
+                let excerpt: String
+                let authorAgentId: String?
+                /// `handoff` says what was done; `latest` is only the newest note.
+                let kind: String?
+            }
+            struct WorkProduct: Decodable, Equatable, Sendable {
+                let type: String
+                let title: String
+                let url: String
+            }
+            let kind: String
+            let lastUpdate: LastUpdate?
+            let workProduct: WorkProduct?
+            let summaryExcerpt: String?
+        }
         let sourceKind: String
         let subject: ItemSubject
         let relatedIssue: Related?
+        var detail: Detail? = nil
     }
 }
 
