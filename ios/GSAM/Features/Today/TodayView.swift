@@ -24,6 +24,7 @@ struct TodayView: View {
     @State private var link: AppLink?
     /// The server's summary of the day (due, done, deals, where you left off).
     @State private var day: YourDayModel?
+    @State private var showsTeamLive = false
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -65,6 +66,13 @@ struct TodayView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showsTeamLive = true } label: { Label("Team live", systemImage: "circle.hexagongrid") }
+                        .accessibilityHint("Shows the team as a live map")
+                }
+            }
+            .fullScreenCover(isPresented: $showsTeamLive) {
+                TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
             }
             .navigationDestination(for: TodayRoute.self) { route in
                 switch route {
@@ -117,6 +125,7 @@ struct TodayView: View {
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
             if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
+            if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             #endif
             await loadAll()
         }

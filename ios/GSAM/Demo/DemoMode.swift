@@ -3,12 +3,13 @@ import Foundation
 import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, briefing, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, briefing, empty or error.
+/// `team` opens Team live; add `-GSAMTeamSelect ag2` to open an agent's card.
 /// `offline` is Today with no server, from what an earlier demo run saved.
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error, offline, briefing, tour, tourLast
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -18,6 +19,12 @@ struct DemoMode {
     nonisolated(unsafe) static var opensBlocked = false
     /// Today opens Agents as the org chart, with a bigger team.
     nonisolated(unsafe) static var opensOrgChart = false
+    /// Today opens Team live with the bigger team, several of them working.
+    nonisolated(unsafe) static var opensTeamLive = false
+    /// Team live's sample data: the bigger team and what they are on.
+    nonisolated(unsafe) static var teamDemo = false
+    /// The agent whose card Team live opens with.
+    nonisolated(unsafe) static var teamSelection: String?
     /// The chat shows Everest typing and "Seen" under John's message.
     nonisolated(unsafe) static var showsChatPresence = false
     /// Tasks opens the New task sheet.
@@ -40,7 +47,7 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
-        case .agents, .orgChart: .today
+        case .agents, .orgChart, .team: .today
         case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast: .today
         case .inbox: .inbox
         default: .messages
@@ -52,6 +59,9 @@ struct DemoMode {
         Self.opensFirstChat = screen == .chat
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
+        Self.opensTeamLive = screen == .team
+        Self.teamDemo = screen == .team
+        Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
         Self.showsChatPresence = screen == .chat
         Self.opensNewTask = screen == .newTask
         Self.playsBriefing = screen == .briefing

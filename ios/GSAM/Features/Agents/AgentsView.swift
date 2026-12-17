@@ -16,6 +16,7 @@ struct AgentsView: View {
     #else
     @State private var showsChart = false
     #endif
+    @State private var showsTeamLive = false
 
     var body: some View {
         if embedded {
@@ -66,7 +67,13 @@ struct AgentsView: View {
     }
 
     private var chartToggle: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                showsTeamLive = true
+            } label: {
+                Label("Team live", systemImage: "circle.hexagongrid")
+            }
+            .accessibilityHint("Shows the team as a live map")
             Button {
                 showsChart.toggle()
             } label: {
@@ -87,6 +94,9 @@ struct AgentsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await model.load() }
+        .fullScreenCover(isPresented: $showsTeamLive) {
+            TeamLiveView(agents: model, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
         .overlay {
             switch model.state {
             case .loading:
