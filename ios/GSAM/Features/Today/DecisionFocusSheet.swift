@@ -12,6 +12,8 @@ struct DecisionFocusSheet: View {
     let onOpen: (String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var pending: DecisionsView.PendingInput?
+    /// High-stakes yeses ask for Face ID first.
+    @State private var gate = DecisionGate()
     @State private var chat: Conversation?
     @State private var decided = 0
 
@@ -96,6 +98,7 @@ struct DecisionFocusSheet: View {
             }
             }
             .sensoryFeedback(.success, trigger: decided)
+            .decisionGate(gate)
         }
         .task { if case .loading = messages.state { await messages.load() } }
     }
@@ -104,7 +107,7 @@ struct DecisionFocusSheet: View {
         if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
-            Task { await run(action, on: decision, value: nil) }
+            gate.ask(action, on: decision) { Task { await run(action, on: decision, value: nil) } }
         } else {
             onOpen(action.href)
         }

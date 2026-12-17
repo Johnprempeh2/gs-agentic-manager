@@ -7,6 +7,8 @@ struct AskLeadAccessory: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var chat: Conversation?
+    /// Opened by a long press: the sheet starts listening.
+    @State private var listens = false
 
     private var lead: (Agent, Company)? {
         for group in messages.agents {
@@ -17,7 +19,8 @@ struct AskLeadAccessory: View {
 
     var body: some View {
         Button {
-            if let (agent, company) = lead { chat = messages.conversation(for: agent, in: company) }
+            // A long press already opened it; its release is no second tap.
+            if chat == nil { open(listening: false) }
         } label: {
             HStack(spacing: 10) {
                 if let (agent, _) = lead {
@@ -46,11 +49,20 @@ struct AskLeadAccessory: View {
         .buttonStyle(.plain)
         .disabled(lead == nil)
         .accessibilityLabel(lead.map { "Ask \($0.0.name)" } ?? "Ask your agents")
-        .accessibilityHint("Opens a chat with your lead agent")
-        .sheet(item: $chat) { conversation in
-            AskLeadSheet(conversation: conversation, session: session, onSessionEnded: onSessionEnded)
+        .accessibilityHint("Opens a chat with your lead agent. Touch and hold to speak.")
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in open(listening: true) })
+        .accessibilityAction(named: "Speak") { open(listening: true) }
+        .sensoryFeedback(.impact(weight: .medium), trigger: listens) { _, new in new }
+        .sheet(item: $chat, onDismiss: { listens = false }) { conversation in
+            AskLeadSheet(conversation: conversation, session: session, onSessionEnded: onSessionEnded, listening: listens)
         }
         .task { if case .loading = messages.state { await messages.load() } }
+    }
+
+    private func open(listening: Bool) {
+        guard let (agent, company) = lead else { return }
+        listens = listening
+        chat = messages.conversation(for: agent, in: company)
     }
 }
 
@@ -59,17 +71,19 @@ struct AskLeadSheet: View {
     @State private var model: ChatModel
     @Environment(\.dismiss) private var dismiss
     let showsCompany: Bool
+    let listening: Bool
 
-    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "") {
+    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "", listening: Bool = false) {
         let model = ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded)
         model.draft = draft
         _model = State(initialValue: model)
         showsCompany = session.companies.count > 1
+        self.listening = listening
     }
 
     var body: some View {
         NavigationStack {
-            ChatView(model: model, showsCompany: showsCompany)
+            ChatView(model: model, showsCompany: showsCompany, dictates: true, listensOnAppear: listening)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", systemImage: "xmark") { dismiss() }

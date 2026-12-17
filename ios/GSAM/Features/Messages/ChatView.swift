@@ -8,6 +8,10 @@ struct ChatView: View {
     /// Shown above the messages (a task's card when this is a task's comments).
     var header: AnyView? = nil
     var composerPrompt: String? = nil
+    /// The composer's mic dictates into the text instead of recording a note (the Ask sheet).
+    var dictates = false
+    /// Starts dictating as soon as the chat shows (a long press on the Ask bar).
+    var listensOnAppear = false
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,6 +24,7 @@ struct ChatView: View {
     /// A GSAM link tapped in a message, opened as the app's own screen.
     @State private var link: AppLink?
     @State private var recorder = VoiceNoteRecorder()
+    @State private var dictation = Dictation()
 
     var body: some View {
         ScrollView {
@@ -152,6 +157,15 @@ struct ChatView: View {
         } message: {
             Text(recorder.error ?? "")
         }
+        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(dictation.error ?? "")
+        }
+        .task { if listensOnAppear { dictate() } }
+        .onDisappear { dictation.stop() }
+        // Typing takes over from the voice.
+        .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }
         .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         // Links in messages (and the task card) open in the app, not Safari;
@@ -299,7 +313,18 @@ struct ChatView: View {
             .focused($composerFocused)
             .padding(.horizontal, 8)
             .padding(.vertical, 11)
+        if dictates {
+            Button { dictation.isListening ? dictation.stop() : dictate() } label: {
+                Image(systemName: dictation.isListening ? "stop.circle.fill" : "mic.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(dictation.isListening ? GS.destructive : GS.primary)
+                    .symbolEffect(.pulse, isActive: dictation.isListening)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
+        }
         Button {
+            dictation.stop()
             sentCount += 1
             Task { await model.send() }
         } label: {
@@ -314,7 +339,7 @@ struct ChatView: View {
         .opacity(model.canSend ? 1 : 0)
         .overlay {
             // Messages' mic: an empty composer records a voice note instead.
-            if !model.canSend {
+            if !model.canSend, !dictates {
                 Button {
                     composerFocused = false
                     Task { await recorder.start() }
@@ -327,6 +352,14 @@ struct ChatView: View {
                 .accessibilityLabel("Record a voice note")
             }
         }
+    }
+}
+
+extension ChatView {
+    /// Speech lands after what is already in the composer, live.
+    fileprivate func dictate() {
+        composerFocused = false
+        Task { await dictation.start(after: model.draft) { model.draft = $0 } }
     }
 }
 

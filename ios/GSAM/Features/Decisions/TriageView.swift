@@ -51,8 +51,8 @@ struct TriageView: View {
     @State private var link: AppLink?
     @Environment(\.openURL) private var openURL
     @State private var cleared = false
-    /// A high or critical yes waiting for "are you sure".
-    @State private var confirming: DecisionsView.PendingInput?
+    /// High or critical yeses ask for Face ID first.
+    @State private var gate = DecisionGate()
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: DecisionsModel, session: Session) {
@@ -86,17 +86,7 @@ struct TriageView: View {
             }
         }
         .animation(.snappy, value: model.held)
-        .confirmationDialog(
-            confirming.map { "\($0.action.label): \($0.decision.card.title)?" } ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            titleVisibility: .visible,
-            presenting: confirming
-        ) { pending in
-            Button(pending.action.label) { decide(.yes, send: pending.action, value: nil) }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(pending.action.description)
-        }
+        .decisionGate(gate)
         // Leaving Triage or the app sends what is held; it is never dropped.
         .onDisappear { model.flush() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
@@ -263,7 +253,7 @@ struct TriageView: View {
         switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
         case let .run(action) where decision.card.needsConfirmation(action):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
-            confirming = DecisionsView.PendingInput(decision: decision, action: action)
+            gate.ask(action, on: decision) { decide(verdict, send: action, value: nil) }
         case let .run(action):
             decide(verdict, send: action, value: nil)
         case let .ask(action):
