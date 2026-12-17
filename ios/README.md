@@ -74,6 +74,15 @@ xcodebuild test -project GSAM.xcodeproj -scheme GSAM \
 The Xcode project uses folder-synced groups: add a Swift file under `GSAM/` or
 `GSAMTests/` and it is part of the build, with no project file edit.
 
+## Share extension
+
+`GSAMShare` adds **GSAM** to the share sheet (Safari, Photos, Files, Notes): pick
+an agent (the lead first), add a note, Send. Links and text go as a message in
+your chat with that agent; photos (JPEG, 2048 px) and files are uploaded onto
+that message. It reads the sign-in from the Keychain group the widgets use.
+`ShareCore.swift` and `ShareSheetView.swift` are also compiled into the app,
+so the tests cover them and `-GSAMDemo share` shows the sheet.
+
 ## TestFlight
 
 `.github/workflows/ios-testflight.yml` archives a signed Release build and
@@ -124,7 +133,7 @@ networking, so TestFlight does not ask the export-compliance question.
 ## Demo mode (screenshots)
 
 Debug builds take `-GSAMDemo <screen>` (`signIn`, `messages`, `chat`, `decisions`, `tasks`, `agents`, `blocked`,
-`empty`, `error`, `tour`, `tourLast`) and show sample data with no server. `tour` shows the
+`empty`, `error`, `tour`, `tourLast`, `share`) and show sample data with no server. `tour` shows the
 first-run tour; `tourLast` opens it on the last card. CI uses it for the light
 and dark screenshots it uploads as the `ios-screenshots` artifact.
 
