@@ -17,7 +17,7 @@ struct GSAMApp: App {
             return
         }
         #endif
-        _store = State(initialValue: SessionStore())
+        _store = State(initialValue: SessionStore(cache: .shared))
         startTab = .today
     }
 
@@ -50,7 +50,11 @@ struct RootView: View {
             case .signedOut, .waitingForApproval:
                 SignInView(store: store)
             case let .signedIn(session):
-                HomeView(store: store, session: session, tab: startTab)
+                // Above Home, not over it, so each screen's bar sits below the banner.
+                VStack(spacing: 0) {
+                    OfflineBanner()
+                    HomeView(store: store, session: session, tab: startTab)
+                }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
             case let .unreachable(message):

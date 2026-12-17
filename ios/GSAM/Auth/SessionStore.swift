@@ -34,6 +34,7 @@ final class SessionStore {
 
     @ObservationIgnored private let tokenStore: TokenStore
     @ObservationIgnored private let transport: HTTPTransport
+    @ObservationIgnored private let cache: ResponseCache?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -45,10 +46,12 @@ final class SessionStore {
         tokenStore: TokenStore = KeychainTokenStore(),
         transport: HTTPTransport = URLSession.shared,
         defaults: UserDefaults = .standard,
+        cache: ResponseCache? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.tokenStore = tokenStore
         self.transport = transport
+        self.cache = cache
         self.defaults = defaults
         self.sleep = sleep
         serverAddress = defaults.string(forKey: Self.serverAddressKey) ?? ""
@@ -77,7 +80,7 @@ final class SessionStore {
             state = .signedOut(message: nil)
             return
         }
-        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport))
+        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache))
     }
 
     private func loadSession(client: GSAMClient) async {
@@ -106,7 +109,7 @@ final class SessionStore {
             state = .signedOut(message: reason.localizedDescription)
             return
         }
-        let client = GSAMClient(baseURL: url, transport: transport)
+        let client = GSAMClient(baseURL: url, transport: transport, cache: cache)
         let challenge: CLIAuthChallenge
         do {
             challenge = try await client.createSignInChallenge()
@@ -208,12 +211,14 @@ final class SessionStore {
             try? await session.client.revokeCurrentToken()
         }
         try? tokenStore.delete()
+        cache?.clear()
         state = .signedOut(message: nil)
     }
 
     /// A screen got 401: the token expired or was revoked on the server.
     func sessionEnded() {
         try? tokenStore.delete()
+        cache?.clear()
         state = .signedOut(message: GSAMError.signedOut.localizedDescription)
     }
 }

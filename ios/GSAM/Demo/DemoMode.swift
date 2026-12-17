@@ -4,9 +4,10 @@ import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, orgChart, blocked, empty or error.
+/// `offline` is Today with no server, from what an earlier demo run saved.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, orgChart, blocked, empty, error
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, orgChart, blocked, empty, error, offline
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -16,6 +17,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensBlocked = false
     /// Today opens Agents as the org chart, with a bigger team.
     nonisolated(unsafe) static var opensOrgChart = false
+    /// The chat shows Everest typing and "Seen" under John's message.
+    nonisolated(unsafe) static var showsChatPresence = false
 
     let screen: Screen
 
@@ -32,7 +35,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks: .tasks
         case .agents, .orgChart: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -43,13 +46,17 @@ struct DemoMode {
         Self.opensFirstChat = screen == .chat
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
+        Self.showsChatPresence = screen == .chat
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
+        if screen == .error { cache.clear() }
         return SessionStore(
             tokenStore: InMemoryTokenStore(token: screen == .signIn ? nil : "demo"),
             transport: DemoTransport(screen: screen),
-            defaults: defaults
+            defaults: defaults,
+            cache: cache
         )
     }
 }
@@ -70,7 +77,7 @@ private struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
-        } else if screen == .error {
+        } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
             let paused = path.hasSuffix("/pause")

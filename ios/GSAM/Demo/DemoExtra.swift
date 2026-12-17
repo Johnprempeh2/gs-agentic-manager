@@ -19,6 +19,24 @@ enum DemoExtra {
              {"id":"ag9","name":"Atlas","title":"Old lead","role":"general","status":"terminated","reportsTo":null}]
             """#
         }
+        // Chat presence (server PR 1522): Everest has read John's question and is writing.
+        if path.hasSuffix("/typing") || path.hasSuffix("/read-receipts") {
+            guard DemoMode.showsChatPresence, path.hasPrefix("/api/issues/chat1/") else {
+                return path.hasSuffix("/typing") ? #"{"typing":[]}"# : #"{"receipts":[]}"#
+            }
+            return path.hasSuffix("/typing")
+                ? #"{"typing":[{"actorType":"agent","userId":null,"agentId":"ag1","name":"Everest","expiresAt":null}]}"#
+                : #"{"receipts":[{"actorType":"agent","userId":null,"agentId":"ag1","name":"Everest","lastReadAt":"\#(ago(60))","lastReadCommentId":"m5"}]}"#
+        }
+        if DemoMode.showsChatPresence, path == "/api/issues/chat1/comments", method == "GET" {
+            guard !query.contains("after=") else { return "[]" }
+            return #"""
+            [{"id":"m5","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(120))","body":"Great. Can you add the Q4 numbers after the pricing slide?"},
+             {"id":"m4","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(600))","body":"The deck is ready. I put the **pricing** slide second."},
+             {"id":"m2","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(3_600))","body":"Can you make the Innovation Day deck shorter? Ten slides at most."},
+             {"id":"m1","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(90_000))","body":"Good morning John. Three tasks finished overnight."}]
+            """#
+        }
         // Picking the lead (server PR 1524).
         if path.hasSuffix("/default-chat-agent") {
             return #"{"agent":{"id":"ag1","name":"Everest","urlKey":"everest"},"source":"lead","defaultChatAgentId":null}"#
