@@ -23,7 +23,17 @@ struct GSAMApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(store: store, startTab: startTab)
+            Group {
+                #if DEBUG
+                if DemoMode.fromLaunchArguments()?.screen == .share {
+                    DemoMode.shareSheet
+                } else {
+                    RootView(store: store, startTab: startTab)
+                }
+                #else
+                RootView(store: store, startTab: startTab)
+                #endif
+            }
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
         }

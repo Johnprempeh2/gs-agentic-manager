@@ -1,7 +1,8 @@
 import Foundation
+import Security
 
-// Compiled into both the widget extension and the app (see the GSAMWidgets
-// folder's membership exception in the project), so the app opens exactly
+// Compiled into the widget extension, the share extension and the app (see
+// the GSAMWidgets folder's membership exceptions in the project), so the app opens exactly
 // the links the widgets make and the tests can check the widgets' rules.
 // Data and logic only: no WidgetKit. The one network call (a widget button's
 // action) takes its sender, so the tests can fake it.
@@ -323,5 +324,26 @@ extension WAgent {
         if isPaused { return "Paused" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
+    }
+}
+
+/// The sign-in the app shares with its widgets and share extension through the shared Keychain
+/// group: server address and token. They only read it.
+struct WidgetCredential: Codable, Sendable {
+    let server: URL
+    let token: String
+
+    static let service = "com.greatstone.gsam.widget"
+
+    static func read() -> WidgetCredential? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(WidgetCredential.self, from: data)
     }
 }

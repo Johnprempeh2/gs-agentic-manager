@@ -6,10 +6,11 @@ import UIKit
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, briefing, empty or error.
 /// `team` opens Team live; add `-GSAMTeamSelect ag2` to open an agent's card.
 /// `offline` is Today with no server, from what an earlier demo run saved.
+/// `share` is the share extension's "Send to GSAM" sheet, with a shared link.
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, share
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -286,6 +287,32 @@ private struct DemoTransport: HTTPTransport {
            "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null}}
         ]}
         """
+    }
+}
+
+import SwiftUI
+
+extension DemoMode {
+    /// The share extension's sheet, as it looks with a link from Safari.
+    @MainActor static var shareSheet: some View {
+        let model = ShareModel(api: nil)
+        let company = ShareCompany(id: "c1", name: "Greatstone International")
+        func agent(_ id: String, _ name: String, role: String? = nil, reportsTo: String? = nil) -> WAgent {
+            WAgent(id: id, name: name, title: nil, status: "idle", role: role, reportsTo: reportsTo, avatarUrl: nil)
+        }
+        model.targets = ShareTarget.list([(company, [
+            agent("ag2", "Atlas", reportsTo: "ag1"), agent("ag1", "Everest", role: "ceo"),
+            agent("ag3", "Juniper", reportsTo: "ag1"), agent("ag4", "Kestrel", reportsTo: "ag1"),
+        ])])
+        model.selectedId = model.targets.first?.id
+        model.items = [.link(URL(string: "https://developer.apple.com/documentation/uikit/uiactivityviewcontroller")!)]
+        model.note = "Worth a look for the share sheet work."
+        model.phase = .ready
+        return Color.black.opacity(0.35).ignoresSafeArea()
+            .sheet(isPresented: .constant(true)) {
+                ShareSheetView(model: model, done: {}, cancel: {})
+                    .presentationDetents([.medium, .large])
+            }
     }
 }
 #endif
