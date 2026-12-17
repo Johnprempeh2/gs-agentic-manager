@@ -56,9 +56,32 @@ enum QuickAction: String, CaseIterable {
     }
 }
 
-/// Only here for quick actions picked while GSAM is already running.
+/// Here for quick actions picked while GSAM is already running. A scene
+/// delegate of our own takes `gsam://` links and Spotlight results away from
+/// SwiftUI's `onOpenURL` / `onContinueUserActivity`, so it hands them on too.
 final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
         QuickAction.perform(shortcutItem)
+    }
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        connectionOptions.urlContexts.forEach { Self.open($0.url) }
+        connectionOptions.userActivities.forEach(Self.continueActivity)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        URLContexts.forEach { Self.open($0.url) }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        Self.continueActivity(userActivity)
+    }
+
+    @MainActor static func open(_ url: URL) {
+        NotificationRouter.shared.pendingLink = DeepLink(url: url)
+    }
+
+    @MainActor static func continueActivity(_ activity: NSUserActivity) {
+        if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
     }
 }
