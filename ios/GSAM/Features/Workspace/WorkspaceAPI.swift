@@ -171,6 +171,8 @@ struct WSProject: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let doneTaskCount: Int?
     let archivedAt: Date?
     let updatedAt: Date?
+    /// Projects have no start date on the server; the timeline starts here.
+    var createdAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
@@ -220,6 +222,11 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Detail only.
     let subGoals: [WSGoal]?
     let milestones: [WSMilestone]?
+    /// For the timeline: the agent who owns it, and where its bar starts
+    /// (the KPI baseline date when it has one, else when it was made).
+    var ownerAgentId: String? = nil
+    var baselineDate: String? = nil
+    var createdAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
