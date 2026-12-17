@@ -6,7 +6,7 @@ import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
-  agentApiKeys, agents, agentTeams, approvals, assets, authUsers, caseDocuments, cases, chatEndpoints,
+  agentApiKeys, agents, agentTeams, approvals, assets, authUsers, caseDocuments, cases, chatEndpoints, chats,
   clientDeliverablePublications, companies, deepDiveBuilds, deepDiveCommercials, deepDiveFindings, deepDiveHandoffs,
   deepDiveInterviewProposals, deepDiveInterviewRounds, deepDiveInterviewSets,
   deepDiveKpis, deepDiveOfferings, deepDiveOpportunities, deepDiveOrgUnits, deepDivePeople, deepDivePersonTasks,
@@ -359,6 +359,7 @@ describeEmbeddedPostgres("company routes refuse another company's caller (GRE-50
     const opportunityId = id(), buildId = id(), kpiId = id(), commercialId = id(), roadmapItemId = id();
     const clientCaseId = id(), publicationId = id();
     const interviewRoundId = id(), interviewSetId = id(), interviewProposalId = id();
+    const chatIssueId = id();
     const ownerAId = `user-${id()}`;
 
     await ctx.db.insert(agents).values({
@@ -479,6 +480,13 @@ describeEmbeddedPostgres("company routes refuse another company's caller (GRE-50
       ...A, id: teamChatId, title: "Company A chat", originKind: TEAM_CHAT_ORIGIN_KIND,
     });
 
+    // GRE-8959: a personal chat issue; migration 0445's trigger adds its chat row.
+    await ctx.db.insert(issues).values({
+      ...A, id: chatIssueId, title: "Company A personal chat", assigneeAgentId: agentId, conversationAgentId: agentId,
+      conversationUserId: ownerAId, conversationState: "active",
+    });
+    const [chat] = await ctx.db.select({ id: chats.id }).from(chats).where(eq(chats.issueId, chatIssueId));
+
     // Deep Dive (GRE-2365 to GRE-2373): a stream with one GIF cell, then one
     // record of each kind the id routes take.
     const gif = DEEP_DIVE_GIF[0]!;
@@ -560,6 +568,7 @@ describeEmbeddedPostgres("company routes refuse another company's caller (GRE-50
       "/api/crm-sync/bindings/:bindingId": bindingId, "/api/crm-sync/conflicts/:conflictId": conflictId,
       "/api/workflow-templates/:id": workflowTemplateId,
       "/api/team-chats/:id": teamChatId,
+      "/api/chats/:chatId": chat!.id,
       "/api/generated-images/:id": generatedImageId,
       "/api/generated-videos/:id": generatedVideoId,
       "/api/studio-looks/:id": studioLookId,

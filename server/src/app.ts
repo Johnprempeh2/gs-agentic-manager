@@ -97,6 +97,7 @@ import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-call
 import { synthesizeVoiceNote } from "./services/voice-calls/voice-notes.js";
 import { claudeSpokenRewriteRunner, rewriteForSpeech } from "./services/voice-calls/spoken-rewrite.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
+import { chatRoutes } from "./routes/chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { agentWatchRoutes } from "./routes/agent-watches.js";
 import { agentDecisionRoutes } from "./routes/agent-decisions.js";
@@ -900,6 +901,8 @@ export async function createApp(
   api.use(intelligenceRoutes(db));
   api.use(voiceCallRoutes(db, { serverPort: opts.serverPort }).router);
   api.use(teamChatRoutes(db));
+  // A chat by its own id (GRE-8959).
+  api.use(chatRoutes(db));
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));
   api.use(agentWatchRoutes(db));

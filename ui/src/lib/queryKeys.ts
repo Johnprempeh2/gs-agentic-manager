@@ -9,6 +9,8 @@ export const queryKeys = {
   agentChats: {
     detail: (companyId: string | null, userId: string | null, agentId: string | undefined) =>
       ["agent-chat", companyId, userId, agentId] as const,
+    /** A chat opened by its own id (GRE-8959). */
+    byId: (chatId: string) => ["agent-chat", "by-id", chatId] as const,
   },
   companies: {
     /**

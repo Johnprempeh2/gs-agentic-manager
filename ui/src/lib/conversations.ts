@@ -18,6 +18,8 @@ export interface Conversation {
   agent?: AvatarAgent & { id: string; name: string; urlKey?: string | null };
   /** The chat issue, once there is one (an agent chat starts on first send). */
   issueId: string | null;
+  /** The agent chat's own record (GRE-8959), once there is one. */
+  chatId?: string | null;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   lastMessageFromMe: boolean;
@@ -50,6 +52,14 @@ export interface ConversationSources {
   agentHref: (agent: ChatAgent) => string;
 }
 
+/**
+ * Archive shows on your own agent chat, and only when it is the chat on
+ * screen: an admin reading someone else's chat must not archive their own.
+ */
+export function canArchiveChat(row: Pick<Conversation, "kind" | "chatId" | "issueId">, onScreenIssueId: string | null | undefined): boolean {
+  return row.kind === "agent" && !!row.chatId && row.issueId !== null && row.issueId === onScreenIssueId;
+}
+
 /** Agent chats and team chats as one list of rows (not yet ordered). */
 export function buildConversations(sources: ConversationSources): Conversation[] {
   const byAgent = new Map(sources.agentChats.map((chat) => [chat.agentId, chat]));
@@ -70,6 +80,7 @@ export function buildConversations(sources: ConversationSources): Conversation[]
         href: sources.agentHref(agent),
         agent,
         issueId,
+        chatId: chat?.chatId ?? null,
         lastMessageAt: chat?.lastMessageAt ?? null,
         lastMessagePreview: chat?.lastMessagePreview ?? null,
         lastMessageFromMe: chat?.lastMessageFromMe ?? false,
