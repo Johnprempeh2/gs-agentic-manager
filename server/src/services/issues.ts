@@ -13099,6 +13099,15 @@ export function issueService(db: Db) {
             throw forbidden(`This is ${name}'s chat; only ${name} can post here. ` +
               `Hand the message to ${name} on one of their tasks.`);
           }
+          // The chat's own agent on a run with no task (a timer wake) is not a
+          // turn either; retrying cannot help, so name the path that delivers a
+          // first message to the person's phone (GRE-8956).
+          if (actor.agentId === issue.conversationAgentId && run?.agentId === actor.agentId &&
+            runIssueId == null && run?.contextSnapshot?.conversationSessionGeneration == null) {
+            throw unprocessable("This run is not a turn of this chat, so it cannot reply here. " +
+              "To message the person first, send POST /api/agents/me/messages with their userId; " +
+              "it lands in this chat and goes to their phone.");
+          }
           throw conflict("Conversation session changed; this reply belongs to an earlier session");
         }
       }
