@@ -1,6 +1,9 @@
 import { generateKeyPairSync, verify } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { apnsEndpoint, apnsPayload, apnsProviderToken, apnsSender, parseApnsEndpoint, type ApnsConfig } from "../services/apns.js";
+import { apnsEndpoint, loadApnsConfig, apnsPayload, apnsProviderToken, apnsSender, parseApnsEndpoint, type ApnsConfig } from "../services/apns.js";
 import { apnsDeviceSchema } from "../routes/push.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -57,5 +60,18 @@ describe("apnsConfigured", () => {
     const { apnsConfigured } = await import("../services/apns.js");
     expect(apnsConfigured({})).toBe(false);
     expect(apnsConfigured({ GSAM_APNS_KEY_ID: "K", GSAM_APNS_TEAM_ID: "T", GSAM_APNS_KEY_FILE: "/nonexistent/key.p8" })).toBe(false);
+  });
+});
+
+describe("loadApnsConfig", () => {
+  it("reads apns.json next to the key when the environment has no settings, and the environment wins", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "apns-"));
+    writeFileSync(path.join(dir, "apns-key.p8"), privateKey.export({ type: "pkcs8", format: "pem" }));
+    expect(loadApnsConfig({}, dir)).toBeNull();
+    writeFileSync(path.join(dir, "apns.json"), JSON.stringify({ keyId: "FILEKEY", teamId: "FILETEAM" }));
+    expect(loadApnsConfig({}, dir)).toMatchObject({ keyId: "FILEKEY", teamId: "FILETEAM", topic: "com.greatstone.gsam" });
+    expect(loadApnsConfig({ GSAM_APNS_KEY_ID: "ENVKEY", GSAM_APNS_TEAM_ID: "ENVTEAM" }, dir)).toMatchObject({ keyId: "ENVKEY", teamId: "ENVTEAM" });
+    writeFileSync(path.join(dir, "apns.json"), "not json");
+    expect(loadApnsConfig({}, dir)).toBeNull();
   });
 });
