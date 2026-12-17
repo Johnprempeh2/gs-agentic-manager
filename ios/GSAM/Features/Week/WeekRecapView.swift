@@ -118,6 +118,8 @@ struct WeekRecapView: View {
                     .padding(.bottom, 12)
             }
         }
+        // A phone-shaped story on iPad; the backdrop still fills the screen.
+        .frame(maxWidth: 520)
         .task(id: index) { shareImage = render(card, stats) }
         .task(id: TimerKey(index: index, holding: holding || plan != nil, voiceOver: voiceOver)) { await tick(cards: cards) }
     }

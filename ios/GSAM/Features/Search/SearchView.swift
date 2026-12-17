@@ -62,6 +62,7 @@ struct SearchView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .gsReadableWidth()
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
@@ -149,6 +150,7 @@ struct SearchView: View {
             .accessibilityLabel("Close search")
         }
         .padding(.horizontal, 16)
+        .frame(maxWidth: Adaptive.readableWidth)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
