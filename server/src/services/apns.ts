@@ -87,6 +87,8 @@ export interface ApnsMessage {
   companyId?: string;
   /** Set for a push about one decision card. */
   cardId?: string;
+  /** The agent who wrote a chat message, so the phone can show its face and name. */
+  sender?: { name: string; agentId: string; avatarUrl?: string };
 }
 
 /** The app's notification categories, which give the long-press actions. */
@@ -98,6 +100,9 @@ const CHAT_TAG = "chat:";
  * What the phone gets. `url` and `companyId` let the app open the right screen.
  * A chat message (tag `chat:<issueId>`) gets the reply category and `issueId`;
  * one decision card gets the decision category, `cardId` and `companyId`.
+ * A chat message is `mutable-content`, so the app's notification service
+ * extension can show the sender (`senderName`, `senderAgentId`,
+ * `senderAvatarUrl`) as an iMessage-style communication notification.
  */
 export function apnsPayload(message: ApnsMessage) {
   const issueId = message.tag.startsWith(CHAT_TAG) ? message.tag.slice(CHAT_TAG.length) : "";
@@ -110,10 +115,18 @@ export function apnsPayload(message: ApnsMessage) {
       "thread-id": message.tag,
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
+      ...(category === APNS_CATEGORY_AGENT_MESSAGE ? { "mutable-content": 1 } : {}),
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),
     ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : {}),
+    ...(!decision && issueId && message.sender
+      ? {
+        senderName: message.sender.name,
+        senderAgentId: message.sender.agentId,
+        ...(message.sender.avatarUrl ? { senderAvatarUrl: message.sender.avatarUrl } : {}),
+      }
+      : {}),
   };
 }
 

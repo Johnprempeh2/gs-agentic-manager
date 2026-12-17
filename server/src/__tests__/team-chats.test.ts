@@ -601,6 +601,18 @@ describeEmbeddedPostgres("team chats", () => {
     expect(read.body[0].unreadCount).toBe(0);
   });
 
+  it("names the agent who wrote a chat message, for the iPhone", async () => {
+    const { companyId, alice, a, chat } = await seed();
+    const sendToUser = vi.fn(async () => ({ targets: 1, delivered: 1 }));
+    const chats = teamChatService(ctx.db, { push: { sendToUser } });
+    const issue = (await ctx.db.select().from(issues).where(eq(issues.id, chat.id)))[0]!;
+    await chats.notifyPeople(issue, { body: `hi [@alice](user://${alice.userId})` }, { type: "agent", id: a.id });
+    expect(sendToUser).toHaveBeenCalledWith(companyId, alice.userId, expect.objectContaining({
+      tag: `chat:${chat.id}`,
+      sender: { name: "Atlas", agentId: a.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/) },
+    }));
+  });
+
   it("pushes DMs and @mentions to the person, at most once per chat per window", async () => {
     const { companyId, alice, carol, bob } = await seed();
     const sendToUser = vi.fn(async () => ({ targets: 1, delivered: 1 }));

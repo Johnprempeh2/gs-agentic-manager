@@ -41,6 +41,28 @@ describe("apns", () => {
     expect(payload).not.toHaveProperty("cardId");
   });
 
+  it("makes a chat message mutable and names the agent who sent it", () => {
+    const chat = { title: "Ava", body: "Draft ready", url: "/GRE/chats/ava", tag: "chat:issue-9", companyId: "c1" };
+    const payload = apnsPayload({ ...chat, sender: { name: "Ava", agentId: "agent-1", avatarUrl: "/api/agent-avatars/gem-v1/x/y.png?size=96&scale=2" } });
+    expect(payload.aps).toMatchObject({ "mutable-content": 1, category: "GSAM_AGENT_MESSAGE" });
+    expect(payload).toMatchObject({ senderName: "Ava", senderAgentId: "agent-1", senderAvatarUrl: "/api/agent-avatars/gem-v1/x/y.png?size=96&scale=2" });
+    // No avatar: name and id only.
+    const bare = apnsPayload({ ...chat, sender: { name: "Ava", agentId: "agent-1" } });
+    expect(bare).toMatchObject({ senderName: "Ava", senderAgentId: "agent-1" });
+    expect(bare).not.toHaveProperty("senderAvatarUrl");
+    // A person's message is still mutable, with no sender fields.
+    const person = apnsPayload(chat);
+    expect(person.aps).toMatchObject({ "mutable-content": 1 });
+    expect(person).not.toHaveProperty("senderName");
+  });
+
+  it("keeps other pushes immutable and without a sender", () => {
+    const payload = apnsPayload({ ...message, tag: "task:b", cardId: "task:b", sender: { name: "Ava", agentId: "agent-1" } });
+    expect(payload.aps).not.toHaveProperty("mutable-content");
+    expect(payload).not.toHaveProperty("senderName");
+    expect(apnsPayload(message).aps).not.toHaveProperty("mutable-content");
+  });
+
   it("gives one decision card the decision category with its card and company ids", () => {
     const payload = apnsPayload({ ...message, tag: "task:b", cardId: "task:b" });
     expect(payload.aps).toMatchObject({ category: "GSAM_DECISION" });

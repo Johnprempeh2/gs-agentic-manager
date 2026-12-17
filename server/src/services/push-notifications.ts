@@ -30,6 +30,8 @@ export interface DecisionPushMessage {
   companyId?: string;
   /** The one decision card this push is about, so the iPhone can act on it. Sent to the iPhone only. */
   cardId?: string;
+  /** The agent who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
+  sender?: { name: string; agentId: string; avatarUrl?: string };
 }
 
 /**
@@ -192,8 +194,8 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
   };
 }
 
-/** Web push gets the same message as before `cardId` existed. */
-function withoutCardId({ cardId: _cardId, ...message }: DecisionPushMessage) {
+/** Web push gets the same message as before `cardId` and `sender` existed. */
+function withoutCardId({ cardId: _cardId, sender: _sender, ...message }: DecisionPushMessage) {
   return message;
 }
 

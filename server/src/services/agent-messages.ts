@@ -16,7 +16,9 @@ import {
   AGENT_MESSAGE_HOURLY_SAFETY_LIMIT,
   AGENT_MESSAGE_SUBJECT_WINDOW_MS,
   TEAM_CHAT_ORIGIN_KIND,
+  agentAvatarUrl,
   normalizeAgentUrlKey,
+  resolveAgentAppearance,
   teamChatSnippet,
   type AgentMessageChat,
   type AgentMessagePerson,
@@ -398,11 +400,14 @@ export function agentMessageService(
         } else {
           const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, companyId));
           const ref = normalizeAgentUrlKey(self.name) ?? agentId;
+          const [look] = await db.select({ appearance: agents.appearance }).from(agents).where(eq(agents.id, agentId));
           await push.sendToUser(companyId, input.userId, {
             title: input.priority === "urgent" ? `${self.name}: urgent` : self.name,
             body: teamChatSnippet(input.body),
             url: `/${company?.prefix ?? ""}/chats/${encodeURIComponent(ref)}#comment-${commentId}`,
             tag: `chat:${chat.id}`,
+            // The phone asks for the gem at 96pt, 2x (as the app does).
+            sender: { name: self.name, agentId, avatarUrl: agentAvatarUrl(resolveAgentAppearance(look?.appearance, agentId), 96, 2) },
           });
         }
       } catch (err) {
