@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+/// The Needs you widget's buttons: which actions it offers, and what a tap sends.
+@Suite struct WidgetActionTests {
+    static let cancelTask = """
+    {"id":"cancel_task","label":"Cancel task","recommended":true,"disabledReason":null,"type":"request",
+     "requests":[{"method":"POST","path":"/issues/i1/cancel","body":{}}],"input":null}
+    """
+    static let openLink = """
+    {"id":"review","label":"Review","recommended":true,"disabledReason":null,"type":"link","requests":[],"input":null}
+    """
+    static let question = """
+    [{"sourceKind":"issue_thread_interaction","subject":{"metadata":{"kind":"ask_user_questions","issueId":"i1"}},"relatedIssue":null}]
+    """
+
+    static func card(_ id: String, severity: String = "low", actions: [String], items: String = "null") -> String {
+        """
+        {"id":"\(id)","kind":"decision","title":"T \(id)","severity":"\(severity)","recommendation":null,"waiting":null,
+         "actions":[\(actions.joined(separator: ","))],"atDesk":null,"items":\(items)}
+        """
+    }
+
+    func card(_ json: String) throws -> WCard {
+        try JSONDecoder().decode(WCard.self, from: Data(json.utf8))
+    }
+
+    @Test func offersOnlyAPlainLowStakesRequestAndNeverCancelTask() throws {
+        // Cancel task is never a widget button, even when it is the recommendation.
+        let plain = try card(Self.card("c", actions: [Self.cancelTask, DecisionsTests.approve, DecisionsTests.notNow]))
+        #expect(plain.widgetOneTap?.id == "approve")
+        #expect(plain.widgetNotNow?.id == "not_now")
+        #expect(plain.widgetAction("cancel_task") == nil)
+
+        // Something to type: open the app.
+        #expect(try card(Self.card("t", actions: [DecisionsTests.reject])).widgetOneTap == nil)
+        // Not a request (a link): open the app.
+        #expect(try card(Self.card("l", actions: [Self.openLink, DecisionsTests.approve])).widgetOneTap == nil)
+        // Only Cancel task and Not now: no yes, but Not now still goes.
+        let ending = try card(Self.card("e", actions: [Self.cancelTask, DecisionsTests.notNow]))
+        #expect(ending.widgetOneTap == nil)
+        #expect(ending.widgetNotNow?.id == "not_now")
+
+        // High and critical ask first in the app, so no yes in the widget; Not now never asks.
+        for severity in ["high", "critical"] {
+            let stakes = try card(Self.card(severity, severity: severity, actions: [DecisionsTests.approve, DecisionsTests.notNow]))
+            #expect(stakes.needsConfirmation)
+            #expect(stakes.widgetOneTap == nil)
+            #expect(stakes.widgetAction("approve") == nil)
+            #expect(stakes.widgetAction("not_now")?.id == "not_now")
+        }
+    }
+
+    @Test func questionCardsAnswerInTheAppNotFromTheWidget() throws {
+        let question = try card(Self.card("q", actions: [DecisionsTests.approve], items: Self.question))
+        #expect(question.isQuestion)
+        #expect(question.widgetOneTap == nil)
+        #expect(question.widgetAction("approve") == nil)
+        #expect(try !card(Self.card("p", actions: [DecisionsTests.approve])).isQuestion)
+    }
+
+    static func feed(_ cards: [String]) -> String { #"{"cards":[\#(cards.joined(separator: ","))]}"# }
+
+    @Test func aTapRereadsTheCardAndSendsItsRequestsInOrder() async throws {
+        let transport = FakeTransport()
+        let twoSteps = """
+        {"id":"approve","label":"Approve","recommended":true,"disabledReason":null,"type":"request","input":null,
+         "requests":[{"method":"POST","path":"/approvals/ap1/approve","body":{"decisionNote":null}},
+                     {"method":"POST","path":"/api/issues/i1/comments","body":{"body":"Approved"},"clientRequestId":true}]}
+        """
+        transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed([Self.card("k1", actions: [twoSteps])]))
+        transport.on("POST", json: "{}")
+
+        let ok = await WidgetActionRunner.run(
+            actionId: "approve", cardId: "k1", companyId: "c1", server: Fixtures.baseURL, token: "widget-token"
+        ) { try await transport.send($0) }
+
+        #expect(ok)
+        let sent = transport.sent
+        #expect(sent.map { "\($0.httpMethod ?? "") \($0.url?.path() ?? "")" } == [
+            "GET /api/companies/c1/decisions-feed",
+            "POST /api/approvals/ap1/approve",
+            "POST /api/issues/i1/comments",
+        ])
+        #expect(sent.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer widget-token" })
+        let first = try JSONDecoder().decode([String: AnyJSON].self, from: try #require(sent[1].httpBody))
+        #expect(first == ["decisionNote": .null])
+        let second = try JSONDecoder().decode([String: AnyJSON].self, from: try #require(sent[2].httpBody))
+        #expect(second["body"] == .string("Approved"))
+        guard case let .string(requestId)? = second["clientRequestId"] else { Issue.record("no clientRequestId"); return }
+        #expect(!requestId.isEmpty)
+    }
+
+    @Test func aTapSendsNothingTheWidgetWouldNotOffer() async {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed([
+            Self.card("low", actions: [Self.cancelTask, DecisionsTests.approve]),
+            Self.card("high", severity: "high", actions: [DecisionsTests.approve]),
+        ]))
+        transport.on("POST", json: "{}")
+
+        func run(_ action: String, _ card: String) async -> Bool {
+            await WidgetActionRunner.run(actionId: action, cardId: card, companyId: "c1", server: Fixtures.baseURL, token: "t") {
+                try await transport.send($0)
+            }
+        }
+        #expect(await run("cancel_task", "low") == false)
+        #expect(await run("approve", "high") == false, "now high stakes: the app asks first")
+        #expect(await run("approve", "gone") == false, "decided elsewhere")
+        #expect(transport.sent.allSatisfy { $0.httpMethod == "GET" })
+    }
+}

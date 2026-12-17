@@ -203,6 +203,7 @@ final class SessionStore {
 
     func signOut() async {
         WidgetBridge.publish(server: nil, token: nil)
+        Spotlight.clear()
         LiveActivityController.endAll()
         cancelPolling()
         if case let .signedIn(session) = state {
@@ -217,6 +218,7 @@ final class SessionStore {
 
     /// A screen got 401: the token expired or was revoked on the server.
     func sessionEnded() {
+        Spotlight.clear()
         try? tokenStore.delete()
         cache?.clear()
         state = .signedOut(message: GSAMError.signedOut.localizedDescription)

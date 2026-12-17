@@ -89,6 +89,7 @@ final class AgentsModel {
                 }
             }
             state = .loaded(Self.ordered(rows))
+            Spotlight.replace(.agents, with: Spotlight.agents(rows))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {

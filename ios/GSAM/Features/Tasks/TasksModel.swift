@@ -114,6 +114,7 @@ final class TasksModel {
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
             loadedFilter = filter
+            if filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {

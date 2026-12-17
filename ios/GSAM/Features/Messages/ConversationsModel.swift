@@ -57,7 +57,7 @@ final class ConversationsModel {
     private(set) var agents: [CompanyAgents] = []
     var search = ""
     /// An agent chat to open next, from a widget's `gsam://agent/<id>`
-    /// ("lead" for the lead agent).
+    /// ("lead" for the lead agent), or a team chat's row id (`chat:<issueId>`).
     var pendingAgentId: String?
 
     @ObservationIgnored let session: Session
@@ -121,6 +121,7 @@ final class ConversationsModel {
                 CompanyAgents(company: companies[result.0], agents: result.2.filter { $0.status != "terminated" })
             }
             state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -146,8 +147,10 @@ final class ConversationsModel {
 
     /// The chat `pendingAgentId` asks for, once agents are loaded; clears it.
     func takePendingChat() -> Conversation? {
-        guard let id = pendingAgentId, case .loaded = state else { return nil }
+        guard let id = pendingAgentId, case let .loaded(rows) = state else { return nil }
         pendingAgentId = nil
+        // A group or direct chat from search: `chat:<issueId>`, the row's own id.
+        if id.hasPrefix("chat:") { return rows.first { $0.id == id } }
         for group in agents {
             if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id }) {
                 return conversation(for: agent, in: group.company)
