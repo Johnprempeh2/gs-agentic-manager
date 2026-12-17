@@ -53,8 +53,21 @@ enum ExplainDecision {
         func tidy(_ text: String) -> String {
             CatchUp.truncate(text.trimmingCharacters(in: .whitespacesAndNewlines), words: wordsPerLine)
         }
-        let clean = DecisionExplanation(asked: tidy(explanation.asked), ifYes: tidy(explanation.ifYes), watchOut: tidy(explanation.watchOut))
+        var clean = DecisionExplanation(asked: tidy(explanation.asked), ifYes: tidy(explanation.ifYes), watchOut: tidy(explanation.watchOut))
+        // The small on-device model sometimes restates "if you say yes" as the risk:
+        // a repeat is no warning, so it is dropped rather than shown.
+        if repeats(clean.watchOut, clean.ifYes) || repeats(clean.watchOut, clean.asked) { clean.watchOut = "" }
         return clean == DecisionExplanation() ? nil : clean
+    }
+
+    /// Whether most of `text`'s words are already in `other` (a restatement, not news).
+    static func repeats(_ text: String, _ other: String) -> Bool {
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
+        }
+        let mine = words(text), theirs = words(other)
+        guard !mine.isEmpty, !theirs.isEmpty else { return false }
+        return Double(mine.intersection(theirs).count) / Double(mine.count) >= 0.6
     }
 
     /// The box's labelled lines, empty ones dropped.

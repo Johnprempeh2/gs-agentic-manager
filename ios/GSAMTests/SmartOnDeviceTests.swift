@@ -178,4 +178,13 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
         #expect(!ExplainDecision.lines(last).isEmpty)
     }
     #endif
+
+    @Test func aWatchOutThatRepeatsTheYesLineIsDropped() {
+        let repeated = DecisionExplanation(asked: "Approve the December release.", ifYes: "Everest ships the release at 8 PM.", watchOut: "The release ships at 8 PM.")
+        #expect(ExplainDecision.clean(repeated)?.watchOut == "")
+        #expect(ExplainDecision.lines(repeated).map(\.label) == ["What you're asked:", "If you say yes:"])
+        let real = DecisionExplanation(asked: "Approve the December release.", ifYes: "Everest ships the release at 8 PM.", watchOut: "A release to live cannot be undone without a rollback.")
+        #expect(ExplainDecision.clean(real)?.watchOut == real.watchOut)
+    }
 }
+
