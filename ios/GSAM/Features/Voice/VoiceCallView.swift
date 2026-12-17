@@ -96,6 +96,8 @@ struct VoiceCallView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Lines of a readable length on iPad.
+            .frame(maxWidth: 560)
             .padding(.horizontal, 28)
             .animation(.snappy, value: engine.reply)
 
