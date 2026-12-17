@@ -34,7 +34,7 @@ import Testing
             Self.task("1", "Old one", at: "2026-12-14T10:00:00.000Z"),
             Self.task("2", "New one", agent: "ag1", at: "2026-12-15T10:00:00.000Z", run: "r1"),
         ].joined(separator: ",") + "]")
-        let model = TasksModel(session: session)
+        let model = TasksModel(session: session, defaults: .fresh)
 
         await model.load()
 
@@ -54,7 +54,7 @@ import Testing
     @Test func mineAsksForTheSignedInUsersTasks() async throws {
         transport.on("/agents", json: Self.agents)
         transport.on("/issues", json: "[]")
-        let model = TasksModel(session: session)
+        let model = TasksModel(session: session, defaults: .fresh)
         model.filter = .mine
 
         await model.load()
@@ -67,7 +67,7 @@ import Testing
         transport.on("GET /api/companies/c1/agents", json: Self.agents)
         transport.on("GET /api/companies/c1/issues", json: "[" + Self.task("1", "A", at: "2026-12-15T10:00:00.000Z") + "]")
         transport.on("PATCH /api/issues/1", json: #"{"error":"Not allowed"}"#, status: 403)
-        let model = TasksModel(session: session)
+        let model = TasksModel(session: session, defaults: .fresh)
         await model.load()
         let row = try #require(model.visible.first)
 
