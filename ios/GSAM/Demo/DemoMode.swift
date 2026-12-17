@@ -15,9 +15,10 @@ import UIKit
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
+/// `timeline` opens Projects as a timeline, with a fuller set of projects.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -57,6 +58,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensSearch: String?
     /// Today opens the review screen on the sample brief, once.
     nonisolated(unsafe) static var opensReview = false
+    /// Projects come back as the timeline's fuller sample.
+    nonisolated(unsafe) static var timelineDemo = false
 
     let screen: Screen
 
@@ -73,7 +76,7 @@ struct DemoMode {
         case .decisions: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -109,7 +112,11 @@ struct DemoMode {
         }
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
-        Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
+        Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
+        Self.timelineDemo = screen == .timeline
+        // Timeline for the timeline screen; the list everywhere else.
+        UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
+        UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))

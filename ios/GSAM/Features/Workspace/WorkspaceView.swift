@@ -682,6 +682,7 @@ struct WSProjectsView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSProject>
     @State private var search = ""
+    @AppStorage(WSLayout.projectsKey) private var layout = WSLayout.list
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -700,6 +701,33 @@ struct WSProjectsView: View {
     }
 
     var body: some View {
+        Group {
+            if layout == .timeline {
+                WSTimelineView(entries: TimelineEntry.make(visible) { TimelineItem(project: $0) }, session: session)
+            } else {
+                list
+            }
+        }
+        .refreshable { await model.load() }
+        .overlay {
+            WSListOverlay(
+                model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
+            )
+        }
+        .task { await model.load() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
+        .navigationDestination(for: WSLink<WSProject>.self) { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .modifier(NewItemButton(label: "New project", reload: model.load) { created in
+            NewProjectSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
+    }
+
+    private var list: some View {
         List {
             SearchField(text: $search, prompt: "Search projects", focused: $searchFocused)
                 .padding(.horizontal, 16)
@@ -720,22 +748,6 @@ struct WSProjectsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
-        .overlay {
-            WSListOverlay(
-                model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
-            )
-        }
-        .task { await model.load() }
-        .navigationDestination(for: WSLink<WSProject>.self) { link in
-            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-        }
-        .modifier(NewItemButton(label: "New project", reload: model.load) { created in
-            NewProjectSheet(session: session, onCreated: created)
-        } destination: { link in
-            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-        })
     }
 }
 
@@ -924,6 +936,7 @@ struct WSGoalsView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSGoal>
     @State private var search = ""
+    @AppStorage(WSLayout.goalsKey) private var layout = WSLayout.list
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -942,6 +955,33 @@ struct WSGoalsView: View {
     }
 
     var body: some View {
+        Group {
+            if layout == .timeline {
+                WSTimelineView(entries: TimelineEntry.make(visible) { TimelineItem(goal: $0) }, session: session)
+            } else {
+                list
+            }
+        }
+        .refreshable { await model.load() }
+        .overlay {
+            WSListOverlay(
+                model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
+            )
+        }
+        .task { await model.load() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
+        .navigationDestination(for: WSLink<WSGoal>.self) { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .modifier(NewItemButton(label: "New goal", reload: model.load) { created in
+            NewGoalSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
+    }
+
+    private var list: some View {
         List {
             SearchField(text: $search, prompt: "Search goals", focused: $searchFocused)
                 .padding(.horizontal, 16)
@@ -962,22 +1002,6 @@ struct WSGoalsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
-        .overlay {
-            WSListOverlay(
-                model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
-            )
-        }
-        .task { await model.load() }
-        .navigationDestination(for: WSLink<WSGoal>.self) { link in
-            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-        }
-        .modifier(NewItemButton(label: "New goal", reload: model.load) { created in
-            NewGoalSheet(session: session, onCreated: created)
-        } destination: { link in
-            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-        })
     }
 }
 
