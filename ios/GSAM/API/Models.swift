@@ -315,6 +315,8 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let updatedAt: Date
     let lastActivityAt: Date?
     let isUnreadForMe: Bool?
+    /// When it was marked done; nil on servers that leave it out.
+    var completedAt: Date? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
 }
