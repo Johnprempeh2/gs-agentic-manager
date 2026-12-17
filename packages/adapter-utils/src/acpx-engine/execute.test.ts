@@ -1126,6 +1126,67 @@ describe("shared ACPX engine runtime behavior", () => {
     ]);
   });
 
+  // GRE-8955: the turn end is the run end, so a background job the agent did
+  // not see finish is recorded on the run for the server to name and wake on.
+  it("records a background job still open when the turn ends", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const turnEvents = (backgroundResult: string) => (async function* () {
+      yield { type: "tool_call", text: "Bash (pending)", title: "Bash", status: "pending", toolCallId: "tool-1", tag: "tool_call" };
+      yield {
+        type: "tool_call",
+        text: "gh run watch 47765276484 --exit-status",
+        title: "gh run watch 47765276484 --exit-status",
+        toolCallId: "tool-1",
+        tag: "tool_call_update",
+      };
+      yield { type: "tool_call", text: backgroundResult, title: "Terminal", status: "completed", toolCallId: "tool-1", tag: "tool_call_update" };
+      yield { type: "text_delta", text: "Waiting for CI.", stream: "output", tag: "agent_message_chunk" };
+      yield { type: "done", stopReason: "end_turn" };
+    })();
+    const run = async (backgroundResult: string) => {
+      const execute = createAcpxEngineExecutor({
+        createRuntime: () => ({
+          ensureSession: async () => ({
+            backendSessionId: "backend-session",
+            agentSessionId: "agent-session",
+            runtimeSessionName: "runtime-session",
+          }),
+          startTurn: () => ({
+            events: turnEvents(backgroundResult),
+            result: Promise.resolve({ status: "completed", stopReason: "end_turn" }),
+            cancel: async () => {},
+          }),
+          close: async () => {},
+        }) as never,
+      });
+      return execute({
+        runId: "run-background-job",
+        agent: { id: "agent-1", companyId: "company-1" },
+        runtime: {},
+        config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+        context: {},
+        onLog: async () => {},
+        onMeta: async () => {},
+      } as never);
+    };
+
+    const open = await run(
+      "tool call (completed): Command did not complete within its 600s timeout and was moved to the background (ID: bhapao4y0). You will be notified when it completes.",
+    );
+    expect(open.exitCode).toBe(0);
+    expect(open.resultJson?.unmanagedBackgroundTask).toEqual({
+      kind: "turn_end_open_background_tasks",
+      stopped: true,
+      stopReason: "unmanaged_background_task_stopped",
+      reason: "unmanaged background task stopped; no durable live path",
+      tasks: [{ taskId: "bhapao4y0", kind: "shell", label: "gh run watch 47765276484 --exit-status" }],
+    });
+
+    const finished = await run("tool call (completed): all checks passed");
+    expect(finished.resultJson?.unmanagedBackgroundTask).toBeUndefined();
+  });
+
   it("does not allow configuration to include thought text in run summaries", async () => {
     const root = await makeTempRoot();
     const stateDir = path.join(root, "state");
