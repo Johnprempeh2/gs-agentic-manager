@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { connect as netConnect, createServer as netCreateServer, type AddressInfo, type Socket } from "node:net";
+import { connect as netConnect, type AddressInfo, type Socket } from "node:net";
+import { Duplex } from "node:stream";
 import { gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { guardedRemoteHttpFetch, type RemoteHttpSocketFactory } from "../services/remote-http-fetch.js";
 
@@ -96,9 +97,46 @@ function routingSocketFactory(routes: Record<string, number>): {
   return { factory, dialled, sockets };
 }
 
-/** Waits for the socket bookkeeping the transport does after it rejects. */
-async function flush(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 50));
+/**
+ * Waits until every socket has closed. This replaced a fixed 50 ms sleep, which
+ * only hoped the transport's teardown had finished (GRE-8906).
+ */
+async function closed(sockets: Array<Socket | Duplex>): Promise<void> {
+  await Promise.all(sockets.map((socket) => (socket.closed
+    ? undefined
+    : new Promise<void>((resolve) => socket.once("close", () => resolve())))));
+}
+
+/**
+ * A peer with no kernel socket under it: a duplex the transport takes for a
+ * connected socket whose `remoteAddress` is `address`. `onRequest` runs once,
+ * when the first request byte arrives, and `send` writes to the client.
+ */
+function inMemoryPeer(address: string, onRequest: (send: (text: string) => void) => void): {
+  factory: RemoteHttpSocketFactory;
+  sockets: Duplex[];
+} {
+  const sockets: Duplex[] = [];
+  const factory: RemoteHttpSocketFactory = () => {
+    let answered = false;
+    const socket: Duplex = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        if (!answered) {
+          answered = true;
+          onRequest((text) => {
+            if (!socket.destroyed) socket.push(text);
+          });
+        }
+        callback();
+      },
+    });
+    Object.defineProperty(socket, "remoteAddress", { value: address });
+    sockets.push(socket);
+    process.nextTick(() => socket.emit("connect"));
+    return socket as unknown as Socket;
+  };
+  return { factory, sockets };
 }
 
 /** A name server that answers public first and loopback afterwards. */
@@ -364,7 +402,7 @@ describe("guarded remote HTTP fetch (PAP-17098 DNS rebinding)", () => {
     // a bounded call that still leaks a descriptor per silent peer is the same
     // exhaustion bug wearing a timer.
     expect(upstream.requests).toHaveLength(1);
-    await flush();
+    await closed(network.sockets);
     expect(network.sockets.map((socket) => socket.destroyed)).toEqual([true]);
   });
 
@@ -372,30 +410,54 @@ describe("guarded remote HTTP fetch (PAP-17098 DNS rebinding)", () => {
     // This is why the headers deadline is a hard timer rather than
     // `req.setTimeout`: an idle timeout never fires against this peer, because
     // every trickled header line resets it.
-    const raw = netCreateServer((socket) => {
-      socket.write("HTTP/1.1 200 OK\r\n");
-      const beat = setInterval(() => socket.write("x-pad: keepalive\r\n"), 25);
-      const stop = () => clearInterval(beat);
-      socket.on("close", stop);
-      socket.on("error", stop);
+    //
+    // The peer is in memory and the clock is fake (GRE-8906). Over loopback TCP
+    // on a busy CI runner the peer's connection sometimes closed within 8 ms, so
+    // the call rejected with ECONNRESET "socket hang up" before the deadline was
+    // ever reached. Neither the kernel nor the runner's speed is under test here.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    let beats = 0;
+    let requested!: () => void;
+    const request = new Promise<void>((resolve) => {
+      requested = resolve;
     });
-    await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
-    const port = (raw.address() as AddressInfo).port;
-    const network = routingSocketFactory({ [PUBLIC_ADDRESS]: port });
+    const peer = inMemoryPeer(PUBLIC_ADDRESS, (send) => {
+      send("HTTP/1.1 200 OK\r\n");
+      setInterval(() => {
+        beats += 1;
+        send("x-pad: keepalive\r\n");
+      }, 25);
+      requested();
+    });
 
     try {
-      await expect(guardedRemoteHttpFetch(`http://${REBIND_HOST}/mcp`, {}, {
+      let outcome: unknown = "pending";
+      void guardedRemoteHttpFetch(`http://${REBIND_HOST}/mcp`, {}, {
         allowPrivateNetwork: false,
         lookup: async () => [{ address: PUBLIC_ADDRESS, family: 4 }],
-        socketFactory: network.factory,
+        socketFactory: peer.factory,
         responseTimeoutMs: 150,
         error: guardError,
-      })).rejects.toMatchObject({ code: "remote_http_response_timeout" });
+      }).then(() => {
+        outcome = "resolved";
+      }, (error: unknown) => {
+        outcome = error;
+      });
+      await request;
 
-      await flush();
-      expect(network.sockets.map((socket) => socket.destroyed)).toEqual([true]);
+      // Five header lines arrive before the deadline, so an idle timer would
+      // have been reset five times and never fired.
+      await vi.advanceTimersByTimeAsync(149);
+      expect(beats).toBe(5);
+      expect(outcome).toBe("pending");
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toMatchObject({ code: "remote_http_response_timeout" });
+      await closed(peer.sockets);
+      expect(peer.sockets.map((socket) => socket.destroyed)).toEqual([true]);
     } finally {
-      await new Promise<void>((resolve) => raw.close(() => resolve()));
+      vi.clearAllTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -417,7 +479,7 @@ describe("guarded remote HTTP fetch (PAP-17098 DNS rebinding)", () => {
 
     expect(response.status).toBe(200);
     await expect(response.text()).rejects.toMatchObject({ code: "remote_http_response_timeout" });
-    await flush();
+    await closed(network.sockets);
     expect(network.sockets.map((socket) => socket.destroyed)).toEqual([true]);
   });
 
