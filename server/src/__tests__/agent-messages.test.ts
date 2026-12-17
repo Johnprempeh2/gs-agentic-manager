@@ -82,7 +82,7 @@ describeEmbeddedPostgres("agent messages", () => {
     },
   });
 
-  const pushes: Array<{ userId: string; title: string; url: string }> = [];
+  const pushes: Array<{ userId: string; title: string; url: string; sender?: { name: string; agentId: string; avatarUrl?: string } }> = [];
   const groupAlerts: string[] = [];
   let clock = new Date();
   beforeEach(() => {
@@ -92,7 +92,7 @@ describeEmbeddedPostgres("agent messages", () => {
   });
 
   const service = () => agentMessageService(ctx.db, {
-    push: { sendToUser: async (_companyId, userId, message) => { pushes.push({ userId, title: message.title, url: message.url }); return { targets: 1, delivered: 1 }; } },
+    push: { sendToUser: async (_companyId, userId, message) => { pushes.push({ userId, title: message.title, url: message.url, sender: message.sender }); return { targets: 1, delivered: 1 }; } },
     chats: { notifyPeople: async (issue) => { groupAlerts.push(issue.id); return 1; } },
     now: () => clock,
   });
@@ -149,7 +149,12 @@ describeEmbeddedPostgres("agent messages", () => {
     const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
     expect(comment!.authorAgentId).toBe(everest.id);
     expect(comment!.metadata?.outreach).toEqual({ priority: "urgent", subjectKey: null });
-    expect(pushes).toEqual([{ userId: john, title: "Everest: urgent", url: expect.stringContaining(`/chats/everest#comment-${res.body.commentId}`) }]);
+    expect(pushes).toEqual([{
+      userId: john,
+      title: "Everest: urgent",
+      url: expect.stringContaining(`/chats/everest#comment-${res.body.commentId}`),
+      sender: { name: "Everest", agentId: everest.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/) },
+    }]);
     const logged = await ctx.db.select().from(activityLog).where(eq(activityLog.action, "agent.message_sent"));
     expect(logged).toHaveLength(1);
   });

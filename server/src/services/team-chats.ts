@@ -21,7 +21,9 @@ import {
   TEAM_CHAT_LISTEN_DELAY_MS,
   TEAM_CHAT_MAX_PINS,
   TEAM_CHAT_ORIGIN_KIND,
+  agentAvatarUrl,
   directMessageOriginId,
+  resolveAgentAppearance,
   extractAgentMentionIds,
   findNamedAgents,
   parseTeamChatReply,
@@ -1133,6 +1135,13 @@ export function teamChatService(
         if (!due.length) return 0;
         const nameOf = await names([author]);
         const authorName = nameOf(author.type, author.id);
+        // An agent's face and name for the iPhone's message-style alert.
+        const [look] = author.type === "agent"
+          ? await db.select({ appearance: agents.appearance }).from(agents).where(eq(agents.id, author.id))
+          : [];
+        const sender = look
+          ? { name: authorName, agentId: author.id, avatarUrl: agentAvatarUrl(resolveAgentAppearance(look.appearance, author.id), 96, 2) }
+          : undefined;
         const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, issue.companyId));
         // A chat alert opens at the message itself, not just the newest one.
         const url = chat
@@ -1148,6 +1157,7 @@ export function teamChatService(
             body: teamChatSnippet(comment.body),
             url,
             tag: `chat:${issue.id}`,
+            ...(sender ? { sender } : {}),
           };
           const result = await push.sendToUser(issue.companyId, userId, message);
           sent += result.delivered;
