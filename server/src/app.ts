@@ -375,6 +375,22 @@ export function shouldServeViteDevHtml(req: ExpressRequest): boolean {
   return req.accepts(["html"]) === "html";
 }
 
+const NON_API_WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// Agents that join $GSAM_API_URL (no /api suffix) to an API path used to get
+// Express's HTML "Cannot POST /issues/..." page and could not tell what went
+// wrong (GRE-9000). Writes outside /api that no route served get a JSON hint
+// instead. GETs fall through untouched: the UI owns those paths.
+export const nonApiWriteNotFound: express.RequestHandler = (req, res, next) => {
+  if (!NON_API_WRITE_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+  res.status(404).json({
+    error: `Not found. API paths start with /api/ (try /api${req.path}).`,
+  });
+};
+
 export function shouldEnablePrivateHostnameGuard(opts: {
   deploymentMode: DeploymentMode;
   deploymentExposure: DeploymentExposure;
@@ -1453,6 +1469,7 @@ export async function createApp(
     app.use(vite.middlewares);
   }
 
+  app.use(nonApiWriteNotFound);
   app.use(errorHandler);
 
   jobCoordinator.start();
