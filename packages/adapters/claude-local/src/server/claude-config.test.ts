@@ -263,7 +263,8 @@ describe("Claude tool shell prefix", () => {
     return stdout.trim();
   }
 
-  it("installs the script as a private executable and reports the install", async () => {
+  // The prefix only runs inside POSIX sandboxes; Windows hosts have no /bin/sh to exercise it.
+  it.skipIf(process.platform === "win32")("installs the script as a private executable and reports the install", async () => {
     const { prefixPath, stdout } = await installPrefix();
     await expect(fs.readFile(prefixPath, "utf8")).resolves.toBe(CLAUDE_TOOL_SHELL_PREFIX_SCRIPT);
     expect((await fs.stat(prefixPath)).mode & 0o777).toBe(0o700);
@@ -294,7 +295,7 @@ describe("Claude tool shell prefix", () => {
     },
   );
 
-  it("runs the command string in the shell Claude Code selects", async () => {
+  it.skipIf(process.platform === "win32")("runs the command string in the shell Claude Code selects", async () => {
     const { root, prefixPath } = await installPrefix();
     const bash = (await execFileAsync("/bin/sh", ["-c", "command -v bash"])).stdout.trim();
     const probe = 'if [ -n "${BASH_VERSION:-}" ]; then echo bash; else echo other; fi';
