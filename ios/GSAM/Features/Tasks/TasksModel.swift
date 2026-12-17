@@ -193,10 +193,14 @@ final class TasksModel {
     }
 
     /// Creates a task and puts it at the top of the list.
-    func create(title: String, description: String, company: Company, agentId: String?) async -> TaskRow? {
+    func create(
+        title: String, description: String, company: Company, agentId: String?,
+        priority: String? = nil, projectId: String? = nil
+    ) async -> TaskRow? {
         do {
             let created = try await session.client.createTask(
-                companyId: company.id, title: title, description: description, assigneeAgentId: agentId
+                companyId: company.id, title: title, description: description, assigneeAgentId: agentId,
+                priority: priority, projectId: projectId
             )
             let task = try await session.client.task(id: created.id)
             let companyAgents = agents.first { $0.company.id == company.id }?.agents ?? []

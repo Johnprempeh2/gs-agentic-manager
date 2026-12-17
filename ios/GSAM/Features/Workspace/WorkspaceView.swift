@@ -428,6 +428,11 @@ struct WSClientsView: View {
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New client", isEnabled: !model.isOff, reload: model.load) { created in
+            NewClientSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 
@@ -726,6 +731,11 @@ struct WSProjectsView: View {
         .navigationDestination(for: WSLink<WSProject>.self) { link in
             WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New project", reload: model.load) { created in
+            NewProjectSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 
@@ -963,6 +973,11 @@ struct WSGoalsView: View {
         .navigationDestination(for: WSLink<WSGoal>.self) { link in
             WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .modifier(NewItemButton(label: "New goal", reload: model.load) { created in
+            NewGoalSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
     }
 }
 

@@ -256,11 +256,16 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send("PATCH", "/api/issues/\(id)", rawBody: try JSONEncoder().encode(fields))
     }
 
-    /// A new task, optionally handed straight to an agent.
-    func createTask(companyId: String, title: String, description: String?, assigneeAgentId: String?) async throws -> CreatedIssue {
+    /// A new task, optionally handed straight to an agent and filed in a project.
+    func createTask(
+        companyId: String, title: String, description: String?, assigneeAgentId: String?,
+        priority: String? = nil, projectId: String? = nil
+    ) async throws -> CreatedIssue {
         var body = ["title": title]
         if let description, !description.isEmpty { body["description"] = description }
         if let assigneeAgentId { body["assigneeAgentId"] = assigneeAgentId }
+        body["priority"] = priority
+        body["projectId"] = projectId
         return try await send("POST", "/api/companies/\(companyId)/issues", body: body)
     }
 

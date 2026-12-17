@@ -21,6 +21,8 @@ final class ChatModel {
         var status: Status = .sent
         /// A voice note: the audio, with `body` as its transcript.
         var voiceNote: ChatAttachment? = nil
+        /// Photos and files sent with it.
+        var files: [ChatAttachment] = []
     }
 
     private(set) var conversation: Conversation
@@ -28,6 +30,8 @@ final class ChatModel {
     private(set) var isLoading = true
     private(set) var loadError: String?
     var draft = ""
+    /// Photos and files waiting to go with the next message.
+    var pending: [ChatUpload] = []
 
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
@@ -46,7 +50,7 @@ final class ChatModel {
     }
 
     var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
     }
 
     /// Loads the newest messages, then checks for new ones until cancelled.
@@ -68,7 +72,7 @@ final class ChatModel {
             messages = comments.reversed().compactMap(message(from:))
             loadError = nil
             isLoading = false
-            await attachVoiceNotes(issueId: issueId)
+            await attachFiles(issueId: issueId)
             try? await session.client.markRead(issueId: issueId)
         } catch is CancellationError {
             return
@@ -93,15 +97,34 @@ final class ChatModel {
         // A reply can land before our own send returns: keep pending ones last.
         let pending = messages.filter { $0.status != .sent }
         messages = messages.filter { $0.status == .sent } + fresh + pending
-        await attachVoiceNotes(issueId: issueId)
+        await attachFiles(issueId: issueId)
         try? await session.client.markRead(issueId: issueId)
     }
 
     func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let files = pending
+        guard !text.isEmpty || !files.isEmpty else { return }
         draft = ""
-        await post(text)
+        pending = []
+        guard !files.isEmpty else {
+            await post(text)
+            return
+        }
+        // The message carries the text agents read; the files go on it.
+        let body = text.isEmpty ? Self.filesBody(files) : text
+        let requestId = UUID().uuidString
+        messages.append(Message(id: requestId, body: body, createdAt: Date(), fromMe: true, author: nil, status: .sending))
+        guard let commentId = await deliver(body, requestId: requestId) else {
+            undelivered[requestId] = files
+            return
+        }
+        await upload(files, to: commentId)
+    }
+
+    /// The message text for files sent without words ("📎 photo.jpg").
+    static func filesBody(_ files: [ChatUpload]) -> String {
+        "📎 " + files.map(\.filename).joined(separator: ", ")
     }
 
     /// Sends `text` without touching the draft (a task's Nudge). True once it is sent.
@@ -125,51 +148,70 @@ final class ChatModel {
         let text = Self.voiceNoteBody(transcript: transcript)
         let requestId = UUID().uuidString
         messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending))
-        guard let commentId = await deliver(text, requestId: requestId) else { return false }
-        return await upload(audio, to: commentId)
-    }
-
-    /// Recordings whose message is sent but whose audio is not, for Try again.
-    @ObservationIgnored private var unsentRecordings: [String: Data] = [:]
-
-    @discardableResult
-    private func upload(_ audio: Data, to commentId: String) async -> Bool {
-        guard let issueId = conversation.issueId else { return false }
-        do {
-            let attachment = try await session.client.uploadAttachment(
-                companyId: conversation.company.id,
-                issueId: issueId,
-                commentId: commentId,
-                data: audio,
-                filename: "voice-note.m4a",
-                contentType: "audio/mp4"
-            )
-            unsentRecordings[commentId] = nil
-            if let index = messages.firstIndex(where: { $0.id == commentId }) {
-                messages[index].voiceNote = attachment
-                messages[index].status = .sent
-            }
-            return true
-        } catch {
-            // The transcript is sent; only the recording is missing.
-            unsentRecordings[commentId] = audio
-            if let index = messages.firstIndex(where: { $0.id == commentId }) {
-                messages[index].status = .failed("The recording did not upload: \(error.localizedDescription)")
-            }
+        let note = ChatUpload(data: audio, filename: "voice-note.m4a", contentType: "audio/mp4")
+        guard let commentId = await deliver(text, requestId: requestId) else {
+            undelivered[requestId] = [note]
             return false
         }
+        return await upload([note], to: commentId)
     }
 
-    /// Matches audio attachments to their messages.
-    private func attachVoiceNotes(issueId: String) async {
+    /// Files (and recordings) whose message is sent but which did not upload, for Try again.
+    @ObservationIgnored private var unsentUploads: [String: [ChatUpload]] = [:]
+    /// Files whose message itself did not send, by the message's request id.
+    @ObservationIgnored private var undelivered: [String: [ChatUpload]] = [:]
+
+    /// Uploads files onto a sent message, one by one; what fails waits for Try again.
+    @discardableResult
+    private func upload(_ files: [ChatUpload], to commentId: String) async -> Bool {
+        guard let issueId = conversation.issueId else { return false }
+        if let index = messages.firstIndex(where: { $0.id == commentId }) { messages[index].status = .sending }
+        var failed: [ChatUpload] = []
+        var reason = ""
+        for file in files {
+            do {
+                let attachment = try await session.client.uploadAttachment(
+                    companyId: conversation.company.id,
+                    issueId: issueId,
+                    commentId: commentId,
+                    data: file.data,
+                    filename: file.filename,
+                    contentType: file.contentType
+                )
+                if let index = messages.firstIndex(where: { $0.id == commentId }) { Self.add(attachment, to: &messages[index]) }
+            } catch {
+                failed.append(file)
+                reason = error.localizedDescription
+            }
+        }
+        unsentUploads[commentId] = failed.isEmpty ? nil : failed
+        guard let index = messages.firstIndex(where: { $0.id == commentId }) else { return failed.isEmpty }
+        if failed.isEmpty {
+            messages[index].status = .sent
+            return true
+        }
+        // The words are sent; only the files are missing.
+        let what = failed.allSatisfy(\.isAudio) ? "The recording" : failed.count == 1 ? "\(failed[0].filename)" : "\(failed.count) files"
+        messages[index].status = .failed("\(what) did not upload: \(reason)")
+        return false
+    }
+
+    /// Puts an attachment on its message: audio as the voice note, the rest as files.
+    private static func add(_ attachment: ChatAttachment, to message: inout Message) {
+        if attachment.isAudio {
+            if message.voiceNote == nil { message.voiceNote = attachment }
+        } else if !message.files.contains(where: { $0.id == attachment.id }) {
+            message.files.append(attachment)
+        }
+    }
+
+    /// Matches the chat's attachments to their messages.
+    private func attachFiles(issueId: String) async {
         // ponytail: reads every attachment on the chat each time; page it if chats grow large.
         guard let all = try? await session.client.attachments(issueId: issueId) else { return }
-        var byComment: [String: ChatAttachment] = [:]
-        for attachment in all where attachment.isAudio {
-            if let commentId = attachment.issueCommentId, byComment[commentId] == nil { byComment[commentId] = attachment }
-        }
-        for index in messages.indices where messages[index].voiceNote == nil {
-            messages[index].voiceNote = byComment[messages[index].id]
+        let byComment = Dictionary(grouping: all.filter { $0.issueCommentId != nil }, by: { $0.issueCommentId! })
+        for index in messages.indices {
+            for attachment in byComment[messages[index].id] ?? [] { Self.add(attachment, to: &messages[index]) }
         }
     }
 
@@ -179,10 +221,12 @@ final class ChatModel {
     func retry(_ message: Message) async {
         guard case .failed = message.status, let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
         messages[index].status = .sending
-        if let audio = unsentRecordings[message.id] {
-            await upload(audio, to: message.id)
-        } else {
-            await deliver(message.body, requestId: message.id)
+        if let files = unsentUploads[message.id] {
+            // Sent, but its files did not upload: only the files go again.
+            await upload(files, to: message.id)
+        } else if let commentId = await deliver(message.body, requestId: message.id),
+                  let files = undelivered.removeValue(forKey: message.id) {
+            await upload(files, to: commentId)
         }
     }
 

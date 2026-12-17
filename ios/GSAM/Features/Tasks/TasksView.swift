@@ -23,6 +23,15 @@ struct TasksView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showingNewTask = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("New task")
+                            #if DEBUG
+                            .onAppear {
+                                if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
+                            }
+                            #endif
+                    }
                 }
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
@@ -518,7 +527,8 @@ struct TaskCard: View {
     }
 }
 
-/// New task: a title, optionally who does it. One screen, keyboard up.
+/// New task: a title, optionally who does it, how urgent and which project.
+/// One screen, keyboard up.
 struct NewTaskSheet: View {
     @State private var failure: String?
     let model: TasksModel
@@ -529,6 +539,9 @@ struct NewTaskSheet: View {
     @State private var details = ""
     @State private var companyId: String
     @State private var agentId = ""
+    @State private var priority = "medium"
+    @State private var projectId = ""
+    @State private var projects: [WSProject] = []
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
@@ -576,6 +589,17 @@ struct NewTaskSheet: View {
                 } footer: {
                     Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
                 }
+                Section {
+                    Picker("Priority", selection: $priority) {
+                        ForEach(TaskItem.priorityOrder, id: \.self) { priority in
+                            Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                        }
+                    }
+                    Picker("Project", selection: $projectId) {
+                        Text("None").tag("")
+                        ForEach(projects) { Text($0.name).tag($0.id) }
+                    }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(GS.background)
@@ -595,7 +619,12 @@ struct NewTaskSheet: View {
                 }
             }
             .onAppear { titleFocused = true }
-            .onChange(of: companyId) { agentId = "" }
+            .onChange(of: companyId) { agentId = ""; projectId = "" }
+            .task(id: companyId) {
+                guard let company else { return }
+                await model.loadAgents(for: company)
+                projects = ((try? await session.client.wsProjects(companyId: company.id)) ?? []).filter { $0.archivedAt == nil }
+            }
         }
         .presentationDetents([.large])
     }
@@ -608,7 +637,9 @@ struct NewTaskSheet: View {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             description: details.trimmingCharacters(in: .whitespacesAndNewlines),
             company: company,
-            agentId: agentId.isEmpty ? nil : agentId
+            agentId: agentId.isEmpty ? nil : agentId,
+            priority: priority,
+            projectId: projectId.isEmpty ? nil : projectId
         ) {
             onCreated(row)
         } else {

@@ -4,7 +4,8 @@ import Foundation
 /// Sample answers for the newer screens, kept apart from DemoMode so each
 /// feature owns its own sample data. Nil means "not mine".
 enum DemoExtra {
-    static func body(path: String, query: String, method: String, empty: Bool) -> String? {
+    static func body(path: String, query: String, method: String, empty: Bool, requestBody: Data? = nil) -> String? {
+        if method == "POST", let made = created(path: path, body: requestBody) { return made }
         // The org chart: a bigger team, one agent whose manager was removed.
         if DemoMode.opensOrgChart, path.hasSuffix("/agents") {
             return #"""
@@ -50,10 +51,19 @@ enum DemoExtra {
             return #"{"enabled":true,"detail":null,"speech":"local","model":"haiku","maxMinutes":30}"#
         }
         if path == "/api/issues/chat1/attachments" {
-            return #"[{"id":"vn1","issueCommentId":"m4","contentType":"audio/wav","byteSize":160044,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/vn1/content"}]"#
+            return #"""
+            [{"id":"vn1","issueCommentId":"m4","contentType":"audio/wav","byteSize":160044,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/vn1/content"},
+             {"id":"img1","issueCommentId":"m2","contentType":"image/png","byteSize":48210,"originalFilename":"deck-draft.png","contentPath":"/api/attachments/img1/content"},
+             {"id":"doc1","issueCommentId":"m2","contentType":"application/pdf","byteSize":284311,"originalFilename":"Innovation Day brief.pdf","contentPath":"/api/attachments/doc1/content"}]
+            """#
         }
         if path.hasSuffix("/attachments"), method == "POST" {
-            return #"{"id":"vn-sent","issueCommentId":null,"contentType":"audio/mp4","byteSize":1,"originalFilename":"voice-note.m4a","contentPath":"/api/attachments/vn-sent/content"}"#
+            // Echo the uploaded file's name and type, so a photo shows as a photo.
+            let form = String(decoding: requestBody ?? Data(), as: UTF8.self)
+            let name = form.firstMatch(of: /filename="([^"]+)"/).map { String($0.1) } ?? "file"
+            let type = form.firstMatch(of: /name="file"[^\r]*\r\nContent-Type: ([^\r]+)/).map { String($0.1) } ?? "application/octet-stream"
+            let id = type.hasPrefix("image/") ? "img-sent-\(UUID().uuidString)" : "file-sent-\(UUID().uuidString)"
+            return #"{"id":"\#(id)","issueCommentId":null,"contentType":"\#(type)","byteSize":\#(requestBody?.count ?? 0),"originalFilename":"\#(name)","contentPath":"/api/attachments/\#(id)/content"}"#
         }
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
             ?? DemoWorkspace.body(path: path, method: method, empty: empty)
@@ -69,6 +79,29 @@ enum DemoExtra {
         }
         return WAV.encode(samples, inputRate: rate)
     }()
+
+    /// New tasks, projects, goals, clients and deals: what was sent, with an id.
+    private static func created(path: String, body: Data?) -> String? {
+        let sent = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        func echo(_ fields: [String: Any]) -> String {
+            let row = sent.merging(fields) { _, new in new }
+            return (try? JSONSerialization.data(withJSONObject: row)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+        switch path {
+        // The demo keeps no state: a new task opens as the first sample task.
+        case "/api/companies/c1/issues": return echo(["id": "t1", "identifier": "GRE-4210"])
+        case "/api/companies/c1/projects": return echo(["id": "pr-new", "taskCount": 0])
+        case "/api/companies/c1/goals": return echo(["id": "g-new", "status": "planned"])
+        case "/api/companies/c1/organisations": return echo(["id": "o-new"])
+        case "/api/pipelines/p1/cases/batch":
+            let item = (sent["items"] as? [[String: Any]])?.first ?? [:]
+            var deal = item.merging(["id": "d-new", "version": 1, "caseKey": "DEAL-NEW"]) { _, new in new }
+            deal["stageId"] = "s1"
+            let rows: [[String: Any]] = [["ok": true, "created": true, "case": deal]]
+            return (try? JSONSerialization.data(withJSONObject: rows)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        default: return nil
+        }
+    }
 
     static func ago(_ seconds: TimeInterval) -> String {
         Date().addingTimeInterval(-seconds).formatted(.iso8601)

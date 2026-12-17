@@ -3,10 +3,10 @@ import Foundation
 import UIKit
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
-/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, agents, orgChart, blocked, empty or error.
+/// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty or error.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, agents, orgChart, blocked, empty, error
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, blocked, empty, error
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -16,6 +16,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensBlocked = false
     /// Today opens Agents as the org chart, with a bigger team.
     nonisolated(unsafe) static var opensOrgChart = false
+    /// Tasks opens the New task sheet.
+    nonisolated(unsafe) static var opensNewTask = false
 
     let screen: Screen
 
@@ -30,7 +32,7 @@ struct DemoMode {
         switch screen {
         case .blocked: .tasks
         case .decisions: .needsYou
-        case .tasks: .tasks
+        case .tasks, .newTask: .tasks
         case .agents, .orgChart: .today
         case .today, .clients, .pipelines, .projects, .goals, .deliverables: .today
         case .inbox: .inbox
@@ -43,6 +45,7 @@ struct DemoMode {
         Self.opensFirstChat = screen == .chat
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
+        Self.opensNewTask = screen == .newTask
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
         defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
@@ -63,6 +66,9 @@ private struct DemoTransport: HTTPTransport {
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if path.hasPrefix("/api/attachments/img") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasPrefix("/api/attachments/"), path.hasSuffix("/content") {
             return (DemoExtra.voiceNoteAudio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -79,7 +85,7 @@ private struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty) {
+        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
             body = Self.agents
