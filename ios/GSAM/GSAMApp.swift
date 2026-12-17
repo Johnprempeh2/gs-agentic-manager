@@ -24,6 +24,11 @@ struct GSAMApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(store: store, startTab: startTab)
+                #if DEBUG
+                .overlay {
+                    if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
+                }
+                #endif
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
         }
