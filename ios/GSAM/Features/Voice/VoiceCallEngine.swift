@@ -58,6 +58,12 @@ struct VoiceActivityDetector {
         return .end
     }
 
+    /// Speech is this much louder than the room: between a quiet phone
+    /// (voice processing lowers the level) and a noisy one.
+    static func threshold(noiseFloor: Float) -> Float {
+        min(0.02, max(0.006, noiseFloor * 3.5))
+    }
+
     static func rms(_ samples: [Float]) -> Float {
         guard !samples.isEmpty else { return 0 }
         return (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
@@ -146,11 +152,26 @@ final class VoiceCallEngine {
     @ObservationIgnored private var isDemo = false
     #endif
 
+    /// The microphone level, 0...1, so the call screen shows it is hearing you.
+    private(set) var micLevel: Float = 0
+    @ObservationIgnored private var lastLevelAt = Date.distantPast
+
     init(client: GSAMClient, companyId: String, agentId: String, audio: CallAudio = PhoneCallAudio()) {
         self.client = client
         self.companyId = companyId
         self.agentId = agentId
         self.audio = audio
+        (audio as? PhoneCallAudio)?.onLevel = { [weak self] level in
+            Task { @MainActor in self?.showLevel(level) }
+        }
+    }
+
+    /// At most 15 updates a second; speech sits around 0.02 to 0.1 RMS.
+    private func showLevel(_ level: Float) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLevelAt) > 1.0 / 15 else { return }
+        lastLevelAt = now
+        micLevel = muted ? 0 : min(1, (level * 10).squareRoot())
     }
 
     func start() async {
@@ -362,19 +383,33 @@ final class VoiceCallEngine {
 /// The phone's microphone and speaker through one AVAudioEngine with voice
 /// processing on, so the agent's own voice is cancelled from what the
 /// microphone hears (the `.voiceChat` echo cancellation).
+///
+/// The graph is built once, before the engine starts, and never changes while
+/// it runs: with voice processing on, reconnecting a node on a running engine
+/// makes iOS reconfigure it and stop it, which left calls silent both ways
+/// (John, 17 Dec 2026). Each clip is converted to the player's one format
+/// instead, and the engine is started again after a configuration change or
+/// an interruption.
 final class PhoneCallAudio: CallAudio, @unchecked Sendable {
     private let lock = NSLock()
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    /// The player's only format: clips are converted to it.
+    private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     private var detector = VoiceActivityDetector()
+    private var noiseFloor: Float?
     private var preRoll: [[Float]] = []
     private var utterance: [[Float]]?
     private var clock: TimeInterval = 0
     private var agentTalking = false
     private var muted = false
+    private var running = false
     private var playing: (id: UUID, continuation: CheckedContinuation<Bool, Never>)?
     private var onSpeechStart: (@Sendable (Bool) -> Void)?
     private var onUtterance: (@Sendable (Data) -> Void)?
+    private var observers: [NSObjectProtocol] = []
+    /// The microphone level, 0...1, for the call screen's meter.
+    nonisolated(unsafe) var onLevel: (@Sendable (Float) -> Void)?
 
     /// Kept from before speech started, so the first word is not clipped.
     private static let preRollSeconds = 0.35
@@ -385,10 +420,13 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
         await AVAudioApplication.requestRecordPermission()
     }
 
+    var isEngineRunning: Bool { engine.isRunning }
+
     func start(onSpeechStart: @escaping @Sendable (Bool) -> Void, onUtterance: @escaping @Sendable (Data) -> Void) throws {
         lock.withLock {
             self.onSpeechStart = onSpeechStart
             self.onUtterance = onUtterance
+            running = true
         }
         let session = AVAudioSession.sharedInstance()
         // Heard in silent mode and through AirPods; echo-cancelled like a phone call.
@@ -396,25 +434,65 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
         try session.setActive(true)
         let input = engine.inputNode
         try input.setVoiceProcessingEnabled(true)
-        let format = input.outputFormat(forBus: 0)
+        // The whole graph, once: the player into the mixer in its one format.
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: nil)
+        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        installTap()
+        engine.prepare()
+        try engine.start()
+        observe()
+    }
+
+    private func installTap() {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { return }
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
             guard let channel = buffer.floatChannelData?[0] else { return }
             self?.hear(Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))), rate: format.sampleRate)
         }
-        engine.prepare()
-        try engine.start()
+    }
+
+    /// Starts the engine again when iOS stopped it (a route or configuration
+    /// change, a phone call, Siri). Without this the call goes silent.
+    private func observe() {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+                self?.restart()
+            },
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+                if type == .ended { self?.restart() }
+            },
+        ]
+    }
+
+    private func restart() {
+        guard lock.withLock({ running }) else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        installTap()
+        if !engine.isRunning { try? engine.start() }
+        if lock.withLock({ playing != nil }) { player.play() }
     }
 
     private func hear(_ samples: [Float], rate: Double) {
         var speechStarted: Bool?
         var finished: Data?
+        let level = VoiceActivityDetector.rms(samples)
+        onLevel?(level)
         let callbacks = lock.withLock { () -> ((@Sendable (Bool) -> Void)?, (@Sendable (Data) -> Void)?) in
             guard !muted else { return (nil, nil) }
             clock += Double(samples.count) / rate
+            // The room's own level, learnt from quiet moments, so a quiet
+            // phone (voice processing turns the level down) still hears speech.
+            if !detector.speaking {
+                noiseFloor = noiseFloor.map { $0 * 0.95 + min(level, $0 * 3) * 0.05 } ?? level
+            }
+            detector.threshold = VoiceActivityDetector.threshold(noiseFloor: noiseFloor ?? 0)
             let threshold = detector.threshold * (agentTalking ? Self.bargeInFactor : 1)
-            let event = detector.step(level: VoiceActivityDetector.rms(samples), at: clock, threshold: threshold)
+            let event = detector.step(level: level, at: clock, threshold: threshold)
             if utterance != nil {
                 utterance?.append(samples)
             } else {
@@ -444,20 +522,46 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
         let suffix = type.contains("mpeg") ? "mp3" : type.contains("mp4") || type.contains("aac") ? "m4a" : type.contains("caf") ? "caf" : "wav"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("call-\(UUID().uuidString).\(suffix)")
         defer { try? FileManager.default.removeItem(at: url) }
-        guard (try? audio.write(to: url)) != nil, let file = try? AVAudioFile(forReading: url) else { return false }
+        guard (try? audio.write(to: url)) != nil, let file = try? AVAudioFile(forReading: url),
+              let buffer = Self.read(file, as: playFormat)
+        else { return false }
         let id = UUID()
         return await withCheckedContinuation { continuation in
             finishPlaying(nil, false)
             player.stop()
             lock.withLock { playing = (id, continuation) }
-            engine.disconnectNodeOutput(player)
-            engine.connect(player, to: engine.mainMixerNode, format: file.processingFormat)
+            if !engine.isRunning { try? engine.start() }
             // Also called when stopped: only the clip still playing finishes.
-            player.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            player.scheduleBuffer(buffer, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 self?.finishPlaying(id, true)
             }
             player.play()
         }
+    }
+
+    /// The whole file, converted to `format` (the player's one format).
+    static func read(_ file: AVAudioFile, as format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let source = file.processingFormat
+        guard let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: input)) != nil
+        else { return nil }
+        if source == format { return input }
+        guard let converter = AVAudioConverter(from: source, to: format) else { return nil }
+        let ratio = format.sampleRate / source.sampleRate
+        let capacity = AVAudioFrameCount(Double(input.frameLength) * ratio) + 1024
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+        var consumed = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, inputStatus in
+            if consumed {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            consumed = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        return status == .error ? nil : output
     }
 
     /// Resumes the clip that is playing (`id` nil: whichever it is).
@@ -490,6 +594,9 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
     }
 
     func stop() {
+        lock.withLock { running = false }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         stopPlayback()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -498,6 +605,7 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
             onUtterance = nil
             utterance = nil
             preRoll = []
+            noiseFloor = nil
             detector.reset()
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

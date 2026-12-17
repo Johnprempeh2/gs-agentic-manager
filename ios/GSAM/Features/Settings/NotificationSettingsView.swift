@@ -48,6 +48,7 @@ struct NotificationSettingsView: View {
     @State private var prefs: LoadState<NotificationPrefs> = .loading
     @State private var saveError: String?
     @State private var testNote: String?
+    @AppStorage(LiveActivityController.enabledKey) private var liveActivity = true
 
     var body: some View {
         Form {
@@ -66,6 +67,17 @@ struct NotificationSettingsView: View {
                 }
             case let .loaded(p):
                 form(p)
+            }
+            Section {
+                Toggle(isOn: $liveActivity) {
+                    Label("Show agents on the Lock Screen", systemImage: "sparkles")
+                }
+                .tint(GS.primary)
+                .onChange(of: liveActivity) { if !liveActivity { LiveActivityController.endAll() } }
+            } header: {
+                Text("Lock Screen")
+            } footer: {
+                Text("Who is working and on what, with a live timer, on the Lock Screen and in the Dynamic Island. On this phone only.")
             }
         }
         .scrollContentBackground(.hidden)

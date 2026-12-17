@@ -8,6 +8,10 @@ struct ChatView: View {
     /// Shown above the messages (a task's card when this is a task's comments).
     var header: AnyView? = nil
     var composerPrompt: String? = nil
+    /// Kept for callers; every chat's mic now dictates.
+    var dictates = false
+    /// Starts dictating as soon as the chat shows (a long press on the Ask bar).
+    var listensOnAppear = false
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,6 +24,7 @@ struct ChatView: View {
     /// A GSAM link tapped in a message, opened as the app's own screen.
     @State private var link: AppLink?
     @State private var recorder = VoiceNoteRecorder()
+    @State private var dictation = Dictation()
 
     var body: some View {
         ScrollView {
@@ -66,7 +71,9 @@ struct ChatView: View {
                         endsRun: ChatRun.ends(message, before: next),
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         issuePrefixes: model.issuePrefixes,
-                        onRetry: { Task { await model.retry(message) } }
+                        onRetry: { Task { await model.retry(message) } },
+                        onSendNow: { Task { await model.sendNow() } },
+                        onDelete: { model.deleteQueued(message) }
                     )
                     .id(message.id)
                     // Yours rises from the composer, replies rise and fade in.
@@ -154,6 +161,15 @@ struct ChatView: View {
         } message: {
             Text(recorder.error ?? "")
         }
+        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(dictation.error ?? "")
+        }
+        .task { if listensOnAppear { dictate() } }
+        .onDisappear { dictation.stop() }
+        // Typing takes over from the voice.
+        .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }
         .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         // Links in messages (and the task card) open in the app, not Safari;
@@ -294,14 +310,31 @@ struct ChatView: View {
 
     @ViewBuilder
     private var typingRow: some View {
-        ChatAttachButton(model: model)
+        ChatAttachButton(model: model) {
+            // A voice note is an attachment (John, 17 Dec 2026); the mic dictates.
+            composerFocused = false
+            dictation.stop()
+            Task { await recorder.start() }
+        }
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
             .lineLimit(1 ... 6)
             .focused($composerFocused)
             .padding(.horizontal, 8)
             .padding(.vertical, 11)
+        // The mic dictates into the message in every chat (John, 17 Dec 2026).
+        if !model.canSend || dictation.isListening {
+            Button { dictation.isListening ? dictation.stop() : dictate() } label: {
+                Image(systemName: dictation.isListening ? "stop.circle.fill" : "mic.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(dictation.isListening ? GS.destructive : GS.primary)
+                    .symbolEffect(.pulse, isActive: dictation.isListening)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
+        }
         Button {
+            dictation.stop()
             sentCount += 1
             Task { await model.send() }
         } label: {
@@ -313,22 +346,15 @@ struct ChatView: View {
         }
         .disabled(!model.canSend)
         .accessibilityLabel("Send")
-        .opacity(model.canSend ? 1 : 0)
-        .overlay {
-            // Messages' mic: an empty composer records a voice note instead.
-            if !model.canSend {
-                Button {
-                    composerFocused = false
-                    Task { await recorder.start() }
-                } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(GS.primary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Record a voice note")
-            }
-        }
+        .opacity(model.canSend ? 1 : 0.35)
+    }
+}
+
+extension ChatView {
+    /// Speech lands after what is already in the composer, live.
+    fileprivate func dictate() {
+        composerFocused = false
+        Task { await dictation.start(after: model.draft) { model.draft = $0 } }
     }
 }
 
@@ -342,6 +368,8 @@ struct MessageBubble: View {
     /// Company prefixes whose task ids ("GRE-12") become links.
     var issuePrefixes: Set<String> = []
     let onRetry: () -> Void
+    var onSendNow: () -> Void = {}
+    var onDelete: () -> Void = {}
 
     /// The website's bubble: 18pt corners with a 6pt tail corner.
     private var shape: UnevenRoundedRectangle {
@@ -390,12 +418,20 @@ struct MessageBubble: View {
                 .overlay {
                     if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
                 }
-                .opacity(message.status == .sending ? 0.6 : 1)
+                .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
+                .contextMenu {
+                    if message.status.isInOutbox {
+                        if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
+                        Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+                    }
+                }
                 if !message.fromMe { Spacer(minLength: 40) }
             }
             // On iPad and in landscape, a bubble stops at a readable width.
             .frame(maxWidth: Adaptive.bubbleMaxWidth)
-            if case let .failed(reason) = message.status {
+            if message.status.isInOutbox {
+                OutboxStatusLabel(status: message.status, onDelete: onDelete)
+            } else if case let .failed(reason) = message.status {
                 Button(action: onRetry) {
                     Label("Not sent. Tap to try again.", systemImage: "exclamationmark.circle.fill")
                         .font(GS.font(.caption, .semibold))

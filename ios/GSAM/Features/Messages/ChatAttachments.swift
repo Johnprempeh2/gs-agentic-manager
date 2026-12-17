@@ -51,6 +51,8 @@ extension ChatAttachment {
 /// The composer's paperclip: a photo, the camera, or a file, added to `model.pending`.
 struct ChatAttachButton: View {
     let model: ChatModel
+    /// Records a voice note; offered in the menu when set.
+    var onVoiceNote: (() -> Void)? = nil
     @State private var showingPhotos = false
     @State private var showingCamera = false
     @State private var showingFiles = false
@@ -64,6 +66,9 @@ struct ChatAttachButton: View {
                 Button { showingCamera = true } label: { Label("Take Photo", systemImage: "camera") }
             }
             Button { showingFiles = true } label: { Label("Choose File", systemImage: "doc") }
+            if let onVoiceNote {
+                Button(action: onVoiceNote) { Label("Voice Note", systemImage: "waveform") }
+            }
         } label: {
             Image(systemName: "paperclip")
                 .font(.system(size: 18, weight: .semibold))
@@ -71,7 +76,7 @@ struct ChatAttachButton: View {
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Attach a photo or file")
+        .accessibilityLabel("Attach a photo, file or voice note")
         .photosPicker(isPresented: $showingPhotos, selection: $picked, maxSelectionCount: 6, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }

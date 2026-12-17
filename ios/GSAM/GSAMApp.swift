@@ -17,7 +17,7 @@ struct GSAMApp: App {
             return
         }
         #endif
-        _store = State(initialValue: SessionStore(cache: .shared))
+        _store = State(initialValue: SessionStore(cache: .shared, outbox: .shared))
         startTab = .today
     }
 
@@ -72,12 +72,15 @@ struct RootView: View {
                 }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
+                    .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.
                     .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
                         if online { Task { await store.revalidate() } }
                     }
                     .onChange(of: phase) { _, new in
                         if new == .active { Task { await store.revalidate() } }
+                        // Keeps the Live Activity, widgets and badge current once the app is closed.
+                        if new == .background { BackgroundRefresh.schedule() }
                     }
                     .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
                         TourView { tourSeen = true }

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		6A5A00000000000000000086 /* GSAMWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6A5A00000000000000000042 /* GSAMWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6A5A00000000000000000087 /* GSAMShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6A5A00000000000000000043 /* GSAMShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		6A5A00000000000000000088 /* GSAMNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6A5A00000000000000000044 /* GSAMNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -33,6 +34,13 @@
 			remoteGlobalIDString = 6A5A00000000000000000013;
 			remoteInfo = GSAMShare;
 		};
+		6A5A00000000000000000036 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6A5A00000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6A5A00000000000000000014;
+			remoteInfo = GSAMNotify;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -44,6 +52,7 @@
 			files = (
 				6A5A00000000000000000086 /* GSAMWidgets.appex in Embed Foundation Extensions */,
 				6A5A00000000000000000087 /* GSAMShare.appex in Embed Foundation Extensions */,
+				6A5A00000000000000000088 /* GSAMNotify.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -55,12 +64,14 @@
 		6A5A00000000000000000041 /* GSAMTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GSAMTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6A5A00000000000000000042 /* GSAMWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GSAMWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6A5A00000000000000000043 /* GSAMShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GSAMShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6A5A00000000000000000044 /* GSAMNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GSAMNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		6A5A00000000000000000055 /* Exceptions for "GSAMWidgets" folder in "GSAM" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				AgentActivityAttributes.swift,
 				WidgetShared.swift,
 			);
 			target = 6A5A00000000000000000010 /* GSAM */;
@@ -80,6 +91,20 @@
 			);
 			target = 6A5A00000000000000000013 /* GSAMShare */;
 		};
+		6A5A00000000000000000058 /* Exceptions for "GSAMWidgets" folder in "GSAMNotify" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				WidgetShared.swift,
+			);
+			target = 6A5A00000000000000000014 /* GSAMNotify */;
+		};
+		6A5A00000000000000000059 /* Exceptions for "GSAMNotify" folder in "GSAM" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				AgentMessageSender.swift,
+			);
+			target = 6A5A00000000000000000010 /* GSAM */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -98,6 +123,7 @@
 			exceptions = (
 				6A5A00000000000000000055 /* Exceptions for "GSAMWidgets" folder in "GSAM" target */,
 				6A5A00000000000000000057 /* Exceptions for "GSAMWidgets" folder in "GSAMShare" target */,
+				6A5A00000000000000000058 /* Exceptions for "GSAMWidgets" folder in "GSAMNotify" target */,
 			);
 			path = GSAMWidgets;
 			sourceTree = "<group>";
@@ -108,6 +134,14 @@
 				6A5A00000000000000000056 /* Exceptions for "GSAMShare" folder in "GSAM" target */,
 			);
 			path = GSAMShare;
+			sourceTree = "<group>";
+		};
+		6A5A00000000000000000054 /* GSAMNotify */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				6A5A00000000000000000059 /* Exceptions for "GSAMNotify" folder in "GSAM" target */,
+			);
+			path = GSAMNotify;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -141,6 +175,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6A5A00000000000000000064 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -151,6 +192,7 @@
 				6A5A00000000000000000051 /* GSAMTests */,
 				6A5A00000000000000000052 /* GSAMWidgets */,
 				6A5A00000000000000000053 /* GSAMShare */,
+				6A5A00000000000000000054 /* GSAMNotify */,
 				6A5A00000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -162,6 +204,7 @@
 				6A5A00000000000000000041 /* GSAMTests.xctest */,
 				6A5A00000000000000000042 /* GSAMWidgets.appex */,
 				6A5A00000000000000000043 /* GSAMShare.appex */,
+				6A5A00000000000000000044 /* GSAMNotify.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -183,6 +226,7 @@
 			dependencies = (
 				6A5A00000000000000000033 /* PBXTargetDependency */,
 				6A5A00000000000000000035 /* PBXTargetDependency */,
+				6A5A00000000000000000037 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				6A5A00000000000000000050 /* GSAM */,
@@ -261,6 +305,28 @@
 			productReference = 6A5A00000000000000000043 /* GSAMShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		6A5A00000000000000000014 /* GSAMNotify */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6A5A00000000000000000095 /* Build configuration list for PBXNativeTarget "GSAMNotify" */;
+			buildPhases = (
+				6A5A00000000000000000074 /* Sources */,
+				6A5A00000000000000000064 /* Frameworks */,
+				6A5A00000000000000000084 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6A5A00000000000000000054 /* GSAMNotify */,
+			);
+			name = GSAMNotify;
+			packageProductDependencies = (
+			);
+			productName = GSAMNotify;
+			productReference = 6A5A00000000000000000044 /* GSAMNotify.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -284,6 +350,9 @@
 					6A5A00000000000000000013 = {
 						CreatedOnToolsVersion = 27.0;
 					};
+					6A5A00000000000000000014 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 				};
 			};
 			buildConfigurationList = 6A5A00000000000000000090 /* Build configuration list for PBXProject "GSAM" */;
@@ -304,6 +373,7 @@
 				6A5A00000000000000000011 /* GSAMTests */,
 				6A5A00000000000000000012 /* GSAMWidgets */,
 				6A5A00000000000000000013 /* GSAMShare */,
+				6A5A00000000000000000014 /* GSAMNotify */,
 			);
 		};
 /* End PBXProject section */
@@ -331,6 +401,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		6A5A00000000000000000083 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6A5A00000000000000000084 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -368,6 +445,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6A5A00000000000000000074 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -385,6 +469,11 @@
 			isa = PBXTargetDependency;
 			target = 6A5A00000000000000000013 /* GSAMShare */;
 			targetProxy = 6A5A00000000000000000034 /* PBXContainerItemProxy */;
+		};
+		6A5A00000000000000000037 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6A5A00000000000000000014 /* GSAMNotify */;
+			targetProxy = 6A5A00000000000000000036 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -442,13 +531,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -476,13 +566,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -508,7 +599,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
@@ -525,7 +616,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
@@ -543,7 +634,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -568,7 +659,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -592,7 +683,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -611,12 +702,36 @@
 			};
 			name = Debug;
 		};
+		6A5A000000000000000000F0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.notify;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		6A5A000000000000000000E1 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -627,6 +742,30 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		6A5A000000000000000000F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 47;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.notify;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -679,6 +818,15 @@
 			buildConfigurations = (
 				6A5A000000000000000000E0 /* Debug */,
 				6A5A000000000000000000E1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6A5A00000000000000000095 /* Build configuration list for PBXNativeTarget "GSAMNotify" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A5A000000000000000000F0 /* Debug */,
+				6A5A000000000000000000F1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

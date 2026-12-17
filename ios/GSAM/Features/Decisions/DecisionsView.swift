@@ -13,8 +13,8 @@ struct DecisionsView: View {
     /// One tile open at a time, so the list stays a summary.
     @State private var expandedId: String?
     @State private var showsTriage = false
-    /// A high-stakes yes waiting for "are you sure".
-    @State private var confirming: PendingInput?
+    /// High-stakes yeses ask for Face ID first.
+    @State private var gate = DecisionGate()
     @Environment(\.scenePhase) private var scenePhase
 
     struct PendingInput: Identifiable {
@@ -70,17 +70,7 @@ struct DecisionsView: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .confirmationDialog(
-            confirming.map { "\($0.action.label): \($0.decision.card.title)?" } ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            titleVisibility: .visible,
-            presenting: confirming
-        ) { pending in
-            Button(pending.action.label) { hold(pending.action, on: pending.decision) }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(pending.action.description)
-        }
+        .decisionGate(gate)
         .overlay(alignment: .bottom) { DecisionUndoBar(model: model) }
         .animation(.snappy, value: model.held)
         // Leaving the screen or the app sends what is held; it is never dropped.
@@ -202,10 +192,8 @@ struct DecisionsView: View {
             open(action.href)
         } else if action.input != nil || action.type == "answer" {
             pending = PendingInput(decision: decision, action: action)
-        } else if action.type == "request", decision.card.needsConfirmation(action) {
-            confirming = PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
-            hold(action, on: decision)
+            gate.ask(action, on: decision) { hold(action, on: decision) }
         }
     }
 

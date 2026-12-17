@@ -18,6 +18,8 @@ struct TodayView: View {
     @State private var path = NavigationPath()
     @State private var askAlerts = false
     @State private var pending: DecisionsView.PendingInput?
+    /// High-stakes yeses ask for Face ID first.
+    @State private var gate = DecisionGate()
     /// The decision opened in full from Today.
     @State private var focus: FocusedDecision?
     /// A GSAM link from a decision, opened as an app screen.
@@ -138,6 +140,7 @@ struct TodayView: View {
             }
             }
         }
+        .decisionGate(gate)
         .task {
             askAlerts = await DecisionAlerts.permission() == .notDetermined
             #if DEBUG
@@ -427,7 +430,9 @@ struct TodayView: View {
         if action.input != nil || action.type == "answer" {
             pending = DecisionsView.PendingInput(decision: decision, action: action)
         } else if action.type == "request" {
-            Task { if await decisions.run(action, on: decision) { decided += 1 } }
+            gate.ask(action, on: decision) {
+                Task { if await decisions.run(action, on: decision) { decided += 1 } }
+            }
         } else {
             go(.needsYou)
         }

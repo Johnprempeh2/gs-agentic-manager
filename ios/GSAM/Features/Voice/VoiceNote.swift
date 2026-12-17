@@ -314,3 +314,100 @@ struct VoiceRecordingBar: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+// MARK: Dictating
+
+/// Speech to text into a composer as John speaks, on the device when it
+/// can. The words land after whatever was already typed.
+@MainActor
+@Observable
+final class Dictation {
+    private(set) var isListening = false
+    var error: String?
+    @ObservationIgnored private let engine = AVAudioEngine()
+    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
+    @ObservationIgnored private var task: SFSpeechRecognitionTask?
+    /// Words from an earlier listen that arrive late are dropped.
+    @ObservationIgnored private var listen: UUID?
+
+    /// The draft with the spoken words after it, one space between.
+    nonisolated static func merge(_ draft: String, _ spoken: String) -> String {
+        guard !spoken.isEmpty else { return draft }
+        guard let last = draft.last, !last.isWhitespace else { return draft + spoken }
+        return draft + " " + spoken
+    }
+
+    /// Listens, handing `onText` the draft so far after each word.
+    func start(after draft: String, onText: @escaping @MainActor @Sendable (String) -> Void) async {
+        guard !isListening else { return }
+        guard await AVAudioApplication.requestRecordPermission() else {
+            error = "GSAM cannot use the microphone. Turn it on in Settings › GSAM."
+            return
+        }
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        guard status == .authorized else {
+            error = "GSAM cannot use speech recognition. Turn it on in Settings › GSAM."
+            return
+        }
+        guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else {
+            error = "Dictation is not available right now. Try again later."
+            return
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        let id = UUID()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            task = try Self.run(engine: engine, recognizer: recognizer, request: request) { [weak self] text, done in
+                Task { @MainActor in
+                    guard let self, self.listen == id else { return }
+                    if let text { onText(Self.merge(draft, text)) }
+                    if done { self.stop() }
+                }
+            }
+        } catch {
+            engine.inputNode.removeTap(onBus: 0)
+            self.error = "Could not start listening. Try again."
+            return
+        }
+        self.request = request
+        listen = id
+        isListening = true
+    }
+
+    func stop() {
+        guard isListening else { return }
+        listen = nil
+        isListening = false
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        request?.endAudio()
+        task?.cancel()
+        request = nil
+        task = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Off the main actor: the tap and the results come on audio threads.
+    nonisolated private static func run(
+        engine: AVAudioEngine,
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        update: @escaping @Sendable (String?, Bool) -> Void
+    ) throws -> SFSpeechRecognitionTask {
+        let input = engine.inputNode
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+            request.append(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+        return recognizer.recognitionTask(with: request) { result, error in
+            update(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
+        }
+    }
+}

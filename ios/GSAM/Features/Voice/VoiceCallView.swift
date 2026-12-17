@@ -82,6 +82,10 @@ struct VoiceCallView: View {
             }
             .accessibilityElement(children: .combine)
 
+            if engine.isLive {
+                MicLevelMeter(level: engine.micLevel, muted: engine.muted)
+            }
+
             VStack(alignment: .leading, spacing: 14) {
                 if !engine.heard.isEmpty {
                     line(label: "You", text: engine.heard)
@@ -179,5 +183,26 @@ struct VoiceCallView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+}
+
+/// Five bars that rise with your voice, so you can see the call hears you.
+struct MicLevelMeter: View {
+    let level: Float
+    let muted: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0 ..< 5, id: \.self) { index in
+                let lit = !muted && level > Float(index) / 5 + 0.04
+                Capsule()
+                    .fill(lit ? GS.primary : GS.muted)
+                    .frame(width: 5, height: 8 + CGFloat(index) * 4)
+            }
+        }
+        .frame(height: 26, alignment: .bottom)
+        .animation(.easeOut(duration: 0.12), value: level)
+        .accessibilityElement()
+        .accessibilityLabel(muted ? "Microphone muted" : level > 0.2 ? "Hearing you" : "Listening")
     }
 }

@@ -239,6 +239,7 @@ struct ConversationRow: View {
                 if conversation.muted {
                     Image(systemName: "bell.slash").foregroundStyle(GS.mutedForeground).accessibilityLabel("Muted")
                 }
+                OutboxClock(conversationId: conversation.id)
             }
             Text(conversation.name)
                 .font(GS.font(.body, .bold))
@@ -287,6 +288,7 @@ struct ConversationRow: View {
                         .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
                         .lineLimit(1)
                     Spacer(minLength: 4)
+                    OutboxClock(conversationId: conversation.id)
                     if conversation.muted {
                         Image(systemName: "bell.slash")
                             .font(.footnote)

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import GSAM
@@ -241,3 +242,41 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
         #expect(ChatModel.voiceNoteBody(transcript: "  ") == "🎤 Voice note")
     }
 }
+
+/// The phone call's audio fixes (John, 17 Dec 2026: silent both ways).
+@Suite struct PhoneCallAudioTests {
+    @Test func clipsAreConvertedToThePlayersOneFormat() throws {
+        // A 44.1 kHz WAV clip, as some voices send, becomes 24 kHz mono for the player.
+        let samples = (0 ..< 44_100).map { Float(sin(Double($0) / 20)) * 0.3 }
+        let wav = WAV.encode(samples, inputRate: 44_100, targetRate: 44_100)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).wav")
+        try wav.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = try AVAudioFile(forReading: url)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+        let buffer = try #require(PhoneCallAudio.read(file, as: format))
+        #expect(buffer.format == format)
+        #expect(abs(Int(buffer.frameLength) - 24_000) < 1_200)
+    }
+
+    @Test func thresholdFollowsTheRoomWithinLimits() {
+        #expect(VoiceActivityDetector.threshold(noiseFloor: 0) == 0.006)
+        #expect(abs(VoiceActivityDetector.threshold(noiseFloor: 0.003) - 0.0105) < 0.0001)
+        #expect(VoiceActivityDetector.threshold(noiseFloor: 0.5) == 0.02)
+    }
+
+    /// The real engine on the simulator: two clips back to back both play to
+    /// the end, and the engine is still running after them. Before the fix the
+    /// player was reconnected per clip, which stopped the voice-processing engine.
+    @Test(.timeLimit(.minutes(1))) func realEnginePlaysClipsAndKeepsRunning() async throws {
+        let audio = PhoneCallAudio()
+        try audio.start(onSpeechStart: { _ in }, onUtterance: { _ in })
+        defer { audio.stop() }
+        let tone = (0 ..< 12_000).map { Float(sin(Double($0) / 8)) * 0.2 }
+        let clip = WAV.encode(tone, inputRate: 24_000, targetRate: 24_000)
+        #expect(await audio.play(clip, contentType: "audio/wav"))
+        #expect(await audio.play(clip, contentType: "audio/wav"))
+        #expect(audio.isEngineRunning)
+    }
+}
+

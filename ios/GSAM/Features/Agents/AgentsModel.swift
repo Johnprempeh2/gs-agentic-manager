@@ -58,37 +58,8 @@ final class AgentsModel {
         let myName = session.account.user?.name ?? "You"
         let companies = companies
         do {
-            let perCompany = try await withThrowingTaskGroup(of: (Int, Company, [Agent], [TaskItem]).self) { group in
-                for (index, company) in companies.enumerated() {
-                    group.addTask {
-                        async let agents = client.agents(companyId: company.id)
-                        async let tasks = client.tasks(companyId: company.id, statuses: ["todo", "in_progress", "in_review", "blocked"], limit: 200)
-                        return (index, company, try await agents, try await tasks)
-                    }
-                }
-                var results: [(Int, Company, [Agent], [TaskItem])] = []
-                for try await result in group { results.append(result) }
-                return results.sorted { $0.0 < $1.0 }
-            }
-            var rows: [AgentRow] = []
-            for (_, company, agents, tasks) in perCompany {
-                let live = agents.filter { $0.status != "terminated" }
-                var names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-                names[me] = myName
-                let leadId = live.lead(preferring: company.defaultChatAgentId)?.id
-                let byAgent = Dictionary(grouping: tasks.filter { $0.assigneeAgentId != nil }, by: { $0.assigneeAgentId! })
-                rows += live.map { agent in
-                    AgentRow(
-                        company: company,
-                        agent: agent,
-                        tasks: (byAgent[agent.id] ?? [])
-                            .sorted { $0.activityAt > $1.activityAt }
-                            .map { TaskRow(company: company, task: $0, agent: agent, names: names) },
-                        isLead: agent.id == leadId
-                    )
-                }
-            }
-            state = .loaded(Self.ordered(rows))
+            let rows = try await Self.rows(client: client, companies: companies, me: me, myName: myName)
+            state = .loaded(rows)
             QuickAction.update(lead: rows.first(where: \.isLead)?.agent.name)
             Spotlight.replace(.agents, with: Spotlight.agents(rows))
         } catch is CancellationError {
@@ -98,6 +69,42 @@ final class AgentsModel {
         } catch {
             state = .failed(message: error.localizedDescription)
         }
+    }
+
+    /// Every live agent of `companies` with its open tasks, in `ordered` order.
+    /// The background refresh loads the team with this too.
+    nonisolated static func rows(client: GSAMClient, companies: [Company], me: String, myName: String) async throws -> [AgentRow] {
+        let perCompany = try await withThrowingTaskGroup(of: (Int, Company, [Agent], [TaskItem]).self) { group in
+            for (index, company) in companies.enumerated() {
+                group.addTask {
+                    async let agents = client.agents(companyId: company.id)
+                    async let tasks = client.tasks(companyId: company.id, statuses: ["todo", "in_progress", "in_review", "blocked"], limit: 200)
+                    return (index, company, try await agents, try await tasks)
+                }
+            }
+            var results: [(Int, Company, [Agent], [TaskItem])] = []
+            for try await result in group { results.append(result) }
+            return results.sorted { $0.0 < $1.0 }
+        }
+        var rows: [AgentRow] = []
+        for (_, company, agents, tasks) in perCompany {
+            let live = agents.filter { $0.status != "terminated" }
+            var names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            names[me] = myName
+            let leadId = live.lead(preferring: company.defaultChatAgentId)?.id
+            let byAgent = Dictionary(grouping: tasks.filter { $0.assigneeAgentId != nil }, by: { $0.assigneeAgentId! })
+            rows += live.map { agent in
+                AgentRow(
+                    company: company,
+                    agent: agent,
+                    tasks: (byAgent[agent.id] ?? [])
+                        .sorted { $0.activityAt > $1.activityAt }
+                        .map { TaskRow(company: company, task: $0, agent: agent, names: names) },
+                    isLead: agent.id == leadId
+                )
+            }
+        }
+        return ordered(rows)
     }
 
     /// Pauses or resumes an agent and shows its new status.
