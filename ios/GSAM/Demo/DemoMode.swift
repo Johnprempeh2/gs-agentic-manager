@@ -6,11 +6,15 @@ import UIKit
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, briefing, empty or error.
 /// `team` opens Team live; add `-GSAMTeamSelect ag2` to open an agent's card.
 /// `offline` is Today with no server, from what an earlier demo run saved.
+/// `share` is the share extension's "Send to GSAM" sheet, with a shared link.
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 /// `call` is a voice call with Everest, mid-answer.
+/// `agentProfile` opens Everest's profile with a rich week.
+/// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
+/// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -35,6 +39,19 @@ struct DemoMode {
     nonisolated(unsafe) static var opensLastTourCard = false
     /// Shows the voice call screen over the app.
     nonisolated(unsafe) static var showsCall = false
+    /// Today opens Everest's profile, once.
+    nonisolated(unsafe) static var opensAgentProfile = false
+    /// The profile's sample data: a team under Everest, its week and runs.
+    nonisolated(unsafe) static var profileDemo = false
+    /// Today opens the "Your week" recap, once, with its sample week.
+    nonisolated(unsafe) static var opensWeek = false
+    nonisolated(unsafe) static var weekDemo = false
+    /// The recap card to start on (`-GSAMWeekCard 2`).
+    nonisolated(unsafe) static var weekCard = 0
+    /// With `-GSAMWeekCard`, the recap holds still on its card for a screenshot.
+    nonisolated(unsafe) static var weekHold = false
+    /// Today opens Search with this typed, once.
+    nonisolated(unsafe) static var opensSearch: String?
 
     let screen: Screen
 
@@ -50,20 +67,10 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions: .needsYou
         case .tasks, .newTask: .tasks
-        case .agents, .orgChart, .team: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call: .today
+        case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week: .today
         case .inbox: .inbox
         default: .messages
-        }
-    }
-
-    /// Launch with `-GSAMLandscape` to turn the window to landscape, for
-    /// screenshots of the side-by-side layout on iPad and large iPhones.
-    @MainActor
-    static func rotateIfAsked(_ arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains("-GSAMLandscape") else { return }
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
         }
     }
 
@@ -80,6 +87,17 @@ struct DemoMode {
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
+        Self.opensAgentProfile = screen == .agentProfile
+        Self.profileDemo = screen == .agentProfile
+        Self.opensWeek = screen == .week
+        Self.weekDemo = screen == .week
+        Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")
+        Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
+        Self.opensSearch = screen == .search ? "deck" : screen == .searchEmpty ? "" : nil
+        if screen == .search || screen == .searchEmpty {
+            RecentSearches().clear()
+            ["Mica", "pricing slide", "Northwind", "Innovation Day"].forEach(RecentSearches().add)
+        }
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = WorkspaceDestination(rawValue: screen.rawValue)
@@ -300,6 +318,32 @@ private struct DemoTransport: HTTPTransport {
            "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null}}
         ]}
         """
+    }
+}
+
+import SwiftUI
+
+extension DemoMode {
+    /// The share extension's sheet, as it looks with a link from Safari.
+    @MainActor static var shareSheet: some View {
+        let model = ShareModel(api: nil)
+        let company = ShareCompany(id: "c1", name: "Greatstone International")
+        func agent(_ id: String, _ name: String, role: String? = nil, reportsTo: String? = nil) -> WAgent {
+            WAgent(id: id, name: name, title: nil, status: "idle", role: role, reportsTo: reportsTo, avatarUrl: nil)
+        }
+        model.targets = ShareTarget.list([(company, [
+            agent("ag2", "Atlas", reportsTo: "ag1"), agent("ag1", "Everest", role: "ceo"),
+            agent("ag3", "Juniper", reportsTo: "ag1"), agent("ag4", "Kestrel", reportsTo: "ag1"),
+        ])])
+        model.selectedId = model.targets.first?.id
+        model.items = [.link(URL(string: "https://developer.apple.com/documentation/uikit/uiactivityviewcontroller")!)]
+        model.note = "Worth a look for the share sheet work."
+        model.phase = .ready
+        return Color.black.opacity(0.35).ignoresSafeArea()
+            .sheet(isPresented: .constant(true)) {
+                ShareSheetView(model: model, done: {}, cancel: {})
+                    .presentationDetents([.medium, .large])
+            }
     }
 }
 #endif

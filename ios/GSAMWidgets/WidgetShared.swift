@@ -1,7 +1,8 @@
 import Foundation
+import Security
 
-// Compiled into both the widget extension and the app (see the GSAMWidgets
-// folder's membership exception in the project), so the app opens exactly
+// Compiled into the widget extension, the share extension and the app (see
+// the GSAMWidgets folder's membership exceptions in the project), so the app opens exactly
 // the links the widgets make and the tests can check the widgets' rules.
 // Data and logic only: no WidgetKit. The one network call (a widget button's
 // action) takes its sender, so the tests can fake it.
@@ -14,6 +15,8 @@ enum DeepLink: Equatable, Sendable {
     case briefing
     /// Tasks, with New task open.
     case newTask
+    /// Today, playing the "Your week" recap.
+    case week
     /// Decisions, opened on one card.
     case decision(String)
     case agent(String)
@@ -32,6 +35,7 @@ enum DeepLink: Equatable, Sendable {
         case "tasks": self = .tasks
         case "briefing": self = .briefing
         case "new-task": self = .newTask
+        case "week": self = .week
         case "decision":
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .decision($0) } ?? .decisions
@@ -57,6 +61,7 @@ enum DeepLink: Equatable, Sendable {
         case .today: URL(string: "gsam://today")!
         case .briefing: URL(string: "gsam://briefing")!
         case .newTask: URL(string: "gsam://new-task")!
+        case .week: URL(string: "gsam://week")!
         case let .decision(id):
             URL(string: "gsam://decision/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
         case let .agent(id):
@@ -323,5 +328,26 @@ extension WAgent {
         if isPaused { return "Paused" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
+    }
+}
+
+/// The sign-in the app shares with its widgets and share extension through the shared Keychain
+/// group: server address and token. They only read it.
+struct WidgetCredential: Codable, Sendable {
+    let server: URL
+    let token: String
+
+    static let service = "com.greatstone.gsam.widget"
+
+    static func read() -> WidgetCredential? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(WidgetCredential.self, from: data)
     }
 }

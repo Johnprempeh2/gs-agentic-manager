@@ -21,8 +21,102 @@ enum DemoExtra {
         ].joined(separator: ",") + "]"
     }
 
+    /// The agent profile: Everest leads a team, works two tasks, and had a busy week.
+    private static func profile(path: String, query: String) -> String? {
+        func task(_ id: String, _ key: String, _ title: String, _ status: String, _ agent: String, completed: Date? = nil, ago seconds: TimeInterval = 600) -> String {
+            let run = status == "in_progress" ? "\"run-\(id)\"" : "null"
+            let when = completed.map { $0.formatted(.iso8601) } ?? Self.ago(seconds)
+            let done = completed.map { "\"\($0.formatted(.iso8601))\"" } ?? "null"
+            return #"{"id":"\#(id)","companyId":"c1","identifier":"GRE-\#(key)","title":"\#(title)","description":null,"status":"\#(status)","priority":"medium","assigneeAgentId":"\#(agent)","assigneeUserId":null,"executionRunId":\#(run),"updatedAt":"\#(when)","lastActivityAt":"\#(when)","isUnreadForMe":false,"completedAt":\#(done)}"#
+        }
+        if path.hasSuffix("/agents") {
+            return #"""
+            [{"id":"ag1","name":"Everest","title":"Lead agent · Chief of staff","role":"ceo","status":"running","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":41850},
+             {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1","budgetMonthlyCents":20000,"spentMonthlyCents":6400},
+             {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"},
+             {"id":"ag4","name":"Summit","title":"Finance","role":"cfo","status":"running","reportsTo":"ag1"},
+             {"id":"ag5","name":"Quill","title":"Writer","role":"general","status":"idle","reportsTo":"ag2"},
+             {"id":"ag6","name":"Flint","title":"Engineer","role":"engineer","status":"idle","reportsTo":"ag3"}]
+            """#
+        }
+        if path.hasSuffix("/issues"), query.contains("status=done") {
+            // Finished across the week: 2, 3, 1, 4, 2, 0 and 3 today.
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: .now)
+            let titles = [
+                "Send the November board pack", "Book the Innovation Day venue", "Reconcile the Stripe payouts",
+                "Draft the hiring plan", "Answer the Northwind RFP", "Tidy the client folders",
+                "Review the pricing page copy", "Close the Proviso phase 1 deal", "Brief Mica on the header",
+                "Move the backups to the new disk", "Set up the weekly cost report", "Plan the December release",
+                "Chase the overdue invoices", "Summarise the team's week", "Check the Pipedrive export",
+            ]
+            var rows: [String] = []
+            for (back, count) in [6: 2, 5: 3, 4: 1, 3: 4, 2: 2, 1: 0, 0: 3].sorted(by: { $0.key > $1.key }) {
+                for slot in 0 ..< count {
+                    var when = calendar.date(byAdding: .day, value: -back, to: today)!.addingTimeInterval(TimeInterval(9 + slot * 2) * 3_600)
+                    if when > .now { when = Date.now.addingTimeInterval(-TimeInterval(slot + 1) * 1_500) }
+                    let index = rows.count
+                    rows.append(task("pd\(index)", "\(4180 + index)", titles[index % titles.count], "done", "ag1", completed: when))
+                }
+            }
+            return "[" + rows.joined(separator: ",") + "]"
+        }
+        if path.hasSuffix("/issues") {
+            return "[" + [
+                task("pr1", "4240", "Plan the Q1 hiring for the agent team", "in_progress", "ag1", ago: 90),
+                task("pr2", "4241", "Review the new board header with Mica", "in_progress", "ag1", ago: 420),
+                task("pr3", "4210", "Release v2026.12.2 to live", "in_review", "ag1", ago: 3_600),
+                task("pr4", "4101", "Build the emerald header in the design system", "in_progress", "ag2", ago: 300),
+                task("pr5", "4232", "Reconcile December spend", "in_progress", "ag4", ago: 200),
+            ].joined(separator: ",") + "]"
+        }
+        if path.hasSuffix("/heartbeat-runs") {
+            func run(_ id: String, _ status: String, _ seconds: TimeInterval, _ issue: String?) -> String {
+                let finished = status == "running" ? "null" : "\"\(Self.ago(seconds))\""
+                let context = issue.map { #"{"issueId":"\#($0)","wakeReason":"assignment"}"# } ?? #"{"wakeReason":"timer"}"#
+                return #"{"id":"\#(id)","companyId":"c1","agentId":"ag1","status":"\#(status)","startedAt":"\#(Self.ago(seconds + 240))","finishedAt":\#(finished),"createdAt":"\#(Self.ago(seconds + 260))","error":null,"contextSnapshot":\#(context)}"#
+            }
+            return "[" + [
+                run("r10", "running", 60, "pr1"),
+                run("r9", "succeeded", 1_500, "pd14"),
+                run("r8", "succeeded", 4_000, "pr2"),
+                run("r7", "failed", 9_000, "pr3"),
+                run("r6", "succeeded", 14_000, nil),
+                run("r5", "succeeded", 30_000, "pd13"),
+                run("r4", "timed_out", 60_000, "pd10"),
+                run("r3", "succeeded", 90_000, "pd9"),
+                run("r2", "cancelled", 120_000, nil),
+                run("r1", "succeeded", 170_000, "pd8"),
+            ].joined(separator: ",") + "]"
+        }
+        if path.hasSuffix("/instructions-bundle") {
+            return #"{"agentId":"ag1","companyId":"c1","mode":"managed","entryFile":"AGENTS.md","editable":true,"warnings":[],"files":[]}"#
+        }
+        if path.hasSuffix("/instructions-bundle/file") {
+            let content = """
+            # Everest, chief of staff
+
+            You run the Greatstone agent team for John.
+            - Start each day with the morning summary and the decisions waiting on John.
+            - Hand design work to Mica, operations to Ridge and money to Summit.
+            - Ask John before anything that spends money, emails a client or ships to live.
+            - Keep tasks small: one owner, one outcome, a due date.
+            - Write plainly. Short sentences, no jargon.
+
+            ## Every evening
+            Post what finished, what is stuck and what starts tomorrow.
+            """
+            let body = try? JSONSerialization.data(withJSONObject: ["path": "AGENTS.md", "content": content])
+            return body.map { String(decoding: $0, as: UTF8.self) }
+        }
+        return nil
+    }
+
     static func body(path: String, query: String, method: String, empty: Bool, requestBody: Data? = nil) -> String? {
         if method == "POST", let made = created(path: path, body: requestBody) { return made }
+        if method == "GET", path.hasSuffix("/search") { return DemoSearch.body(query: query) }
+        if DemoMode.profileDemo, method == "GET", let profile = profile(path: path, query: query) { return profile }
+        if DemoMode.weekDemo, method == "GET", let week = DemoWeek.body(path: path, query: query) { return week }
         if DemoMode.teamDemo, path.hasSuffix("/issues"), method == "GET" { return teamTasks }
         // The org chart: a bigger team, one agent whose manager was removed.
         if DemoMode.opensOrgChart || DemoMode.teamDemo, path.hasSuffix("/agents") {

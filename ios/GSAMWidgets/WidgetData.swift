@@ -2,27 +2,6 @@ import Foundation
 import Security
 import UIKit
 
-/// The sign-in the app shares with its widgets through the shared Keychain
-/// group: server address and token. The widget only reads it.
-struct WidgetCredential: Codable, Sendable {
-    let server: URL
-    let token: String
-
-    static let service = "com.greatstone.gsam.widget"
-
-    static func read() -> WidgetCredential? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(WidgetCredential.self, from: data)
-    }
-}
-
 struct WCompany: Decodable, Sendable { let id: String; let name: String; let defaultChatAgentId: String? }
 struct WBlocked: Decodable, Sendable { let totalBlocked: Int }
 struct WChat: Decodable, Sendable { let agentId: String; let lastMessagePreview: String?; let lastMessageFromMe: Bool }

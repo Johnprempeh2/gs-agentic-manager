@@ -54,13 +54,16 @@ struct AskLeadAccessory: View {
     }
 }
 
-private struct AskLeadSheet: View {
+/// A chat with the lead in a sheet; `draft` starts the composer with words to send.
+struct AskLeadSheet: View {
     @State private var model: ChatModel
     @Environment(\.dismiss) private var dismiss
     let showsCompany: Bool
 
-    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
-        _model = State(initialValue: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded))
+    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "") {
+        let model = ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded)
+        model.draft = draft
+        _model = State(initialValue: model)
         showsCompany = session.companies.count > 1
     }
 

@@ -34,23 +34,7 @@ struct ChatUpload: Equatable, Identifiable, Sendable {
     }
 }
 
-enum ChatPhoto {
-    static let maxEdge: CGFloat = 2048
-
-    /// The picture as JPEG, scaled down so its long edge is at most `maxEdge`.
-    static func jpeg(_ data: Data, maxEdge: CGFloat = maxEdge, quality: CGFloat = 0.8) -> Data? {
-        guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
-        let scale = min(1, maxEdge / max(image.size.width, image.size.height))
-        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        // Drawing also turns a sideways camera photo upright.
-        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: quality) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-    }
-}
+// ChatPhoto (JPEG, 2048 px) lives in GSAMShare/ShareCore.swift, shared with the share extension.
 
 extension ChatAttachment {
     var isImage: Bool {

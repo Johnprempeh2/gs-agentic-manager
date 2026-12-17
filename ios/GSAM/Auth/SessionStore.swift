@@ -267,6 +267,7 @@ final class SessionStore {
         try? tokenStore.delete()
         forgetAccount()
         cache?.clear()
+        RecentSearches().clear()
         state = .signedOut(message: nil)
     }
 

@@ -141,6 +141,9 @@ struct HomeView: View {
         case .briefing:
             tab = .today
             BriefingPlayer.shared.start(client: session.client)
+        case .week:
+            tab = .today
+            WeekRecapLauncher.shared.isPresented = true
         case .newTask:
             tasks.opensNewTask = true
             tab = .tasks

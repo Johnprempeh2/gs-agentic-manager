@@ -23,17 +23,22 @@ struct GSAMApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(store: store, startTab: startTab)
+            Group {
                 #if DEBUG
-                .overlay {
-                    if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
+                if DemoMode.fromLaunchArguments()?.screen == .share {
+                    DemoMode.shareSheet
+                } else {
+                    RootView(store: store, startTab: startTab)
+                        .overlay {
+                            if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
+                        }
                 }
+                #else
+                RootView(store: store, startTab: startTab)
                 #endif
+            }
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
-                #if DEBUG
-                .task { DemoMode.rotateIfAsked() }
-                #endif
         }
     }
 }
