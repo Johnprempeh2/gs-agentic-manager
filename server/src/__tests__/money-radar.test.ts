@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { crmTimelineEntries, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { classifyMoneyRadar, moneyRadarService, type MoneyRadarCase } from "../services/money-radar.js";
 import {
   describeEmbeddedPostgres,
@@ -102,6 +102,36 @@ describe("money radar", () => {
     const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
     expect(kinds).toEqual({ past: "deal_gone_quiet", none: "deal_gone_quiet", garbled: "deal_gone_quiet", native: "deal_gone_quiet" });
   });
+
+  it("skips imported cases with no real activity for over a year (GRE-8926)", () => {
+    // Every imported case looks quiet since the import day, 54 days before NOW.
+    const imported = (id: string, extra: Partial<MoneyRadarCase> = {}, fields: Record<string, unknown> = {}) =>
+      row({ id, caseKey: `pipedrive-${id}`, lastActivityAt: daysAgo(54), ...extra, fields: { pipedriveDealId: id, ...fields } });
+    const radar = classifyMoneyRadar([
+      // A 2022 web form: created and last updated in Pipedrive years ago.
+      imported("webform", {}, { addedOn: "2022-06-01", pipedriveUpdatedOn: "2023-01-10" }),
+      // A lead past its close date whose last CRM activity is over a year old.
+      row({
+        id: "old-lead", caseKey: "pipedrive-lead-abc", lastActivityAt: daysAgo(54), crmLastActivityAt: new Date("2024-04-16T10:00:00Z"),
+        fields: { pipedriveLeadId: "abc", addedOn: "2024-01-05", expectedCloseDate: "2024-04-02" },
+      }),
+      // Old Pipedrive dates, but a CRM activity 30 days ago: still live.
+      imported("recent-crm", { crmLastActivityAt: daysAgo(30) }, { addedOn: "2022-06-01", pipedriveUpdatedOn: "2022-06-01" }),
+      // Updated in Pipedrive 30 days before the import: still live, and its close date slipped.
+      imported("recent-close", {}, { addedOn: "2023-01-01", pipedriveUpdatedOn: "2026-11-11", expectedCloseDate: "2026-11-30" }),
+      // Imported with no real dates at all: keeps the current rules.
+      imported("undated"),
+      // A case made in the app with old-looking fields keeps the current rules.
+      row({ id: "native", lastActivityAt: daysAgo(400), fields: { addedOn: "2022-06-01" } }),
+    ], NOW);
+    const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
+    expect(kinds).toEqual({
+      "recent-crm": "deal_gone_quiet",
+      "recent-close": "close_date_passed",
+      undated: "deal_gone_quiet",
+      native: "deal_gone_quiet",
+    });
+  });
 });
 
 describe("relationship radar", () => {
@@ -150,5 +180,24 @@ describeEmbeddedPostgres("money radar scan", () => {
     expect(radar.findings.filter((f) => f.caseId).map((f) => f.caseId)).toEqual([quiet!.id]);
     expect(radar.findings.filter((f) => !f.caseId).map((f) => f.organisationId)).toEqual([client!.id]);
     expect(radar.atStake).toEqual([{ currency: "GBP", value: 5000 }]);
+  });
+
+  it("dates an imported case by its CRM history, not the import day (GRE-8926)", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Radar");
+    const [pipeline] = await ctx.db.insert(pipelines).values({ companyId, key: "leads", name: "Pipedrive leads" }).returning();
+    const [stage] = await ctx.db.insert(pipelineStages).values({ pipelineId: pipeline!.id, key: "open", name: "Open", kind: "working", position: 1 }).returning();
+    const imported = new Date(Date.now() - 59 * 86_400_000);
+    const oldFields = { addedOn: "2022-06-01", pipedriveUpdatedOn: "2022-06-01" };
+    const [dormant, live] = await ctx.db.insert(pipelineCases).values([
+      { companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "pipedrive-lead-a", title: "Old web form", fields: { pipedriveLeadId: "a", ...oldFields }, ndaStatus: "accepted", createdAt: imported, updatedAt: imported },
+      { companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "pipedrive-lead-b", title: "Still talking", fields: { pipedriveLeadId: "b", ...oldFields }, ndaStatus: "accepted", createdAt: imported, updatedAt: imported },
+    ]).returning();
+    await ctx.db.insert(crmTimelineEntries).values([
+      { companyId, source: "pipedrive", externalId: "1", kind: "note", caseId: dormant!.id, occurredAt: new Date("2023-02-01T00:00:00Z") },
+      { companyId, source: "pipedrive", externalId: "2", kind: "activity", caseId: live!.id, occurredAt: new Date(Date.now() - 30 * 86_400_000) },
+    ]);
+
+    const radar = await moneyRadarService(ctx.db).scan(companyId);
+    expect(radar.findings.map((f) => [f.caseId, f.kind])).toEqual([[live!.id, "deal_gone_quiet"]]);
   });
 });
