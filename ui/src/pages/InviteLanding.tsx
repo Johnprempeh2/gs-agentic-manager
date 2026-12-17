@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AGENT_ADAPTER_TYPES, PASSWORD_RULE_HINT, passwordProblem } from "@greatstone/shared";
 import type { AgentAdapterType, JoinRequest } from "@greatstone/shared";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { CompanyPatternIcon } from "@/components/CompanyPatternIcon";
 import { useCompany } from "@/context/CompanyContext";
 import { Link, useNavigate, useParams } from "@/lib/router";
@@ -43,11 +48,15 @@ function readNestedString(value: unknown, path: string[]): string | null {
   return typeof current === "string" && current.trim().length > 0 ? current : null;
 }
 
-const fieldClassName =
-  "w-full border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500";
-const panelClassName = "border border-zinc-800 bg-zinc-950/95 p-6";
-const modeButtonBaseClassName =
-  "flex-1 border px-3 py-2 text-sm transition-colors";
+// Page shell and the small bordered tiles inside a Card. Everything else comes
+// from the shared Card, Input, Label, NativeSelect, Textarea and Button, so the
+// page follows the app theme (light and dark) like every other page.
+const pageClassName = "min-h-screen bg-background px-6 py-12 text-foreground";
+const tileClassName = "rounded-md border border-border p-3";
+const capsLabelClassName = "text-xs uppercase tracking-(--tracking-caps) text-muted-foreground";
+// The two sign-up / sign-in mode buttons share one row; Button is nowrap by
+// default, so let the longer label wrap at phone width instead of overflowing.
+const modeButtonClassName = "h-auto min-h-10 flex-1 whitespace-normal py-2";
 
 function formatHumanRole(role: string | null | undefined) {
   if (!role) return null;
@@ -164,44 +173,44 @@ function AwaitingJoinApprovalPanel({
   const approverLabel = invitedByUserName ?? "An organisation admin";
 
   return (
-    <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
-      <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6" data-testid="invite-pending-approval">
+    <div className={pageClassName}>
+      <Card className="mx-auto max-w-md gap-0 px-6" data-testid="invite-pending-approval">
         <div className="flex items-center gap-3">
           <InviteCompanyLogo
             companyDisplayName={companyDisplayName}
             companyLogoUrl={companyLogoUrl}
-            className="h-12 w-12 border border-zinc-800 rounded-none"
+            className="h-12 w-12 rounded-md border border-border"
           />
           <h1 className="text-lg font-semibold">Request to join {companyDisplayName}</h1>
         </div>
         <div className="mt-4 space-y-3">
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-muted-foreground">
             Your request is still awaiting approval. {approverLabel} must approve your request to join.
           </p>
-          <div className="border border-zinc-800 p-3">
-            <p className="text-xs text-zinc-500 mb-1">Approval page</p>
-            <p className="text-sm text-zinc-200">Settings → Members</p>
+          <div className={tileClassName}>
+            <p className="mb-1 text-xs text-muted-foreground">Approval page</p>
+            <p className="text-sm text-foreground">Settings → Members</p>
           </div>
-          <p className="text-sm text-zinc-400">
-            Ask them to visit <span className="text-zinc-200">Settings → Members</span> to approve your request.
+          <p className="text-sm text-muted-foreground">
+            Ask them to visit <span className="text-foreground">Settings → Members</span> to approve your request.
           </p>
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-muted-foreground">
             Refresh this page after you've been approved. You'll be redirected automatically.
           </p>
         </div>
         {claimSecret && claimApiKeyPath ? (
-          <div className="mt-4 space-y-1 border border-zinc-800 p-3 text-xs text-zinc-400">
-            <div className="text-zinc-200">Claim secret</div>
+          <div className={`mt-4 space-y-1 text-xs text-muted-foreground ${tileClassName}`}>
+            <div className="text-foreground">Claim secret</div>
             <div className="font-mono break-all">{claimSecret}</div>
             <div className="font-mono break-all">POST {claimApiKeyPath}</div>
           </div>
         ) : null}
         {onboardingTextUrl ? (
-          <div className="mt-4 text-xs text-zinc-400">
+          <div className="mt-4 text-xs text-muted-foreground">
             Onboarding: <span className="font-mono break-all">{onboardingTextUrl}</span>
           </div>
         ) : null}
-      </div>
+      </Card>
     </div>
   );
 }
@@ -508,15 +517,15 @@ export function InviteLandingPage() {
 
   if (result?.kind === "bootstrap") {
     return (
-      <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
-        <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6">
+      <div className={pageClassName}>
+        <Card className="mx-auto max-w-md gap-0 px-6">
           <h1 className="text-lg font-semibold">You are all set up</h1>
           <div className="mt-4">
-            <Button asChild className="rounded-none">
+            <Button asChild>
               <Link to="/">Open board</Link>
             </Button>
           </div>
-        </div>
+        </Card>
       </div>
     );
   }
@@ -534,22 +543,22 @@ export function InviteLandingPage() {
 
     return (
       joinedNow ? (
-        <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
-          <div className="mx-auto max-w-md border border-zinc-800 bg-zinc-950 p-6">
+        <div className={pageClassName}>
+          <Card className="mx-auto max-w-md gap-0 px-6">
             <div className="flex items-center gap-3">
               <InviteCompanyLogo
                 companyDisplayName={companyDisplayName}
                 companyLogoUrl={companyLogoUrl}
-                className="h-12 w-12 border border-zinc-800 rounded-none"
+                className="h-12 w-12 rounded-md border border-border"
               />
               <h1 className="text-lg font-semibold">You joined the organisation</h1>
             </div>
             <div className="mt-4">
-              <Button asChild className="w-full rounded-none">
+              <Button asChild className="w-full">
                 <Link to="/">Open board</Link>
               </Button>
             </div>
-          </div>
+          </Card>
         </div>
       ) : (
         <AwaitingJoinApprovalPanel
@@ -565,24 +574,24 @@ export function InviteLandingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 px-6 py-12 text-zinc-100">
+    <div className={pageClassName}>
       <div className="mx-auto max-w-5xl">
         <div className="grid gap-6 lg:grid-cols-(--gtc-36)">
-          <section className={`${panelClassName} space-y-6`}>
+          <Card className="px-6">
             <div className="flex items-start gap-4">
               <InviteCompanyLogo
                 companyDisplayName={companyDisplayName}
                 companyLogoUrl={companyLogoUrl}
-                className="h-16 w-16 rounded-none border border-zinc-800"
+                className="h-16 w-16 rounded-md border border-border"
               />
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">
+                <p className={capsLabelClassName}>
                   You&apos;ve been invited to join GS Agentic Manager
                 </p>
                 <h1 className="mt-2 text-2xl font-semibold">
                   {invite.inviteType === "bootstrap_ceo" ? "Set up GS Agentic Manager" : `Join ${companyDisplayName}`}
                 </h1>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-300">
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
                   {showsAgentForm
                     ? "Review the invite details, then submit the agent information below to start the join request."
                     : requiresHumanAccount
@@ -593,61 +602,61 @@ export function InviteLandingPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Organisation</div>
-                <div className="mt-1 text-sm text-zinc-100">{companyDisplayName}</div>
+              <div className={tileClassName}>
+                <div className={capsLabelClassName}>Organisation</div>
+                <div className="mt-1 text-sm text-foreground">{companyDisplayName}</div>
               </div>
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Invited by</div>
-                <div className="mt-1 text-sm text-zinc-100">{invitedByUserName ?? "GS Agentic Manager board"}</div>
+              <div className={tileClassName}>
+                <div className={capsLabelClassName}>Invited by</div>
+                <div className="mt-1 text-sm text-foreground">{invitedByUserName ?? "GS Agentic Manager board"}</div>
               </div>
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Requested access</div>
-                <div className="mt-1 text-sm text-zinc-100">
+              <div className={tileClassName}>
+                <div className={capsLabelClassName}>Requested access</div>
+                <div className="mt-1 text-sm text-foreground">
                   {showsAgentForm ? "Agent join request" : requestedHumanRole ?? "Organisation access"}
                 </div>
               </div>
-              <div className="border border-zinc-800 p-3">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-zinc-500">Invite expires</div>
-                <div className="mt-1 text-sm text-zinc-100">{formatDate(invite.expiresAt)}</div>
+              <div className={tileClassName}>
+                <div className={capsLabelClassName}>Invite expires</div>
+                <div className="mt-1 text-sm text-foreground">{formatDate(invite.expiresAt)}</div>
               </div>
             </div>
 
             {inviteMessage ? (
-              <div className="border border-amber-500/40 bg-amber-500/10 p-4">
-                <div className="text-xs uppercase tracking-(--tracking-caps) text-amber-200/80">Message from inviter</div>
-                <p className="mt-2 text-sm leading-6 text-amber-50">{inviteMessage}</p>
+              <div className="rounded-md border border-status-warning/40 bg-status-warning-soft p-4 text-status-warning-foreground">
+                <div className="text-xs uppercase tracking-(--tracking-caps)">Message from inviter</div>
+                <p className="mt-2 text-sm leading-6">{inviteMessage}</p>
               </div>
             ) : null}
 
             {sessionQuery.data ? (
-              <div className="border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-50">
+              <div className="rounded-md border border-status-success/40 bg-status-success-soft p-4 text-sm text-status-success-foreground">
                 Signed in as <span className="font-medium">{sessionLabel}</span>.
               </div>
             ) : null}
-          </section>
+          </Card>
 
-          <section className={`${panelClassName} h-fit`}>
+          <Card className="h-fit gap-0 px-6">
             {showsAgentForm ? (
               <div className="space-y-4">
                 <div>
                   <h2 className="text-lg font-semibold">Submit agent details</h2>
-                  <p className="mt-1 text-sm text-zinc-400">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     This invite will create an approval request for a new agent in {companyDisplayName}.
                   </p>
                 </div>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-zinc-400">Agent name</span>
-                  <input
-                    className={fieldClassName}
+                <div className="space-y-1.5">
+                  <Label htmlFor="invite-agent-name">Agent name</Label>
+                  <Input
+                    id="invite-agent-name"
                     value={agentName}
                     onChange={(event) => setAgentName(event.target.value)}
                   />
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-zinc-400">AI engine</span>
-                  <select
-                    className={fieldClassName}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="invite-adapter-type">AI engine</Label>
+                  <NativeSelect
+                    id="invite-adapter-type"
                     value={adapterType}
                     onChange={(event) => setAdapterType(event.target.value as AgentAdapterType)}
                   >
@@ -656,20 +665,20 @@ export function InviteLandingPage() {
                         {getAdapterLabel(type)}{!ENABLED_INVITE_ADAPTERS.has(type) ? " (Coming soon)" : ""}
                       </option>
                     ))}
-                  </select>
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-zinc-400">Capabilities</span>
-                  <textarea
-                    className={fieldClassName}
+                  </NativeSelect>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="invite-capabilities">Capabilities</Label>
+                  <Textarea
+                    id="invite-capabilities"
                     rows={4}
                     value={capabilities}
                     onChange={(event) => setCapabilities(event.target.value)}
                   />
-                </label>
-                {error ? <p className="text-xs text-red-400">{error}</p> : null}
+                </div>
+                {error ? <p className="text-xs text-destructive">{error}</p> : null}
                 <Button
-                  className="w-full rounded-none"
+                  className="w-full"
                   disabled={acceptMutation.isPending || agentName.trim().length === 0}
                   onClick={() => acceptMutation.mutate()}
                 >
@@ -682,7 +691,7 @@ export function InviteLandingPage() {
                   <h2 className="text-lg font-semibold">
                     {authMode === "sign_up" ? "Create your account" : "Sign in to continue"}
                   </h2>
-                  <p className="mt-1 text-sm text-zinc-400">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     {authMode === "sign_up"
                       ? `Start with a GS Agentic Manager account. After that, you'll come right back here to accept the invite for ${companyDisplayName}.`
                       : "Use the GS Agentic Manager account that already matches this invite. If you do not have one yet, switch back to create account."}
@@ -690,34 +699,30 @@ export function InviteLandingPage() {
                 </div>
 
                 <div className="flex gap-2">
-                  <button
+                  <Button
                     type="button"
-                    className={`${modeButtonBaseClassName} ${
-                      authMode === "sign_up"
-                        ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                        : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
-                    }`}
+                    variant={authMode === "sign_up" ? "cta" : "outline"}
+                    aria-pressed={authMode === "sign_up"}
+                    className={modeButtonClassName}
                     onClick={() => {
                       setAuthFeedback(null);
                       setAuthMode("sign_up");
                     }}
                   >
                     Create account
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className={`${modeButtonBaseClassName} ${
-                      authMode === "sign_in"
-                        ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                        : "border-zinc-800 text-zinc-300 hover:border-zinc-600"
-                    }`}
+                    variant={authMode === "sign_in" ? "cta" : "outline"}
+                    aria-pressed={authMode === "sign_in"}
+                    className={modeButtonClassName}
                     onClick={() => {
                       setAuthFeedback(null);
                       setAuthMode("sign_in");
                     }}
                   >
                     I already have an account
-                  </button>
+                  </Button>
                 </div>
 
                 <form
@@ -737,12 +742,11 @@ export function InviteLandingPage() {
                   data-testid="invite-inline-auth"
                 >
                   {authMode === "sign_up" ? (
-                    <label className="block text-sm" htmlFor="invite-name">
-                      <span className="mb-1 block text-zinc-400">Name</span>
-                      <input
+                    <div className="space-y-1.5">
+                      <Label htmlFor="invite-name">Name</Label>
+                      <Input
                         id="invite-name"
                         name="name"
-                        className={fieldClassName}
                         value={name}
                         onChange={(event) => {
                           setName(event.target.value);
@@ -755,15 +759,14 @@ export function InviteLandingPage() {
                         aria-describedby={authFeedback ? authErrorId : undefined}
                         autoFocus
                       />
-                    </label>
+                    </div>
                   ) : null}
-                  <label className="block text-sm" htmlFor="invite-email">
-                    <span className="mb-1 block text-zinc-400">Email</span>
-                    <input
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-email">Email</Label>
+                    <Input
                       id="invite-email"
                       name="email"
                       type="email"
-                      className={fieldClassName}
                       value={email}
                       onChange={(event) => {
                         setEmail(event.target.value);
@@ -776,14 +779,13 @@ export function InviteLandingPage() {
                       aria-describedby={authFeedback ? authErrorId : undefined}
                       autoFocus={authMode === "sign_in"}
                     />
-                  </label>
-                  <label className="block text-sm" htmlFor="invite-password">
-                    <span className="mb-1 block text-zinc-400">Password</span>
-                    <input
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-password">Password</Label>
+                    <Input
                       id="invite-password"
                       name="password"
                       type="password"
-                      className={fieldClassName}
                       value={password}
                       onChange={(event) => {
                         setPassword(event.target.value);
@@ -795,7 +797,7 @@ export function InviteLandingPage() {
                       aria-invalid={authFeedback?.tone === "error" ? true : undefined}
                       aria-describedby={[authFeedback ? authErrorId : null, authMode === "sign_up" ? "invite-password-rule" : null].filter(Boolean).join(" ") || undefined}
                     />
-                  </label>
+                  </div>
                   {authMode === "sign_up" ? (
                     <p id="invite-password-rule" className="-mt-2 text-xs text-muted-foreground">{PASSWORD_RULE_HINT}</p>
                   ) : null}
@@ -804,7 +806,7 @@ export function InviteLandingPage() {
                       id={authErrorId}
                       role="alert"
                       className={`text-xs ${
-                        authFeedback.tone === "info" ? "text-amber-300" : "text-red-400"
+                        authFeedback.tone === "info" ? "text-status-warning-foreground" : "text-destructive"
                       }`}
                     >
                       {authFeedback.message}
@@ -812,7 +814,7 @@ export function InviteLandingPage() {
                   ) : null}
                   <Button
                     type="submit"
-                    className="w-full rounded-none"
+                    className="w-full"
                     disabled={authMutation.isPending}
                     aria-disabled={!authCanSubmit || authMutation.isPending}
                   >
@@ -824,7 +826,7 @@ export function InviteLandingPage() {
                   </Button>
                 </form>
 
-                <p className="text-xs leading-5 text-zinc-500">
+                <p className="text-xs leading-5 text-muted-foreground">
                   {authMode === "sign_up"
                     ? "Already signed up before? Use the existing-account option instead so the invite lands on the right GS Agentic Manager user."
                     : "No account yet? Switch back to create account so you can accept the invite with a new login."}
@@ -842,7 +844,7 @@ export function InviteLandingPage() {
                         ? "Accept invite and set up"
                         : "Accept organisation invite"}
                   </h2>
-                  <p className="mt-1 text-sm text-zinc-400">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     {shouldAutoAcceptHumanInvite
                       ? `Granting your access to ${companyDisplayName}.`
                       : isCurrentMember
@@ -852,14 +854,14 @@ export function InviteLandingPage() {
                         }.`}
                   </p>
                 </div>
-                {error ? <p className="text-xs text-red-400">{error}</p> : null}
+                {error ? <p className="text-xs text-destructive">{error}</p> : null}
                 {shouldAutoAcceptHumanInvite ? (
-                  <div className="text-sm text-zinc-400">
+                  <div className="text-sm text-muted-foreground">
                     {acceptMutation.isPending ? "Submitting request..." : "Finishing sign-in..."}
                   </div>
                 ) : (
                   <Button
-                    className="w-full rounded-none"
+                    className="w-full"
                     disabled={acceptMutation.isPending}
                     onClick={() => {
                       if (isCurrentMember && invite.companyId) {
@@ -876,7 +878,7 @@ export function InviteLandingPage() {
                 )}
               </div>
             )}
-          </section>
+          </Card>
         </div>
       </div>
     </div>
