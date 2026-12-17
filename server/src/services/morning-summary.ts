@@ -22,7 +22,7 @@ const ITEM_LIMIT = 3;
 const CATCH_UP_HOURS = 3;
 
 /** Work the user asked for: not a task the platform opened for itself. */
-function userWork() {
+export function userWork() {
   return and(
     executionIssueCondition(),
     or(isNull(issues.originKind), notInArray(issues.originKind, [...HOUSEKEEPING_ISSUE_ORIGIN_KINDS])),
