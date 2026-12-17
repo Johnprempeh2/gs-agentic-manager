@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import SwiftUI
 
 // The three Siri commands. Each intent runs in the background with the saved
 // sign-in (it does not open the app) and hands the work to SiriCommands,
@@ -112,6 +113,62 @@ struct TellAgentIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let reply = try await SiriCommands.spoken { try await SiriCommands.live().tell(agentId: agent?.id, message: message) }
         return .result(dialog: "\(reply)")
+    }
+}
+
+/// Asks an agent a question and reads the reply: in the agent's voice when
+/// the server can speak it, else Siri's. A reply that takes longer than about
+/// 25 seconds arrives as the usual push alert.
+struct AskAgentIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Ask an agent"
+    static let description = IntentDescription("Asks one of your agents a question and reads you the reply, your lead agent if you do not pick one.")
+
+    @Parameter(title: "Question", requestValueDialog: "What do you want to ask?")
+    var question: String
+
+    @Parameter(title: "Agent", requestValueDialog: "Which agent?")
+    var agent: AgentEntity?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Ask \(\.$agent) \(\.$question)")
+    }
+
+    func answer(using commands: SiriCommands) async throws -> SiriCommands.Answer {
+        let agentId = agent?.id
+        let question = question
+        return try await SiriCommands.spoken { try await commands.ask(agentId: agentId, question: question) }
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
+        let commands = try await SiriCommands.spoken { try SiriCommands.live() }
+        let answer = try await answer(using: commands)
+        var dialog = IntentDialog("\(answer.spoken)")
+        if answer.reply != nil,
+           await BriefingPlayer.shared.playReply(answer.spoken, from: answer.agent, companyId: answer.companyId, client: commands.client) {
+            // The agent's voice is reading it: Siri only shows the text.
+            dialog = IntentDialog(full: "", supporting: "\(answer.spoken)")
+        }
+        return .result(dialog: dialog, view: AskAgentSnippet(answer: answer))
+    }
+}
+
+/// The question and the reply, under the agent's initial.
+struct AskAgentSnippet: View {
+    let answer: SiriCommands.Answer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Avatar(name: answer.agent.name, size: 32)
+                Text(answer.agent.name).font(GS.font(.headline, .semibold))
+            }
+            Text(answer.question)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(GS.mutedForeground)
+            Text(answer.spoken).font(GS.font(.body))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
     }
 }
 
@@ -233,6 +290,16 @@ struct GSAMShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Tell an agent",
             systemImageName: "bubble.left.and.text.bubble.right"
+        )
+        AppShortcut(
+            intent: AskAgentIntent(),
+            phrases: [
+                "Ask \(.applicationName) a question",
+                "Ask my lead in \(.applicationName)",
+                "Ask an agent in \(.applicationName)",
+            ],
+            shortTitle: "Ask an agent",
+            systemImageName: "questionmark.bubble"
         )
         AppShortcut(
             intent: AddTaskIntent(),
