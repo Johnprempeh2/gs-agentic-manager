@@ -73,15 +73,18 @@ struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
     let transport: HTTPTransport
+    /// Saved list answers for when the server cannot be reached; nil saves nothing.
+    let cache: ResponseCache?
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
+        self.cache = cache
     }
 
     func withToken(_ token: String) -> GSAMClient {
-        GSAMClient(baseURL: baseURL, token: token, transport: transport)
+        GSAMClient(baseURL: baseURL, token: token, transport: transport, cache: cache)
     }
 
     // MARK: Sign-in (the same challenge flow the gsam CLI uses)
@@ -287,6 +290,7 @@ struct GSAMClient: Sendable {
         contentType: String = "application/json"
     ) async throws -> Response {
         let request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
         let data: Data
         let response: URLResponse
         do {
@@ -294,12 +298,25 @@ struct GSAMClient: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            // No answer at all (not a 401/403/404): show the last good one, if saved.
+            if let url = request.url, let saved = cache?.answer(for: url),
+               let value = try? Self.decode(Response.self, from: saved.data) {
+                await OfflineStatus.shared.servedSaved(from: saved.savedAt)
+                return value
+            }
             throw GSAMError.cannotReach
         }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
+        if self.cache != nil { await OfflineStatus.shared.reachedServer() }
         try Self.check(http, data: data)
+        let value = try Self.decode(Response.self, from: data)
+        if let url = request.url { cache?.store(data, for: url) }
+        return value
+    }
+
+    private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
         do {
-            return try Self.decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
+            return try decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
         } catch {
             throw GSAMError.unreadableResponse
         }

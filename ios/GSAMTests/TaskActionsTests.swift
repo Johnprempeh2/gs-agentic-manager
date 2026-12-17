@@ -132,7 +132,7 @@ import Testing
 
         #expect(chat.draft == "half typed")
         #expect(chat.messages.last?.id == "c9")
-        let post = try #require(transport.sent.last { $0.httpMethod == "POST" })
+        let post = try #require(transport.sent.last { $0.httpMethod == "POST" && $0.url?.path().hasSuffix("/comments") == true })
         let body = try #require(try JSONSerialization.jsonObject(with: post.httpBody ?? Data()) as? [String: String])
         #expect(body["body"] == "[@Mica](agent://ag2) any update on this?")
     }

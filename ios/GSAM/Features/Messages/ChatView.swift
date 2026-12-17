@@ -72,6 +72,7 @@ struct ChatView: View {
                     // Yours rises from the composer, replies rise and fade in.
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
                 }
+                ChatPresenceRows(model: model)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)

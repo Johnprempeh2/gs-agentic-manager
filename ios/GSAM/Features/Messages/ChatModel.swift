@@ -27,7 +27,15 @@ final class ChatModel {
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
     private(set) var loadError: String?
-    var draft = ""
+    var draft = "" {
+        didSet { noteTyping() }
+    }
+    /// Others typing now: the agent while it works on a reply, or people.
+    private(set) var typingNames: [String] = []
+    private(set) var receipts: [ChatReadReceipts.Receipt] = []
+    /// "Seen 10:42" under John's last message once it is read.
+    var seenLabel: String? { ChatPresence.seenLabel(messages: messages, receipts: receipts) }
+    @ObservationIgnored private var lastTypingPing: Date?
 
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
@@ -52,10 +60,45 @@ final class ChatModel {
     /// Loads the newest messages, then checks for new ones until cancelled.
     func run() async {
         await loadLatest()
+        await refreshPresence(receipts: true)
+        var tick = 0
         while !Task.isCancelled {
-            do { try await Task.sleep(for: pollInterval) } catch { return }
+            do { try await Task.sleep(for: pollInterval) } catch { break }
             await loadNewer()
+            tick += 1
+            // Typing on every check, receipts every third (the website: 3 s and 10 s).
+            await refreshPresence(receipts: tick % 3 == 0)
         }
+        stopTyping()
+    }
+
+    /// Who is typing and who has read; an older server without these answers 404, so it shows neither.
+    func refreshPresence(receipts withReceipts: Bool) async {
+        guard let issueId = conversation.issueId else { return }
+        if let typing = try? await session.client.typing(issueId: issueId) {
+            typingNames = typing.typing.map(\.name)
+        }
+        if withReceipts, let read = try? await session.client.readReceipts(issueId: issueId) {
+            receipts = read.receipts
+        }
+    }
+
+    /// Pings "typing" at most every 4 s while John types (the website's rhythm).
+    private func noteTyping() {
+        guard let issueId = conversation.issueId else { return }
+        guard canSend else { return stopTyping() }
+        if let last = lastTypingPing, Date().timeIntervalSince(last) < 4 { return }
+        lastTypingPing = Date()
+        let client = session.client
+        Task { try? await client.setTyping(issueId: issueId, true) }
+    }
+
+    /// Failures are ignored: typing dots never get in the way of sending.
+    private func stopTyping() {
+        guard lastTypingPing != nil, let issueId = conversation.issueId else { return }
+        lastTypingPing = nil
+        let client = session.client
+        Task { try? await client.setTyping(issueId: issueId, false) }
     }
 
     func loadLatest() async {
