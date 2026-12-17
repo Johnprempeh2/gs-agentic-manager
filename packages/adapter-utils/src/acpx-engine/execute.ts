@@ -39,6 +39,7 @@ import {
   type SandboxAdditionalSource,
 } from "@greatstone/adapter-utils/execution-target";
 import { captureLocalProcess, capturedProcessExited, killCapturedLocalProcess } from "./local-process-control.js";
+import { buildOpenBackgroundTaskEvidence, createBackgroundTaskTracker } from "./background-tasks.js";
 import type { DuplexLossReason } from "../duplex-observability.js";
 import { DUPLEX_CHANNEL_LOST_ERROR_CODE } from "../bridge-transport-contract.js";
 import type { WorkspaceRestoreFailureCode, WorkspaceRestoreOutcome } from "../workspace-restore-merge.js";
@@ -4102,6 +4103,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
     let preserveInterruptedSession = false;
     const interruptionTools = new Map<string, { kind?: string; status?: string }>();
     let incompleteToolInventory = false;
+    const backgroundTasks = createBackgroundTaskTracker();
     try {
       await ctx.onCancellationReady?.();
       if (ctx.signal?.aborted) return {
@@ -4994,6 +4996,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             // into status text. They cannot establish complete action outcomes.
             if (event.type === "status" && /^(fs|terminal)\//.test(event.text)) incompleteToolInventory = true;
             if (event.type === "tool_call") {
+              backgroundTasks.observe(event);
               if (!event.toolCallId) incompleteToolInventory = true;
               else {
                 const previous = interruptionTools.get(event.toolCallId);
@@ -5146,6 +5149,12 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           stopReason: terminalStopReason,
           message: errorMessage,
         });
+        // A background job the agent left running stops when this run closes the
+        // runtime. Record it so the server can name it and wake the agent once.
+        // Failed turns keep their own failure cause.
+        const openBackgroundTaskEvidence = turnSucceeded
+          ? buildOpenBackgroundTaskEvidence(backgroundTasks.openTasks())
+          : null;
         // The one clean-completion path clears the run failure flag; every other
         // path keeps it set, so the run root span closes with error status. A
         // completed terminal with a lost duplex channel keeps the flag set.
@@ -5192,6 +5201,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             requestedThinkingEffort: prepared.requestedThinkingEffort || null,
             fastMode: prepared.fastMode,
             ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
+            ...(openBackgroundTaskEvidence ? { unmanagedBackgroundTask: openBackgroundTaskEvidence } : {}),
             ...(turnUsage.usageDetail ? { usage: turnUsage.usageDetail } : {}),
             ...(turnUsage.cumulativeCostUsd != null
               ? { cumulativeCostUsd: turnUsage.cumulativeCostUsd }

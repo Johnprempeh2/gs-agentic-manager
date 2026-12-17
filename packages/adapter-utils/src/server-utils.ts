@@ -112,6 +112,44 @@ export interface TerminalResultCleanupEvidence {
   forceKilled: boolean;
 }
 
+// An ACPX turn ends the run, and the run closes the agent process, so a
+// background job the agent started and did not see finish stops with the run.
+// The engine records those jobs here so the server can name them and wake the
+// agent once on the issue (GRE-8955).
+export const OPEN_BACKGROUND_TASK_EVIDENCE_KIND = "turn_end_open_background_tasks";
+
+export interface OpenBackgroundTask {
+  taskId: string;
+  kind: "shell" | "monitor";
+  label: string | null;
+}
+
+export interface OpenBackgroundTaskEvidence {
+  kind: typeof OPEN_BACKGROUND_TASK_EVIDENCE_KIND;
+  stopped: true;
+  stopReason: typeof UNMANAGED_BACKGROUND_TASK_STOP_REASON;
+  reason: typeof UNMANAGED_BACKGROUND_TASK_LIVENESS_REASON;
+  tasks: OpenBackgroundTask[];
+}
+
+export function readOpenBackgroundTasks(
+  resultJson: Record<string, unknown> | null | undefined,
+): OpenBackgroundTask[] {
+  const evidence = parseObject(resultJson?.unmanagedBackgroundTask);
+  if (evidence.kind !== OPEN_BACKGROUND_TASK_EVIDENCE_KIND || !Array.isArray(evidence.tasks)) return [];
+  const tasks: OpenBackgroundTask[] = [];
+  for (const entry of evidence.tasks) {
+    const task = parseObject(entry);
+    if (typeof task.taskId !== "string" || !task.taskId.trim()) continue;
+    tasks.push({
+      taskId: task.taskId.trim(),
+      kind: task.kind === "monitor" ? "monitor" : "shell",
+      label: typeof task.label === "string" && task.label.trim() ? task.label.trim() : null,
+    });
+  }
+  return tasks;
+}
+
 interface RunningProcess {
   child: ChildProcess;
   graceSec: number;
