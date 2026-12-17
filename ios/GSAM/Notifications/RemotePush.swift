@@ -57,6 +57,38 @@ enum RemotePush {
         UserDefaults.standard.set(false, forKey: deliveringKey)
     }
 
+    // MARK: Reply from the notification
+
+    /// The server's Apple push for a chat message (`issueId` in the payload).
+    static let replyCategoryId = "GSAM_AGENT_MESSAGE"
+    static let replyAction = "REPLY"
+
+    static func replyCategory() -> UNNotificationCategory {
+        let reply = UNTextInputNotificationAction(
+            identifier: replyAction, title: "Reply", options: [.authenticationRequired],
+            textInputButtonTitle: "Send", textInputPlaceholder: "Reply…"
+        )
+        let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
+        return UNNotificationCategory(identifier: replyCategoryId, actions: [reply, open], intentIdentifiers: [], options: [])
+    }
+
+    /// Posts the reply as a chat message, the same request the chat screen
+    /// sends, inside a background task so it finishes with the app closed.
+    /// An empty reply sends nothing and counts as done.
+    @MainActor
+    static func reply(
+        _ text: String, issueId: String,
+        client: GSAMClient? = try? SiriCommands.live().client,
+        requestId: String = UUID().uuidString.lowercased()
+    ) async -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return true }
+        guard let client, !issueId.isEmpty else { return false }
+        let background = UIApplication.shared.beginBackgroundTask(withName: "reply")
+        defer { UIApplication.shared.endBackgroundTask(background) }
+        return (try? await client.postComment(issueId: issueId, body: body, clientRequestId: requestId)) != nil
+    }
+
     /// Where a push's web link opens in the app: tabs for lists, the
     /// screen itself for a task, deal, project or goal.
     static func deepLink(forWebPath path: String) -> URL {
@@ -78,6 +110,22 @@ enum RemotePush {
         default: "today"
         }
         return URL(string: "gsam://\(target)")!
+    }
+}
+
+/// The ids a notification carries: the server's Apple push puts them next to
+/// `aps`, a local decision alert in its `userInfo`. Missing ones are empty.
+struct PushInfo: Equatable {
+    var url: String?
+    var companyId = ""
+    var cardId = ""
+    var issueId = ""
+
+    init(_ info: [AnyHashable: Any]) {
+        url = info["url"] as? String
+        companyId = info["companyId"] as? String ?? ""
+        cardId = info["cardId"] as? String ?? ""
+        issueId = info["issueId"] as? String ?? ""
     }
 }
 
