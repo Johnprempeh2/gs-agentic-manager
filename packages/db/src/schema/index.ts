@@ -54,6 +54,7 @@ export { goalKpiReadings } from "./goal_kpi_readings.js";
 export { goalWhyRequests, goalKpiAlerts, strategyBoardPacks, strategyBoardSettings, strategyBoardEmails, strategyBoardPeriodNotices } from "./strategy_board.js";
 export { folders } from "./folders.js";
 export { issues } from "./issues.js";
+export { chats } from "./chats.js";
 export { issueWatchdogs } from "./issue_watchdogs.js";
 export { issuePlanDecompositions } from "./issue_plan_decompositions.js";
 export { issueRecoveryActions } from "./issue_recovery_actions.js";
