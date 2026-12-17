@@ -89,6 +89,7 @@ private struct BoardColumn: View {
     let model: TasksModel
     let onMove: (TaskRow, String) -> Void
     @State private var targeted = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Counted for the light taps when a card is picked up and dropped.
     @State private var pickups = 0
     @State private var drops = 0
@@ -138,6 +139,9 @@ private struct BoardColumn: View {
             Text(TaskItem.statusLabel(column.status))
                 .font(GS.font(.subheadline, .bold))
                 .foregroundStyle(GS.foreground)
+                // iPad fits five narrow columns: one line, a touch smaller, never split mid-word.
+                .lineLimit(sizeClass == .regular ? 1 : nil)
+                .minimumScaleFactor(sizeClass == .regular ? 0.7 : 1)
             Text("\(column.rows.count)")
                 .font(GS.font(.caption, .bold))
                 .monospacedDigit()
@@ -147,7 +151,7 @@ private struct BoardColumn: View {
                 .background(Capsule().fill(GS.status(column.status).opacity(0.14)))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, sizeClass == .regular ? 10 : 14)
         .padding(.top, 14)
         .padding(.bottom, 10)
         .accessibilityElement(children: .combine)
