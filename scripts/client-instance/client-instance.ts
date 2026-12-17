@@ -54,7 +54,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { freemem, homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -150,6 +150,7 @@ import {
   type UsageCompany,
 } from "./fleet.js";
 import { runSupportSync, type SupportSyncOutcome } from "./fleet-support.js";
+import { openServerLog, serverLogStatusLine } from "./server-log.js";
 import { backupStatusLines, newestBackup, releaseStatusLines, restoreCheckStatusLines, verifyStatusLines, type RestoreCheck, type VerifyRecord } from "./status.js";
 import {
   aiSignals,
@@ -582,7 +583,8 @@ async function startServer(root: string, state: InstanceState, mode: "normal" | 
   env.GSAM_MIGRATION_PROMPT = "never";
   // Serve the built UI when this checkout has one, else the UI dev middleware.
   env.GSAM_UI_DEV_MIDDLEWARE = existsSync(path.join(CODE_DIR, "ui", "dist", "index.html")) ? "false" : "true";
-  const log = openSync(path.join(root, LOG_FILE), "a");
+  // Rotated over 50 MB and mode 0600: it holds the client's request paths and errors (GRE-9025).
+  const log = openServerLog(path.join(root, LOG_FILE));
   // The server loads the plugin SDK from its build output (the dev runner
   // builds it the same way).
   if (!existsSync(path.join(CODE_DIR, "packages", "plugins", "sdk", "dist", "index.js"))) {
@@ -2681,6 +2683,7 @@ async function main() {
       // Read-only; a WARNING does not change the exit code (GRE-533).
       for (const line of [
         ...lifecycleStatusLines(state),
+        serverLogStatusLine(path.join(root, LOG_FILE)),
         ...backupStatusLines(backupDir(root)),
         ...restoreCheckStatusLines(state.lastRestoreCheck),
         ...offsiteStatusLines(state.lastOffsiteBackup),
