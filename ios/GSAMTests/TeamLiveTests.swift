@@ -223,6 +223,22 @@ import Testing
         #expect(mine.count == links.filter { $0.from == "ag8" || $0.to == "ag8" }.count)
     }
 
+    @Test func bigTeamFillsATallScreen() throws {
+        let (agents, chats) = try demo()
+        let bounds = CGSize(width: 400, height: 800)
+        let layout = TeamLive.layout(agents, leadId: "ag1", links: TeamLive.links(agents, chats: chats), in: bounds, spacing: 104, margin: 76)
+        // As the map view fits it: the whole map in view, never bigger.
+        let fit = min(1, bounds.width / layout.size.width, bounds.height / layout.size.height)
+        let ys = layout.points.values.map(\.y)
+        let used = ((ys.max() ?? 0) - (ys.min() ?? 0) + 2 * 76) * fit
+        print("TEAMLIVE tall fill=\(used / bounds.height) fit=\(fit) size=\(layout.size)")
+        #expect(used >= bounds.height * 0.75 && used <= bounds.height + 0.5)
+        #expect(layout.size.width * fit <= bounds.width + 0.5)
+        // A small team is left as it is: no stretch when it already fits.
+        let small = TeamLive.layout(team(5), leadId: "a0", in: bounds, spacing: 104, margin: 76)
+        #expect(small.size == bounds)
+    }
+
     @Test func crewNamesSitOutsideTheirCrew() throws {
         let (agents, chats) = try demo()
         for (members, links) in [(agents, TeamLive.links(agents, chats: chats)), (greatstone(), []), (team(30), [])] {
