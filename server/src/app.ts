@@ -42,7 +42,7 @@ import {
   resolvePrivateHostnameAllowSet,
 } from "./middleware/private-hostname-guard.js";
 import { precompressedAssets } from "./middleware/precompressed-assets.js";
-import { securityHeaders } from "./middleware/security-headers.js";
+import { apiDefaultSecurityHeaders, securityHeaders } from "./middleware/security-headers.js";
 import {
   applyTrustProxy,
   parseTrustProxyEnv,
@@ -651,6 +651,7 @@ export async function createApp(
   // when the server may be reachable without a known reverse proxy in front.
   applyTrustProxy(app, parseTrustProxyEnv(process.env.TRUST_PROXY));
   app.use(securityHeaders({ publicBaseUrl: opts.authPublicBaseUrl }));
+  app.use("/api", apiDefaultSecurityHeaders());
 
   app.use(
     COMPANY_IMPORT_API_PATH,
@@ -879,7 +880,7 @@ export async function createApp(
       liveBackupHealth: opts.liveBackupHealth,
     }),
   );
-  api.use(openApiRoutes());
+  api.use(openApiRoutes({ deploymentMode: opts.deploymentMode }));
   api.use("/cloud", cloudRoutes());
   api.use(releasesFloorRoutes());
   api.use(fleetHubRoutes(db));
@@ -1302,6 +1303,7 @@ export async function createApp(
   app.use(
     pluginUiStaticRoutes(db, {
       localPluginDir: opts.localPluginDir ?? DEFAULT_LOCAL_PLUGIN_DIR,
+      allowDevFeatures: opts.uiMode === "vite-dev",
     }),
   );
 

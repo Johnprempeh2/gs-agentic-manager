@@ -4,6 +4,8 @@ import {
   experimentalApiQueries,
 } from "./experimental-api-paths.js";
 import { Router } from "express";
+import type { DeploymentMode } from "@greatstone/shared";
+import { unauthorized } from "../errors.js";
 import { markTourSeenSchema } from "./tour-dismissals.js";
 import { issueReviewOverrideFieldsSchema } from "../services/review-override.js";
 import { z } from "zod";
@@ -1604,7 +1606,6 @@ const PUBLIC_OPERATIONS = new Set([
   // GSAM for Mac P3: Stripe events; the HMAC signature (GSAM_BILLING_EVENTS_SECRET) is the authorization.
   "POST /api/fleet/billing/events",
   "GET /api/health",
-  "GET /api/openapi.json",
   "GET /api/board-claim/{token}",
   "POST /api/cli-auth/challenges",
   "GET /api/cli-auth/challenges/{id}",
@@ -2415,7 +2416,7 @@ registry.registerPath({
   path: "/api/openapi.json",
   tags: ["health"],
   summary: "Get the generated OpenAPI document",
-  responses: { 200: r.ok() },
+  responses: { 200: r.ok(), 401: r.unauthorized },
 });
 
 // ─── Companies ───────────────────────────────────────────────────────────────
@@ -18881,9 +18882,18 @@ export function buildOpenApiDocument(): any {
 
 export const buildOpenApiSpec = buildOpenApiDocument;
 
-export function openApiRoutes() {
+export function openApiRoutes(
+  opts: { deploymentMode?: DeploymentMode } = {},
+) {
   const router = Router();
-  router.get("/openapi.json", (_req, res) => {
+  const deploymentMode = opts.deploymentMode ?? "local_trusted";
+  router.get("/openapi.json", (req, res) => {
+    if (
+      deploymentMode === "authenticated" &&
+      (!req.actor || req.actor.type === "none")
+    ) {
+      throw unauthorized();
+    }
     res.json(buildOpenApiDocument());
   });
   return router;
