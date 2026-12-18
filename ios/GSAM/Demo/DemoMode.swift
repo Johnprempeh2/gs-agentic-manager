@@ -13,6 +13,7 @@ import UIKit
 /// `watch` opens Everest's profile, then "Watch it work" on a scripted live run.
 /// `watchlive` is the same on the current runtime (acpx engine), whose steps come from the run's log.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
+/// `chat` opens Everest's chat; add `-GSAMDraft "text"` to start with it typed.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
@@ -25,9 +26,10 @@ import UIKit
 /// `feedback` is Today with "Report a problem" open over it, as after a shake.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
+/// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, chatactions
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -45,6 +47,8 @@ struct DemoMode {
     nonisolated(unsafe) static var teamSelection: String?
     /// The chat shows Everest typing and "Seen" under John's message.
     nonisolated(unsafe) static var showsChatPresence = false
+    /// The chat opens with this typed in the composer (`-GSAMDraft "…"`), once.
+    nonisolated(unsafe) static var chatDraft: String?
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
     /// Today starts playing the briefing.
@@ -119,6 +123,7 @@ struct DemoMode {
         Self.teamDemo = screen == .team
         Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
         Self.showsChatPresence = screen == .chat
+        Self.chatDraft = screen == .chat ? UserDefaults.standard.string(forKey: "GSAMDraft") : nil
         Self.opensNewTask = screen == .newTask
         // Board for the board screen; the list everywhere else.
         UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)
@@ -189,6 +194,12 @@ struct DemoTransport: HTTPTransport {
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if path.hasPrefix("/api/assets/") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasPrefix("/api/attachments/img") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -227,7 +238,8 @@ struct DemoTransport: HTTPTransport {
         } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
-            body = Self.agents
+            // In the chat, Everest is at work, so the header names its task.
+            body = screen == .chat ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
         } else if path.hasSuffix("/chats") {
             body = screen == .empty ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
@@ -245,7 +257,9 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "") : Self.tasks
+            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+                : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
+                : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {

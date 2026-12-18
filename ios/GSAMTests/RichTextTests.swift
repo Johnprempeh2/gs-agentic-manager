@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+@Suite struct RichTextTests {
+    typealias Block = RichText.Block
+    typealias Item = RichText.ListItem
+
+    @Test func plainTextIsOneParagraph() {
+        #expect(RichText.blocks("Good morning John.\nThree tasks finished.") == [.paragraph("Good morning John.\nThree tasks finished.")])
+        #expect(RichText.blocks("") == [])
+        // Odd input stays text: no space after #, a lone pipe, a hashtag.
+        #expect(RichText.blocks("#hashtag | not a table") == [.paragraph("#hashtag | not a table")])
+    }
+
+    @Test func headingsUpToThreeLevels() {
+        #expect(RichText.blocks("# One\n## Two\n### Three\n#### Four") == [
+            .heading(level: 1, text: "One"), .heading(level: 2, text: "Two"),
+            .heading(level: 3, text: "Three"), .heading(level: 3, text: "Four"),
+        ])
+    }
+
+    @Test func bulletNumberedAndNestedLists() {
+        #expect(RichText.blocks("- a\n* b\n  - inner\n+ c") == [.list([
+            Item(level: 0, number: nil, text: "a"), Item(level: 0, number: nil, text: "b"),
+            Item(level: 1, number: nil, text: "inner"), Item(level: 0, number: nil, text: "c"),
+        ])])
+        #expect(RichText.blocks("1. first\n2) second\n   carried on") == [.list([
+            Item(level: 0, number: "1.", text: "first"), Item(level: 0, number: "2.", text: "second\ncarried on"),
+        ])])
+    }
+
+    @Test func fencedCodeKeepsItsLinesAndLanguage() {
+        #expect(RichText.blocks("Run:\n```bash\nls -la\n  # not a heading\n```\nDone") == [
+            .paragraph("Run:"), .code(language: "bash", text: "ls -la\n  # not a heading"), .paragraph("Done"),
+        ])
+        // Still streaming: an open fence runs to the end.
+        #expect(RichText.blocks("```\nlet a = 1") == [.code(language: nil, text: "let a = 1")])
+    }
+
+    @Test func pipeTablesWithAHeaderRow() {
+        #expect(RichText.blocks("| A | B |\n|---|:-:|\n| 1 | 2 |\n| 3 |") == [
+            .table(header: ["A", "B"], rows: [["1", "2"], ["3", ""]]),
+        ])
+    }
+
+    @Test func quotesAndRules() {
+        #expect(RichText.blocks("> one\n> two\n\n---") == [.quote("one\ntwo"), .rule])
+    }
+
+    @Test func aMixedReply() {
+        let blocks = RichText.blocks(DemoExtra.richReply)
+        #expect(blocks.first == .heading(level: 2, text: "Innovation Day deck, version 3"))
+        #expect(blocks.contains { if case .table = $0 { true } else { false } })
+        #expect(blocks.contains { if case .code(language: "bash", _) = $0 { true } else { false } })
+        #expect(blocks.contains(.quote("Keep it under twenty minutes. Your note, Tuesday.")))
+        #expect(blocks.filter { if case .list = $0 { true } else { false } }.count == 2)
+    }
+
+    @Test func inlineLinksTaskIdsAndBareAddresses() {
+        let text = RichText.inline("See GRE-12 and https://x.test/a, or `https://code.test`.", issuePrefixes: ["GRE"])
+        let links = text.runs.compactMap(\.link).map(\.absoluteString)
+        #expect(links == ["/GRE/issues/GRE-12", "https://x.test/a"])
+        #expect(String(text.characters) == "See GRE-12 and https://x.test/a, or https://code.test.")
+    }
+}

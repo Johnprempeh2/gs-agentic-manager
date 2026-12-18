@@ -6,8 +6,6 @@ import SwiftUI
 enum Adaptive {
     /// The widest a column of text or cards gets before lines become hard to read.
     static let readableWidth: CGFloat = 720
-    /// The widest a chat bubble gets, so long messages don't run edge to edge on iPad.
-    static let bubbleMaxWidth: CGFloat = 560
     /// The widest a deliverable under review gets: a page, centred.
     static let documentWidth: CGFloat = 760
 }

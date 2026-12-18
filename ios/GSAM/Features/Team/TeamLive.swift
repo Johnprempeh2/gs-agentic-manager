@@ -205,8 +205,10 @@ enum TeamLive {
 
         let box = footprint(spacing: spacing)
         let gap = spacing * 0.3
-        // Portrait screens are tall: lean the crews up and down.
-        let stretch = pow(min(1.8, max(1, bounds.height / max(bounds.width, 1))), 0.75)
+        // Lay the crews on an ellipse near the screen's shape, and each crew's
+        // cloud a little the same way: up and down on a phone, side to side
+        // on an iPad held sideways.
+        let stretch = pow(min(2, max(0.5, bounds.height / max(bounds.width, 1))), 0.9)
         let reach: [CGFloat] = present.map { crew in sqrt(CGFloat(crews[crew]?.count ?? 0) * box.width * box.height / CGFloat.pi) }
         let total = max(reach.reduce(0, +), 1)
 
@@ -226,7 +228,7 @@ enum TeamLive {
             for t in 0..<100_000 {
                 let r = step * sqrt(CGFloat(t))
                 let a = turn + CGFloat(t) * golden
-                point = CGPoint(x: hub.x + r * cos(a) * 0.9, y: hub.y + r * sin(a))
+                point = CGPoint(x: hub.x + r * cos(a) * 0.9 / pow(stretch, 0.25), y: hub.y + r * sin(a) * pow(stretch, 0.25))
                 if fits(point, size, crew) { break }
             }
             return point
@@ -299,6 +301,34 @@ enum TeamLive {
             hubs.append((crew, ids))
         }
 
+        // Round everything placed so far, pulled apart by `kx`/`ky`: agents
+        // with `margin`, names with a little room.
+        func frame(_ kx: CGFloat = 1, _ ky: CGFloat = 1) -> CGRect {
+            var frame = CGRect.null
+            for item in placed {
+                let pad = item.id.hasPrefix("crew:") ? CGSize(width: item.size.width / 2 + 12, height: item.size.height / 2 + 12) : CGSize(width: margin, height: margin)
+                frame = frame.union(CGRect(x: item.point.x * kx - pad.width, y: item.point.y * ky - pad.height, width: pad.width * 2, height: pad.height * 2))
+            }
+            return frame
+        }
+        // A map too big for the screen shrinks to fit its longer side, which
+        // leaves the other side empty. Spread the agents along that side until
+        // the map has the screen's shape, so everyone shows bigger. Only ever
+        // apart, never together, so no two agents come to overlap; straight
+        // lines that crossed still cross, and no new ones do.
+        let raw = frame()
+        let wide = raw.width / max(bounds.width, 1), high = raw.height / max(bounds.height, 1)
+        if max(wide, high) > 1 {
+            let target = wide > high ? bounds.height * wide : bounds.width * high
+            var low: CGFloat = 1, top: CGFloat = 2.5
+            for _ in 0..<30 {
+                let k = (low + top) / 2
+                if (wide > high ? frame(1, k).height : frame(k, 1).width) < target { low = k } else { top = k }
+            }
+            let (kx, ky) = wide > high ? (CGFloat(1), low) : (low, CGFloat(1))
+            placed = placed.map { Placed(id: $0.id, point: CGPoint(x: $0.point.x * kx, y: $0.point.y * ky), size: $0.size, crew: $0.crew) }
+        }
+
         let points = Dictionary(placed.map { ($0.id, $0.point) }, uniquingKeysWith: { first, _ in first })
         var clusters: [Cluster] = []
         for (crew, ids) in hubs {
@@ -323,13 +353,9 @@ enum TeamLive {
         }
 
         // Fit the map round it all: agents with `margin`, names with a little room.
-        var frame = CGRect.null
-        for item in placed {
-            let pad = item.id.hasPrefix("crew:") ? CGSize(width: item.size.width / 2 + 12, height: item.size.height / 2 + 12) : CGSize(width: margin, height: margin)
-            frame = frame.union(CGRect(x: item.point.x - pad.width, y: item.point.y - pad.height, width: pad.width * 2, height: pad.height * 2))
-        }
-        let size = CGSize(width: max(bounds.width, frame.width), height: max(bounds.height, frame.height))
-        let dx = (size.width - frame.width) / 2 - frame.minX, dy = (size.height - frame.height) / 2 - frame.minY
+        let whole = frame()
+        let size = CGSize(width: max(bounds.width, whole.width), height: max(bounds.height, whole.height))
+        let dx = (size.width - whole.width) / 2 - whole.minX, dy = (size.height - whole.height) / 2 - whole.minY
         func moved(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
         return Layout(
             points: points.mapValues(moved),

@@ -73,7 +73,7 @@ struct ChatAttachButton: View {
             Image(systemName: "paperclip")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(GS.mutedForeground)
-                .frame(width: 36, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Attach a photo, file or voice note")
@@ -188,7 +188,7 @@ struct MessageAttachments: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(files.filter(\.isImage)) { file in
-                Button { open(file) } label: { AttachmentThumbnail(attachment: file) }
+                Button { open(file) } label: { AttachmentThumbnail(attachment: file, fullWidth: !fromMe) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Photo, \(file.displayName)")
                     .accessibilityHint("Opens it")
@@ -246,23 +246,26 @@ struct MessageAttachments: View {
 
 private struct AttachmentThumbnail: View {
     let attachment: ChatAttachment
+    /// In a reply a photo takes the reply's width, as in the AI chat apps.
+    var fullWidth = false
     @Environment(\.gsamClient) private var client
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Rectangle().fill(GS.muted)
-                ProgressView()
+        Rectangle().fill(GS.muted)
+            .aspectRatio(4 / 3, contentMode: .fit)
+            .frame(maxWidth: fullWidth ? 520 : 220)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    ProgressView()
+                }
             }
-        }
-        .frame(width: 220, height: 165)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .task(id: attachment.id) {
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .task(id: attachment.id) {
             guard image == nil, let client, let data = try? await client.imageData(path: attachment.contentPath) else { return }
-            image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 660, height: 495))
+            image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 1_200, height: 900))
         }
     }
 }

@@ -56,6 +56,14 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 72, symbol: "checkmark.bubble", title: "Approve right in the chat",
+              detail: "Approvals, questions and links to tasks or settings appear in the conversation.", link: .link(.messages)),
+        Entry(build: 72, symbol: "text.alignleft", title: "Replies that read like a page",
+              detail: "Agents can answer with headings, lists, tables and code you can copy.", link: .link(.messages)),
+        Entry(build: 72, symbol: "person.crop.circle.badge.clock", title: "See what an agent is doing",
+              detail: "The chat header shows the task it is working on. Tap to open it.", link: .link(.messages)),
+        Entry(build: 71, symbol: "bubble.left.and.bubble.right", title: "A tidier chat",
+              detail: "Roomier bubbles, links that wrap, and one big mic or send button.", link: .link(.messages)),
         Entry(build: 67, symbol: "person.3.sequence", title: "See your team in crews",
               detail: "Team live groups agents by the work they do, with names you can read.", link: nil),
         Entry(build: 67, symbol: "hand.tap", title: "Tap a question to answer it",

@@ -127,12 +127,19 @@ enum DemoExtra {
         }
         if DemoMode.showsChatPresence, path == "/api/issues/chat1/comments", method == "GET" {
             guard !query.contains("after=") else { return "[]" }
-            return #"""
-            [{"id":"m5","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(120))","body":"Great. Can you add the Q4 numbers after the pricing slide?"},
-             {"id":"m4","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(600))","body":"The deck is ready. I put the **pricing** slide second."},
-             {"id":"m2","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(3_600))","body":"Can you make the Innovation Day deck shorter? Ten slides at most."},
-             {"id":"m1","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(90_000))","body":"Good morning John. Three tasks finished overnight."}]
-            """#
+            // One rich reply (the range the chat renders) and short plain ones.
+            func comment(_ id: String, agent: Bool, _ seconds: TimeInterval, _ body: String) -> [String: Any] {
+                ["id": id, "issueId": "chat1", "authorType": agent ? "agent" : "user", "authorAgentId": agent ? "ag1" as Any : NSNull(),
+                 "authorUserId": agent ? NSNull() : "u1" as Any, "createdAt": ago(seconds), "body": body]
+            }
+            let rows = [
+                comment("m5", agent: false, 120, "Great. Can you add the Q4 numbers after the pricing slide?"),
+                comment("m4b", agent: true, 540, Self.richReply),
+                comment("m4", agent: true, 600, "The deck is ready. I put the **pricing** slide second."),
+                comment("m2", agent: false, 3_600, "Can you make the Innovation Day deck shorter? Ten slides at most."),
+                comment("m1", agent: true, 90_000, "Good morning John. Three tasks finished overnight."),
+            ]
+            return (try? JSONSerialization.data(withJSONObject: rows)).map { String(decoding: $0, as: UTF8.self) }
         }
         // Picking the lead (server PR 1524).
         if path.hasSuffix("/default-chat-agent") {
@@ -182,6 +189,37 @@ enum DemoExtra {
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
             ?? DemoWorkspace.body(path: path, method: method, empty: empty)
     }
+
+    /// An agent reply with a heading, lists, a table and code, for the chat demo.
+    static let richReply = """
+    ## Innovation Day deck, version 3
+
+    The slides are ready, with your notes from Tuesday folded in: https://greatstone.example/decks/innovation-day-2026/v3
+
+    **What changed**
+    - Cut from 16 slides to **ten**
+    - Pricing moved up to slide 2
+      - The case studies went to the appendix
+    - A new closing slide with *the ask*
+
+    Next steps:
+    1. You review it by Thursday
+    2. Mica redraws the header (GRE-4241)
+    3. We rehearse on Friday
+
+    | Slide | Before | After |
+    |---|---|---|
+    | Pricing | 7 | 2 |
+    | Case studies | 4 | Appendix |
+    | Total | 16 | 10 |
+
+    > Keep it under twenty minutes. Your note, Tuesday.
+
+    To export a PDF yourself:
+    ```bash
+    gsam deck export innovation-day --format pdf --out ~/Desktop
+    ```
+    """
 
     /// Five seconds of a voice-like hum for the demo voice note.
     static let voiceNoteAudio: Data = {

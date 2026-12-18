@@ -27,6 +27,8 @@ struct GSAMApp: App {
                 #if DEBUG
                 if DemoMode.fromLaunchArguments()?.screen == .share {
                     DemoMode.shareSheet
+                } else if DemoMode.fromLaunchArguments()?.screen == .chatactions {
+                    DemoChatActions.Host(store: store)
                 } else {
                     RootView(store: store, startTab: startTab)
                         .modifier(DemoQuestions.Presenter(store: store))

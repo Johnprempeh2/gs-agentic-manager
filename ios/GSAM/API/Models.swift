@@ -299,10 +299,25 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
                 let title: String
                 let url: String
             }
+            /// A picture the agent attached (`AttentionDetailImage`), at `/api/assets/<id>/content`.
+            struct ImageRef: Decodable, Equatable, Sendable {
+                let assetId: String
+                let alt: String?
+            }
+            /// The newest version of a deliverable on the task (`AttentionDetailDeliverable`).
+            struct DeliverableRef: Decodable, Equatable, Sendable {
+                let id: String
+                let title: String
+                let contentType: String
+                let contentPath: String
+                let originalFilename: String?
+            }
             let kind: String
             let lastUpdate: LastUpdate?
             let workProduct: WorkProduct?
             let summaryExcerpt: String?
+            var images: [ImageRef]? = nil
+            var deliverables: [DeliverableRef]? = nil
         }
         let sourceKind: String
         let subject: ItemSubject
