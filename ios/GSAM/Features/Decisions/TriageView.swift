@@ -133,7 +133,7 @@ struct TriageView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
         .sheet(item: $pending) { pending in
             if pending.action.type == "answer" {
-                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client, session: session, onSessionEnded: model.onSessionEnded) {
                     decide(.yes, on: pending.decision, send: nil, value: nil); Task { await model.load() }
                 }
             } else {
