@@ -73,4 +73,9 @@ import Testing
         // The day label already gives the first message of a day its space.
         #expect(ChatLayout.gapAbove(startsRun: true, startsDay: true) == 0)
     }
+
+    @Test func seenJoinsTheLastTimeOnOneQuietLine() {
+        #expect(ChatLayout.footer(time: "15:27", seen: "Seen 15:28") == "15:27 · Seen 15:28")
+        #expect(ChatLayout.footer(time: "15:27", seen: nil) == "15:27")
+    }
 }

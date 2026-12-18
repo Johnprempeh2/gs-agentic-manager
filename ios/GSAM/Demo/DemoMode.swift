@@ -13,6 +13,7 @@ import UIKit
 /// `watch` opens Everest's profile, then "Watch it work" on a scripted live run.
 /// `watchlive` is the same on the current runtime (acpx engine), whose steps come from the run's log.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
+/// `chat` opens Everest's chat; add `-GSAMDraft "text"` to start with it typed.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
@@ -45,6 +46,8 @@ struct DemoMode {
     nonisolated(unsafe) static var teamSelection: String?
     /// The chat shows Everest typing and "Seen" under John's message.
     nonisolated(unsafe) static var showsChatPresence = false
+    /// The chat opens with this typed in the composer (`-GSAMDraft "…"`), once.
+    nonisolated(unsafe) static var chatDraft: String?
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
     /// Today starts playing the briefing.
@@ -119,6 +122,7 @@ struct DemoMode {
         Self.teamDemo = screen == .team
         Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
         Self.showsChatPresence = screen == .chat
+        Self.chatDraft = screen == .chat ? UserDefaults.standard.string(forKey: "GSAMDraft") : nil
         Self.opensNewTask = screen == .newTask
         // Board for the board screen; the list everywhere else.
         UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)

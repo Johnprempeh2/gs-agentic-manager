@@ -76,6 +76,8 @@ struct ChatView: View {
                         showsAuthor: !message.fromMe && startsRun,
                         startsRun: startsRun,
                         endsRun: ChatRun.ends(message, before: next),
+                        // "Seen" joins the last bubble's time, not a line of its own.
+                        seen: next == nil ? model.seenLabel : nil,
                         maxWidth: ChatLayout.bubbleMaxWidth(in: width),
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         issuePrefixes: model.issuePrefixes,
@@ -180,6 +182,9 @@ struct ChatView: View {
             Text(dictation.error ?? "")
         }
         .task {
+            #if DEBUG
+            if let draft = DemoMode.chatDraft { DemoMode.chatDraft = nil; model.draft = draft }
+            #endif
             if listensOnAppear {
                 dictate()
             } else if focusesOnAppear {
@@ -254,7 +259,7 @@ struct ChatView: View {
     private var headerSubtitle: String {
         if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
-        case .agent: model.conversation.isWorking ? "Working now" : "Agent"
+        case .agent: model.conversation.isWorking ? "Working now" : "Idle"
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -332,10 +337,11 @@ struct ChatView: View {
                 typingRow
             }
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
-        .shadow(color: Color(red: 18 / 255, green: 32 / 255, blue: 24 / 255).opacity(0.10), radius: 12, y: 4)
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous).strokeBorder(GS.border))
+        // Black, so it lifts the card in light mode and adds no halo in dark.
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -352,9 +358,10 @@ struct ChatView: View {
         }
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
-            .lineLimit(1 ... 6)
+            // Grows to five lines, then scrolls, as in Messages.
+            .lineLimit(1 ... 5)
             .focused($composerFocused)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 4)
             .padding(.vertical, 11)
         // The mic dictates into the message in every chat (John, 17 Dec 2026).
         // As in Messages, an empty box shows the mic and a typed one shows Send.
@@ -404,6 +411,8 @@ struct MessageBubble: View {
     let showsAuthor: Bool
     var startsRun = true
     let endsRun: Bool
+    /// "Seen 10:42" for your last message, beside its time.
+    var seen: String? = nil
     /// The widest a bubble may be; the rest of the row stays empty.
     var maxWidth: CGFloat = .infinity
     /// The sender's gem beside their name (agent chats).
@@ -479,7 +488,7 @@ struct MessageBubble: View {
                 }
                 .accessibilityHint(reason)
             } else if endsRun {
-                Text(message.status == .sending ? "Sending…" : ChatTime.clock(message.createdAt))
+                Text(message.status == .sending ? "Sending…" : ChatLayout.footer(time: ChatTime.clock(message.createdAt), seen: seen))
                     .font(GS.font(size: 11, relativeTo: .caption2))
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.horizontal, 4)
@@ -530,6 +539,16 @@ enum ChatLayout {
     /// The day label already spaces the first message of a day.
     static func gapAbove(startsRun: Bool, startsDay: Bool) -> CGFloat {
         startsRun && !startsDay ? 12 : 0
+    }
+
+    /// Half of the composer's one-line height (44pt buttons in 6pt of
+    /// padding), so a one-line box reads as a capsule and a taller one stays soft.
+    static let composerRadius: CGFloat = 28
+
+    /// The quiet line under a run: its time, and "Seen" when the last one was read.
+    static func footer(time: String, seen: String?) -> String {
+        guard let seen else { return time }
+        return "\(time) · \(seen)"
     }
 }
 
