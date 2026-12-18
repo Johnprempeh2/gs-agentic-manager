@@ -7,6 +7,7 @@ import { notFound, tooManyRequests, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { agentMessageService } from "./agent-messages.js";
+import { ATTENTION_IDLE_MS, attentionState, isQuietHours, quietHoursEnd, type AttentionEvent } from "./attention-watch.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
 import { issueService } from "./issues.js";
 import { guardedRemoteHttpFetch } from "./remote-http-fetch.js";
@@ -282,12 +283,86 @@ export function agentWatchService(db: Db, deps: AgentWatchDeps = {}) {
     }
   }
 
+  /** An attention watch's events, told in one task and one wake. */
+  async function fireAttention(row: WatchRow, events: AttentionEvent[], fireNumber: number) {
+    const issue = await issueService(db).create(row.companyId, {
+      title: `${row.label}: ${events.length === 1 ? events[0]!.summary : `${events.length} updates`}`.slice(0, 240),
+      description: [
+        `Things that matter to the person this watch is for happened just now (${events.length}).`,
+        "",
+        ...events.map((event) => `- ${event.urgent ? "**Urgent.** " : ""}${event.summary}${event.issueId ? ` (task \`${event.issueId}\`)` : ""}`),
+        "",
+        row.instructions ?? "Tell the person what changed and what they need to do, in one short message with `messaging_send`. Skip anything they already know.",
+        row.userId ? `It is for person \`${row.userId}\`.` : "",
+        "",
+        "Close this task with one line on what you did.",
+      ].filter((line) => line !== "").join("\n"),
+      status: "todo",
+      priority: events.some((event) => event.urgent) ? "high" : "medium",
+      assigneeAgentId: row.agentId,
+      originKind: AGENT_WATCH_ISSUE_ORIGIN_KIND,
+      originId: row.id,
+      idempotencyKey: `${AGENT_WATCH_ISSUE_ORIGIN_KIND}:${row.id}:${fireNumber}`,
+    });
+    if (!deps.heartbeat) return;
+    const attentionEvents = events.map(({ kind, summary, urgent, issueId, at }) => ({ kind, summary, urgent, issueId, at }));
+    await deps.heartbeat.wakeup(row.agentId, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: "attention_events",
+      idempotencyKey: `${AGENT_WATCH_ISSUE_ORIGIN_KIND}:${row.id}:${fireNumber}`,
+      requestedByActorType: "system",
+      requestedByActorId: "agent_watch",
+      payload: { issueId: issue.id, mutation: "create", attentionEvents },
+      contextSnapshot: { issueId: issue.id, source: "agent_watch.attention", attentionEvents },
+    });
+  }
+
+  /** Not polled: sends what events queued, after the 5-minute window, outside quiet hours unless urgent. */
+  async function runAttention(row: WatchRow) {
+    const at = now();
+    const idle = new Date(at.getTime() + ATTENTION_IDLE_MS);
+    const claimed = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(agentWatches).where(eq(agentWatches.id, row.id)).for("update");
+      if (!locked || locked.nextCheckAt > at || !["active", "failing"].includes(locked.status)) return { outcome: "unchanged" as const };
+      const state = attentionState(locked.lastSnapshot);
+      if (!state.pending.length) {
+        await tx.update(agentWatches).set({ lastCheckedAt: at, nextCheckAt: idle, updatedAt: at }).where(eq(agentWatches.id, row.id));
+        return { outcome: "unchanged" as const };
+      }
+      if (isQuietHours(at) && !state.pending.some((event) => event.urgent)) {
+        await tx.update(agentWatches).set({ lastCheckedAt: at, nextCheckAt: quietHoursEnd(at), updatedAt: at }).where(eq(agentWatches.id, row.id));
+        return { outcome: "held" as const };
+      }
+      await tx.update(agentWatches).set({
+        lastSnapshot: { pending: [], seen: state.seen },
+        lastCheckedAt: at,
+        nextCheckAt: idle,
+        lastFiredAt: at,
+        fireCount: locked.fireCount + 1,
+        failureCount: 0,
+        lastError: null,
+        status: "active",
+        updatedAt: at,
+      }).where(eq(agentWatches.id, row.id));
+      return { outcome: "fired" as const, events: state.pending, fireNumber: locked.fireCount + 1 };
+    });
+    if (claimed.outcome !== "fired") return claimed.outcome;
+    try {
+      await fireAttention(row, claimed.events, claimed.fireNumber);
+    } catch (error) {
+      logger.warn({ err: error, watchId: row.id }, "an attention watch had events but could not wake its agent");
+    }
+    return "fired" as const;
+  }
+
   async function runOne(row: WatchRow) {
     const at = now();
     if (row.expiresAt && row.expiresAt <= at) {
       await db.update(agentWatches).set({ status: "done", updatedAt: at }).where(eq(agentWatches.id, row.id));
       return "expired" as const;
     }
+    if (row.kind === "attention") return runAttention(row);
     const nextCheckAt = new Date(at.getTime() + row.everyMinutes * 60_000);
     let result: WatchCheck;
     try {
@@ -359,13 +434,28 @@ export function agentWatchService(db: Db, deps: AgentWatchDeps = {}) {
           .where(and(eq(pipelineCases.companyId, companyId), eq(pipelineCases.id, String(input.target.caseId)))).limit(1);
         if (!deal) throw notFound("No deal with that id in this company");
       }
+      if (input.kind === "attention") {
+        // One per person: setting it again returns the one already running.
+        const [existing] = await db.select().from(agentWatches).where(and(
+          eq(agentWatches.companyId, companyId),
+          eq(agentWatches.agentId, agentId),
+          eq(agentWatches.kind, "attention"),
+          eq(agentWatches.userId, String(input.userId)),
+          inArray(agentWatches.status, ["active", "failing"]),
+        )).limit(1);
+        if (existing) return toApi(existing);
+        // It wakes the agent to text this person, so the agent must be allowed to.
+        await assertMayMessage(companyId, agentId, String(input.userId));
+      }
       if (input.onChange === "message" && input.userId) {
         // Fails fast with the same 403/404 a send would, so the agent learns now, not when it fires.
         await assertMayMessage(companyId, agentId, input.userId);
       }
       const at = now();
-      const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date(at.getTime() + DEFAULT_LIFETIME_MS);
-      if (expiresAt <= at) throw unprocessable("expiresAt must be in the future");
+      const attention = input.kind === "attention";
+      // An attention watch runs until stopped, unless it is given an end.
+      const expiresAt = input.expiresAt ? new Date(input.expiresAt) : attention ? null : new Date(at.getTime() + DEFAULT_LIFETIME_MS);
+      if (expiresAt && expiresAt <= at) throw unprocessable("expiresAt must be in the future");
       const [row] = await db.insert(agentWatches).values({
         companyId,
         agentId,
@@ -378,7 +468,8 @@ export function agentWatchService(db: Db, deps: AgentWatchDeps = {}) {
         everyMinutes: input.everyMinutes,
         once: input.once,
         expiresAt,
-        nextCheckAt: at,
+        nextCheckAt: attention ? new Date(at.getTime() + ATTENTION_IDLE_MS) : at,
+        ...(attention ? { lastSnapshot: { pending: [], seen: [] } } : {}),
       }).returning();
       await logActivity(db, {
         companyId, actorType: "agent", actorId: agentId, agentId, runId: meta.runId ?? null,
