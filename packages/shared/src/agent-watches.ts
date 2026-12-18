@@ -5,7 +5,7 @@ import { z } from "zod";
  * server to check something cheaply on a schedule and to wake it, or tell the
  * person, only when it changes.
  */
-export const AGENT_WATCH_KINDS = ["page", "task", "deal"] as const;
+export const AGENT_WATCH_KINDS = ["page", "task", "deal", "attention"] as const;
 export type AgentWatchKind = (typeof AGENT_WATCH_KINDS)[number];
 export const AGENT_WATCH_MAX_ACTIVE_PER_AGENT = 50;
 
@@ -16,6 +16,14 @@ const pageTarget = z.object({
 });
 const taskTarget = z.object({ issueId: z.string().uuid() });
 const dealTarget = z.object({ caseId: z.string().uuid() });
+/**
+ * "attention" (GRE-9094): not polled. The server wakes the agent when something
+ * that matters to the person (`userId`) happens in the company: a review or task
+ * for them, a card waiting on them, a blocked task naming them, a failed run or
+ * stuck task, a new email or lead, a release. Events within 5 minutes go in one
+ * wake; none between 21:00 and 07:00 UK time unless one is urgent.
+ */
+const attentionTarget = z.object({}).strict();
 
 export const createAgentWatchSchema = z
   .object({
@@ -35,7 +43,7 @@ export const createAgentWatchSchema = z
     expiresAt: z.string().datetime({ offset: true }).optional(),
   })
   .superRefine((value, ctx) => {
-    const schema = value.kind === "page" ? pageTarget : value.kind === "task" ? taskTarget : dealTarget;
+    const schema = value.kind === "page" ? pageTarget : value.kind === "task" ? taskTarget : value.kind === "deal" ? dealTarget : attentionTarget;
     const parsed = schema.safeParse(value.target);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
@@ -44,6 +52,9 @@ export const createAgentWatchSchema = z
     }
     if (value.kind === "page" && value.everyMinutes < 10) {
       ctx.addIssue({ code: "custom", path: ["everyMinutes"], message: "A page is checked at most every 10 minutes" });
+    }
+    if (value.kind === "attention" && (value.onChange !== "wake" || !value.userId)) {
+      ctx.addIssue({ code: "custom", path: ["userId"], message: "An attention watch wakes you and needs the userId of the person it is for" });
     }
     if (value.onChange === "message" && !value.userId) {
       ctx.addIssue({ code: "custom", path: ["userId"], message: "userId is required when onChange is message" });
