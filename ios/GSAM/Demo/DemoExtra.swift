@@ -129,6 +129,7 @@ enum DemoExtra {
             guard !query.contains("after=") else { return "[]" }
             return #"""
             [{"id":"m5","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(120))","body":"Great. Can you add the Q4 numbers after the pricing slide?"},
+             {"id":"m4b","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(540))","body":"The slides are here, with your notes from Tuesday folded into the speaker notes: https://greatstone.example/decks/innovation-day-2026/version-3-pricing-second"},
              {"id":"m4","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(600))","body":"The deck is ready. I put the **pricing** slide second."},
              {"id":"m2","issueId":"chat1","authorType":"user","authorAgentId":null,"authorUserId":"u1","createdAt":"\#(ago(3_600))","body":"Can you make the Innovation Day deck shorter? Ten slides at most."},
              {"id":"m1","issueId":"chat1","authorType":"agent","authorAgentId":"ag1","authorUserId":null,"createdAt":"\#(ago(90_000))","body":"Good morning John. Three tasks finished overnight."}]
