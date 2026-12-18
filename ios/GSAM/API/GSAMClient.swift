@@ -147,6 +147,8 @@ struct GSAMClient: Sendable {
     let cache: ResponseCache?
     let inFlight = InFlightGETs()
     let agentsStore: AgentsStore
+    /// Task titles for chats and link cards that name a task.
+    let taskTitles = TaskTitles()
 
     init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore()) {
         self.baseURL = baseURL
@@ -195,7 +197,9 @@ struct GSAMClient: Sendable {
     // MARK: Reads
 
     func companies() async throws -> [Company] {
-        try await send("GET", "/api/companies", query: ["scope": "accessible"])
+        let companies: [Company] = try await send("GET", "/api/companies", query: ["scope": "accessible"])
+        taskTitles.know(companies)
+        return companies
     }
 
     func attention(companyId: String) async throws -> AttentionFeed {
@@ -329,11 +333,15 @@ struct GSAMClient: Sendable {
             "limit": String(limit),
         ]
         if mine { query["assigneeUserId"] = "me" }
-        return try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        let tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        taskTitles.keep(tasks)
+        return tasks
     }
 
     func task(id: String) async throws -> TaskItem {
-        try await send("GET", "/api/issues/\(id)")
+        let task: TaskItem = try await send("GET", "/api/issues/\(id)")
+        taskTitles.keep([task])
+        return task
     }
 
     func setTaskStatus(id: String, status: String) async throws {

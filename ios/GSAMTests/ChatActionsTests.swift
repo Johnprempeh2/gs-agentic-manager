@@ -47,7 +47,10 @@ import Testing
         let links = ChatLinkCards.cards(in: text, server: Self.server, prefixes: ["GRE"])
         #expect(links.map(\.kind) == [.task, .project, .goal])
         #expect(links[0].target == .task(prefix: "GRE", id: "GRE-12"))
-        #expect(links[0].title == "GRE-12")
+        // A bare id is never the card's title (APP-18): "Task" until its title is known.
+        #expect(links[0].title == "Task")
+        #expect(links[0].subtitle == "GRE-12")
+        #expect(links[0].taskRef == "GRE-12")
         #expect(links[2].title == "the plan")
     }
 
@@ -99,7 +102,7 @@ import Testing
         let mine = ChatModel.Message(id: "m", body: "GRE-1", createdAt: .now, fromMe: true, author: nil)
         #expect(ChatLinkCards.cards(for: mine, server: Self.server, prefixes: ["GRE"]).isEmpty)
         let many = "GRE-1 GRE-1 GRE-2 GRE-3 GRE-4"
-        #expect(ChatLinkCards.cards(in: many, server: Self.server, prefixes: ["GRE"]).map(\.title) == ["GRE-1", "GRE-2", "GRE-3"])
+        #expect(ChatLinkCards.cards(in: many, server: Self.server, prefixes: ["GRE"]).map(\.taskRef) == ["GRE-1", "GRE-2", "GRE-3"])
     }
 
     // MARK: Which cards belong

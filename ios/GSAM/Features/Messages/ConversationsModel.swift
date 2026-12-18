@@ -99,6 +99,8 @@ final class ConversationsModel: FreshLoading {
         if case .failed = state { state = .loading }
         let client = session.client
         let companies = companies
+        let me = session.account.userId
+        client.taskTitles.know(companies)
         do {
             let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent]).self) { group in
                 for (index, company) in companies.enumerated() {
@@ -106,11 +108,15 @@ final class ConversationsModel: FreshLoading {
                         async let agents = client.agents(companyId: company.id)
                         async let agentChats = client.agentChats(companyId: company.id)
                         async let teamChats = client.teamChats(companyId: company.id)
+                        // Chats named after a task ("GRE-4241") show its title: one list call, cached.
+                        let refs = Set(try await teamChats.compactMap { ChatName.taskReference($0.title, prefix: company.issuePrefix)?.id })
                         let rows = try await Self.build(
                             company: company,
                             agents: agents,
                             agentChats: agentChats,
-                            teamChats: teamChats
+                            teamChats: teamChats,
+                            me: me,
+                            titles: refs.isEmpty ? [:] : client.taskTitles(refs)
                         )
                         return (index, rows, try await agents)
                     }
@@ -180,7 +186,9 @@ final class ConversationsModel: FreshLoading {
         company: Company,
         agents: [Agent],
         agentChats: [AgentChatSummary],
-        teamChats: [TeamChatSummary]
+        teamChats: [TeamChatSummary],
+        me: String? = nil,
+        titles: [String: TaskTitles.Entry] = [:]
     ) -> [Conversation] {
         let chatsByAgent = Dictionary(agentChats.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         // The lead: the live agent nobody else manages (Everest on Greatstone).
@@ -201,7 +209,7 @@ final class ConversationsModel: FreshLoading {
         let teamRows = teamChats.map { chat -> Conversation in
             Conversation(
                 id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
-                name: chat.title, agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
+                name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
                 lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
                 unreadCount: chat.unreadCount, muted: chat.muted,
                 names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -220,5 +228,30 @@ final class ConversationsModel: FreshLoading {
             case (nil, nil): lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
         }
+    }
+}
+
+/// What a chat is called in Messages, its header and search: a person's or
+/// agent's name, or what it is about, never a bare task id (APP-18).
+enum ChatName {
+    /// A chat titled after a task: "GRE-4241", or "GRE-4241: Fix the header".
+    static func taskReference(_ title: String, prefix: String?) -> (id: String, rest: String)? {
+        guard let prefix, !prefix.isEmpty,
+              let match = title.range(of: "^\\s*\(NSRegularExpression.escapedPattern(for: prefix))-\\d+(?![\\w-])", options: .regularExpression)
+        else { return nil }
+        let id = title[match].trimmingCharacters(in: .whitespaces)
+        let rest = title[match.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " :·-–—|").union(.whitespacesAndNewlines))
+        return (id, rest)
+    }
+
+    /// A direct message is the other person; a chat about a task is the
+    /// task's title (else what follows the id, else "Task chat"); a group is its title.
+    static func team(_ chat: TeamChatSummary, prefix: String?, me: String?, titles: [String: TaskTitles.Entry]) -> String {
+        if chat.kind == "direct" {
+            return chat.members.first { $0.type == "user" && $0.id != me }?.name ?? chat.title
+        }
+        guard let reference = taskReference(chat.title, prefix: prefix) else { return chat.title }
+        if let title = titles[reference.id]?.title, !title.isEmpty { return title }
+        return reference.rest.isEmpty ? "Task chat" : reference.rest
     }
 }
