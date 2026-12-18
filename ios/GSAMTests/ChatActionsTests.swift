@@ -71,9 +71,9 @@ import Testing
         // The website's notification page maps to the same native screen.
         #expect(ChatLinkCards.cards(in: "https://gsam.example.ts.net:3100/GRE/notifications", server: Self.server, prefixes: [])
             .map(\.target) == [.settings("notifications")])
-        // The default lead has no native screen: the website's settings, still a card.
+        // The default lead opens the native lead picker.
         let lead = ChatLinkCards.cards(in: "gsam://settings/lead", server: Self.server, prefixes: [])
-        #expect(lead.map(\.target) == [.web("/instance/settings")])
+        #expect(lead.map(\.target) == [.lead])
         #expect(lead.first?.title == "Default lead")
         // And as a link from outside, through the same routing.
         #expect(DeepLink(url: URL(string: "gsam://settings/notifications")!) == .open("gsam://settings/notifications"))
@@ -88,9 +88,11 @@ import Testing
         #expect(links.first?.kind == .deliverable)
         #expect(links.first?.title == "Launch post")
         #expect(links.first?.target == .deliverable(prefix: "GRE", id: "wp1", taskId: "GRE-4210"))
-        // A bare relative path is no link; the server URL is. Approvals open Decisions.
-        #expect(links.dropFirst().map(\.kind) == [.approval])
-        #expect(links.last?.target == .tab("decisions"))
+        // A bare approval path is a link too, like the server URL. Each opens its own card.
+        #expect(links.dropFirst().map(\.kind) == [.approval, .approval])
+        #expect(links.dropFirst().map(\.target) == [.approval("ap1"), .approval("ap2")])
+        // Not inside another URL or path.
+        #expect(ChatLinkCards.cards(in: "https://other.example.com/GRE/approvals/ap3 x/GRE/approvals/ap4", server: Self.server, prefixes: []).isEmpty)
     }
 
     @Test func myOwnMessagesAndRepeatsMakeNoExtraCards() {

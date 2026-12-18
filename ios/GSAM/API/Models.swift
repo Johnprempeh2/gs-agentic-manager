@@ -326,6 +326,18 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Just what an approval link needs from `GET /api/approvals/:id`.
+struct ApprovalState: Decodable, Equatable, Sendable {
+    struct LinkedTask: Decodable, Equatable, Sendable {
+        let id: String
+        let identifier: String?
+        let title: String?
+    }
+
+    let id: String
+    let status: String
+}
+
 struct DecisionsFeed: Decodable, Equatable, Sendable {
     let count: Int
     let assignableAgents: [DecisionAgentRef]

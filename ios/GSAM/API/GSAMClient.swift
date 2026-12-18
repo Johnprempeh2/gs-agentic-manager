@@ -269,6 +269,16 @@ struct GSAMClient: Sendable {
         try await send("GET", "/api/companies/\(companyId)/decisions-feed")
     }
 
+    /// An approval's state (`pending`, `approved`, …), for a link to one no longer on the feed.
+    func approval(id: String) async throws -> ApprovalState {
+        try await send("GET", "/api/approvals/\(id)")
+    }
+
+    /// The tasks an approval is linked to.
+    func approvalTasks(id: String) async throws -> [ApprovalState.LinkedTask] {
+        try await send("GET", "/api/approvals/\(id)/issues")
+    }
+
     /// Sends one request a card action names, with the body the server gave.
     func perform(_ request: DecisionCardRequest, body: [String: JSONValue]) async throws {
         let path = request.path.hasPrefix("/api/") ? request.path : "/api" + request.path
