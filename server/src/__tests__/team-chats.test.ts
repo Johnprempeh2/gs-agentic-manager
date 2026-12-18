@@ -356,10 +356,21 @@ describeEmbeddedPostgres("team chats", () => {
 
     wakes.length = 0;
     expect((await fromB(`${mention(a)} hop 4`)).status).toBe(201);
+    // The route posts the note and its activity row after it answers, and
+    // wakes nobody, so that row is the last write. Wait for it so a slow run
+    // neither misses the note nor races the reset (GRE-9133).
+    const note = await vi.waitFor(async () => {
+      const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+      const found = notes.find((n) => n.body.includes("3 times in a row"));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await vi.waitFor(async () => {
+      const logged = await ctx.db.select({ details: activityLog.details }).from(activityLog).where(eq(activityLog.entityId, chat.id));
+      expect(logged.some((row) => (row.details as { commentId?: string } | null)?.commentId === note.id)).toBe(true);
+    });
     await settle();
     expect(wakes).toEqual([]);
-    const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
-    expect(notes.some((n) => n.body.includes("3 times in a row"))).toBe(true);
 
     // A person speaking resets the count.
     expect((await say(alice.actor, chat.id, `${mention(a)} carry on`)).status).toBe(201);
