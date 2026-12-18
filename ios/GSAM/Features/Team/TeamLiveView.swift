@@ -219,7 +219,11 @@ private struct TeamLiveMap: View {
     @GestureState private var drag: CGSize = .zero
     /// Worked out when the team or screen changes, not on every pinch frame.
     @State private var layout = TeamLive.Layout()
+    /// Where the overview's crew badges sit, with the layout.
+    @State private var badges: [TeamLive.Crew: CGPoint] = [:]
+    @State private var viewport: CGSize = .zero
     @ScaledMetric(relativeTo: .caption) private var spacing: CGFloat = 104
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the layout depends on.
     private struct LayoutKey: Equatable {
@@ -230,24 +234,41 @@ private struct TeamLiveMap: View {
         let spacing: CGFloat
     }
 
+    /// Start with the whole team in view.
+    private func fitScale(_ size: CGSize) -> CGFloat {
+        min(1, size.width / max(layout.size.width, 1), size.height / max(layout.size.height, 1))
+    }
+
     var body: some View {
         GeometryReader { geo in
-            // Start with the whole team in view.
-            let fit = min(1, geo.size.width / max(layout.size.width, 1), geo.size.height / max(layout.size.height, 1))
+            let fit = fitScale(geo.size)
             let scale = fit * zoom * pinch
+            // Fitted round a big team, names would be too small to read: the
+            // map shows crews as labelled clusters until you zoom in.
+            let showsNames = TeamLive.showsNames(at: scale)
+            let showsTasks = TeamLive.showsTasks(at: scale)
             ZStack {
                 TeamLiveLinks(nodes: nodes, links: TeamLive.shown(links, in: layout, selected: selected), layout: layout, spacing: spacing, selected: selected)
-                ForEach(layout.clusters) { cluster in
-                    TeamLiveCrewName(title: cluster.crew.title, tint: cluster.crew.tint, width: TeamLive.labelSize(spacing: spacing).width)
-                        .position(cluster.label)
-                }
                 ForEach(nodes) { node in
                     if let point = layout.points[node.id] {
-                        TeamLiveStar(node: node, isLead: node.id == leadId, isSelected: selected == node.id) {
+                        TeamLiveStar(node: node, isLead: node.id == leadId, isSelected: selected == node.id, showsName: showsNames, showsTask: showsTasks) {
                             selected = selected == node.id ? nil : node.id
                         }
                         .position(point)
                     }
+                }
+                ForEach(layout.clusters) { cluster in
+                    let members = nodes.filter { cluster.members.contains($0.id) }
+                    TeamLiveCrewName(
+                        crew: cluster.crew,
+                        working: members.filter { $0.activity == .working }.count,
+                        needsYou: members.filter(\.needsYou).count,
+                        isBadge: !showsNames,
+                        summary: TeamLive.crewSummary(cluster, nodes: nodes)
+                    ) { focus(cluster) }
+                    // Held at its screen size whatever the zoom.
+                    .scaleEffect(1 / max(scale, 0.01))
+                    .position(showsNames ? cluster.label : badges[cluster.crew] ?? cluster.label)
                 }
             }
             .frame(width: layout.size.width, height: layout.size.height)
@@ -256,11 +277,12 @@ private struct TeamLiveMap: View {
             .offset(x: pan.width + drag.width, y: pan.height + drag.height)
             .animation(.smooth(duration: 0.6), value: nodes)
             .animation(.smooth(duration: 0.6), value: layout)
+            .animation(.easeInOut(duration: 0.25), value: showsNames)
             .contentShape(Rectangle())
             .gesture(
                 MagnifyGesture()
                     .updating($pinch) { value, state, _ in state = value.magnification }
-                    .onEnded { value in zoom = min(max(zoom * value.magnification, 1), 4) }
+                    .onEnded { value in zoom = min(max(zoom * value.magnification, 1), TeamLive.maxZoom(fit: fit)) }
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
@@ -268,40 +290,103 @@ private struct TeamLiveMap: View {
                     .onEnded { value in pan.width += value.translation.width; pan.height += value.translation.height }
             )
             .onTapGesture(count: 2) {
-                withAnimation(.smooth) {
-                    if zoom > 1.05 { zoom = 1; pan = .zero } else { zoom = 2 }
+                move {
+                    // In far enough that names read, or back out to the whole team.
+                    if zoom > 1.05 { zoom = 1; pan = .zero } else { zoom = min(max(2, 1 / fit), TeamLive.maxZoom(fit: fit)) }
                 }
             }
             .onTapGesture { selected = nil }
             .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, links: links, size: geo.size, spacing: spacing), initial: true) { _, key in
                 // The first map shows at once, already fitted; later changes glide.
+                let first = layout.points.isEmpty
                 var transaction = Transaction()
-                transaction.disablesAnimations = layout.points.isEmpty
+                transaction.disablesAnimations = first
                 withTransaction(transaction) {
+                    viewport = key.size
                     layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, in: key.size, spacing: key.spacing, margin: 76)
+                    badges = TeamLive.badges(layout, scale: fitScale(key.size))
                 }
+                #if DEBUG
+                if first, !layout.points.isEmpty, let crew = DemoMode.teamCrew,
+                   let cluster = layout.clusters.first(where: { "\($0.crew)" == crew }) {
+                    Task { try? await Task.sleep(for: .seconds(1.5)); focus(cluster) }
+                }
+                #endif
             }
         }
     }
+
+    /// Glides, or under Reduce Motion simply changes.
+    private func move(_ change: () -> Void) {
+        if reduceMotion { change() } else { withAnimation(.smooth(duration: 0.6), change) }
+    }
+
+    /// Zooms to a crew, names at full size.
+    private func focus(_ cluster: TeamLive.Cluster) {
+        let target = TeamLive.focus(cluster, in: layout, spacing: spacing, viewport: viewport, fit: fitScale(viewport))
+        move { zoom = target.zoom; pan = target.pan }
+    }
 }
 
-/// A crew's name, in its tint, just outside its cloud.
+/// A crew's name, in its tint. In the overview, a badge with how many of
+/// its agents work and need you; tap it to zoom to the crew.
 private struct TeamLiveCrewName: View {
-    let title: String
-    let tint: Color
-    let width: CGFloat
+    let crew: TeamLive.Crew
+    let working: Int
+    let needsYou: Int
+    let isBadge: Bool
+    let summary: String
+    let action: () -> Void
 
     var body: some View {
-        Text(title.uppercased())
-            .font(GS.font(.caption2, .semibold))
-            .tracking(1.2)
-            .foregroundStyle(tint.opacity(0.8))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(width: width)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        Button(action: action) {
+            if isBadge {
+                VStack(spacing: 3) {
+                    Text(crew.title)
+                        .font(GS.font(size: TeamLive.badgeNameSize, .semibold, relativeTo: .footnote))
+                        .foregroundStyle(crew.tint)
+                    HStack(spacing: 8) {
+                        if working > 0 {
+                            HStack(spacing: 4) {
+                                Circle().fill(TeamLiveColors.emerald).frame(width: 6, height: 6)
+                                Text("\(working) working")
+                            }
+                            .foregroundStyle(GS.foreground.opacity(0.85))
+                        }
+                        if needsYou > 0 {
+                            Label("\(needsYou)", systemImage: "hand.raised.fill")
+                                .labelStyle(.titleAndIcon)
+                                .foregroundStyle(GS.primary)
+                        }
+                        if working == 0, needsYou == 0 {
+                            Text("Quiet").foregroundStyle(GS.mutedForeground)
+                        }
+                    }
+                    .font(GS.font(size: TeamLive.badgeCountSize, .medium, relativeTo: .caption))
+                }
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .gsGlass(cornerRadius: 14, tint: crew.tint.opacity(0.08))
+                .gsTransition(.opacity.combined(with: .scale(scale: 0.92)))
+            } else {
+                Text(crew.title.uppercased())
+                    .font(GS.font(size: TeamLive.crewNameSize, .semibold, relativeTo: .caption2))
+                    .tracking(1.2)
+                    .foregroundStyle(crew.tint.opacity(0.85))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.vertical, 4)
+                    .gsTransition(.opacity)
+            }
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Zooms in to the crew")
     }
 }
 
@@ -383,6 +468,10 @@ private struct TeamLiveStar: View {
     let node: TeamLiveNode
     let isLead: Bool
     let isSelected: Bool
+    /// Off in the overview, where they would be too small to read; the gem
+    /// stays put, so names fade in and out round it.
+    var showsName = true
+    var showsTask = true
     let action: () -> Void
     @Environment(\.motion) private var motion
 
@@ -403,12 +492,13 @@ private struct TeamLiveStar: View {
                 }
                 .frame(width: size, height: size)
                 Text(node.row.agent.name)
-                    .font(GS.font(.caption, .bold))
+                    .font(GS.font(size: TeamLive.nameSize, .bold, relativeTo: .caption))
                     .foregroundStyle(GS.foreground)
                     .lineLimit(1)
+                    .opacity(showsName ? 1 : 0)
                 if let task = node.task {
                     Text(task.task.title)
-                        .font(GS.font(.caption2, .medium))
+                        .font(GS.font(size: TeamLive.taskSize, .medium, relativeTo: .caption2))
                         .foregroundStyle(GS.foreground.opacity(0.85))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -417,6 +507,7 @@ private struct TeamLiveStar: View {
                         .frame(maxWidth: 128)
                         .fixedSize(horizontal: false, vertical: true)
                         .gsGlass(cornerRadius: 10, tint: TeamLiveColors.emerald.opacity(0.12))
+                        .opacity(showsTask ? 1 : 0)
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
