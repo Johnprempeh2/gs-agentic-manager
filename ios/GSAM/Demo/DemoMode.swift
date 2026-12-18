@@ -11,6 +11,7 @@ import UIKit
 /// `call` is a voice call with Everest, mid-answer.
 /// `agentProfile` opens Everest's profile with a rich week.
 /// `watch` opens Everest's profile, then "Watch it work" on a scripted live run.
+/// `watchlive` is the same on the current runtime (acpx engine), whose steps come from the run's log.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
@@ -24,7 +25,7 @@ import UIKit
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -89,7 +90,7 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
-        case .agents, .orgChart, .team, .agentProfile, .watch, .search, .searchEmpty: .today
+        case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .today, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
@@ -114,9 +115,10 @@ struct DemoMode {
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
-        Self.opensAgentProfile = screen == .agentProfile || screen == .watch
-        Self.profileDemo = screen == .agentProfile || screen == .watch
-        Self.opensWatch = screen == .watch
+        Self.opensAgentProfile = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.opensWatch = screen == .watch || screen == .watchlive
+        DemoWatch.acpx = screen == .watchlive
         Self.opensWeek = screen == .week
         Self.weekDemo = screen == .week
         Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")

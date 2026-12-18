@@ -46,7 +46,7 @@ struct RunWatchView: View {
         } action: { _, distance in
             follow.scrolled(distanceFromBottom: distance, byUser: userScrolling)
         }
-        .onChange(of: model.timeline.lastSeq) {
+        .onChange(of: model.timeline.revision) {
             let count = model.timeline.items.count
             if follow.received(max(0, count - shownCount)) {
                 withAnimation(.smooth(duration: 0.35)) { position.scrollTo(edge: .bottom) }
