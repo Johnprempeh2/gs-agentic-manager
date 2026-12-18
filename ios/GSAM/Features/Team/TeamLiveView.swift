@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Team live: the company's agents as a living constellation. The lead in
-/// the middle, reports orbiting their managers, a soft glow on whoever is
-/// working. Refreshes every 15 seconds while open.
+/// Team live: the company's agents as a living ecosystem. The lead in the
+/// middle, the team around it in crews by the work they do, lines to each
+/// agent's manager and lighter ones between agents who work together, a
+/// soft glow on whoever is working. Refreshes every 15 seconds while open.
 struct TeamLiveView: View {
     let agents: AgentsModel
     let tasks: TasksModel
@@ -40,6 +41,12 @@ struct TeamLiveView: View {
         return Set(cards.compactMap(\.card.waiting?.id))
     }
 
+    /// The team's chats, for who works with whom.
+    private var chats: [Conversation] {
+        guard case let .loaded(all) = messages.state, let company = rows.first?.company.id else { return [] }
+        return all.filter { $0.company.id == company }
+    }
+
     private var companies: [Company] {
         guard case let .loaded(rows) = agents.state else { return [] }
         var seen = Set<String>()
@@ -47,7 +54,8 @@ struct TeamLiveView: View {
     }
 
     var body: some View {
-        let nodes = TeamLive.nodes(rows, waiting: waiting)
+        let links = TeamLive.links(rows.map(\.agent), chats: chats)
+        let nodes = TeamLive.nodes(rows, waiting: waiting, links: links)
         NavigationStack(path: $path) {
             ZStack {
                 TeamLiveBackground()
@@ -55,7 +63,7 @@ struct TeamLiveView: View {
                     TeamLiveList(nodes: nodes) { selected = $0 }
                         .padding(.top, 96)
                 } else {
-                    TeamLiveMap(nodes: nodes, leadId: rows.first(where: \.isLead)?.id, selected: $selected)
+                    TeamLiveMap(nodes: nodes, links: links, leadId: rows.first(where: \.isLead)?.id, selected: $selected)
                         .padding(.top, 96)
                         .padding(.bottom, selected == nil ? 24 : 220)
                 }
@@ -202,22 +210,36 @@ private struct TeamLiveBackground: View {
 
 private struct TeamLiveMap: View {
     let nodes: [TeamLiveNode]
+    let links: [TeamLive.Link]
     let leadId: String?
     @Binding var selected: String?
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
+    /// Worked out when the team or screen changes, not on every pinch frame.
+    @State private var layout = TeamLive.Layout()
     @ScaledMetric(relativeTo: .caption) private var spacing: CGFloat = 104
+
+    /// What the layout depends on.
+    private struct LayoutKey: Equatable {
+        let agents: [Agent]
+        let leadId: String?
+        let size: CGSize
+        let spacing: CGFloat
+    }
 
     var body: some View {
         GeometryReader { geo in
-            let layout = TeamLive.layout(nodes.map(\.row.agent), leadId: leadId, in: geo.size, spacing: spacing, margin: 76)
             // Start with the whole team in view.
-            let fit = min(1, geo.size.width / layout.size.width, geo.size.height / layout.size.height)
+            let fit = min(1, geo.size.width / max(layout.size.width, 1), geo.size.height / max(layout.size.height, 1))
             let scale = fit * zoom * pinch
             ZStack {
-                TeamLiveLinks(nodes: nodes, layout: layout)
+                TeamLiveLinks(nodes: nodes, links: links, layout: layout)
+                ForEach(layout.clusters) { cluster in
+                    TeamLiveCrewName(title: cluster.crew.title, width: TeamLive.labelSize(spacing: spacing).width)
+                        .position(cluster.label)
+                }
                 ForEach(nodes) { node in
                     if let point = layout.points[node.id] {
                         TeamLiveStar(node: node, isLead: node.id == leadId, isSelected: selected == node.id) {
@@ -250,41 +272,87 @@ private struct TeamLiveMap: View {
                 }
             }
             .onTapGesture { selected = nil }
+            .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, size: geo.size, spacing: spacing), initial: true) { _, key in
+                layout = TeamLive.layout(key.agents, leadId: key.leadId, in: key.size, spacing: key.spacing, margin: 76)
+            }
         }
     }
 }
 
-/// Thin lines from each agent to its manager, and faint orbits. Drawn once
-/// per change, not per frame.
+/// A crew's name, faint, above its cloud.
+private struct TeamLiveCrewName: View {
+    let title: String
+    let width: CGFloat
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(GS.font(.caption2, .semibold))
+            .tracking(1.2)
+            .foregroundStyle(TeamLiveColors.emerald.opacity(0.55))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(width: width)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A soft halo behind each crew, a line from each agent to its manager and
+/// a lighter dotted one between agents who work together. Lines bend a
+/// little, like threads. Drawn once per change, not per frame.
 private struct TeamLiveLinks: View {
     let nodes: [TeamLiveNode]
+    let links: [TeamLive.Link]
     let layout: TeamLive.Layout
 
     var body: some View {
         Canvas { context, _ in
-            for radius in layout.rings {
-                let rect = CGRect(x: layout.center.x - radius, y: layout.center.y - radius * layout.stretch, width: radius * 2, height: radius * 2 * layout.stretch)
-                context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.045)), lineWidth: 1)
-            }
-            let ids = Set(nodes.map(\.id))
-            for node in nodes {
-                guard let manager = node.row.agent.reportsTo, ids.contains(manager), manager != node.id,
-                      let from = layout.points[manager], let to = layout.points[node.id] else { continue }
-                var line = Path()
-                line.move(to: from)
-                line.addLine(to: to)
-                let working = node.activity == .working
-                context.stroke(
-                    line,
-                    with: .linearGradient(
-                        Gradient(colors: [TeamLiveColors.emerald.opacity(working ? 0.55 : 0.16), TeamLiveColors.emerald.opacity(working ? 0.25 : 0.06)]),
-                        startPoint: from, endPoint: to
-                    ),
-                    lineWidth: working ? 1.4 : 1
+            for cluster in layout.clusters {
+                let rect = CGRect(x: cluster.center.x - cluster.radius, y: cluster.center.y - cluster.radius, width: cluster.radius * 2, height: cluster.radius * 2)
+                context.fill(
+                    Path(ellipseIn: rect),
+                    with: .radialGradient(
+                        Gradient(colors: [TeamLiveColors.emerald.opacity(0.07), TeamLiveColors.emerald.opacity(0)]),
+                        center: cluster.center, startRadius: 0, endRadius: cluster.radius
+                    )
                 )
+            }
+            let working = Set(nodes.filter { $0.activity == .working }.map(\.id))
+            for link in links {
+                guard let from = layout.points[link.from], let to = layout.points[link.to] else { continue }
+                switch link.kind {
+                case .manager:
+                    let live = working.contains(link.to)
+                    context.stroke(
+                        thread(from, to, bend: 0.08),
+                        with: .linearGradient(
+                            Gradient(colors: [TeamLiveColors.emerald.opacity(live ? 0.55 : 0.16), TeamLiveColors.emerald.opacity(live ? 0.25 : 0.06)]),
+                            startPoint: from, endPoint: to
+                        ),
+                        lineWidth: live ? 1.4 : 1
+                    )
+                case .together:
+                    let live = working.contains(link.from) && working.contains(link.to)
+                    context.stroke(
+                        thread(from, to, bend: 0.18),
+                        with: .color(live ? TeamLiveColors.emerald.opacity(0.4) : .white.opacity(0.16)),
+                        style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 5])
+                    )
+                }
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// A gentle curve from `a` to `b`, bowed sideways by `bend` of its length.
+    private func thread(_ a: CGPoint, _ b: CGPoint, bend: CGFloat) -> Path {
+        let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        let control = CGPoint(x: mid.x - (b.y - a.y) * bend, y: mid.y + (b.x - a.x) * bend)
+        var path = Path()
+        path.move(to: a)
+        path.addQuadCurve(to: b, control: control)
+        return path
     }
 }
 

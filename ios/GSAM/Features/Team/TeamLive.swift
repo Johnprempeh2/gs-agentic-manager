@@ -12,10 +12,12 @@ struct TeamLiveNode: Identifiable, Equatable {
     /// What it is on right now; only while it works.
     let task: TaskRow?
     let managerName: String?
+    /// Who it works with (a shared team chat), by name.
+    var partners: [String] = []
 
     var id: String { row.id }
 
-    /// "Mica, working on Innovation Day deck, reports to Everest".
+    /// "Mica, working on Innovation Day deck, reports to Everest, works with Prism and Slate".
     var accessibilityLabel: String {
         var parts = [row.agent.name]
         if row.isLead { parts.append("lead") }
@@ -25,6 +27,7 @@ struct TeamLiveNode: Identifiable, Equatable {
         case .other: parts.append(row.agent.statusLabel.lowercased())
         }
         if let managerName { parts.append("reports to \(managerName)") } else if !row.isLead { parts.append("no manager") }
+        if !partners.isEmpty { parts.append("works with \(ListFormatter.localizedString(byJoining: partners))") }
         if needsYou { parts.append("needs you") }
         return parts.joined(separator: ", ")
     }
@@ -32,8 +35,13 @@ struct TeamLiveNode: Identifiable, Equatable {
 
 enum TeamLive {
     /// The map's agents. `waiting` holds the ids of agents with a decision waiting on you.
-    static func nodes(_ rows: [AgentRow], waiting: Set<String>) -> [TeamLiveNode] {
+    static func nodes(_ rows: [AgentRow], waiting: Set<String>, links: [Link] = []) -> [TeamLiveNode] {
         let names = Dictionary(rows.map { ($0.id, $0.agent.name) }, uniquingKeysWith: { first, _ in first })
+        var partners: [String: [String]] = [:]
+        for link in links where link.kind == .together {
+            if let name = names[link.to] { partners[link.from, default: []].append(name) }
+            if let name = names[link.from] { partners[link.to, default: []].append(name) }
+        }
         return rows.map { row in
             let activity: TeamLiveNode.Activity = row.agent.isWorking ? .working : row.isPaused ? .paused : .other
             return TeamLiveNode(
@@ -41,9 +49,49 @@ enum TeamLive {
                 activity: activity,
                 needsYou: waiting.contains(row.id),
                 task: activity == .working ? row.current : nil,
-                managerName: row.agent.reportsTo.flatMap { $0 == row.id ? nil : names[$0] }
+                managerName: row.agent.reportsTo.flatMap { $0 == row.id ? nil : names[$0] },
+                partners: (partners[row.id] ?? []).sorted()
             )
         }
+    }
+
+    /// A line on the map.
+    struct Link: Hashable {
+        enum Kind: Hashable {
+            /// `from` manages `to`.
+            case manager
+            /// They share a small team chat.
+            case together
+        }
+
+        let from: String
+        let to: String
+        let kind: Kind
+    }
+
+    /// Who is linked: a line from each agent's manager, and a lighter one
+    /// between agents who share a group team chat of at most `maxChat`
+    /// agents. Bigger rooms are for announcements, not working together.
+    /// Two agents get one line at most.
+    static func links(_ members: [Agent], chats: [Conversation], maxChat: Int = 6) -> [Link] {
+        let ids = Set(members.map(\.id))
+        var links: [Link] = []
+        var linked = Set<[String]>()
+        for member in members {
+            guard let manager = member.reportsTo, manager != member.id, ids.contains(manager),
+                  linked.insert([manager, member.id].sorted()).inserted else { continue }
+            links.append(Link(from: manager, to: member.id, kind: .manager))
+        }
+        for chat in chats where chat.kind == .group {
+            let agents = chat.names.keys.filter(ids.contains).sorted()
+            guard agents.count >= 2, agents.count <= maxChat else { continue }
+            for (index, a) in agents.enumerated() {
+                for b in agents[(index + 1)...] where linked.insert([a, b]).inserted {
+                    links.append(Link(from: a, to: b, kind: .together))
+                }
+            }
+        }
+        return links
     }
 
     /// "4 working · 2 need you · 1 paused", leaving out what is zero.
@@ -58,83 +106,196 @@ enum TeamLive {
         return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
     }
 
+    /// The kind of work a part of the team does; the map draws each as a
+    /// loose cloud of agents.
+    enum Crew: Int, CaseIterable, Hashable {
+        case build, review, research, client, marketing, operations
+
+        var title: String {
+            switch self {
+            case .build: "Builders"
+            case .review: "Review and release"
+            case .research: "Research"
+            case .client: "Client work"
+            case .marketing: "Marketing"
+            case .operations: "Operations"
+            }
+        }
+
+        /// From words in the agent's title first ("Release Manager"), then its role.
+        static func of(_ agent: Agent) -> Crew {
+            let title = (agent.title ?? "").lowercased()
+            if let match = keywords.first(where: { entry in entry.1.contains { title.contains($0) } }) { return match.0 }
+            switch agent.role {
+            case "qa": return .review
+            case "researcher": return .research
+            case "designer", "cmo": return .marketing
+            case "engineer", "devops", "cto": return .build
+            default: return .operations
+            }
+        }
+
+        /// Checked in order: "Marketing Lead and Design Reviewer" is marketing, not review.
+        private static let keywords: [(Crew, [String])] = [
+            (.marketing, ["marketing", "content", "visual", "story", "writer", "brand", "social", "design"]),
+            (.client, ["engagement", "client", "deal", "demo", "sales", "account", "commercial", "concession"]),
+            (.review, ["release", "review", "verif", "assurance", "qa", "quality"]),
+            (.research, ["research", "analyst", "intelligence", "evidence", "discovery", "regulation"]),
+            (.operations, ["operations", "cost", "finance", "inbox", "support", "coach", "summar", "memory"]),
+            (.build, ["engineer", "architect", "developer", "integrator", "upstream", "platform", "product"]),
+        ]
+    }
+
+    /// One crew on the map.
+    struct Cluster: Equatable, Identifiable {
+        let crew: Crew
+        let members: [String]
+        /// Its middle and reach, for the soft halo behind it.
+        var center: CGPoint
+        var radius: CGFloat
+        /// Where its name sits, clear of every agent.
+        var label: CGPoint
+
+        var id: Crew { crew }
+    }
+
     struct Layout: Equatable {
         var points: [String: CGPoint] = [:]
         /// The map's size: at least the bounds asked for, bigger when the team needs room.
         var size: CGSize = .zero
-        /// Orbit radii, for the faint rings behind the agents.
-        var rings: [CGFloat] = []
+        /// The lead's place.
         var center: CGPoint = .zero
-        /// Vertical stretch of the rings (portrait screens are tall).
-        var stretch: CGFloat = 1
+        var clusters: [Cluster] = []
     }
 
-    /// The constellation: the lead in the middle, each report on the next
-    /// ring out, inside its manager's slice of the circle. Agents with no
-    /// manager start on the first ring, unlinked. Any two agents are at least
-    /// `spacing` apart: each slice is at least 1/leaves of the circle, so the
-    /// first ring's radius is set from the leaf count.
-    static func layout<M: OrgMember>(_ members: [M], leadId: String?, in bounds: CGSize, spacing: CGFloat, margin: CGFloat) -> Layout {
+    /// The room an agent's gem, name and task need: two agents never share it.
+    static func footprint(spacing: CGFloat) -> CGSize { CGSize(width: spacing * 1.25, height: spacing) }
+    /// The room a crew's name needs.
+    static func labelSize(spacing: CGFloat) -> CGSize { CGSize(width: spacing * 1.7, height: spacing * 0.3) }
+
+    /// The ecosystem: the lead in the middle and the team around it in
+    /// crews (builders, review and release, research...), each a loose
+    /// cloud in its own slice of the circle, at its own distance. A
+    /// manager's reports join the manager's crew. Each agent keeps a
+    /// `footprint` to itself, so any two are at least `spacing` apart and
+    /// names never overlap, and crews keep a gap between them. The same
+    /// team and `seed` always give the same map.
+    static func layout(_ members: [Agent], leadId: String?, in bounds: CGSize, spacing: CGFloat, margin: CGFloat, seed: UInt64 = 0) -> Layout {
         let chart = OrgChart.build(members, leadId: leadId)
-        // Split the unmanaged into their own little trees (each starts at depth 0).
-        var groups: [[OrgNode<M>]] = []
-        for node in chart.unmanaged {
-            if node.depth == 0 { groups.append([node]) } else { groups[groups.count - 1].append(node) }
-        }
-        var tree = chart.tree
-        if tree.isEmpty, !groups.isEmpty { tree = groups.removeFirst() }
-        guard let center = tree.first else { return Layout(size: bounds, center: CGPoint(x: bounds.width / 2, y: bounds.height / 2)) }
+        let ordered = (chart.tree + chart.unmanaged).map(\.member)
+        guard let lead = ordered.first else { return Layout(size: bounds, center: CGPoint(x: bounds.width / 2, y: bounds.height / 2)) }
+        let byId = Dictionary(ordered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        // Parents from list order (a node's parent is the last one a level up),
-        // and each node's ring.
-        var children: [String: [String]] = [:]
-        var ring: [String: Int] = [:]
-        func attach(_ nodes: [OrgNode<M>], under root: String?, offset: Int) {
-            var stack: [String] = []
-            for node in nodes {
-                stack.removeLast(max(0, stack.count - node.depth))
-                if let parent = stack.last ?? root { children[parent, default: []].append(node.id) }
-                ring[node.id] = node.depth + offset
-                stack.append(node.id)
+        // Each agent joins the crew of the top of its branch below the lead.
+        func head(_ member: Agent) -> (top: Agent, depth: Int) {
+            var current = member
+            var seen: Set = [member.id]
+            while let id = current.reportsTo, id != lead.id, let boss = byId[id], seen.insert(id).inserted { current = boss }
+            return (current, seen.count)
+        }
+        var crews: [Crew: [(member: Agent, depth: Int)]] = [:]
+        for member in ordered.dropFirst() {
+            let (top, depth) = head(member)
+            crews[Crew.of(top), default: []].append((member, depth))
+        }
+        // Heads first, then by id, so the server's order never moves anyone.
+        for crew in crews.keys { crews[crew]?.sort { ($0.depth, $0.member.id) < ($1.depth, $1.member.id) } }
+        let present = Crew.allCases.filter { crews[$0] != nil }
+
+        let box = footprint(spacing: spacing)
+        let gap = spacing * 0.3
+        // Portrait screens are tall: lean the crews up and down.
+        let stretch = pow(min(1.8, max(1, bounds.height / max(bounds.width, 1))), 0.75)
+        let reach: [CGFloat] = present.map { crew in sqrt(CGFloat(crews[crew]?.count ?? 0) * box.width * box.height / CGFloat.pi) }
+        let total = max(reach.reduce(0, +), 1)
+
+        struct Placed { let id: String; let point: CGPoint; let size: CGSize; let crew: Crew? }
+        var placed = [Placed(id: lead.id, point: .zero, size: CGSize(width: box.width * 1.2, height: box.height * 1.2), crew: nil)]
+        func fits(_ point: CGPoint, _ size: CGSize, _ crew: Crew?) -> Bool {
+            placed.allSatisfy { other in
+                let extra = crew != nil && other.crew != nil && crew != other.crew ? gap : 0
+                return abs(point.x - other.point.x) >= (size.width + other.size.width) / 2 + extra
+                    || abs(point.y - other.point.y) >= (size.height + other.size.height) / 2 + extra
             }
         }
-        attach(tree, under: nil, offset: 0)
-        // Orphans orbit the lead like reports, in their own slice, with no line in.
-        for group in groups { attach(group, under: center.id, offset: 1) }
-
-        var leaves: [String: Int] = [:]
-        func count(_ id: String) -> Int {
-            let n = max(1, (children[id] ?? []).reduce(0) { $0 + count($1) })
-            leaves[id] = n
-            return n
-        }
-        let total = count(center.id)
-
-        var angle: [String: Double] = [:]
-        func spread(_ id: String, from start: Double, span: Double) {
-            angle[id] = start + span / 2
-            var cursor = start
-            for child in children[id] ?? [] {
-                let share = span * Double(leaves[child] ?? 1) / Double(leaves[id] ?? 1)
-                spread(child, from: cursor, span: share)
-                cursor += share
+        // The first free spot on a sunflower spiral out from `hub`.
+        func spot(near hub: CGPoint, turn: CGFloat, step: CGFloat, size: CGSize, crew: Crew?) -> CGPoint {
+            let golden = CGFloat.pi * (3 - sqrt(CGFloat(5)))
+            var point = hub
+            for t in 0..<100_000 {
+                let r = step * sqrt(CGFloat(t))
+                let a = turn + CGFloat(t) * golden
+                point = CGPoint(x: hub.x + r * cos(a) * 0.9, y: hub.y + r * sin(a))
+                if fits(point, size, crew) { break }
             }
+            return point
         }
-        spread(center.id, from: -Double.pi / 2 - Double.pi / Double(total), span: 2 * .pi)
 
-        let firstRing = total >= 2 ? max(spacing, spacing / (2 * sin(.pi / CGFloat(total)))) : spacing
-        let rings = (0..<(ring.values.max() ?? 0)).map { firstRing + CGFloat($0) * spacing }
-        let outer = rings.last ?? 0
-        // Stretch tall on a portrait screen: stretching only moves agents apart.
-        let stretch = min(1.35, max(1, bounds.height / max(bounds.width, 1)))
-        let size = CGSize(width: max(bounds.width, 2 * (outer + margin)), height: max(bounds.height, 2 * (outer * stretch + margin)))
-        let mid = CGPoint(x: size.width / 2, y: size.height / 2)
-        var points: [String: CGPoint] = [:]
-        for (id, r) in ring {
-            let radius = r == 0 ? 0 : rings[r - 1]
-            let a = angle[id] ?? 0
-            points[id] = CGPoint(x: mid.x + radius * cos(a), y: mid.y + radius * sin(a) * stretch)
+        var cursor: CGFloat = -CGFloat.pi / 2 + (noise("start", seed) - 0.5) * 0.6
+        var hubs: [(crew: Crew, members: [String])] = []
+        for (index, crew) in present.enumerated() {
+            let size = reach[index]
+            let span: CGFloat = present.count > 1 ? 2 * CGFloat.pi * size / total : 2 * CGFloat.pi
+            let angle = cursor + span / 2
+            cursor += span
+            // Far enough out that the crew fits its slice; varied a little.
+            var distance: CGFloat = spacing * 1.2 + size
+            if present.count > 1 {
+                let half: CGFloat = max(sin(min(span / 2, CGFloat.pi / 2)), 0.3)
+                distance = max(spacing * 1.1 + size * 0.75, size / half * 0.7)
+            }
+            distance *= 0.92 + noise(crew.title + "/far", seed) * 0.16
+            let hub = CGPoint(x: distance * cos(angle) / stretch, y: distance * sin(angle) * stretch)
+            let turn = noise(crew.title, seed) * 2 * .pi
+            var ids: [String] = []
+            for (member, _) in crews[crew] ?? [] {
+                let nudge = CGPoint(x: (noise(member.id + "/x", seed) - 0.5) * spacing * 0.2, y: (noise(member.id + "/y", seed) - 0.5) * spacing * 0.2)
+                let point = spot(near: CGPoint(x: hub.x + nudge.x, y: hub.y + nudge.y), turn: turn, step: spacing * 0.3, size: box, crew: crew)
+                placed.append(Placed(id: member.id, point: point, size: box, crew: crew))
+                ids.append(member.id)
+            }
+            hubs.append((crew, ids))
         }
-        return Layout(points: points, size: size, rings: rings, center: mid, stretch: stretch)
+
+        let points = Dictionary(placed.map { ($0.id, $0.point) }, uniquingKeysWith: { first, _ in first })
+        var clusters: [Cluster] = []
+        for (crew, ids) in hubs {
+            let spots = ids.compactMap { points[$0] }
+            let center = CGPoint(x: spots.map(\.x).reduce(0, +) / CGFloat(spots.count), y: spots.map(\.y).reduce(0, +) / CGFloat(spots.count))
+            let radius = (spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0) + spacing * 0.6
+            // The name goes above the crew, or the nearest free spot.
+            let top = (spots.map(\.y).min() ?? center.y) - (box.height + labelSize(spacing: spacing).height) / 2
+            let label = spot(near: CGPoint(x: center.x, y: top), turn: -.pi / 2, step: spacing * 0.15, size: labelSize(spacing: spacing), crew: nil)
+            placed.append(Placed(id: "crew:\(crew.title)", point: label, size: labelSize(spacing: spacing), crew: nil))
+            clusters.append(Cluster(crew: crew, members: ids, center: center, radius: radius, label: label))
+        }
+
+        // Fit the map round it all: agents with `margin`, names with a little room.
+        var frame = CGRect.null
+        for item in placed {
+            let pad = item.id.hasPrefix("crew:") ? CGSize(width: item.size.width / 2 + 12, height: item.size.height / 2 + 12) : CGSize(width: margin, height: margin)
+            frame = frame.union(CGRect(x: item.point.x - pad.width, y: item.point.y - pad.height, width: pad.width * 2, height: pad.height * 2))
+        }
+        let size = CGSize(width: max(bounds.width, frame.width), height: max(bounds.height, frame.height))
+        let dx = (size.width - frame.width) / 2 - frame.minX, dy = (size.height - frame.height) / 2 - frame.minY
+        func moved(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
+        return Layout(
+            points: points.mapValues(moved),
+            size: size,
+            center: moved(.zero),
+            clusters: clusters.map { Cluster(crew: $0.crew, members: $0.members, center: moved($0.center), radius: $0.radius, label: moved($0.label)) }
+        )
+    }
+
+    /// A steady number in 0..<1 for a key: FNV-1a, then SplitMix64. Not
+    /// `Hasher`, which changes every launch.
+    static func noise(_ key: String, _ seed: UInt64) -> CGFloat {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        var z = (hash ^ seed) &+ 0x9E37_79B9_7F4A_7C15
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        return CGFloat(z >> 11) / CGFloat(UInt64(1) << 53)
     }
 }
