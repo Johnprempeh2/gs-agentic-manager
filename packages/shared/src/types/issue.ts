@@ -602,8 +602,9 @@ export interface IssueUnblockDescriptor {
    */
   interactionId?: string;
   /**
-   * Set by the server only: the `expectedBy` day the assignee was already woken
-   * for, so the "date passed" wake fires once per date.
+   * Set by the server only: the recheck day (`expectedBy`, or a date named in
+   * `action`) the unblock owner or assignee was already woken for, so the
+   * "date passed" wake fires once per date.
    */
   expectedByWokenFor?: string;
 }

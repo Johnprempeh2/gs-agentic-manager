@@ -11442,7 +11442,10 @@ export function issueService(db: Db) {
         updatedAt: new Date(),
       };
       if (issueData.unblockDescriptor !== undefined) {
-        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor);
+        const blockedFrom = existing.status !== "blocked" && issueData.status === "blocked"
+          ? patch.updatedAt!
+          : existing.blockedTransitionAt ?? existing.createdAt;
+        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor, blockedFrom);
       }
       if (existing.status !== "blocked" && issueData.status === "blocked") {
         patch.blockedTransitionAt = patch.updatedAt;

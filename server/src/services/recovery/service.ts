@@ -123,7 +123,7 @@ import {
   releaseTasksWaitingOnCards,
 } from "../issue-blocker-handoff.js";
 import { getExecutionBlocker } from "../execution-blocker.js";
-import { evaluateAgentInvokabilityFromDb } from "../agent-invokability.js";
+import { DIRECT_NON_INVOKABLE_STATUSES, evaluateAgentInvokabilityFromDb } from "../agent-invokability.js";
 import { isHeartbeatWakeOnDemandEnabled } from "../heartbeat-policy.js";
 import {
   DEFAULT_MAX_SUCCESSFUL_RUN_HANDOFF_ATTEMPTS,
@@ -160,6 +160,9 @@ import {
   WAITING_DATE_PASSED_WAKE_REASON,
   buildWaitingDatePassedIdempotencyKey,
   needsWaitingDatePassedWake,
+  unblockOwnerAgentId,
+  unblockRecheckDate,
+  waitingDateReference,
 } from "./waiting-date.js";
 import {
   AGENT_QUESTION_ASKER_GRACE_MS,
@@ -6661,15 +6664,19 @@ export function recoveryService(
   }
 
   // A blocked task waiting on a client, the board or someone outside, with a
-  // date it expected to hear back by. Once that day is over, wake the assignee
-  // once to chase or set a new date. The claim is a guarded update that writes
-  // `expectedByWokenFor` into the descriptor for this exact date, so two
-  // sweeps cannot both wake and a new date gets its own wake.
+  // date it expected to hear back by. Once that day is over, wake the unblock
+  // owner (or the assignee, when the owner is not an agent that can run) once
+  // to chase or set a new date. GRE-9026: a task with no `expectedBy` that names
+  // a recheck date in its unblock note gets the same wake. The claim is a
+  // guarded update that writes `expectedByWokenFor` into the descriptor for
+  // this exact date, so two sweeps cannot both wake and a new date gets its
+  // own wake.
   async function reconcileWaitingDatesPassed(opts?: { companyId?: string | null; now?: Date }) {
     const result = {
       checked: 0,
       woken: 0,
       pauseHoldSkipped: 0,
+      noAgent: 0,
       claimLost: 0,
       deferred: 0,
       enqueueFailed: 0,
@@ -6680,9 +6687,21 @@ export function recoveryService(
     const filters = [
       eq(issues.status, "blocked"),
       visibleIssueCondition(),
-      sql`${issues.assigneeAgentId} is not null`,
-      sql`${issues.unblockDescriptor}->>'expectedBy' < ${today}`,
-      sql`${issues.unblockDescriptor}->>'expectedByWokenFor' is distinct from ${issues.unblockDescriptor}->>'expectedBy'`,
+      or(
+        sql`${issues.assigneeAgentId} is not null`,
+        sql`${issues.unblockDescriptor}->'owner'->>'agentId' is not null`,
+      )!,
+      or(
+        and(
+          sql`${issues.unblockDescriptor}->>'expectedBy' < ${today}`,
+          sql`${issues.unblockDescriptor}->>'expectedByWokenFor' is distinct from ${issues.unblockDescriptor}->>'expectedBy'`,
+        ),
+        // A date in the note is read in code; this only skips notes with no digit.
+        and(
+          sql`${issues.unblockDescriptor}->>'expectedBy' is null`,
+          sql`${issues.unblockDescriptor}->>'action' ~ '[0-9]'`,
+        ),
+      )!,
     ];
     if (opts?.companyId) filters.push(eq(issues.companyId, opts.companyId));
 
@@ -6694,18 +6713,39 @@ export function recoveryService(
         hiddenAt: issues.hiddenAt,
         assigneeAgentId: issues.assigneeAgentId,
         unblockDescriptor: issues.unblockDescriptor,
+        blockedTransitionAt: issues.blockedTransitionAt,
+        createdAt: issues.createdAt,
       })
       .from(issues)
       .where(and(...filters))
       .orderBy(asc(issues.updatedAt))
       .limit(WAITING_DATE_PASSED_CANDIDATE_LIMIT);
 
-    for (const candidate of candidates) {
-      const agentId = candidate.assigneeAgentId;
-      const descriptor = candidate.unblockDescriptor;
-      const expectedBy = descriptor?.expectedBy;
-      if (!agentId || !descriptor || !expectedBy || !needsWaitingDatePassedWake(candidate, now)) continue;
+    const due = candidates.filter((candidate) => needsWaitingDatePassedWake(candidate, now));
+    const ownerIds = [...new Set(due.map((candidate) => unblockOwnerAgentId(candidate.unblockDescriptor)).filter(Boolean))] as string[];
+    const ownerRows = ownerIds.length === 0
+      ? []
+      : await db
+        .select({ id: agents.id, companyId: agents.companyId, status: agents.status })
+        .from(agents)
+        .where(inArray(agents.id, ownerIds));
+    const ownerById = new Map(ownerRows.map((row) => [row.id, row]));
+
+    for (const candidate of due) {
+      const descriptor = candidate.unblockDescriptor!;
+      const recheck = unblockRecheckDate(descriptor, waitingDateReference(candidate, now))!;
+      const expectedBy = recheck.date;
+      const assigneeAgentId = candidate.assigneeAgentId;
+      const owner = ownerById.get(unblockOwnerAgentId(descriptor) ?? "");
+      const ownerCanRun = owner && owner.companyId === candidate.companyId
+        && !DIRECT_NON_INVOKABLE_STATUSES.has(owner.status);
+      const agentId = ownerCanRun ? owner.id : assigneeAgentId;
+      const wokenAs = ownerCanRun ? "unblock_owner" : "assignee";
       result.checked += 1;
+      if (!agentId) {
+        result.noAgent += 1;
+        continue;
+      }
 
       if (
         await isAutomaticRecoverySuppressedByPauseHold(
@@ -6728,8 +6768,13 @@ export function recoveryService(
           eq(issues.id, candidate.id),
           eq(issues.companyId, candidate.companyId),
           eq(issues.status, "blocked"),
-          eq(issues.assigneeAgentId, agentId),
-          sql`${issues.unblockDescriptor}->>'expectedBy' = ${expectedBy}`,
+          assigneeAgentId ? eq(issues.assigneeAgentId, assigneeAgentId) : isNull(issues.assigneeAgentId),
+          recheck.source === "expected_by"
+            ? sql`${issues.unblockDescriptor}->>'expectedBy' = ${expectedBy}`
+            : and(
+              sql`${issues.unblockDescriptor}->>'expectedBy' is null`,
+              sql`${issues.unblockDescriptor}->>'action' = ${descriptor.action}`,
+            ),
           sql`${issues.unblockDescriptor}->>'expectedByWokenFor' is distinct from ${expectedBy}`,
         ))
         .returning({ id: issues.id });
@@ -6740,6 +6785,12 @@ export function recoveryService(
 
       const waitingOn = descriptor.waitingOn ?? null;
       const idempotencyKey = buildWaitingDatePassedIdempotencyKey(candidate.id, expectedBy);
+      const dateText = recheck.source === "expected_by"
+        ? `This task expected to hear back by ${expectedBy}, and that date has passed. `
+        : `This task's unblock note names ${expectedBy} as the date to recheck it, and that date has passed. `;
+      const roleText = wokenAs === "unblock_owner" && agentId !== assigneeAgentId
+        ? "You are named as the one who unblocks it. Do what the note asks, or set a new date, and say what you did in a comment."
+        : "Chase the person it is waiting on, or set a new date, and say what you did in a comment.";
       try {
         const wake = await deps.enqueueWakeup(agentId, {
           source: "automation",
@@ -6748,12 +6799,12 @@ export function recoveryService(
           payload: {
             issueId: candidate.id,
             expectedBy,
+            recheckDateSource: recheck.source,
+            wokenAs,
             waitingOn,
             unblockOwner: descriptor.owner ?? null,
             unblockAction: descriptor.action ?? null,
-            instruction:
-              `This task expected to hear back by ${expectedBy}, and that date has passed. ` +
-              "Chase the person it is waiting on, or set a new expected date, and say what you did in a comment.",
+            instruction: `${dateText}Note: "${descriptor.action ?? ""}". ${roleText}`,
           },
           idempotencyKey,
           requestedByActorType: "system",
@@ -6763,9 +6814,10 @@ export function recoveryService(
             taskId: candidate.id,
             wakeReason: WAITING_DATE_PASSED_WAKE_REASON,
             expectedBy,
+            recheckDateSource: recheck.source,
             waitingOn,
           },
-          issueStateGuard: { statuses: ["blocked"], assigneeAgentId: agentId },
+          ...(assigneeAgentId ? { issueStateGuard: { statuses: ["blocked"], assigneeAgentId } } : {}),
         });
         // A null wake is a normal deferral. The one attempt for this date is
         // spent either way; the date still shows as passed on the task.
@@ -6785,6 +6837,8 @@ export function recoveryService(
           entityId: candidate.id,
           details: {
             expectedBy,
+            recheckDateSource: recheck.source,
+            wokenAs,
             waitingOn,
             wakeupRunId: wake?.id ?? null,
             deferred: !wake,
