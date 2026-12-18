@@ -159,7 +159,7 @@ struct TodayView: View {
         .task {
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
-            if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
+            if DemoMode.opensOrgChart || DemoMode.opensAgents, path.isEmpty { DemoMode.opensAgents = false; path.append(TodayRoute.agents) }
             if let query = DemoMode.opensSearch { DemoMode.opensSearch = nil; searchQuery = query; showsSearch = true }
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             if DemoMode.opensWeek { DemoMode.opensWeek = false; week.isPresented = true }
@@ -351,7 +351,9 @@ struct TodayView: View {
                 .accessibilityHint("Opens the decision")
                 .accessibilityAction { focus = FocusedDecision(id: next.id) }
                 if let primary = next.card.primaryAction {
-                    HStack(spacing: 10) {
+                    // Stacked at accessibility sizes, as on Decisions, so Not now fits its box.
+                    let stacked = typeSize.isAccessibilitySize
+                    (stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
                         Button {
                             act(primary, on: next)
                         } label: {
@@ -367,7 +369,8 @@ struct TodayView: View {
                             Button(notNow.label) { act(notNow, on: next) }
                                 .font(GS.font(.body, .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .frame(minWidth: 96, minHeight: 44)
+                                .padding(.horizontal, 16)
+                                .frame(minWidth: 96, maxWidth: stacked ? .infinity : nil, minHeight: 44)
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
                         }
                     }

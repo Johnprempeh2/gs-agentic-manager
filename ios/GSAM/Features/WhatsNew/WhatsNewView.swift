@@ -68,7 +68,7 @@ struct WhatsNewSheet: View {
         .scrollIndicators(.hidden)
         // iPad: a form sheet, its column capped; a phone is unaffected.
         .gsReadableWidth(560)
-        .safeAreaInset(edge: .bottom) {
+        .gsBottomBar {
             Button { close(nil) } label: {
                 Text("Continue").frame(maxWidth: .infinity)
             }

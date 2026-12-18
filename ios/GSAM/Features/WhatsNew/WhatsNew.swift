@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 76, symbol: "person.3.sequence.fill", title: "See your whole team at a glance",
+              detail: "Team live shows each crew with who is working. Tap a crew to zoom in.", link: nil),
         Entry(build: 72, symbol: "checkmark.bubble", title: "Approve right in the chat",
               detail: "Approvals, questions and links to tasks or settings appear in the conversation.", link: .link(.messages)),
         Entry(build: 72, symbol: "text.alignleft", title: "Replies that read like a page",

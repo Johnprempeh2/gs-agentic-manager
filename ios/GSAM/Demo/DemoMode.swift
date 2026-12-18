@@ -39,12 +39,16 @@ struct DemoMode {
     nonisolated(unsafe) static var opensBlocked = false
     /// Today opens Agents as the org chart, with a bigger team.
     nonisolated(unsafe) static var opensOrgChart = false
+    /// Today opens Agents as the list.
+    nonisolated(unsafe) static var opensAgents = false
     /// Today opens Team live with the bigger team, several of them working.
     nonisolated(unsafe) static var opensTeamLive = false
     /// Team live's sample data: the bigger team and what they are on.
     nonisolated(unsafe) static var teamDemo = false
     /// The agent whose card Team live opens with.
     nonisolated(unsafe) static var teamSelection: String?
+    /// The crew Team live zooms to after opening (`-GSAMTeamCrew build`).
+    nonisolated(unsafe) static var teamCrew: String?
     /// The chat shows Everest typing and "Seen" under John's message.
     nonisolated(unsafe) static var showsChatPresence = false
     /// The chat opens with this typed in the composer (`-GSAMDraft "…"`), once.
@@ -119,9 +123,11 @@ struct DemoMode {
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
+        Self.opensAgents = screen == .agents
         Self.opensTeamLive = screen == .team
         Self.teamDemo = screen == .team
         Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")
+        Self.teamCrew = UserDefaults.standard.string(forKey: "GSAMTeamCrew")
         Self.showsChatPresence = screen == .chat
         Self.chatDraft = screen == .chat ? UserDefaults.standard.string(forKey: "GSAMDraft") : nil
         Self.opensNewTask = screen == .newTask

@@ -336,16 +336,24 @@ enum TeamLive {
             let center = CGPoint(x: spots.map(\.x).reduce(0, +) / CGFloat(spots.count), y: spots.map(\.y).reduce(0, +) / CGFloat(spots.count))
             let radius = (spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0) + spacing * 0.6
             // The name sits just outside the crew, on the side facing away
-            // from the lead: the first free spot out along that line, tilting
-            // a little either way if another crew is in the way.
+            // from the lead, at the free spot nearest one of its own agents.
+            // A stretched crew is long and thin, so straight out from the lead
+            // can be far from anyone.
             let away = atan2(center.y, center.x)
             let extent = spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0
             var label = CGPoint(x: center.x + extent * cos(away), y: center.y + extent * sin(away))
-            search: for step in 0..<400 {
+            var nearest = CGFloat.infinity
+            for step in 0..<400 {
                 let distance = extent + CGFloat(step) * spacing * 0.05
-                for tilt: CGFloat in [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45] {
+                // No ring further out can come nearer.
+                if distance - extent >= nearest { break }
+                for turn in -8...8 {
+                    let tilt = CGFloat(turn) * 0.15
                     let point = CGPoint(x: center.x + distance * cos(away + tilt), y: center.y + distance * sin(away + tilt))
-                    if fits(point, labelSize(spacing: spacing), nil) { label = point; break search }
+                    guard fits(point, labelSize(spacing: spacing), nil) else { continue }
+                    // Ties go to the straighter line out.
+                    let gap = (spots.map { hypot($0.x - point.x, $0.y - point.y) }.min() ?? 0) + abs(tilt)
+                    if gap < nearest { nearest = gap; label = point }
                 }
             }
             placed.append(Placed(id: "crew:\(crew.title)", point: label, size: labelSize(spacing: spacing), crew: nil))
@@ -374,6 +382,111 @@ enum TeamLive {
             link.kind == .manager || link.from == selected || link.to == selected
                 || (crews[link.from] != nil && crews[link.from] == crews[link.to])
         }
+    }
+
+    // MARK: Zoom: what shows at which scale
+
+    /// Text on the map is never smaller than this on screen, in points.
+    static let readable: CGFloat = 11
+    /// Base sizes of the map's text (Dynamic Type grows them, and the layout's spacing with them).
+    static let nameSize: CGFloat = 12
+    static let taskSize: CGFloat = 11
+    /// Crew names keep their screen size whatever the zoom.
+    static let crewNameSize: CGFloat = 11
+    static let badgeNameSize: CGFloat = 13
+    static let badgeCountSize: CGFloat = 12
+
+    /// Agent names show once they read at `readable` on screen; below that
+    /// the map is the overview, crews as labelled clusters.
+    static func showsNames(at scale: CGFloat) -> Bool { nameSize * scale >= readable - 0.01 }
+    static func showsTasks(at scale: CGFloat) -> Bool { taskSize * scale >= readable - 0.01 }
+
+    /// Every kind of text the map shows at `scale`, with its size on screen.
+    static func visibleTextSizes(at scale: CGFloat) -> [String: CGFloat] {
+        var sizes: [String: CGFloat] = [:]
+        if showsNames(at: scale) {
+            sizes["name"] = nameSize * scale
+            sizes["crew"] = crewNameSize
+        } else {
+            sizes["badge name"] = badgeNameSize
+            sizes["badge count"] = badgeCountSize
+        }
+        if showsTasks(at: scale) { sizes["task"] = taskSize * scale }
+        return sizes
+    }
+
+    /// How far in a pinch may go: 4× the fitted map, and always far enough for names.
+    static func maxZoom(fit: CGFloat) -> CGFloat { max(4, 1.6 / max(fit, 0.01)) }
+
+    /// A crew's badge in the overview, on screen: its name and counts.
+    static func badgeSize(_ crew: Crew) -> CGSize { CGSize(width: max(CGFloat(crew.title.count) * 8, 104) + 28, height: 46) }
+
+    /// Where each crew's badge sits when the map shows at `scale`: the free
+    /// spot nearest its name's place, on a spiral out from it, inside the
+    /// map and clear of every badge placed before it, and of every agent's
+    /// gem when there is room nearby. Same map, same places.
+    static func badges(_ layout: Layout, scale: CGFloat) -> [Crew: CGPoint] {
+        let scale = max(scale, 0.01)
+        // Work in screen points.
+        let gem = max(56 * scale, 20)
+        let gems = layout.points.values.map { CGRect(x: $0.x * scale - gem / 2, y: $0.y * scale - gem / 2, width: gem, height: gem) }
+        let limit = CGRect(x: 0, y: 0, width: layout.size.width * scale, height: layout.size.height * scale)
+        let golden = CGFloat.pi * (3 - sqrt(CGFloat(5)))
+        var placed: [CGRect] = []
+        var spots: [Crew: CGPoint] = [:]
+        for cluster in layout.clusters {
+            let size = badgeSize(cluster.crew)
+            let start = CGPoint(x: cluster.label.x * scale, y: cluster.label.y * scale)
+            func rect(_ p: CGPoint) -> CGRect { CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height) }
+            var fallback: CGPoint?
+            var chosen: CGPoint?
+            for t in 0..<20_000 {
+                let r = 3 * sqrt(CGFloat(t)), angle = CGFloat(t) * golden
+                let point = CGPoint(x: start.x + r * cos(angle), y: start.y + r * sin(angle))
+                let box = rect(point)
+                guard limit.contains(box), !placed.contains(where: { $0.insetBy(dx: -6, dy: -6).intersects(box) }) else { continue }
+                if fallback == nil { fallback = point }
+                if !gems.contains(where: { $0.intersects(box) }) { chosen = point; break }
+                // Past this, sitting over a gem near its crew beats wandering off.
+                if r > 120 { break }
+            }
+            let point = chosen ?? fallback ?? start
+            placed.append(rect(point))
+            spots[cluster.crew] = CGPoint(x: point.x / scale, y: point.y / scale)
+        }
+        return spots
+    }
+
+    /// The map round one crew: its agents' room and its name.
+    static func bounds(of cluster: Cluster, in layout: Layout, spacing: CGFloat) -> CGRect {
+        let box = footprint(spacing: spacing)
+        var rect = CGRect.null
+        for point in cluster.members.compactMap({ layout.points[$0] }) {
+            rect = rect.union(CGRect(x: point.x - box.width / 2, y: point.y - box.height / 2, width: box.width, height: box.height))
+        }
+        let label = labelSize(spacing: spacing)
+        return rect.union(CGRect(x: cluster.label.x - label.width / 2, y: cluster.label.y - label.height / 2, width: label.width, height: label.height))
+    }
+
+    /// Where tapping a crew takes the map, as the map view draws it (a
+    /// point shows at `viewport / 2 + (point - size / 2) * fit * zoom + pan`):
+    /// the crew in the middle, at full size or as big as fits.
+    static func focus(_ cluster: Cluster, in layout: Layout, spacing: CGFloat, viewport: CGSize, fit: CGFloat) -> (zoom: CGFloat, pan: CGSize) {
+        let rect = bounds(of: cluster, in: layout, spacing: spacing)
+        let fits = min(viewport.width / max(rect.width, 1), viewport.height / max(rect.height, 1))
+        // Names and tasks at full size; a small crew no bigger than 1.5×.
+        let target = max(min(fits, 1.5), 1)
+        let zoom = min(max(target / max(fit, 0.01), 1), maxZoom(fit: fit))
+        let scale = fit * zoom
+        return (zoom, CGSize(width: (layout.size.width / 2 - rect.midX) * scale, height: (layout.size.height / 2 - rect.midY) * scale))
+    }
+
+    /// "Builders, 8 agents, 3 working, 1 needs you", for VoiceOver.
+    static func crewSummary(_ cluster: Cluster, nodes: [TeamLiveNode]) -> String {
+        let mine = nodes.filter { cluster.members.contains($0.id) }
+        let summary = summary(mine)
+        let count = "\(cluster.members.count) agent\(cluster.members.count == 1 ? "" : "s")"
+        return [cluster.crew.title, count, summary == "All quiet" ? "all quiet" : summary.replacingOccurrences(of: " · ", with: ", ")].joined(separator: ", ")
     }
 
     /// A steady number in 0..<1 for a key: FNV-1a, then SplitMix64. Not

@@ -3,6 +3,15 @@ import Testing
 @testable import GSAM
 
 @Suite struct VisualTests {
+    @MainActor @Test func disabledPrimaryButtonIsMutedNotFaded() {
+        // APP-15: disabled swaps to muted tokens instead of fading the lime to 0.4.
+        let on = GSPrimaryButtonStyle.colors(enabled: true)
+        let off = GSPrimaryButtonStyle.colors(enabled: false)
+        #expect(on.fill == GS.primary && on.text == GS.primaryForeground)
+        #expect(off.fill == GS.muted && off.text == GS.mutedForeground)
+        #expect(off.fill != on.fill && off.text != on.text)
+    }
+
     @Test func avatarTintIsStableAndSpread() {
         // Pinned: a change would recolour every client on everyone's phone.
         #expect(AvatarTint.index(for: "Hult International") == AvatarTint.index(for: "hult international"))

@@ -325,4 +325,101 @@ import Testing
         #expect(labels["harbor"] == "Harbor, paused, reports to Everest")
         #expect(labels["sable"] == "Sable, idle, no manager")
     }
+
+    /// The demo fitted as the map view fits it.
+    /// `extra` more agents on top of the demo's 33, so 4 makes 37.
+    func fittedDemo(_ viewport: CGSize = CGSize(width: 390, height: 700), extra: Int = 4) throws -> (layout: TeamLive.Layout, fit: CGFloat) {
+        var (agents, chats) = try demo()
+        let titles = ["Market Analyst", "Content Writer", "Platform Engineer", "Account Lead"]
+        for i in 0..<extra { agents.append(agent("extra\(i)", "ag1", role: "general", title: titles[i % titles.count])) }
+        let layout = TeamLive.layout(agents, leadId: "ag1", links: TeamLive.links(agents, chats: chats), in: viewport, spacing: 104, margin: 76)
+        return (layout, min(1, viewport.width / layout.size.width, viewport.height / layout.size.height))
+    }
+
+    @Test func fittedBigTeamTextIsReadable() throws {
+        #expect(try demo().agents.count == 33)
+        // The ticket's canvas, then the map's room on iPhone Air and 17e.
+        for viewport in [CGSize(width: 390, height: 700), CGSize(width: 420, height: 740), CGSize(width: 390, height: 640), CGSize(width: 402, height: 720)] {
+            for extra in [4, 0] { try readable(fittedDemo(viewport, extra: extra)) }
+        }
+    }
+
+    func readable(_ fitted: (layout: TeamLive.Layout, fit: CGFloat)) {
+        let (layout, fit) = fitted
+        #expect(layout.points.count >= 33)
+        print("TEAMLIVE fit=\(fit) text=\(TeamLive.visibleTextSizes(at: fit))")
+        // Fitted, the big team is small: names wait for a zoom.
+        #expect(fit < 0.9)
+        #expect(!TeamLive.showsNames(at: fit) && !TeamLive.showsTasks(at: fit))
+        for scale in [fit, fit * 1.5, fit * 2, 1, TeamLive.maxZoom(fit: fit) * fit] {
+            for (kind, size) in TeamLive.visibleTextSizes(at: scale) {
+                #expect(size >= TeamLive.readable - 0.01, "\(kind) at \(size)pt, scale \(scale)")
+            }
+        }
+        // A pinch can always reach the names.
+        #expect(TeamLive.showsNames(at: TeamLive.maxZoom(fit: fit) * fit))
+        // The overview's crew badges never overlap on screen, and stay on the map.
+        let badges = TeamLive.badges(layout, scale: fit)
+        #expect(badges.count == layout.clusters.count)
+        let rects = layout.clusters.map { cluster -> CGRect in
+            let size = TeamLive.badgeSize(cluster.crew), p = badges[cluster.crew]!
+            return CGRect(x: p.x * fit - size.width / 2, y: p.y * fit - size.height / 2, width: size.width, height: size.height)
+        }
+        for i in rects.indices {
+            #expect(rects[i].minX >= -0.5 && rects[i].maxX <= layout.size.width * fit + 0.5)
+            #expect(rects[i].minY >= -0.5 && rects[i].maxY <= layout.size.height * fit + 0.5)
+            for j in rects.indices where j > i { #expect(!rects[i].insetBy(dx: 0.5, dy: 0.5).intersects(rects[j]), "badges \(i) and \(j) overlap") }
+        }
+        #expect(badges == TeamLive.badges(layout, scale: fit))
+        // A small team opens with names already showing.
+        #expect(TeamLive.showsNames(at: 1) && TeamLive.showsTasks(at: 1))
+    }
+
+    @Test func tappingACrewZoomsToIt() throws {
+        let viewport = CGSize(width: 390, height: 700)
+        let (layout, fit) = try fittedDemo(viewport)
+        for cluster in layout.clusters {
+            let (zoom, pan) = TeamLive.focus(cluster, in: layout, spacing: 104, viewport: viewport, fit: fit)
+            let scale = fit * zoom
+            #expect(zoom >= 1 && zoom <= TeamLive.maxZoom(fit: fit))
+            // Names and tasks at full size.
+            #expect(scale >= 1 - 0.001 && TeamLive.showsNames(at: scale) && TeamLive.showsTasks(at: scale))
+            func screen(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: viewport.width / 2 + (p.x - layout.size.width / 2) * scale + pan.width,
+                        y: viewport.height / 2 + (p.y - layout.size.height / 2) * scale + pan.height)
+            }
+            // The crew's bounds sit in the middle of the screen.
+            let bounds = TeamLive.bounds(of: cluster, in: layout, spacing: 104)
+            let middle = screen(CGPoint(x: bounds.midX, y: bounds.midY))
+            #expect(abs(middle.x - viewport.width / 2) < 0.5 && abs(middle.y - viewport.height / 2) < 0.5)
+            // It covers its agents and name.
+            for id in cluster.members { #expect(bounds.contains(layout.points[id]!)) }
+            #expect(bounds.contains(cluster.label))
+            // A crew that fits at full size shows whole.
+            if bounds.width <= viewport.width, bounds.height <= viewport.height {
+                for id in cluster.members {
+                    let p = screen(layout.points[id]!)
+                    #expect(p.x >= 0 && p.x <= viewport.width && p.y >= 0 && p.y <= viewport.height, "\(id) on screen")
+                }
+            }
+        }
+        // A one-agent crew does not zoom past 1.5×.
+        let small = TeamLive.layout(team(3), leadId: "a0", in: viewport, spacing: 104, margin: 76)
+        let target = TeamLive.focus(small.clusters[0], in: small, spacing: 104, viewport: viewport, fit: 1)
+        #expect(target.zoom >= 1 && target.zoom <= 1.5)
+    }
+
+    @Test func crewSummaryForVoiceOver() throws {
+        let rows = [
+            row(agent("everest", nil, role: "ceo"), lead: true),
+            row(agent("mica", "everest", status: "running", role: "engineer")),
+            row(agent("ridge", "everest", role: "engineer")),
+            row(agent("scout", "everest", role: "researcher")),
+        ]
+        let nodes = TeamLive.nodes(rows, waiting: ["ridge"])
+        let layout = TeamLive.layout(rows.map(\.agent), leadId: "everest", in: CGSize(width: 390, height: 700), spacing: 104, margin: 76)
+        let summaries = Dictionary(uniqueKeysWithValues: layout.clusters.map { ($0.crew, TeamLive.crewSummary($0, nodes: nodes)) })
+        #expect(summaries[.build] == "Builders, 2 agents, 1 working, 1 needs you")
+        #expect(summaries[.research] == "Research, 1 agent, all quiet")
+    }
 }
