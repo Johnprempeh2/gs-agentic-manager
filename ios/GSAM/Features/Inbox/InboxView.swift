@@ -40,7 +40,7 @@ struct InboxView: View {
                     Text(model.actionError ?? "")
                 }
         }
-        .task(id: model.filter) { await model.load() }
+        .task(id: model.filter) { await model.loadIfStale() }
         .sensoryFeedback(.impact(weight: .light), trigger: archived)
     }
 

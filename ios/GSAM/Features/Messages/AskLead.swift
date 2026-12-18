@@ -56,7 +56,7 @@ struct AskLeadAccessory: View {
         .sheet(item: $chat, onDismiss: { listens = false }) { conversation in
             AskLeadSheet(conversation: conversation, session: session, onSessionEnded: onSessionEnded, listening: listens)
         }
-        .task { if case .loading = messages.state { await messages.load() } }
+        .task { if case .loading = messages.state { await messages.loadIfStale() } }
     }
 
     private func open(listening: Bool) {

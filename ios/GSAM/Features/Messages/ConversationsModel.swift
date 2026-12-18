@@ -51,7 +51,9 @@ struct CompanyAgents: Equatable, Identifiable, Sendable {
 /// chats, newest first. The lead agent is always listed, like on the website.
 @MainActor
 @Observable
-final class ConversationsModel {
+final class ConversationsModel: FreshLoading {
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
     private(set) var state: LoadState<[Conversation]> = .loading
     /// Agents that can be messaged, per company, for New message.
     private(set) var agents: [CompanyAgents] = []
@@ -121,12 +123,14 @@ final class ConversationsModel {
                 CompanyAgents(company: companies[result.0], agents: result.2.filter { $0.status != "terminated" })
             }
             state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+            freshness.mark()
             Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
+            freshness = Freshness()
             state = .failed(message: error.localizedDescription)
         }
     }

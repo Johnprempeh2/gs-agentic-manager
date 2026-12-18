@@ -34,7 +34,7 @@ extension GSAMClient {
 /// The website's Inbox: tasks John is part of, with what changed since he looked.
 @MainActor
 @Observable
-final class InboxModel {
+final class InboxModel: FreshLoading {
     enum Filter: String, CaseIterable, Identifiable, Sendable {
         case mine, unread, recent
         var id: String { rawValue }
@@ -56,6 +56,9 @@ final class InboxModel {
     @ObservationIgnored let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private var loadedFilter: Filter?
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
+    var freshnessKey: String { "\(filter)" }
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
@@ -137,11 +140,13 @@ final class InboxModel {
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
             loadedFilter = filter
+            freshness.mark("\(filter)")
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
+            freshness = Freshness()
             state = .failed(message: error.localizedDescription)
         }
     }

@@ -100,10 +100,18 @@ enum Spotlight {
 
     /// Live projects across companies; the other domains index as their screens load.
     static func indexProjects(_ session: Session) async {
-        var all: [(company: Company, project: WSProject)] = []
-        for company in session.companies {
-            let projects = (try? await session.client.wsProjects(companyId: company.id)) ?? []
-            all += projects.filter { $0.archivedAt == nil }.map { (company, $0) }
+        let client = session.client
+        // Every company at once, then in the session's order.
+        let perCompany = await withTaskGroup(of: (Int, [WSProject]).self) { group in
+            for (index, company) in session.companies.enumerated() {
+                group.addTask { (index, (try? await client.wsProjects(companyId: company.id)) ?? []) }
+            }
+            var results: [(Int, [WSProject])] = []
+            for await result in group { results.append(result) }
+            return results.sorted { $0.0 < $1.0 }
+        }
+        let all = perCompany.flatMap { index, projects in
+            projects.filter { $0.archivedAt == nil }.map { (company: session.companies[index], project: $0) }
         }
         replace(.projects, with: projects(all))
     }

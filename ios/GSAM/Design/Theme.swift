@@ -305,6 +305,9 @@ actor AvatarCache {
         if let maxSide, max(image.size.width, image.size.height) > maxSide {
             let scale = maxSide / max(image.size.width, image.size.height)
             image = await image.byPreparingThumbnail(ofSize: CGSize(width: image.size.width * scale, height: image.size.height * scale)) ?? image
+        } else {
+            // Decoded here, not on the main thread at first draw.
+            image = await image.byPreparingForDisplay() ?? image
         }
         images[path] = image
         return image

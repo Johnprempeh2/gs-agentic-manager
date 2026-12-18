@@ -204,7 +204,7 @@ struct WeekRecapView: View {
         .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
         .disabled(lead == nil)
         .accessibilityHint("Opens a chat with \"\(WeekRecap.planMessage)\" ready to send")
-        .task { if case .loading = messages.state { await messages.load() } }
+        .task { if case .loading = messages.state { await messages.loadIfStale() } }
     }
 
     /// The card as a picture: a clean branded layout, no controls.

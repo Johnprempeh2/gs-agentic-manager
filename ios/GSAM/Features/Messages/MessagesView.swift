@@ -41,7 +41,7 @@ struct MessagesView: View {
         }
         .onChange(of: model.pendingAgentId) { openPendingChat() }
         .task {
-            await model.load()
+            await model.loadIfStale()
             openPendingChat()
             #if DEBUG
             if DemoMode.opensFirstChat, let first = model.visible.first {

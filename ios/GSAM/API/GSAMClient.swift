@@ -68,13 +68,55 @@ enum GSAMError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Talks to the GSAM API. Holds no state except the address and the token.
+/// GETs on their way, by URL. A second identical GET sent while the first is
+/// out waits for the same answer instead of asking again (Today, Messages
+/// and Inbox all ask for a company's agents at once). Never other methods.
+final class InFlightGETs: @unchecked Sendable {
+    private typealias Answer = Task<(Data, URLResponse), Error>
+    private let lock = NSLock()
+    private var answers: [String: (task: Answer, waiters: Int)] = [:]
+
+    func send(_ request: URLRequest, via transport: HTTPTransport) async throws -> (Data, URLResponse) {
+        guard request.httpMethod == "GET", let key = request.url?.absoluteString else {
+            return try await transport.send(request)
+        }
+        let task: Answer = lock.withLock {
+            if let shared = answers[key] {
+                answers[key]?.waiters += 1
+                return shared.task
+            }
+            let task = Task { try await transport.send(request) }
+            answers[key] = (task, 1)
+            return task
+        }
+        defer { lock.withLock { if answers[key]?.task == task { answers[key] = nil } } }
+        // The request stops only when everyone waiting for it has gone.
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            lock.withLock {
+                guard answers[key]?.task == task else { return }
+                answers[key]?.waiters -= 1
+                if answers[key]?.waiters == 0 { answers[key] = nil; task.cancel() }
+            }
+        }
+    }
+
+    /// How many callers wait for this URL's answer (tests).
+    func waiters(_ url: URL) -> Int {
+        lock.withLock { answers[url.absoluteString]?.waiters ?? 0 }
+    }
+}
+
+/// Talks to the GSAM API. Holds no state except the address, the token and
+/// the GETs on their way.
 struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
     let transport: HTTPTransport
     /// Saved list answers for when the server cannot be reached; nil saves nothing.
     let cache: ResponseCache?
+    let inFlight = InFlightGETs()
 
     init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil) {
         self.baseURL = baseURL
@@ -181,7 +223,7 @@ struct GSAMClient: Sendable {
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else { throw GSAMError.cannotReach }
         var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await transport.send(request)
+        let (data, response) = try await inFlight.send(request, via: transport)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GSAMError.unreadableResponse }
         return data
     }
@@ -299,7 +341,7 @@ struct GSAMClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await transport.send(request)
+            (data, response) = try await inFlight.send(request, via: transport)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -391,13 +433,19 @@ struct GSAMClient: Sendable {
 }
 
 /// GSAM sends dates as ISO 8601, usually with milliseconds.
+/// One formatter of each kind for the app: making one per date was most of
+/// the time spent decoding a long task list. ISO8601DateFormatter is thread-safe.
 enum ISO8601 {
-    static func parse(_ text: String) -> Date? {
+    private nonisolated(unsafe) static let withMilliseconds: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: text) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: text)
+        return formatter
+    }()
+
+    private nonisolated(unsafe) static let plain = ISO8601DateFormatter()
+
+    static func parse(_ text: String) -> Date? {
+        withMilliseconds.date(from: text) ?? plain.date(from: text)
     }
 }
 

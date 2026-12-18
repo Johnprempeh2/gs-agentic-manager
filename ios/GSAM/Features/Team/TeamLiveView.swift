@@ -103,7 +103,7 @@ struct TeamLiveView: View {
         .preferredColorScheme(.dark)
         .task {
             // Chat needs the chats to open an agent's existing conversation.
-            if case .loading = messages.state { await messages.load() }
+            if case .loading = messages.state { await messages.loadIfStale() }
         }
         .task {
             while !Task.isCancelled {

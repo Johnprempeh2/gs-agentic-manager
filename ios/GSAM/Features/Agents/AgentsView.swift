@@ -25,7 +25,7 @@ struct AgentsView: View {
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar { chartToggle }
-                .task { await model.load() }
+                .task { await model.loadIfStale() }
         } else {
             standalone
         }
@@ -61,9 +61,9 @@ struct AgentsView: View {
                 }
         }
         .task {
-            await model.load()
+            await model.loadIfStale()
             // Message needs the chats to open an agent's existing conversation.
-            if case .loading = messages.state { await messages.load() }
+            if case .loading = messages.state { await messages.loadIfStale() }
         }
     }
 

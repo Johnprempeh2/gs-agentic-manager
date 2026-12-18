@@ -27,7 +27,7 @@ struct TaskRow: Equatable, Hashable, Identifiable, Sendable {
 /// what John usually looks for, newest activity first.
 @MainActor
 @Observable
-final class TasksModel {
+final class TasksModel: FreshLoading {
     enum Filter: String, CaseIterable, Identifiable, Sendable {
         case active, mine, blocked, done
 
@@ -80,6 +80,9 @@ final class TasksModel {
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var loadedKey: String?
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
+    var freshnessKey: String { loadKey }
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, defaults: UserDefaults = .standard) {
         self.session = session
@@ -151,12 +154,14 @@ final class TasksModel {
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
             loadedKey = key
+            freshness.mark(key)
             if !board, filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
+            freshness = Freshness()
             state = .failed(message: error.localizedDescription)
         }
     }

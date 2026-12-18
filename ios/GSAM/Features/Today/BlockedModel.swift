@@ -5,7 +5,9 @@ import Observation
 /// How many tasks are blocked across companies, for Today's pulse.
 @MainActor
 @Observable
-final class BlockedModel {
+final class BlockedModel: FreshLoading {
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
     private(set) var total = 0
     private(set) var oldest: Date?
     /// Every blocked task, longest wait first.
@@ -36,10 +38,12 @@ final class BlockedModel {
             items = pairs.flatMap { company, overview in overview.items.map { (company, $0) } }
                 .sorted { ($0.item.waitingSince ?? .distantFuture) < ($1.item.waitingSince ?? .distantFuture) }
             loaded = true
+            freshness.mark()
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
             // Today still shows the rest; the Tasks tab shows the error.
+            freshness = Freshness()
             loaded = true
         }
     }
