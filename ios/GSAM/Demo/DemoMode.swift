@@ -10,6 +10,7 @@ import UIKit
 /// `tour` is the first-run tour over Today; `tourLast` opens on its last card.
 /// `call` is a voice call with Everest, mid-answer.
 /// `agentProfile` opens Everest's profile with a rich week.
+/// `watch` opens Everest's profile, then "Watch it work" on a scripted live run.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
@@ -22,7 +23,7 @@ import UIKit
 /// `explain` opens Needs you with the release card explained by the fake summariser.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -51,6 +52,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensAgentProfile = false
     /// The profile's sample data: a team under Everest, its week and runs.
     nonisolated(unsafe) static var profileDemo = false
+    /// The profile opens "Watch it work" on its scripted run, once.
+    nonisolated(unsafe) static var opensWatch = false
     /// Today opens the "Your week" recap, once, with its sample week.
     nonisolated(unsafe) static var opensWeek = false
     nonisolated(unsafe) static var weekDemo = false
@@ -85,7 +88,7 @@ struct DemoMode {
         case .blocked: .tasks
         case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
-        case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
+        case .agents, .orgChart, .team, .agentProfile, .watch, .search, .searchEmpty: .today
         case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
@@ -110,8 +113,9 @@ struct DemoMode {
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
-        Self.opensAgentProfile = screen == .agentProfile
-        Self.profileDemo = screen == .agentProfile
+        Self.opensAgentProfile = screen == .agentProfile || screen == .watch
+        Self.profileDemo = screen == .agentProfile || screen == .watch
+        Self.opensWatch = screen == .watch
         Self.opensWeek = screen == .week
         Self.weekDemo = screen == .week
         Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")

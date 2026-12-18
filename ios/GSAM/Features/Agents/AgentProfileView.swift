@@ -14,6 +14,7 @@ struct AgentDetailView: View {
     @State private var leadError: String?
     @State private var callStatus: VoiceCallStatus?
     @State private var calling = false
+    @State private var watching = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(row: AgentRow, model: AgentsModel, messages: ConversationsModel, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -61,7 +62,15 @@ struct AgentDetailView: View {
             await model.load()
             await profile.load(current)
         }
-        .task(id: row.id) { await profile.load(row) }
+        .task(id: row.id) {
+            #if DEBUG
+            if DemoMode.opensWatch { DemoMode.opensWatch = false; watching = true }
+            #endif
+            await profile.load(row)
+        }
+        .navigationDestination(isPresented: $watching) {
+            RunWatchView(row: current, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
         .task(id: row.company.id) {
             callStatus = try? await session.client.voiceCallStatus(companyId: row.company.id)
         }
@@ -226,6 +235,30 @@ struct AgentDetailView: View {
     private func nowSection(_ row: AgentRow) -> some View {
         let now = row.tasks.filter { $0.task.status == "in_progress" || $0.isWorking }
         return ProfileSection(title: "Now", symbol: "bolt.fill") {
+            if row.agent.isWorking {
+                Button { watching = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.subheadline.weight(.bold))
+                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                            .foregroundStyle(GS.live)
+                            .accessibilityHidden(true)
+                        Text("Watch it work")
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.foreground)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(GS.mutedForeground)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.live.opacity(0.10)))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows \(row.agent.name)'s run live, step by step")
+            }
             if now.isEmpty {
                 Text(row.isPaused ? "Paused. It takes no new work." : row.tasks.isEmpty ? "Nothing assigned right now." : "\(row.tasks.count) open task\(row.tasks.count == 1 ? "" : "s"), none started.")
                     .font(GS.font(.subheadline))

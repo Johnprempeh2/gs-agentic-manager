@@ -37,7 +37,7 @@ struct DecisionsView: View {
                 if model.phoneCards.count >= 2 {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showsTriage = true } label: {
-                            Label("Triage", systemImage: "rectangle.stack")
+                            Label("One at a time", systemImage: "rectangle.stack")
                         }
                         .accessibilityHint("Decide one card at a time")
                     }
@@ -272,6 +272,12 @@ struct DecisionCardView: View {
         isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
     }
 
+    /// The collapsed action row, whose Details button is the one way to open;
+    /// the header chevron shows only when that button does not.
+    private var showsDetailsButton: Bool {
+        !isExpanded && card.atDesk == nil && (card.primaryAction != nil || card.notNowAction != nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // The tile: what it is and what is asked, one tap to open.
@@ -305,7 +311,7 @@ struct DecisionCardView: View {
 
             if isExpanded {
                 details
-            } else if card.atDesk == nil, card.primaryAction != nil || card.notNowAction != nil {
+            } else if showsDetailsButton {
                 // One tap decides or snoozes; the rest is behind Details.
                 row {
                     if let primary = card.primaryAction { primaryButton(primary) }
@@ -368,10 +374,12 @@ struct DecisionCardView: View {
                     .lineLimit(isLarge ? nil : 1)
             }
             if isLarge { Spacer(minLength: 0) }
-            Image(systemName: "chevron.down")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(GS.mutedForeground)
-                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            if !showsDetailsButton {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            }
         }
     }
 

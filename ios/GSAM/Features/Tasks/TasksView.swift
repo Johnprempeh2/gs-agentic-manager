@@ -104,10 +104,9 @@ struct TasksView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
-                ToolbarItem(placement: .topBarTrailing) { layoutMenu }
+                // New task is the button by the thumb; no second one up here.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingNewTask = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New task")
+                    layoutMenu
                         #if DEBUG
                         .onAppear {
                             if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }

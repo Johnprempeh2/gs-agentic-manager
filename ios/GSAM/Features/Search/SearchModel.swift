@@ -49,7 +49,7 @@ struct SearchHit: Identifiable, Equatable {
         var title: String {
             switch self {
             case .decision: "Decisions"
-            case .chat: "Chats"
+            case .chat: "Messages"
             case .agent: "Agents"
             case .task: "Tasks"
             case .project: "Projects"

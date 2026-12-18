@@ -98,6 +98,9 @@ struct TeamLiveView: View {
             .navigationDestination(for: TaskRow.self) { row in
                 TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
             }
+            .navigationDestination(for: RunWatchRoute.self) { route in
+                RunWatchView(row: route.row, messages: messages, session: session, onSessionEnded: onSessionEnded)
+            }
             .navigationDestination(for: Conversation.self) { conversation in
                 ChatView(
                     model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
@@ -340,8 +343,8 @@ private struct TeamLiveStar: View {
                 }
             }
             .frame(width: 136)
-            // Dimmed, not faded out: the name still reads at about 3:1.
-            .opacity(node.activity == .paused ? 0.6 : 1)
+            // Dimmed, not faded out: the name stays readable for low vision.
+            .opacity(node.activity == .paused ? 0.75 : 1)
             .saturation(node.activity == .paused ? 0 : 1)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .contentShape(Rectangle())
@@ -444,7 +447,18 @@ private struct TeamLiveCard: View {
                     Label("Chat", systemImage: "bubble.left.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(GSPrimaryButtonStyle())
-                if let task = openTask {
+                if node.activity == .working {
+                    NavigationLink(value: RunWatchRoute(row: row)) {
+                        Label("Watch", systemImage: "dot.radiowaves.left.and.right")
+                            .font(GS.font(.body, .semibold))
+                            .foregroundStyle(GS.foreground)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Watch it work")
+                    .accessibilityHint("Shows \(row.agent.name)'s run live, step by step")
+                } else if let task = openTask {
                     NavigationLink(value: task) {
                         Label("Open task", systemImage: "arrow.up.right")
                             .font(GS.font(.body, .semibold))

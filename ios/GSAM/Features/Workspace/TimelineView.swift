@@ -303,7 +303,9 @@ struct WSTimelineView<Item: Equatable & Identifiable & Sendable>: View where Ite
     private var summary: some View {
         let counts = TimelineSummary(entries.map(\.item), now: now)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            // One per row at accessibility sizes, so the labels do not break mid-word.
+            let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            row {
                 stat(counts.onTrack, .onTrack)
                 stat(counts.atRisk, .atRisk)
                 stat(counts.late, .late(days: 1), label: "Late")
@@ -414,6 +416,8 @@ struct WSTimelineView<Item: Equatable & Identifiable & Sendable>: View where Ite
             }
         }
         .frame(width: scale.width, height: axisHeight)
+        // Week numbers a week apart overlap past this size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityHidden(true)
     }
 

@@ -13,6 +13,7 @@ struct ReviewView: View {
     @State private var asksChanges = false
     @State private var quickLook: URL?
     @State private var link: AppLink?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -219,7 +220,9 @@ struct ReviewView: View {
     @ViewBuilder
     private var verdictBar: some View {
         if let card = model.card, model.canDecide {
-            HStack(spacing: 10) {
+            // Stacked at accessibility sizes, so neither label breaks mid-word.
+            let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            row {
                 if card.requestChangesAction != nil {
                     Button { asksChanges = true } label: {
                         Text("Request changes")
