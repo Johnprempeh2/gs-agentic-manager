@@ -191,6 +191,14 @@ struct TodayView: View {
 
     // MARK: Header
 
+    /// Never "All quiet" when GSAM could not be reached: zero then means unknown.
+    private var briefSentence: String {
+        if case .failed = decisions.state {
+            return "Could not reach GSAM, so this may be out of date. Pull down to try again."
+        }
+        return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total, unread: messages.unreadCount)
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !typeSize.isAccessibilitySize {
@@ -203,7 +211,7 @@ struct TodayView: View {
                 .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
                 .foregroundStyle(GS.foreground)
             }
-            Text(TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total, unread: messages.unreadCount))
+            Text(briefSentence)
                 .font(GS.font(.body, .medium))
                 .foregroundStyle(GS.mutedForeground)
                 .contentTransition(.numericText())

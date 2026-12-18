@@ -256,7 +256,7 @@ struct OutboxStatusLabel: View {
                 .accessibilityHint("Touch and hold to send now or delete")
         case let .unsendable(reason):
             Button { showingReason = true } label: {
-                Label("Couldn't send", systemImage: "exclamationmark.circle.fill")
+                Label("Couldn't send · Details", systemImage: "exclamationmark.circle.fill")
                     .font(GS.font(.caption, .semibold))
                     .foregroundStyle(GS.destructive)
                     .frame(minHeight: 44)

@@ -328,8 +328,8 @@ private struct TeamLiveStar: View {
                 }
             }
             .frame(width: 136)
-            // Dimmed, not faded out: the name still reads at about 3:1.
-            .opacity(node.activity == .paused ? 0.6 : 1)
+            // Dimmed, not faded out: the name stays readable for low vision.
+            .opacity(node.activity == .paused ? 0.75 : 1)
             .saturation(node.activity == .paused ? 0 : 1)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .contentShape(Rectangle())
