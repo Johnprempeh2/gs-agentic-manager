@@ -321,25 +321,34 @@ struct NewMessageSheet: View {
 }
 
 /// The emerald (day) or lime (night) filled button the website uses for the yes.
+/// Disabled, it turns muted with muted text and a hairline, rather than fading
+/// the lime away, so it stays readable in dark mode (APP-15).
 struct GSPrimaryButtonStyle: ButtonStyle {
     enum Kind { case rounded, capsule }
     var shape: Kind = .rounded
     @Environment(\.isEnabled) private var isEnabled
 
+    static func colors(enabled: Bool) -> (fill: Color, text: Color) {
+        enabled ? (GS.primary, GS.primaryForeground) : (GS.muted, GS.mutedForeground)
+    }
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let colors = Self.colors(enabled: isEnabled)
+        return configuration.label
             .font(GS.font(.body, .semibold))
-            .foregroundStyle(GS.primaryForeground)
+            .foregroundStyle(colors.text)
             .padding(.horizontal, shape == .rounded ? 16 : 0)
             .frame(minHeight: shape == .rounded ? 44 : nil)
             .background {
                 if shape == .capsule {
-                    Capsule().fill(GS.primary)
+                    Capsule().fill(colors.fill)
+                        .overlay { if !isEnabled { Capsule().strokeBorder(GS.border) } }
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.primary)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(colors.fill)
+                        .overlay { if !isEnabled { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border) } }
                 }
             }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+            .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
