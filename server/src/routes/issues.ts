@@ -336,12 +336,14 @@ import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
 import {
   formatAttachmentSize,
   GENERIC_ATTACHMENT_CONTENT_TYPES,
+  isAllowedContentType,
   isInlineAttachmentContentType,
   MAX_ATTACHMENT_BYTES,
   normalizeContentType,
   normalizeUploadAttachmentContentType,
   SVG_CONTENT_TYPE,
 } from "../attachment-types.js";
+import { sanitizeSvgBuffer } from "./assets.js";
 import { queueIssueAssignmentWakeup } from "../services/issue-assignment-wakeup.js";
 import {
   isExplicitResumeCapableStatus,
@@ -21938,10 +21940,28 @@ export function issueRoutes(
       const contentType = normalizeUploadAttachmentContentType({
         contentType: file.mimetype,
         originalFilename: file.originalname,
+        inferCommonExtensions: true,
+        isAllowedContentType: (candidate) =>
+          candidate === SVG_CONTENT_TYPE || isAllowedContentType(candidate),
       });
+      if (contentType !== SVG_CONTENT_TYPE && !isAllowedContentType(contentType)) {
+        res.status(422).json({
+          error: `Unsupported file type: ${contentType || "unknown"}`,
+        });
+        return;
+      }
       if (file.buffer.length <= 0) {
         res.status(422).json({ error: "Attachment is empty" });
         return;
+      }
+      let fileBody = file.buffer;
+      if (contentType === SVG_CONTENT_TYPE) {
+        const sanitized = sanitizeSvgBuffer(file.buffer);
+        if (!sanitized || sanitized.length <= 0) {
+          res.status(422).json({ error: "SVG could not be sanitized" });
+          return;
+        }
+        fileBody = sanitized;
       }
 
       const parsedMeta = createIssueAttachmentMetadataSchema.safeParse(
@@ -21961,7 +21981,7 @@ export function issueRoutes(
         namespace: `issues/${issueId}`,
         originalFilename: file.originalname || null,
         contentType,
-        body: file.buffer,
+        body: fileBody,
       });
 
       let attachment: Awaited<ReturnType<typeof svc.createAttachment>>;
@@ -22725,20 +22745,19 @@ export function issueRoutes(
     );
     res.setHeader("Cache-Control", "private, max-age=60");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (responseContentType === SVG_CONTENT_TYPE) {
-      res.setHeader(
-        "Content-Security-Policy",
-        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
-      );
+    // SVG and other non-inline types are sandboxed downloads (upstream #25881).
+    const isHtml = HTML_CONTENT_TYPES.has(responseContentType);
+    const inlineSafe = isInlineAttachmentContentType(responseContentType);
+    if (!inlineSafe && !isHtml) {
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
     }
     // Agent-made pages (mock-ups, reports, calculators) open in the browser
     // inside an opaque-origin sandbox: scripts run, but the page cannot read
     // the app's cookies or storage, submit forms, or call the network.
-    const isHtml = HTML_CONTENT_TYPES.has(responseContentType);
     if (isHtml) res.setHeader("Content-Security-Policy", HTML_ATTACHMENT_CSP);
     const disposition = parseBooleanQuery(req.query.download)
       ? "attachment"
-      : isHtml || isInlineAttachmentContentType(responseContentType)
+      : isHtml || inlineSafe
         ? "inline"
         : "attachment";
     res.setHeader(
