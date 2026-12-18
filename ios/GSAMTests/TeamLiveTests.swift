@@ -62,10 +62,10 @@ import Testing
     }
 
     @discardableResult
-    func checkLayout(_ members: [Agent], lead: String = "a0", seed: UInt64 = 0) -> TeamLive.Layout {
+    func checkLayout(_ members: [Agent], lead: String = "a0", links: [TeamLive.Link] = [], seed: UInt64 = 0) -> TeamLive.Layout {
         let bounds = CGSize(width: 390, height: 700)
         let spacing: CGFloat = 104, margin: CGFloat = 76
-        let layout = TeamLive.layout(members, leadId: lead, in: bounds, spacing: spacing, margin: margin, seed: seed)
+        let layout = TeamLive.layout(members, leadId: lead, links: links, in: bounds, spacing: spacing, margin: margin, seed: seed)
         #expect(layout.points.count == members.count, "everyone placed, orphans too")
         #expect(layout.size.width >= bounds.width && layout.size.height >= bounds.height)
         for point in layout.points.values {
@@ -181,6 +181,74 @@ import Testing
         #expect(together == [["flint", "quartz"], ["keystone", "quartz"]])
         // One line per pair.
         #expect(Set(links.map { [$0.from, $0.to].sorted() }).count == links.count)
+    }
+
+    /// The demo company: its agents and its team chats, as the app gets them.
+    func demo() throws -> (agents: [Agent], chats: [Conversation]) {
+        let agents = try GSAMClient.decoder.decode([Agent].self, from: Data(#require(DemoTeam.body(path: "/agents")).utf8))
+        let summaries = try GSAMClient.decoder.decode([TeamChatSummary].self, from: Data(#require(DemoTeam.body(path: "/team-chats")).utf8))
+        return (agents, summaries.map { chat($0.title, .group, $0.members.map(\.id)) })
+    }
+
+    /// Pairs of straight lines that cross, leaving out pairs that share an agent.
+    func crossings(_ links: [TeamLive.Link], _ points: [String: CGPoint]) -> Int {
+        func side(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+        let segments = links.compactMap { link in points[link.from].flatMap { a in points[link.to].map { (link, a, $0) } } }
+        var count = 0
+        for i in segments.indices {
+            for j in segments.indices where j > i {
+                let (l, a, b) = segments[i], (m, c, d) = segments[j]
+                guard Set([l.from, l.to]).isDisjoint(with: [m.from, m.to]) else { continue }
+                if side(a, b, c) * side(a, b, d) < 0, side(c, d, a) * side(c, d, b) < 0 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    @Test func demoMapHasFewCrossingLines() throws {
+        let (agents, chats) = try demo()
+        let links = TeamLive.links(agents, chats: chats)
+        let layout = checkLayout(agents, lead: "ag1", links: links)
+        let shown = TeamLive.shown(links, in: layout, selected: nil)
+        let drawn = crossings(shown, layout.points)
+        print("TEAMLIVE crossings shown=\(drawn) all=\(crossings(links, layout.points)) links=\(shown.count)/\(links.count)")
+        // Before lines between crews waited for a tap and agents sat by who
+        // they work with: 167 crossings. Now 5.
+        #expect(drawn <= 8)
+        // Every manager line stays; lines between crews wait for a tap.
+        #expect(shown.filter { $0.kind == .manager }.count == links.filter { $0.kind == .manager }.count)
+        #expect(shown.count < links.count)
+        // Selecting an agent brings back all of its lines.
+        let mine = TeamLive.shown(links, in: layout, selected: "ag8").filter { $0.from == "ag8" || $0.to == "ag8" }
+        #expect(mine.count == links.filter { $0.from == "ag8" || $0.to == "ag8" }.count)
+    }
+
+    @Test func crewNamesSitOutsideTheirCrew() throws {
+        let (agents, chats) = try demo()
+        for (members, links) in [(agents, TeamLive.links(agents, chats: chats)), (greatstone(), []), (team(30), [])] {
+            let layout = checkLayout(members, lead: members[0].id, links: links)
+            for cluster in layout.clusters {
+                let spots = cluster.members.compactMap { layout.points[$0] }
+                let center = CGPoint(x: spots.map(\.x).reduce(0, +) / CGFloat(spots.count), y: spots.map(\.y).reduce(0, +) / CGFloat(spots.count))
+                let reach = spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0
+                #expect(hypot(cluster.label.x - center.x, cluster.label.y - center.y) >= reach - 0.5, "\(cluster.crew.title) name outside its crew")
+                // On the side facing away from the lead.
+                let out = (center.x - layout.center.x) * (cluster.label.x - center.x) + (center.y - layout.center.y) * (cluster.label.y - center.y)
+                #expect(out > 0, "\(cluster.crew.title) name faces out")
+            }
+        }
+    }
+
+    @Test func demoMapIsTheSameEveryTime() throws {
+        let (agents, chats) = try demo()
+        let bounds = CGSize(width: 390, height: 700)
+        let links = TeamLive.links(agents, chats: chats)
+        let a = TeamLive.layout(agents, leadId: "ag1", links: links, in: bounds, spacing: 104, margin: 76)
+        #expect(a == TeamLive.layout(agents, leadId: "ag1", links: links, in: bounds, spacing: 104, margin: 76))
+        // Nor the order the server sends agents and chats in.
+        let shuffled = TeamLive.links(agents.reversed(), chats: chats.reversed())
+        #expect(a == TeamLive.layout(agents.reversed(), leadId: "ag1", links: shuffled, in: bounds, spacing: 104, margin: 76))
+        #expect(TeamLive.shown(links, in: a, selected: nil) == TeamLive.shown(links, in: a, selected: nil))
     }
 
     @Test func partnersInTheLabel() {
