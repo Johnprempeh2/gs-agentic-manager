@@ -111,7 +111,7 @@ struct DecisionExplainBox: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Explains this decision on your iPhone")
+            .accessibilityHint("Explains this decision on your \(UIDevice.current.model)")
             if case .failed = explain.phase {
                 CatchUpQuietFailure(message: "Couldn't explain this one", onDone: explain.dismiss)
             }
@@ -139,7 +139,7 @@ struct DecisionExplainBox: View {
                     .contentTransition(reduceMotion ? .identity : .opacity)
             }
             HStack {
-                Label(done ? "Explained on your iPhone" : "Explaining on your iPhone…", systemImage: "sparkles")
+                Label(done ? "Explained on your \(UIDevice.current.model)" : "Explaining on your \(UIDevice.current.model)…", systemImage: "sparkles")
                     .font(GS.font(.caption2))
                     .foregroundStyle(GS.mutedForeground)
                 Spacer(minLength: 0)
