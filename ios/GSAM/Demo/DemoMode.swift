@@ -22,10 +22,11 @@ import UIKit
 /// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
 /// `smartReplies` opens Everest's chat with replies written by the fake summariser.
 /// `explain` opens Needs you with the release card explained by the fake summariser.
+/// `feedback` is Today with "Report a problem" open over it, as after a shake.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -75,6 +76,8 @@ struct DemoMode {
     nonisolated(unsafe) static var catchUpDemo = false
     /// The first decision opens and explains itself.
     nonisolated(unsafe) static var explainDemo = false
+    /// Today opens "Report a problem", once.
+    nonisolated(unsafe) static var opensFeedback = false
 
     let screen: Screen
 
@@ -91,7 +94,7 @@ struct DemoMode {
         case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .today, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -102,6 +105,7 @@ struct DemoMode {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
+        Self.opensFeedback = screen == .feedback
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart

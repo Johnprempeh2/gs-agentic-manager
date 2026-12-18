@@ -27,6 +27,7 @@ struct SettingsView: View {
     @State private var checkResult: String?
     @State private var confirmingSignOut = false
     @State private var showsTour = false
+    @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
 
     var body: some View {
         NavigationStack {
@@ -114,6 +115,21 @@ struct SettingsView: View {
                 }
 
                 Section("Today") { MeetingsSettingsToggle() }
+
+                Section {
+                    Button {
+                        ReportProblem.shared.open()
+                    } label: {
+                        Label("Report a problem", systemImage: "ladybug")
+                    }
+                    Toggle(isOn: $shakeToReport) {
+                        Label("Shake to report", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                    }
+                } header: {
+                    Text("Problems")
+                } footer: {
+                    Text("Sends your lead a task with a screenshot and the app's details. Shake the phone anywhere to start one.")
+                }
 
                 Section {
                     Button {
