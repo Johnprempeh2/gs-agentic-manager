@@ -690,9 +690,17 @@ tests, the database backup before the switch, and the rollback command.
 
   ```sh
   node scripts/greatstone-release-queue.mjs enqueue main "Decisions in the sidebar"   # or an rc-* tag, or a commit sha on main
+  node scripts/greatstone-release-queue.mjs enqueue main --issue GRE-123              # also post the outcome on GRE-123
   node scripts/greatstone-release-queue.mjs status                                    # main on GitHub, the running request, the queue, results
   node scripts/greatstone-release-queue.mjs cancel rq-1a2b3c
   ```
+
+  With `--issue`, the worker posts one comment on that issue when the
+  request ends (released, failed, cancelled, skipped, or released with another
+  request): the outcome, the live tag or the reason, and the log. It is posted
+  with `resume: true`, so the issue's assignee is woken (without it on a status
+  live will not resume, such as `in_review`). A post that fails does not change
+  the outcome; the next worker tries again, three times at most.
 
 - Keystone (the release manager agent): the same API as the page,
   `POST /api/companies/:companyId/releases/queue` with

@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { coveringItem, nextBatch, proposeTitle, refProblem, releasingItem } from "./greatstone-release-queue.mjs";
+import { coveringItem, nextBatch, outcomeComment, proposeTitle, refProblem, releasingItem } from "./greatstone-release-queue.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const queueScript = join(scriptsDir, "greatstone-release-queue.mjs");
@@ -110,7 +110,8 @@ async function sandbox(t, { running = () => 0, liveRuns = null, issues = {} } = 
   };
 
   // `calls` records what the worker asked of live, with whether runs were held at the time.
-  const fake = { draining: false, events: [], running, issues, cancelled: new Set(), calls: [] };
+  // `failComments`: issues whose comment posts fail (503).
+  const fake = { draining: false, events: [], running, issues, cancelled: new Set(), calls: [], failComments: new Set() };
   const defaultRuns = () => Array.from({ length: fake.running() }, (_, i) => ({ id: `r${i}`, status: "running", agentId: "a1", agentName: "Ann", issueId: null }));
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -145,6 +146,10 @@ async function sandbox(t, { running = () => 0, liveRuns = null, issues = {} } = 
     if ((m = /^\/api\/issues\/([^/]+)\/comments$/.exec(req.url)) && req.method === "POST") {
       // As live: `resume: true` only on a status that can resume (isExplicitResumeCapableStatus).
       const status = fake.issues[m[1]]?.status;
+      if (fake.failComments.has(m[1])) {
+        record("comment-failed", { issueId: m[1], body });
+        return send({ error: "live is restarting" }, 503);
+      }
       if (body?.resume === true && status && !["done", "cancelled", "blocked", "todo", "in_progress"].includes(status)) {
         record("comment-refused", { issueId: m[1], body });
         return send({ error: "Issue is not resumable through comment follow-up intent" }, 409);
@@ -656,4 +661,144 @@ test("releasing and covers: what the preview guard and the daily candidate ask t
   const covered = box.cli(["covers", "rc-2026-10-25.9"]);
   assert.equal(covered.status, 0, covered.stderr);
   assert.equal(covered.stdout.trim(), `Covered: ${a.id} is releasing ${newer.slice(0, 9)} (rc-2026-10-25.10), which includes rc-2026-10-25.9 (${older.slice(0, 9)}). The queue's preview covers it; skip this preview.`);
+});
+
+// GRE-9139 (18 Dec): John's 14:22 release stopped at 15:35 and no one knew
+// until he asked at 15:59. A request made with --issue now posts its outcome
+// on that issue, once, with `resume: true`, after the outcome is recorded.
+const outcomes = (box, issue) => box.fake.calls.filter((c) => c.what === "comment" && c.issueId === issue);
+
+test("--issue: enqueue stores the issue, status --json shows it, and a value that is not an issue is refused (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  const a = enqueue(box, "main", "Change", "--issue", "GRE-123");
+  assert.equal(a.issue, "GRE-123");
+  const plain = enqueue(box, "main");
+  assert.equal(plain.issue, null);
+  const status = JSON.parse(box.cli(["status", "--json"]).stdout);
+  assert.deepEqual(status.queued.map((i) => [i.id, i.issue, i.notice]), [[a.id, "GRE-123", null], [plain.id, null, null]]);
+  assert.match(box.cli(["status"]).stdout, new RegExp(`queued:  ${a.id} main "Change" \\(by cli:\\S+, \\S+, outcome on GRE-123\\)`));
+  assert.match(box.cli(["enqueue", "main", "--issue", "GRE-1/../x"]).stderr, /is not an issue: give an identifier such as GRE-123/);
+  assert.equal(box.state().items.length, 2);
+});
+
+test("released: one comment on the issue with resume, the live tag and the log; never posted twice (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  const head = box.merge("change");
+  const a = enqueue(box, "main", "Change", "--issue", "GRE-123");
+  const { code, out } = await box.worker().done;
+  assert.equal(code, 0, out);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.equal(item.status, "released");
+  const [posted, ...more] = outcomes(box, "GRE-123");
+  assert.equal(more.length, 0);
+  assert.equal(posted.body.resume, true);
+  assert.equal(posted.body.body, [
+    `Release request ${a.id} for main (${head.slice(0, 9)}) was released.`,
+    "Live now runs live-2026-10-18.9.",
+    "Roll back with: `scripts/greatstone-release.sh live-2026-10-18.8`",
+    `Log: \`${item.log}\``,
+  ].join("\n\n"));
+  // Posted after the outcome was recorded, with runs back on.
+  assert.equal(posted.draining, false);
+  assert.deepEqual([item.notice.attempts, !!item.notice.postedAt], [1, true]);
+  assert.match(readFileSync(item.log, "utf8"), /outcome on GRE-123: posted, the assignee is woken/);
+  assert.equal((await box.worker().done).code, 0);
+  assert.equal(outcomes(box, "GRE-123").length, 1, "a later worker does not post it again");
+});
+
+test("failed, cancelled and skipped each post one comment with the reason (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  // Skipped: live already runs it.
+  const skipped = enqueue(box, box.first, "--issue", "GRE-3");
+  // Failed: GitHub is red on main.
+  const red = box.merge("red");
+  writeFileSync(join(box.root, "gh-gate"), `${red} 1\n`);
+  const failed = enqueue(box, "main", "Red", "--issue", "GRE-1");
+  // Cancelled while it waited: the CLI posts nothing, the next worker does.
+  const cancelled = enqueue(box, red, "--issue", "GRE-2");
+  assert.equal(box.cli(["cancel", cancelled.id, "--by", "user:john"]).status, 0);
+  assert.equal(box.fake.calls.length, 0);
+  const { code, out } = await box.worker().done;
+  assert.equal(code, 0, out);
+  const byId = Object.fromEntries(box.state().items.map((i) => [i.id, i]));
+  assert.deepEqual([byId[skipped.id].status, byId[failed.id].status, byId[cancelled.id].status], ["skipped", "failed", "cancelled"]);
+  const one = (issue) => {
+    const list = outcomes(box, issue);
+    assert.equal(list.length, 1, `${issue}: ${JSON.stringify(list)}`);
+    assert.equal(list[0].body.resume, true);
+    return list[0].body.body;
+  };
+  assert.equal(one("GRE-3"), `Release request ${skipped.id} for ${box.first} (${box.first.slice(0, 9)}) was skipped.\n\nReason: live already runs ${box.first.slice(0, 9)}; nothing to release\n\nLog: \`${byId[skipped.id].log}\``);
+  assert.match(one("GRE-1"), new RegExp(`^Release request ${failed.id} for main \\(${red.slice(0, 9)}\\) failed\\.\n\nReason: GitHub: Fork CI failed on ${red.slice(0, 9)}: Tests \\(server 3/6\\) \\(failure\\)\n\nLog: `));
+  assert.match(one("GRE-2"), new RegExp(`^Release request ${cancelled.id} for ${red} was cancelled\\.\n\nReason: cancelled by user:john\n\nLog: `));
+});
+
+test("a request merged into another posts that request's outcome; a request with no issue posts nothing (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  box.merge("change");
+  const a = enqueue(box, "main", "First", "--issue", "GRE-1");
+  const b = enqueue(box, "main", "Second", "--issue", "GRE-2");
+  const c = enqueue(box, "main", "Third");
+  const { code, out } = await box.worker().done;
+  assert.equal(code, 0, out);
+  const byId = Object.fromEntries(box.state().items.map((i) => [i.id, i]));
+  assert.deepEqual([byId[b.id].status, byId[c.id].status], ["merged", "merged"]);
+  assert.equal(outcomes(box, "GRE-1").length, 1);
+  const [merged] = outcomes(box, "GRE-2");
+  assert.match(merged.body.body, new RegExp(`^Release request ${b.id} for main \\([0-9a-f]{9}\\) joined ${a.id}, which was released\\.\n\nLive now runs live-2026-10-18\\.9\\.`));
+  assert.match(merged.body.body, new RegExp(`Log: \`${byId[a.id].log}\`$`));
+  // Three requests, two issues: nothing else is posted, and the request with no issue has no notice.
+  assert.equal(box.fake.calls.filter((x) => x.what.startsWith("comment")).length, 2);
+  assert.equal(byId[c.id].notice, null);
+  assert.equal(outcomeComment({ id: "rq-1", ref: "main", status: "failed", commit: null, reason: "x\ny", log: null }), "Release request rq-1 for main failed.\n\nReason: x y");
+});
+
+test("a comment that fails leaves the outcome recorded, the worker goes on, and the next worker tries again (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  box.merge("change");
+  box.fake.failComments.add("GRE-1");
+  const a = enqueue(box, "main", "Change", "--issue", "GRE-1");
+  const b = enqueue(box, box.first, "--issue", "GRE-2");
+  const { code, out } = await box.worker().done;
+  assert.equal(code, 0, out);
+  let byId = Object.fromEntries(box.state().items.map((i) => [i.id, i]));
+  assert.equal(byId[a.id].status, "released");
+  assert.equal(byId[a.id].liveTag, "live-2026-10-18.9");
+  assert.deepEqual([byId[a.id].notice.attempts, byId[a.id].notice.postedAt], [1, null]);
+  assert.match(byId[a.id].notice.note, /^the comment failed \(503 /);
+  assert.match(readFileSync(byId[a.id].log, "utf8"), /outcome on GRE-1: the comment failed \(503 /);
+  // The worker went on to the next request and told its issue.
+  assert.equal(byId[b.id].status, "skipped");
+  assert.equal(outcomes(box, "GRE-2").length, 1);
+
+  // Live is back: the next worker posts it, once.
+  box.fake.failComments.clear();
+  assert.equal((await box.worker().done).code, 0);
+  byId = Object.fromEntries(box.state().items.map((i) => [i.id, i]));
+  assert.equal(outcomes(box, "GRE-1").length, 1);
+  assert.deepEqual([byId[a.id].status, byId[a.id].notice.attempts, !!byId[a.id].notice.postedAt], ["released", 2, true]);
+  assert.equal(outcomes(box, "GRE-2").length, 1);
+});
+
+test("a comment that keeps failing is tried at most three times (GRE-9139)", async (t) => {
+  const box = await sandbox(t);
+  box.fake.failComments.add("GRE-1");
+  const a = enqueue(box, box.first, "--issue", "GRE-1");
+  for (let n = 0; n < 4; n += 1) assert.equal((await box.worker().done).code, 0);
+  assert.equal(box.fake.calls.filter((c) => c.what === "comment-failed").length, 3);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.deepEqual([item.status, item.notice.attempts, item.notice.postedAt], ["skipped", 3, null]);
+});
+
+test("an issue live will not resume by comment (in_review) still gets the outcome, without resume (GRE-9139)", async (t) => {
+  const box = await sandbox(t, { issues: { "GRE-5": { identifier: "GRE-5", status: "in_review", assigneeAgentId: "keystone" } } });
+  const a = enqueue(box, box.first, "--issue", "GRE-5");
+  assert.equal((await box.worker().done).code, 0);
+  assert.equal(box.fake.calls.filter((c) => c.what === "comment-refused").length, 1);
+  const [posted, ...more] = outcomes(box, "GRE-5");
+  assert.equal(more.length, 0);
+  assert.equal(posted.body.resume, undefined);
+  assert.match(posted.body.body, /was skipped\./);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.match(item.notice.note, /^posted without resume/);
 });
