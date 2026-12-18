@@ -8809,6 +8809,24 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/daily-brief/open",
+  tags: ["inbox"],
+  summary: "The caller opened the phone app: record it and return today's brief (needs you, finished since the last open, stuck); brief is null when dismissed today",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/daily-brief/dismiss",
+  tags: ["inbox"],
+  summary: "Hide the caller's daily brief until their next local day",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/weekly-report",
   tags: ["inbox"],

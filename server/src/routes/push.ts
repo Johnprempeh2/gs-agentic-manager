@@ -6,6 +6,7 @@ import { companies } from "@greatstone/db";
 import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";
 import { updateNotificationPreferencesSchema, type UpdateNotificationPreferences } from "@greatstone/shared";
+import { dailyBriefService } from "../services/daily-brief.js";
 import { morningSummaryService } from "../services/morning-summary.js";
 import { notificationPreferencesService } from "../services/notification-preferences.js";
 import { pushNotificationService } from "../services/push-notifications.js";
@@ -43,6 +44,7 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
   const router = Router();
   const preferences = notificationPreferencesService(db);
   const morningSummaries = morningSummaryService(db);
+  const dailyBriefs = dailyBriefService(db);
 
   // The morning summary as a page: what needs you, what got done, what is stuck.
   // `?window=day` counts from the start of the person's day (the evening wrap-up).
@@ -51,6 +53,23 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
     const userId = boardUserId(req, res, companyId);
     if (!userId) return;
     res.json(await morningSummaries.build(companyId, userId, new Date(), req.query.window === "day" ? "day" : "24h"));
+  });
+
+  // The daily brief on the phone (GRE-9022). Opening records "last opened";
+  // the brief counts what finished since the open before today's first.
+  router.post("/companies/:companyId/daily-brief/open", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    res.json(await dailyBriefs.open(companyId, userId));
+  });
+
+  // Hide the daily brief until the person's next local day.
+  router.post("/companies/:companyId/daily-brief/dismiss", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    res.json(await dailyBriefs.dismiss(companyId, userId));
   });
 
   // What this person wants to hear about, and when. Their own choices only.

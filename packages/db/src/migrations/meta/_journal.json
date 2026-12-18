@@ -3109,6 +3109,13 @@
       "when": 1797503450420,
       "tag": "0445_chats_layer",
       "breakpoints": true
+    },
+    {
+      "idx": 446,
+      "version": "7",
+      "when": 1797548464237,
+      "tag": "0446_daily_brief_last_open",
+      "breakpoints": true
     }
   ]
 }
