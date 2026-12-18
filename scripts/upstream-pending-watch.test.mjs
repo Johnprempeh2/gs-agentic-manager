@@ -96,6 +96,44 @@ test("--watch-diff names a watch line on the GRE-82 branch that the checkout dro
   }
 });
 
+test("--watch-diff keys decided lines by PR number: a later decision here replaces the GRE-82 line", () => {
+  const { dir } = fixture();
+  try {
+    // The GRE-82 branch keeps the old decision; main has Beacon's later one (PR #1564, 18 Dec).
+    const old = "decided #23284 2026-12-08 wait GRE-7784 old answer";
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), `#23284 2026-12-01 watched\n${old}\ndecided #23300 2026-12-10 port GRE-2 later\n`);
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    git(dir, "branch", "log");
+    const diff = () => spawnSync("bash", [SCRIPT, "--upstream", "refs/upstream/nope", "--watch-diff", "log"], { cwd: dir, encoding: "utf8" });
+    // Here: a later decision for #23284, an earlier one for #23300, and the #23284 watch line with a new reason.
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "#23284 2026-12-01 reason changed\ndecided #23284 2026-12-16 not-ours GRE-7784 new answer\ndecided #23300 2026-12-09 wait GRE-2 earlier\n",
+    );
+    let r = diff();
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(
+      r.stdout,
+      "#23284 2026-12-01 watched\ndecided #23300 2026-12-10 port GRE-2 later\nWatch lines missing: 2\n",
+    );
+    // The same date with a different decision counts as present; a PR with no decided line here does not.
+    writeFileSync(
+      join(dir, "doc/upstream-watch.txt"),
+      "#23284 2026-12-01 watched\ndecided #23284 2026-12-16 not-ours GRE-7784 new answer\ndecided #23300 2026-12-10 wait GRE-2 same day\n",
+    );
+    r = diff();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "Watch lines missing: 0\n");
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#23284 2026-12-01 watched\ndecided #23300 2026-12-10 port GRE-2 later\n");
+    r = diff();
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stdout, `${old}\nWatch lines missing: 1\n`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("--watch counts open PRs over 7 days and does not send a decided one to Beacon again", () => {
   const { dir } = fixture();
   try {
