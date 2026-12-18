@@ -38,6 +38,7 @@ struct RunWatchView: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        .gsReadableWidth()
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
         }
@@ -186,6 +187,9 @@ struct RunWatchView: View {
         }
         .padding(10)
         .gsGlass(cornerRadius: 22)
+        // Lines up with the timeline's readable column on a wide screen.
+        .frame(maxWidth: Adaptive.readableWidth)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
