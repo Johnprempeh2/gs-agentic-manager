@@ -67,16 +67,19 @@ describe("task references in Messages read as headings (GRE-9168)", () => {
     const link = render("Logged as GRE-4101.", "title", { "GRE-4101": TASK });
     expect(link.getAttribute("data-task-reference")).toBe("task");
     expect(link.getAttribute("href")).toBe("/issues/GRE-4101");
-    const [primary, secondary] = Array.from(link.querySelectorAll("span")).slice(-2).map((span) => span.textContent);
-    expect(primary).toBe("Pick the new board header and build it in the design system");
-    expect(secondary).toBe("GRE-4101");
+    expect(link.textContent?.endsWith("Pick the new board header and build it in the design system")).toBe(true);
+    expect(link.textContent).not.toContain("GRE-4101");
+    const number = link.nextElementSibling as HTMLElement;
+    expect(number.hasAttribute("data-task-reference-id")).toBe(true);
+    expect(number.textContent).toBe("GRE-4101");
   });
 
   it("names a chat by its agent, not by the chat's task title or number", () => {
     const link = render("See GRE-296.", "title", { "GRE-296": CHAT });
     expect(link.getAttribute("data-task-reference")).toBe("chat");
-    expect(link.textContent).toBe("EverestChat");
-    expect(link.textContent).not.toContain("GRE-296");
+    expect(link.textContent).toBe("Everest");
+    expect(link.nextElementSibling?.textContent).toBe("Chat");
+    expect(link.parentElement?.textContent).not.toContain("GRE-296");
   });
 
   it("keeps words someone wrote for the link", () => {

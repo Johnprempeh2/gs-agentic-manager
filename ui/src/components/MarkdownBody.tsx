@@ -189,23 +189,29 @@ function MarkdownIssueLinkView({
   const label = style === "title" && bare && data ? taskReferenceLabel(data) : null;
 
   if (label) {
+    // The heading flows with the sentence like any words would (it is already
+    // cut to one line's worth); the small number stays glued to its last word.
     return (
-      <Link
-        to={`/issues/${identifier}`}
-        data-mention-kind="issue"
-        data-task-reference={label.kind}
-        className={cn("paperclip-markdown-issue-ref paperclip-markdown-task-title", "font-normal underline")}
-        title={`${identifier}: ${title}`}
-        aria-label={issueLabel}
-      >
-        {status && label.kind === "task" ? (
-          <StatusIcon status={status} size="md" className="relative -top-px mr-1 inline-block h-4 w-4 shrink-0 align-middle" />
-        ) : null}
-        <span className="min-w-0 truncate">{label.primary}</span>
+      <>
+        <Link
+          to={`/issues/${identifier}`}
+          data-mention-kind="issue"
+          data-task-reference={label.kind}
+          className={cn("paperclip-markdown-task-title", "font-normal underline")}
+          title={`${identifier}: ${title}`}
+          aria-label={issueLabel}
+        >
+          {status && label.kind === "task" ? (
+            <StatusIcon status={status} size="md" className="relative -top-px mr-1 inline-block h-4 w-4 align-middle" />
+          ) : null}
+          {label.primary}
+        </Link>
         {label.secondary ? (
-          <span className="shrink-0 font-mono text-(length:--text-micro) text-muted-foreground no-underline">{label.secondary}</span>
+          <span className="paperclip-markdown-task-id ml-1 whitespace-nowrap font-mono text-(length:--text-micro)" data-task-reference-id>
+            {label.secondary}
+          </span>
         ) : null}
-      </Link>
+      </>
     );
   }
 

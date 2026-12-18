@@ -2705,15 +2705,23 @@ a.paperclip-mention-chip[data-mention-kind="agent"]::before {
   white-space: nowrap;
 }
 
-/* A task reference that reads as the heading (Messages, GRE-9168): one line,
-   the heading gives way before the small task number, never wider than the
-   bubble at phone width. */
+/* A task reference that reads as the heading (Messages, GRE-9168): it flows
+   with the sentence and wraps like words do (the heading is already cut to
+   one line's worth), so a phone-width bubble stays tidy. */
 .paperclip-markdown-task-title {
-  display: inline-flex;
-  max-width: 100%;
-  align-items: baseline;
-  gap: 0.375rem;
-  vertical-align: bottom;
+  display: inline;
+  white-space: normal;
+}
+
+/* The small task number beside the heading: muted on the page, and on a
+   solid accent bubble it follows the bubble's text colour instead. */
+.paperclip-markdown-task-id {
+  color: var(--muted-foreground);
+}
+
+.paperclip-markdown.paperclip-markdown-on-accent .paperclip-markdown-task-id {
+  color: currentColor;
+  opacity: 0.75;
 }
 
 /* External object URL decorations follow the same pattern: the host renders
