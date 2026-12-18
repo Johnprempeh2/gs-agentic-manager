@@ -273,7 +273,12 @@ private struct TeamLiveMap: View {
             }
             .onTapGesture { selected = nil }
             .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, size: geo.size, spacing: spacing), initial: true) { _, key in
-                layout = TeamLive.layout(key.agents, leadId: key.leadId, in: key.size, spacing: key.spacing, margin: 76)
+                // The first map shows at once, already fitted; later changes glide.
+                var transaction = Transaction()
+                transaction.disablesAnimations = layout.points.isEmpty
+                withTransaction(transaction) {
+                    layout = TeamLive.layout(key.agents, leadId: key.leadId, in: key.size, spacing: key.spacing, margin: 76)
+                }
             }
         }
     }
