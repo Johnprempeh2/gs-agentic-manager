@@ -60,6 +60,10 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
       - name: Build and run unit tests
+        env:
+          # xcodebuild passes TEST_RUNNER_* to the tests without the prefix.
+          # The CI simulator has no Apple Intelligence model assets.
+          TEST_RUNNER_GSAM_NO_REAL_MODEL: "1"
         run: |
           mkdir -p build
           set +e

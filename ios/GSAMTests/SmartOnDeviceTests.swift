@@ -156,6 +156,9 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
 
     #if canImport(FoundationModels)
     nonisolated static var realModelAvailable: Bool {
+        // CI simulators report the model as available but have no model
+        // assets, so generation fails. ios.yml sets this to skip the test.
+        if ProcessInfo.processInfo.environment["GSAM_NO_REAL_MODEL"] != nil { return false }
         if #available(iOS 26, *) { return SystemLanguageModel.default.availability == .available }
         return false
     }
