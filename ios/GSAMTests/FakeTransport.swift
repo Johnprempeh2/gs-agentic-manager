@@ -86,3 +86,11 @@ extension UserDefaults {
     /// a demo's Tasks board layout) leaks into it.
     static var fresh: UserDefaults { UserDefaults(suiteName: "test-\(UUID().uuidString)")! }
 }
+
+extension Outbox {
+    /// An empty outbox in its own folder, so one test's waiting messages never
+    /// reach another (the app's `.shared` one lives on the simulator).
+    static var fresh: Outbox {
+        Outbox(directory: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-test-\(UUID().uuidString)"))
+    }
+}

@@ -16,7 +16,9 @@ struct CompanyDecision: Equatable, Identifiable, Sendable {
 /// his companies, most severe first, with the card's own actions.
 @MainActor
 @Observable
-final class DecisionsModel {
+final class DecisionsModel: FreshLoading {
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
     private(set) var state: LoadState<[CompanyDecision]> = .loading
     /// Cards being acted on, so their buttons show progress and cannot double-send.
     private(set) var working: Set<CompanyDecision.ID> = []
@@ -78,12 +80,14 @@ final class DecisionsModel {
                 return results.sorted { $0.0 < $1.0 }.flatMap(\.1)
             }
             state = .loaded(Self.ordered(rows))
+            freshness.mark()
             DecisionAlerts.markSeen(phoneCards.map(\.card.id))
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
+            freshness = Freshness()
             state = .failed(message: error.localizedDescription)
         }
     }

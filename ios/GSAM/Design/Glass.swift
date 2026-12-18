@@ -35,14 +35,16 @@ extension View {
 }
 
 /// The slow emerald and lime aurora behind Today: the website's hero light,
-/// alive. Still when Reduce Motion is on.
+/// alive. Still when Reduce Motion is on; held while off screen, in the
+/// background or in Low Power Mode. 10 frames a second: it drifts too
+/// slowly for more to show.
 struct AuroraBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { context in
-            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+        MotionTimeline(fps: 10) { date in
+            let t = reduceMotion ? 0 : date.timeIntervalSinceReferenceDate
             let drift = Float(sin(t / 6) * 0.12)
             let drift2 = Float(cos(t / 8) * 0.10)
             MeshGradient(

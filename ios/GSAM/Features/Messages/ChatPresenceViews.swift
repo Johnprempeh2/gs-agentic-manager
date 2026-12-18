@@ -59,8 +59,8 @@ struct TypingBubble: View {
                 ForEach(0 ..< 3, id: \.self) { _ in dot(opacity: 0.6) }
             }
         } else {
-            TimelineView(.animation) { context in
-                let time = context.date.timeIntervalSinceReferenceDate
+            MotionTimeline(fps: 30) { date in
+                let time = date.timeIntervalSinceReferenceDate
                 HStack(spacing: 5) {
                     ForEach(0 ..< 3, id: \.self) { index in
                         // A wave across the three dots, about once a second.

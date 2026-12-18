@@ -110,6 +110,7 @@ private struct TourCard: View {
     let page: Tour.Page
     let isCurrent: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var shown = false
 
@@ -167,7 +168,7 @@ private struct TourCard: View {
             .font(.system(size: 52, weight: .medium))
             .symbolRenderingMode(.palette)
             .foregroundStyle(GS.primary, GS.live)
-            .symbolEffect(.breathe.pulse.byLayer, options: .repeat(.continuous), isActive: isCurrent && !reduceMotion)
+            .symbolEffect(.breathe.pulse.byLayer, options: .repeat(.continuous), isActive: isCurrent && motion.allows(visible: true))
             .dynamicTypeSize(.large)
             .frame(width: 128, height: 128)
             .gsGlass(cornerRadius: 64, tint: GS.primary.opacity(0.12))

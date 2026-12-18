@@ -26,7 +26,7 @@ struct AgentsView: View {
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar { chartToggle }
-                .task { await model.load() }
+                .task { await model.loadIfStale() }
         } else {
             standalone
         }
@@ -63,9 +63,9 @@ struct AgentsView: View {
                 }
         }
         .task {
-            await model.load()
+            await model.loadIfStale()
             // Message needs the chats to open an agent's existing conversation.
-            if case .loading = messages.state { await messages.load() }
+            if case .loading = messages.state { await messages.loadIfStale() }
         }
     }
 
@@ -96,7 +96,10 @@ struct AgentsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
+        .refreshable {
+            session.client.agentsStore.clear()
+            await model.load()
+        }
         .fullScreenCover(isPresented: $showsTeamLive) {
             TeamLiveView(agents: model, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
         }

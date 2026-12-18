@@ -30,7 +30,9 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
 /// working, then the rest by name.
 @MainActor
 @Observable
-final class AgentsModel {
+final class AgentsModel: FreshLoading {
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
     private(set) var state: LoadState<[AgentRow]> = .loading
     private(set) var working: Set<String> = []
     var actionError: String?
@@ -60,6 +62,7 @@ final class AgentsModel {
         do {
             let rows = try await Self.rows(client: client, companies: companies, me: me, myName: myName)
             state = .loaded(rows)
+            freshness.mark()
             QuickAction.update(lead: rows.first(where: \.isLead)?.agent.name)
             Spotlight.replace(.agents, with: Spotlight.agents(rows))
         } catch is CancellationError {
@@ -67,6 +70,7 @@ final class AgentsModel {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
+            freshness = Freshness()
             state = .failed(message: error.localizedDescription)
         }
     }

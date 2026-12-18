@@ -75,7 +75,10 @@ struct TodayView: View {
                     .padding(.bottom, 6)
             }
             .background { AuroraBackground() }
-            .refreshable { await loadAll() }
+            .refreshable {
+                session.client.agentsStore.clear()
+                await loadAll(force: true)
+            }
             .navigationTitle("Today")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -150,8 +153,9 @@ struct TodayView: View {
             }
         }
         .decisionGate(gate)
+        // Apart from the loads, so they do not wait for the settings read.
+        .task { askAlerts = await DecisionAlerts.permission() == .notDetermined }
         .task {
-            askAlerts = await DecisionAlerts.permission() == .notDetermined
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
             if DemoMode.opensOrgChart, path.isEmpty { path.append(TodayRoute.agents) }
@@ -166,15 +170,18 @@ struct TodayView: View {
         .sensoryFeedback(.success, trigger: decided)
     }
 
-    private func loadAll() async {
-        async let a: Void = decisions.load()
-        async let b: Void = agents.load()
-        async let c: Void = blocked.load()
-        async let d: Void = messages.load()
-        async let e: Void = inbox.load()
+    /// Everything Today shows, at once. Coming back to Today skips what
+    /// loaded in the last few seconds; pull to refresh loads it all.
+    private func loadAll(force: Bool = false) async {
+        func load(_ model: some FreshLoading) async { if force { await model.load() } else { await model.loadIfStale() } }
+        async let a: Void = load(decisions)
+        async let b: Void = load(agents)
+        async let c: Void = load(blocked)
+        async let d: Void = load(messages)
+        async let e: Void = load(inbox)
         let day = day ?? YourDayModel(session: session, onSessionEnded: onSessionEnded)
         self.day = day
-        async let f: Void = day.load()
+        async let f: Void = load(day)
         _ = await (a, b, c, d, e, f)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
@@ -680,7 +687,7 @@ struct PulseTile: View {
                     Image(systemName: symbol)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
-                        .symbolEffect(.pulse, isActive: live)
+                        .livePulse(live)
                     Spacer()
                     if live {
                         Circle().fill(GS.live).frame(width: 7, height: 7)

@@ -70,7 +70,9 @@ struct DayLine: Identifiable, Equatable {
 
 @MainActor
 @Observable
-final class YourDayModel {
+final class YourDayModel: FreshLoading {
+    /// When the last load landed, so a screen coming back skips a fresh one.
+    @ObservationIgnored var freshness = Freshness()
     private(set) var lines: [DayLine] = []
     private(set) var doneCount = 0
     private(set) var loaded = false
@@ -82,7 +84,7 @@ final class YourDayModel {
         self.onSessionEnded = onSessionEnded
     }
 
-    func load(today: String = YourDayModel.isoDay(Date())) async {
+    func load(today: String) async {
         let client = session.client
         var all: [(Company, MorningSummary)] = []
         do {
@@ -105,7 +107,10 @@ final class YourDayModel {
         lines = ordered.flatMap { Self.lines(for: $0.1, company: $0.0, today: today) }
         doneCount = ordered.reduce(0) { $0 + $1.1.finished.count }
         loaded = true
+        freshness.mark()
     }
+
+    func load() async { await load(today: Self.isoDay(Date())) }
 
     /// The few lines worth a glance: focus first, then what is late or due,
     /// deal steps, wins and losses, and the newest finished work.

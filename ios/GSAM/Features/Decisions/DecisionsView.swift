@@ -52,7 +52,7 @@ struct DecisionsView: View {
             }
             .reviewToast($toast)
             .task {
-                await model.load()
+                await model.loadIfStale()
                 // A single decision opens on its own: nothing to choose between.
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
                 #if DEBUG

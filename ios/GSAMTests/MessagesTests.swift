@@ -69,7 +69,7 @@ import Testing
         """)
         let model = ConversationsModel(session: session)
         let agent = Agent(id: "ag1", name: "Everest", title: nil, role: nil, status: "idle", reportsTo: nil)
-        let chat = ChatModel(conversation: model.conversation(for: agent, in: session.companies[0]), session: session)
+        let chat = ChatModel(conversation: model.conversation(for: agent, in: session.companies[0]), session: session, outbox: .fresh)
 
         chat.draft = "  Hello "
         await chat.send()
@@ -93,7 +93,7 @@ import Testing
             id: "agent:ag2", kind: .agent, company: session.companies[0], name: "Mica", agentId: "ag2", issueId: "chat2",
             lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: [:]
         )
-        let chat = ChatModel(conversation: conversation, session: session)
+        let chat = ChatModel(conversation: conversation, session: session, outbox: .fresh)
 
         chat.draft = "Hi"
         await chat.send()
@@ -117,7 +117,7 @@ import Testing
             lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 1, muted: false,
             names: ["ag2": "Mica", "u1": "John"]
         )
-        let chat = ChatModel(conversation: conversation, session: session)
+        let chat = ChatModel(conversation: conversation, session: session, outbox: .fresh)
 
         await chat.loadLatest()
 

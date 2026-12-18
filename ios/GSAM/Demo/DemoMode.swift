@@ -165,7 +165,7 @@ struct DemoMode {
     }
 }
 
-private struct DemoTransport: HTTPTransport {
+struct DemoTransport: HTTPTransport {
     let screen: DemoMode.Screen
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {

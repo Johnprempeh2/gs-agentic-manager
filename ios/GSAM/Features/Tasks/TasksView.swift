@@ -60,7 +60,7 @@ struct TasksView: View {
                 selection = nil
             }
         }
-        .task(id: model.loadKey) { await model.load() }
+        .task(id: model.loadKey) { await model.loadIfStale() }
         // New task from a quick action (gsam://new-task).
         .onChange(of: model.opensNewTask, initial: true) { _, opens in
             if opens { model.opensNewTask = false; showingNewTask = true }
