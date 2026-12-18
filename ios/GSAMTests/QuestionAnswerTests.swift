@@ -63,20 +63,28 @@ import Testing
         // Tap, the button and a right swipe all open the answer sheet; none skips.
         #expect(TriageStep.for(asked.primaryAction) == .ask(.answerQuestions))
 
-        // A confirmation the deck cannot answer in one tap: Answer opens it on the task.
+        // A confirmation opens the native answer sheet too, never the chat (APP-17).
         let confirm = try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.openLink),\(Self.cancelTask),\(DecisionsTests.notNow)]")
         #expect(TriageButtons(confirm) == TriageButtons(later: "Not now", main: "Answer"))
         #expect(confirm.answersOnTap)
-        #expect(TriageStep.for(confirm.primaryAction) == .open("/GRE/issues/GRE-1#interaction-int2"))
-        #expect(!confirm.otherActions.contains { $0.id == "open" })
+        #expect(TriageStep.for(confirm.primaryAction) == .ask(.answerQuestions))
+        // The chat link stays in More, saying where it goes.
+        #expect(confirm.otherActions.first { $0.id == "open" }?.label == "Open chat")
+
+        // A kind the app cannot answer: the button says it opens the chat.
+        let unknown = try Self.triageQuestion(interaction: "future_kind", actions: "[\(Self.openLink),\(Self.cancelTask),\(DecisionsTests.notNow)]")
+        #expect(TriageButtons(unknown) == TriageButtons(later: "Not now", main: "Open chat"))
+        #expect(unknown.answersOnTap)
+        #expect(TriageStep.for(unknown.primaryAction) == .open("/GRE/issues/GRE-1#interaction-int2"))
+        #expect(!unknown.otherActions.contains { $0.id == "open" })
     }
 
     @Test func theTwoVisibleButtonsNeverMeanTheSame() throws {
         let cards = [
             try Self.triageQuestion(interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]"),
             try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.openLink)]"),
-            try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.cancelTask),\(DecisionsTests.notNow)]"),
-            try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.cancelTask)]"),
+            try Self.triageQuestion(interaction: "future_kind", actions: "[\(Self.cancelTask),\(DecisionsTests.notNow)]"),
+            try Self.triageQuestion(interaction: "future_kind", actions: "[\(Self.cancelTask)]"),
             try GSAMClient.decoder.decode(DecisionCard.self, from: Data(
                 DecisionsTests.card(id: "a", severity: "low", at: "2026-12-17T08:00:00.000Z", actions: "[\(DecisionsTests.notNow)]").utf8)),
         ]

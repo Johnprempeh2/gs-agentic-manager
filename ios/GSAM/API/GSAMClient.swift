@@ -372,6 +372,7 @@ struct GSAMClient: Sendable {
 
     private struct ErrorBody: Decodable {
         let error: String?
+        var code: String? = nil
     }
 
     func send<Response: Decodable>(
@@ -426,6 +427,10 @@ struct GSAMClient: Sendable {
         case 401:
             throw GSAMError.signedOut
         case 403:
+            // A live release asks for the password in a browser: say so, not "cannot see this".
+            if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), body.code == "reauth_required" {
+                throw GSAMError.server(status: 403, message: body.error)
+            }
             throw GSAMError.forbidden
         default:
             let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error

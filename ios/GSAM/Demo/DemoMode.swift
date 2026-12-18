@@ -26,10 +26,11 @@ import UIKit
 /// `feedback` is Today with "Report a problem" open over it, as after a shake.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
+/// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, chatactions
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -103,7 +104,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         switch screen {
         case .blocked: .tasks
-        case .decisions, .explain, .triage, .answer: .needsYou
+        case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
@@ -118,8 +119,8 @@ struct DemoMode {
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
         Self.opensFeedback = screen == .feedback
-        Self.opensTriage = screen == .triage || screen == .answer
-        Self.opensAnswer = screen == .answer
+        Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
+        Self.opensAnswer = screen == .answer || screen == .answerlist
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -220,6 +221,9 @@ struct DemoTransport: HTTPTransport {
         }
         if let data = DemoQuestions.response(path: path, method: request.httpMethod ?? "GET") { return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if screen == .answerlist, let data = DemoAnswerList.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .triage || screen == .answer, path.hasSuffix("/interactions") {

@@ -208,14 +208,28 @@ extension GSAMClient {
 }
 
 extension DecisionCard {
+    /// Interaction kinds the app answers itself (APP-17); any other opens the chat.
+    static let answerableKinds: Set<String> = [
+        "ask_user_questions", "request_confirmation", "request_checkbox_confirmation",
+        "suggest_tasks", "request_item_verdicts", "request_draft_review", "request_steps",
+    ]
+
+    /// Everything on this card the app can answer, in the card's order, one per interaction.
+    var answerRefs: [QuestionRef] {
+        var refs: [QuestionRef] = []
+        for item in items ?? [] where item.sourceKind == "issue_thread_interaction" {
+            guard let kind = item.subject.metadata?.kind, Self.answerableKinds.contains(kind),
+                  let issueId = item.subject.metadata?.issueId ?? item.relatedIssue?.id,
+                  !refs.contains(where: { $0.interactionId == item.subject.id })
+            else { continue }
+            refs.append(QuestionRef(issueId: issueId, interactionId: item.subject.id, kind: kind))
+        }
+        return refs
+    }
+
     /// The agent's open questions on this card, answered in the app (as the website's pop-up, GSAM PR #1525).
     var questionRef: QuestionRef? {
-        for item in items ?? [] where item.sourceKind == "issue_thread_interaction" && item.subject.metadata?.kind == "ask_user_questions" {
-            if let issueId = item.subject.metadata?.issueId ?? item.relatedIssue?.id {
-                return QuestionRef(issueId: issueId, interactionId: item.subject.id)
-            }
-        }
-        return nil
+        answerRefs.first { $0.kind == "ask_user_questions" }
     }
 
     /// Options that stop or table the task: never the default (John, 17 Dec 2026).
@@ -224,10 +238,11 @@ extension DecisionCard {
     /// The one filled button: Answer on a question, Review on a review card, else the
     /// agent's recommendation, else Approve, else the first request action that does not end or table the task.
     var primaryAction: DecisionCardAction? {
-        if questionRef != nil { return .answerQuestions }
-        // Any other question (a confirmation, suggested tasks): Answer opens it on the task.
+        // Anything the app can answer opens its checklist (APP-17).
+        if !answerRefs.isEmpty { return .answerQuestions }
+        // A kind the app cannot answer yet: say plainly that it opens the chat.
         if kind == "question", let open = actions.first(where: { $0.id == "open" && $0.type == "link" && $0.disabledReason == nil }) {
-            return open
+            return open.relabelled("Open chat")
         }
         if opensReview { return .review }
         let usable = actions.filter { $0.disabledReason == nil && !Self.taskEndingActionIds.contains($0.id) }
@@ -267,7 +282,9 @@ extension DecisionCard {
     /// Everything else, for the More menu.
     var otherActions: [DecisionCardAction] {
         let shown = Set([primaryAction?.id, notNowAction?.id].compactMap { $0 })
+        // The server labels a question's chat link Answer; in More it says where it goes.
         return actions.filter { !shown.contains($0.id) }
+            .map { kind == "question" && $0.id == "open" && $0.type == "link" ? $0.relabelled("Open chat") : $0 }
     }
 
     var kindLabel: String {
@@ -289,10 +306,11 @@ extension DecisionCard {
     }
 }
 
-/// Where a question card's questions live.
+/// Where a question card's question (or other ask) lives.
 struct QuestionRef: Equatable, Hashable, Sendable {
     let issueId: String
     let interactionId: String
+    var kind = "ask_user_questions"
 }
 
 extension DecisionCardAction {
@@ -301,4 +319,10 @@ extension DecisionCardAction {
         id: "answer_questions", label: "Answer", description: "Answer the agent's questions so it can carry on",
         recommended: true, disabledReason: nil, type: "answer", requests: [], href: nil, input: nil
     )
+
+    /// The same action under another label.
+    func relabelled(_ label: String) -> DecisionCardAction {
+        DecisionCardAction(id: id, label: label, description: description, recommended: recommended,
+                           disabledReason: disabledReason, type: type, requests: requests, href: href, input: input)
+    }
 }

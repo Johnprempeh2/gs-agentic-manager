@@ -197,7 +197,7 @@ struct DecisionsView: View {
         NotificationRouter.shared.openCardId = nil
         guard let decision = model.phoneCards.first(where: { $0.card.id == id }) else { return }
         expandedId = decision.id
-        if decision.card.questionRef != nil { pending = PendingInput(decision: decision, action: .answerQuestions) }
+        if !decision.card.answerRefs.isEmpty { pending = PendingInput(decision: decision, action: .answerQuestions) }
         else if decision.card.opensReview { reviewing = decision }
     }
 
