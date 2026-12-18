@@ -56,6 +56,7 @@ struct DecisionsView: View {
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
                 #if DEBUG
                 if DemoMode.explainDemo { expandedId = model.phoneCards.first?.id }
+                if DemoMode.opensTriage { DemoMode.opensTriage = false; showsTriage = true }
                 #endif
                 openNotifiedCard()
             }

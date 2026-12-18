@@ -36,6 +36,78 @@ import Testing
         #expect(bare.primaryAction == nil)
     }
 
+    // MARK: Triage (GRE-9081: "Skip and not now are the same options")
+
+    static let openLink = """
+    {"id":"open","label":"Answer","description":"Open the question on the task and answer it there.","recommended":false,
+     "disabledReason":null,"type":"link","requests":[],"href":"/GRE/issues/GRE-1#interaction-int2","input":null}
+    """
+
+    /// A question card as the server sends it, of the given interaction kind.
+    static func triageQuestion(id: String = "q", interaction: String, actions: String) throws -> DecisionCard {
+        let items = """
+        [{"id":"att\(id)","companyId":"c1","sourceKind":"issue_thread_interaction",
+          "subject":{"kind":"interaction","id":"int\(id)","metadata":{"kind":"\(interaction)","issueId":"i1"}},
+          "relatedIssue":{"id":"i1"},"whyNow":"w","severity":"medium","activityAt":"2026-12-17T08:00:00.000Z"}]
+        """
+        let json = DecisionsTests.card(id: id, severity: "medium", at: "2026-12-17T08:00:00.000Z", actions: actions)
+            .replacingOccurrences(of: #""kind":"approval""#, with: #""kind":"question""#)
+            .replacingOccurrences(of: #""atDesk":null}"#, with: #""atDesk":null,"items":\#(items)}"#)
+        return try GSAMClient.decoder.decode(DecisionCard.self, from: Data(json.utf8))
+    }
+
+    @Test func questionCardsMainButtonIsAnswerNotSkip() throws {
+        let asked = try Self.triageQuestion(interaction: "ask_user_questions", actions: "[\(Self.openLink),\(Self.cancelTask),\(DecisionsTests.notNow)]")
+        #expect(TriageButtons(asked) == TriageButtons(later: "Not now", main: "Answer"))
+        #expect(asked.answersOnTap)
+        // Tap, the button and a right swipe all open the answer sheet; none skips.
+        #expect(TriageStep.for(asked.primaryAction) == .ask(.answerQuestions))
+
+        // A confirmation the deck cannot answer in one tap: Answer opens it on the task.
+        let confirm = try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.openLink),\(Self.cancelTask),\(DecisionsTests.notNow)]")
+        #expect(TriageButtons(confirm) == TriageButtons(later: "Not now", main: "Answer"))
+        #expect(confirm.answersOnTap)
+        #expect(TriageStep.for(confirm.primaryAction) == .open("/GRE/issues/GRE-1#interaction-int2"))
+        #expect(!confirm.otherActions.contains { $0.id == "open" })
+    }
+
+    @Test func theTwoVisibleButtonsNeverMeanTheSame() throws {
+        let cards = [
+            try Self.triageQuestion(interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]"),
+            try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.openLink)]"),
+            try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.cancelTask),\(DecisionsTests.notNow)]"),
+            try Self.triageQuestion(interaction: "request_confirmation", actions: "[\(Self.cancelTask)]"),
+            try GSAMClient.decoder.decode(DecisionCard.self, from: Data(
+                DecisionsTests.card(id: "a", severity: "low", at: "2026-12-17T08:00:00.000Z", actions: "[\(DecisionsTests.notNow)]").utf8)),
+        ]
+        for card in cards {
+            let buttons = TriageButtons(card)
+            // At most one button that only moves on; the other, if shown, acts.
+            #expect(buttons.main != buttons.later)
+            #expect(buttons.main != "Skip" && buttons.main != "Not now")
+        }
+        // Nothing to answer from here and no Not now: one Skip button, not two.
+        #expect(TriageButtons(cards[3]) == TriageButtons(later: "Skip", main: nil))
+        #expect(TriageButtons(cards[2]) == TriageButtons(later: "Not now", main: nil))
+    }
+
+    @Test func answeringSendsTheResponseAndMovesTheDeckOn() async throws {
+        transport.on("POST /api/issues/i1/interactions/intq/respond", json: #"{"id":"intq","kind":"ask_user_questions","status":"answered"}"#)
+        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport)
+        let company = try GSAMClient.decoder.decode([Company].self, from: Data(Fixtures.companies.utf8))[0]
+        let question = try Self.triageQuestion(interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]")
+        let next = try Self.triageQuestion(id: "r", interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]")
+        let deck = [question, next].map { CompanyDecision(company: company, card: $0, agents: []) }
+
+        let ref = try #require(question.questionRef)
+        try await client.answerQuestions(ref, answers: [QuestionAnswer(questionId: "q1", optionIds: ["y"])])
+        let sent = try #require(transport.sent.last)
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.url?.path == "/api/issues/i1/interactions/intq/respond")
+        // The sheet's onAnswered decides the card it opened for: the next card is on top.
+        #expect(TriageView.index(after: deck[0].id, in: deck, at: 0) == 1)
+    }
+
     @Test func oldServersWithoutItemsStillDecode() throws {
         let json = DecisionsTests.card(id: "a", severity: "low", at: "2026-12-17T08:00:00.000Z", actions: "[\(Self.cancelTask)]")
         let card = try GSAMClient.decoder.decode(DecisionCard.self, from: Data(json.utf8))

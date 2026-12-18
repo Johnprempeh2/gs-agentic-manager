@@ -225,6 +225,10 @@ extension DecisionCard {
     /// agent's recommendation, else Approve, else the first request action that does not end or table the task.
     var primaryAction: DecisionCardAction? {
         if questionRef != nil { return .answerQuestions }
+        // Any other question (a confirmation, suggested tasks): Answer opens it on the task.
+        if kind == "question", let open = actions.first(where: { $0.id == "open" && $0.type == "link" && $0.disabledReason == nil }) {
+            return open
+        }
         if opensReview { return .review }
         let usable = actions.filter { $0.disabledReason == nil && !Self.taskEndingActionIds.contains($0.id) }
         if let recommended = recommendation?.actionId, let match = usable.first(where: { $0.id == recommended }) {
@@ -233,6 +237,12 @@ extension DecisionCard {
         return usable.first(where: { $0.recommended == true })
             ?? usable.first(where: { $0.id == "approve" })
             ?? usable.first(where: { $0.type == "request" && $0.id != "dismiss" && $0.id != "open" })
+    }
+
+    /// A question the deck cannot answer in one tap: tapping or swiping the card opens its answers.
+    var answersOnTap: Bool {
+        guard let primary = primaryAction else { return false }
+        return primary.type == "answer" || kind == "question" && primary.id == "open"
     }
 
     /// High or critical yeses ask first; Not now never does.
