@@ -430,13 +430,7 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
         }
         let session = AVAudioSession.sharedInstance()
         // Heard in silent mode and through AirPods; echo-cancelled like a phone call.
-        // `.allowBluetoothHFP` is the iOS 26 SDK's name; CI still builds with Xcode 16.
-        #if compiler(>=6.2)
-        let bluetooth: AVAudioSession.CategoryOptions = .allowBluetoothHFP
-        #else
-        let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
-        #endif
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, bluetooth])
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .bluetoothHeadset])
         try session.setActive(true)
         let input = engine.inputNode
         try input.setVoiceProcessingEnabled(true)
@@ -615,5 +609,17 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
             detector.reset()
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+extension AVAudioSession.CategoryOptions {
+    /// AirPods and other headsets, mic and speaker. `.allowBluetoothHFP` is
+    /// the iOS 26 SDK's name; CI still builds with Xcode 16.
+    static var bluetoothHeadset: AVAudioSession.CategoryOptions {
+        #if compiler(>=6.2)
+        .allowBluetoothHFP
+        #else
+        .allowBluetooth
+        #endif
     }
 }

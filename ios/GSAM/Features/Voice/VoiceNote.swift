@@ -184,7 +184,7 @@ final class VoiceNoteRecorder {
         }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .bluetoothHeadset])
             try session.setActive(true)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-note-\(UUID().uuidString).m4a")
             let recorder = try AVAudioRecorder(url: url, settings: [
