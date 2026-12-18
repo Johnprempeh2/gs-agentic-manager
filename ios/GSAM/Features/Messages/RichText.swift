@@ -120,6 +120,15 @@ enum RichText {
         return blocks
     }
 
+    /// Whether a reply's last line is words (not code, a table or a rule),
+    /// so the bubble's time can sit at its end, as in WhatsApp.
+    static func endsInText(_ blocks: [Block]) -> Bool {
+        switch blocks.last {
+        case .heading, .paragraph, .list, .quote: true
+        default: false
+        }
+    }
+
     private static func listItem(_ line: String) -> ListItem? {
         guard let match = line.firstMatch(of: /^([ \t]*)([-*+•]|\d{1,3}[.)])[ \t]+(.+)$/) else { return nil }
         let indent = match.1.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
@@ -166,20 +175,21 @@ enum RichText {
     }
 }
 
-/// The blocks of one reply, at a comfortable reading size.
+/// The blocks of one reply, set compactly for a chat bubble.
 struct RichTextView: View {
-    let text: String
+    let blocks: [RichText.Block]
     var issuePrefixes: Set<String> = []
-    /// About 1.4 line height on Montserrat at the body size; grows with Dynamic Type.
-    @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 5
+    /// Joins the end of the last line: the bubble's time in clear, so the
+    /// time drawn over that corner never covers a word.
+    var trailer: Text? = nil
+    @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(RichText.blocks(text).enumerated()), id: \.offset) { _, block in
-                view(for: block)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                view(for: block, trailer: index == blocks.count - 1 ? trailer : nil)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func inline(_ text: String) -> Text {
@@ -187,35 +197,36 @@ struct RichTextView: View {
     }
 
     @ViewBuilder
-    private func view(for block: RichText.Block) -> some View {
+    private func view(for block: RichText.Block, trailer: Text?) -> some View {
+        let end = trailer ?? Text("")
         switch block {
         case let .heading(level, text):
-            inline(text)
-                .font(level == 1 ? GS.font(.title3, .bold) : level == 2 ? GS.font(.headline, .bold) : GS.font(.body, .semibold))
+            (inline(text) + end)
+                .font(level == 1 ? GS.font(.headline, .bold) : level == 2 ? GS.font(.body, .bold) : GS.font(.body, .semibold))
                 .foregroundStyle(GS.foreground)
-                .padding(.top, level == 1 ? 6 : 2)
+                .padding(.top, level == 1 ? 2 : 0)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
-            prose(inline(text))
+            prose(inline(text) + end)
         case let .list(items):
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.number ?? (item.level == 0 ? "•" : "◦"))
                             .font(GS.font(.body, item.number == nil ? .bold : .semibold))
                             .foregroundStyle(item.number == nil ? GS.primary : GS.mutedForeground)
                             .monospacedDigit()
-                            .frame(minWidth: item.number == nil ? 10 : 18, alignment: .leading)
-                        prose(inline(item.text))
+                            .frame(minWidth: item.number == nil ? 8 : 16, alignment: .leading)
+                        prose(inline(item.text) + (index == items.count - 1 ? end : Text("")))
                     }
-                    .padding(.leading, item.level == 0 ? 2 : 26)
+                    .padding(.leading, item.level == 0 ? 0 : 14)
                 }
             }
         case let .quote(text):
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Capsule().fill(GS.primary.opacity(0.45)).frame(width: 3)
-                prose(inline(text), color: GS.mutedForeground)
+                prose(inline(text) + end, color: GS.mutedForeground)
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, text):
@@ -223,7 +234,7 @@ struct RichTextView: View {
         case let .table(header, rows):
             TableBlockView(header: header, rows: rows, cell: inline)
         case .rule:
-            Rectangle().fill(GS.border).frame(height: 1).padding(.vertical, 4)
+            Rectangle().fill(GS.border).frame(height: 1).padding(.vertical, 2)
         }
     }
 
@@ -266,8 +277,8 @@ struct CodeBlockView: View {
                 .accessibilityLabel(copied ? "Copied" : "Copy code")
                 .sensoryFeedback(.success, trigger: copied) { _, new in new }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
             Rectangle().fill(GS.border).frame(height: 1)
             ScrollView(.horizontal) {
                 Text(code)
@@ -276,7 +287,7 @@ struct CodeBlockView: View {
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
-                    .padding(14)
+                    .padding(10)
             }
             .scrollIndicators(.hidden)
         }
@@ -297,7 +308,7 @@ private struct TableBlockView: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, title in
-                        cell(title).font(GS.font(.subheadline, .semibold)).padding(.horizontal, 12).padding(.vertical, 9)
+                        cell(title).font(GS.font(.subheadline, .semibold)).padding(.horizontal, 10).padding(.vertical, 6)
                             // Fills its column, so the header band has no gaps.
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(GS.muted)
@@ -307,7 +318,7 @@ private struct TableBlockView: View {
                     Divider().gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, value in
-                            cell(value).font(GS.font(.subheadline)).padding(.horizontal, 12).padding(.vertical, 9)
+                            cell(value).font(GS.font(.subheadline)).padding(.horizontal, 10).padding(.vertical, 6)
                         }
                     }
                 }

@@ -67,12 +67,35 @@ import Testing
         #expect(ChatLayout.bubbleMaxWidth(in: 0) == .infinity)
     }
 
-    @Test func aNewSenderGetsSpaceButARunStaysClose() {
-        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: false) == 24)
-        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false) == 8)
-        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false, fromMe: false) == 14)
-        // The day label already gives the first message of a day its space.
+    @Test func aNewSenderGetsSpaceButARunStaysTight() {
+        // WhatsApp spacing (APP-16): 10–12pt between senders, 2–4pt in a run.
+        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: false) == 12)
+        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false) == 3)
+        // The day pill already gives the first message of a day its space.
         #expect(ChatLayout.gapAbove(startsRun: true, startsDay: true) == 0)
+    }
+
+    @Test func aLongReplyFoldsToTwelveLines() {
+        let line: CGFloat = 24
+        // A few paragraphs, or just past twelve lines: shown whole.
+        #expect(!ChatLayout.folds(height: line * 6, lineHeight: line))
+        #expect(!ChatLayout.folds(height: line * 14, lineHeight: line))
+        // A wall of prose folds to its first twelve lines.
+        #expect(ChatLayout.folds(height: line * 14 + 1, lineHeight: line))
+        #expect(ChatLayout.foldedHeight(lineHeight: line) == line * 12)
+        // Not measured yet: never folds.
+        #expect(!ChatLayout.folds(height: 0, lineHeight: line))
+        #expect(!ChatLayout.folds(height: 500, lineHeight: 0))
+        // Bigger text has bigger lines, so the same reply folds at the same line count.
+        #expect(!ChatLayout.folds(height: line * 14, lineHeight: line * 2) && ChatLayout.folds(height: line * 30, lineHeight: line * 2))
+    }
+
+    @Test func theTimeSitsOnTheLastLineOnlyAfterWords() {
+        #expect(RichText.endsInText(RichText.blocks("Done.\n\n- one\n- two")))
+        #expect(RichText.endsInText(RichText.blocks("## Heading")))
+        #expect(!RichText.endsInText(RichText.blocks("Run this:\n```\nls\n```")))
+        #expect(!RichText.endsInText(RichText.blocks("| a | b |\n|---|---|\n| 1 | 2 |")))
+        #expect(!RichText.endsInText([]))
     }
 
     @Test func seenJoinsTheLastTimeOnOneQuietLine() {
