@@ -65,6 +65,7 @@ import {
 } from "./local-service-supervisor.js";
 import { workspaceOperationService, type WorkspaceOperationRecorder } from "./workspace-operations.js";
 import { resolveGitIndexLockPath, waitForGitIndexLock } from "./git-index-lock.js";
+import { removeLoopingNodeModulesLinks } from "./node-modules-link-loops.js";
 import { executionWorkspaceService, readExecutionWorkspaceConfig } from "./execution-workspaces.js";
 import { isRecordOnlyExecutionWorkspace, isRuntimeOwnedGitBranch } from "./execution-workspace-branch-ownership.js";
 import { logActivity } from "./activity-log.js";
@@ -3255,6 +3256,9 @@ async function provisionExecutionWorktree(input: {
   const provisionCommand = resolveWorkspaceProvisionCommand(input.strategy, input.repoRoot);
   if (!provisionCommand) return;
   const resolvedProvisionCommand = resolveRepoManagedWorkspaceCommand(provisionCommand, input.repoRoot);
+  // A node_modules link that resolves to itself makes pnpm install stop with
+  // ELOOP, so every later wake on the task fails setup (GRE-9181).
+  const removedLoopingLinks = await removeLoopingNodeModulesLinks(input.worktreePath);
 
   await recordWorkspaceCommandOperation(input.recorder, {
     phase: "workspace_provision",
@@ -3277,6 +3281,7 @@ async function provisionExecutionWorktree(input: {
       branchName: input.branchName,
       created: input.created,
       resolvedCommand: resolvedProvisionCommand === provisionCommand ? null : resolvedProvisionCommand,
+      ...(removedLoopingLinks.length > 0 ? { removedLoopingNodeModulesLinks: removedLoopingLinks } : {}),
     },
     successMessage: `Provisioned workspace at ${input.worktreePath}\n`,
   });
