@@ -8,6 +8,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var body = "{}"
         var error: Error?
         var headers: [String: String]?
+        /// The server takes this long to answer (cancellable).
+        var delay: Duration?
     }
 
     private let lock = NSLock()
@@ -39,6 +41,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
             if replies.count > 1 { routes[index].replies.removeFirst() }
             return replies[0]
         }
+        if let delay = reply.delay { try await Task.sleep(for: delay) }
         if let error = reply.error { throw error }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         return (Data(reply.body.utf8), response)

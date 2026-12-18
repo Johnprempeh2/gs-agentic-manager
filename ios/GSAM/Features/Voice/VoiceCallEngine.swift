@@ -14,26 +14,78 @@ import Observation
 
 /// Says when someone starts talking and when they have finished, from the
 /// microphone level (ui/src/lib/voice-activity.ts).
+///
+/// An utterance always ends (GRE-9115): the room's level is learnt while the
+/// person talks too, and a very long one is sent anyway. Before, steady noise
+/// above the fixed quiet level kept John "talking" for good, so nothing was
+/// sent and the agent never answered while the meter moved.
 struct VoiceActivityDetector {
     enum Event: Equatable { case start, end }
 
     var threshold: Float = 0.02
     /// Speech must last this long to count.
     var minSpeech: TimeInterval = 0.12
+    /// While the agent talks, this long, so the agent's own echo or a cough
+    /// does not cut it off.
+    var minBargeIn: TimeInterval = 0.3
     /// This much quiet ends the utterance.
     var endSilence: TimeInterval = 0.65
+    /// An utterance this long is sent even if the room never goes quiet.
+    var maxUtterance: TimeInterval = 15
     private(set) var speaking = false
+    /// The room's own level, from the quietest moments.
+    private(set) var noiseFloor: Float?
     private var loudSince: TimeInterval?
     private var quietSince: TimeInterval?
+    private var speechSince: TimeInterval?
+    /// The quietest reading in the current second of speech.
+    private var quietest: (level: Float, since: TimeInterval)?
 
     mutating func reset() {
         speaking = false
         loudSince = nil
         quietSince = nil
+        speechSince = nil
+        quietest = nil
+    }
+
+    /// One microphone reading on a call: learns the room, then steps with a
+    /// threshold raised while the agent talks.
+    mutating func listen(level: Float, at now: TimeInterval, agentTalking: Bool, bargeInFactor: Float) -> Event? {
+        learn(level, at: now)
+        threshold = Self.threshold(noiseFloor: noiseFloor ?? 0)
+        return step(
+            level: level, at: now,
+            threshold: threshold * (agentTalking ? bargeInFactor : 1),
+            minSpeech: agentTalking ? minBargeIn : minSpeech
+        )
+    }
+
+    private mutating func learn(_ level: Float, at now: TimeInterval) {
+        guard let floor = noiseFloor else {
+            noiseFloor = level
+            return
+        }
+        if !speaking {
+            noiseFloor = floor * 0.95 + min(level, floor * 3) * 0.05
+            return
+        }
+        // While talking, words have gaps: if even the quietest moment of a
+        // whole second is above the floor, that is the room, not the voice.
+        guard let quiet = quietest else {
+            quietest = (level, now)
+            return
+        }
+        if now - quiet.since < 1 {
+            quietest = (min(quiet.level, level), quiet.since)
+            return
+        }
+        if quiet.level > floor { noiseFloor = floor + (quiet.level - floor) / 4 }
+        quietest = (level, now)
     }
 
     /// One level reading; the threshold is raised while the agent talks.
-    mutating func step(level: Float, at now: TimeInterval, threshold: Float? = nil) -> Event? {
+    mutating func step(level: Float, at now: TimeInterval, threshold: Float? = nil, minSpeech: TimeInterval? = nil) -> Event? {
         let loud = level >= (threshold ?? self.threshold)
         if !speaking {
             guard loud else {
@@ -42,10 +94,15 @@ struct VoiceActivityDetector {
             }
             let since = loudSince ?? now
             loudSince = since
-            guard now - since >= minSpeech else { return nil }
+            guard now - since >= (minSpeech ?? self.minSpeech) else { return nil }
             speaking = true
+            speechSince = now
             quietSince = nil
             return .start
+        }
+        if let speechSince, now - speechSince >= maxUtterance {
+            reset()
+            return .end
         }
         if loud {
             quietSince = nil
@@ -59,9 +116,10 @@ struct VoiceActivityDetector {
     }
 
     /// Speech is this much louder than the room: between a quiet phone
-    /// (voice processing lowers the level) and a noisy one.
+    /// (voice processing lowers the level) and a noisy one. In a loud room
+    /// (a street, a car) it stays above the noise so a pause still ends a turn.
     static func threshold(noiseFloor: Float) -> Float {
-        min(0.02, max(0.006, noiseFloor * 3.5))
+        max(min(0.02, max(0.006, noiseFloor * 3.5)), noiseFloor * 1.6)
     }
 
     static func rms(_ samples: [Float]) -> Float {
@@ -140,6 +198,8 @@ final class VoiceCallEngine {
     @ObservationIgnored private(set) var callId: String?
     /// Turns still being answered; more than one when the person spoke while the agent thought.
     @ObservationIgnored private var turns: [UUID: Task<Void, Never>] = [:]
+    /// Turns whose answer has started to play: the only ones a barge-in cancels.
+    @ObservationIgnored private var speakingTurns: Set<UUID> = []
     @ObservationIgnored private var playQueue: Task<Void, Never>?
     @ObservationIgnored private var playGeneration = 0
     @ObservationIgnored private var pendingAudio = 0 {
@@ -242,8 +302,10 @@ final class VoiceCallEngine {
     func speechStarted(agentWasTalking: Bool) {
         guard callId != nil else { return }
         // Barge-in: stop the agent at once, and its answer on the server.
+        // Questions said earlier and not yet answered still get their answer:
+        // cancelling every turn here lost them (John, 18 Dec 2026, GRE-9115).
         if agentWasTalking || pendingAudio > 0 {
-            abortTurns()
+            abortTurns(speakingTurns)
             stopPlayback()
         }
         phase = .hearing
@@ -282,6 +344,7 @@ final class VoiceCallEngine {
                         nextSeq += 1
                         reply = reply.isEmpty ? ready.text : "\(reply) \(ready.text)"
                         if let id = ready.answerId { answerId = id }
+                        speakingTurns.insert(id)
                         // A sentence with no audio can never be heard.
                         clips.append(ready.audio.map { enqueue($0, contentType: ready.contentType) } ?? Task { false })
                     }
@@ -294,6 +357,7 @@ final class VoiceCallEngine {
                 }
             }
             turns[id] = nil
+            speakingTurns.remove(id)
             if Task.isCancelled { return }
             if let answerId { confirmWhenPlayed(callId: callId, answerId: answerId, clips: clips) }
             if endAfter {
@@ -309,6 +373,7 @@ final class VoiceCallEngine {
             }
         } catch {
             turns[id] = nil
+            speakingTurns.remove(id)
             if Task.isCancelled || error is CancellationError { return }
             fail(error.localizedDescription)
         }
@@ -358,9 +423,13 @@ final class VoiceCallEngine {
 
     // MARK: Ending
 
-    private func abortTurns() {
-        turns.values.forEach { $0.cancel() }
-        turns = [:]
+    /// Cancels the given turns, or every turn when `ids` is nil.
+    private func abortTurns(_ ids: Set<UUID>? = nil) {
+        for (id, turn) in turns where ids?.contains(id) ?? true {
+            turn.cancel()
+            turns[id] = nil
+            speakingTurns.remove(id)
+        }
     }
 
     private func teardown() {
@@ -397,7 +466,6 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
     /// The player's only format: clips are converted to it.
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     private var detector = VoiceActivityDetector()
-    private var noiseFloor: Float?
     private var preRoll: [[Float]] = []
     private var utterance: [[Float]]?
     private var clock: TimeInterval = 0
@@ -485,14 +553,9 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
         let callbacks = lock.withLock { () -> ((@Sendable (Bool) -> Void)?, (@Sendable (Data) -> Void)?) in
             guard !muted else { return (nil, nil) }
             clock += Double(samples.count) / rate
-            // The room's own level, learnt from quiet moments, so a quiet
-            // phone (voice processing turns the level down) still hears speech.
-            if !detector.speaking {
-                noiseFloor = noiseFloor.map { $0 * 0.95 + min(level, $0 * 3) * 0.05 } ?? level
-            }
-            detector.threshold = VoiceActivityDetector.threshold(noiseFloor: noiseFloor ?? 0)
-            let threshold = detector.threshold * (agentTalking ? Self.bargeInFactor : 1)
-            let event = detector.step(level: level, at: clock, threshold: threshold)
+            // The detector learns the room's level, so a quiet phone (voice
+            // processing turns the level down) still hears speech.
+            let event = detector.listen(level: level, at: clock, agentTalking: agentTalking, bargeInFactor: Self.bargeInFactor)
             if utterance != nil {
                 utterance?.append(samples)
             } else {
@@ -605,8 +668,7 @@ final class PhoneCallAudio: CallAudio, @unchecked Sendable {
             onUtterance = nil
             utterance = nil
             preRoll = []
-            noiseFloor = nil
-            detector.reset()
+            detector = VoiceActivityDetector()
         }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
