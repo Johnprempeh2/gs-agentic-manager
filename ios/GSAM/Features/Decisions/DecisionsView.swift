@@ -442,7 +442,7 @@ struct DecisionCardView: View {
 
             actions
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .gsTransition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var actions: some View {
@@ -622,7 +622,7 @@ struct DecisionUndoBar: View {
             .gsGlass(cornerRadius: 24)
             .padding(.horizontal, 16)
             .padding(.bottom, bottomPadding)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
             .accessibilityAction(named: "Undo", undo)
         }

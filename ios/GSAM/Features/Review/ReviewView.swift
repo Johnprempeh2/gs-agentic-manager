@@ -473,7 +473,7 @@ extension View {
                     .gsGlass(cornerRadius: 24)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .gsTransition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: text) {
                         try? await Task.sleep(for: .seconds(3))
                         withAnimation(.snappy) { message.wrappedValue = nil }

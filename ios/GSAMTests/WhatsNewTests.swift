@@ -7,6 +7,14 @@ import Testing
         WhatsNew.Entry(build: build, symbol: "star", title: title.isEmpty ? "B\(build)" : title, detail: "d", link: nil)
     }
 
+    @Test func theCopySaysDeviceNotIPhone() {
+        // The app also runs on iPad: no entry should name one device.
+        for entry in WhatsNew.all {
+            #expect(!entry.title.contains("iPhone"), "\(entry.id)")
+            #expect(!entry.detail.contains("iPhone"), "\(entry.id)")
+        }
+    }
+
     @Test func anUpdateShowsOnceThenNothing() {
         let defaults = UserDefaults.fresh
         defaults.set(57, forKey: WhatsNew.lastSeenKey)

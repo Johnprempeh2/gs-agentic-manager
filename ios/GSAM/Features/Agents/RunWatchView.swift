@@ -68,7 +68,7 @@ struct RunWatchView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, 10)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: follow.following)
@@ -136,7 +136,7 @@ struct RunWatchView: View {
             }
             ForEach(model.timeline.items) { item in
                 RunItemView(item: item)
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                    .gsTransition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
             if let run = model.run {
                 if run.isLive {

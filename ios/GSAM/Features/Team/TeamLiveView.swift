@@ -66,7 +66,7 @@ struct TeamLiveView: View {
                     TeamLiveCard(node: node, messages: messages) { selected = nil }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
                         .id(node.id)
                 }
             }
