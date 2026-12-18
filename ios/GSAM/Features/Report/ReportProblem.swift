@@ -193,6 +193,8 @@ final class ReportProblem {
             screen: Self.screenName(root: root, top: top), network: networkDescription
         )
         let host = UIHostingController(rootView: sheet.tint(GS.primary))
+        // iPad: a centred form sheet, not one stretched across the screen; a phone is unaffected.
+        host.modalPresentationStyle = .formSheet
         host.sheetPresentationController?.prefersGrabberVisible = true
         top.present(host, animated: true)
         presented = host

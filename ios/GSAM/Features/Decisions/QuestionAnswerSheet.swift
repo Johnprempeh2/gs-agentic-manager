@@ -242,6 +242,8 @@ struct QuestionAnswerSheet: View {
         }
         .modifier(TaskLinkPresenter(link: $link, session: session, onSessionEnded: onSessionEnded))
         .task { await load() }
+        // iPad: a form sheet; a phone is unaffected.
+        .presentationSizing(.form)
         .presentationDetents([.large])
     }
 
@@ -277,6 +279,7 @@ struct QuestionAnswerSheet: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            .gsReadableWidth(600)
             // The footer rides above the home indicator and the keyboard, so it is never cut off.
             .safeAreaInset(edge: .bottom, spacing: 0) { footer(questions, position: position) }
             #if DEBUG
@@ -560,6 +563,8 @@ struct QuestionAnswerSheet: View {
             }
         }
         .padding(.horizontal, 20)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background {
