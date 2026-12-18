@@ -38,6 +38,8 @@ struct RunWatchView: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        // A short run sits under the header, not at the foot of the screen.
+        .defaultScrollAnchor(.top, for: .alignment)
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
         }

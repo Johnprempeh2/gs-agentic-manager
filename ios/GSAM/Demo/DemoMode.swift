@@ -39,6 +39,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensBlocked = false
     /// Today opens Agents as the org chart, with a bigger team.
     nonisolated(unsafe) static var opensOrgChart = false
+    /// Today opens Agents as the list.
+    nonisolated(unsafe) static var opensAgents = false
     /// Today opens Team live with the bigger team, several of them working.
     nonisolated(unsafe) static var opensTeamLive = false
     /// Team live's sample data: the bigger team and what they are on.
@@ -119,6 +121,7 @@ struct DemoMode {
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
+        Self.opensAgents = screen == .agents
         Self.opensTeamLive = screen == .team
         Self.teamDemo = screen == .team
         Self.teamSelection = UserDefaults.standard.string(forKey: "GSAMTeamSelect")

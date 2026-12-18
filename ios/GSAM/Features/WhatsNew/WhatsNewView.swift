@@ -66,7 +66,7 @@ struct WhatsNewSheet: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom) {
+        .gsBottomBar {
             Button { close(nil) } label: {
                 Text("Continue").frame(maxWidth: .infinity)
             }

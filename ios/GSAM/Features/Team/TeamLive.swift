@@ -336,16 +336,24 @@ enum TeamLive {
             let center = CGPoint(x: spots.map(\.x).reduce(0, +) / CGFloat(spots.count), y: spots.map(\.y).reduce(0, +) / CGFloat(spots.count))
             let radius = (spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0) + spacing * 0.6
             // The name sits just outside the crew, on the side facing away
-            // from the lead: the first free spot out along that line, tilting
-            // a little either way if another crew is in the way.
+            // from the lead, at the free spot nearest one of its own agents.
+            // A stretched crew is long and thin, so straight out from the lead
+            // can be far from anyone.
             let away = atan2(center.y, center.x)
             let extent = spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0
             var label = CGPoint(x: center.x + extent * cos(away), y: center.y + extent * sin(away))
-            search: for step in 0..<400 {
+            var nearest = CGFloat.infinity
+            for step in 0..<400 {
                 let distance = extent + CGFloat(step) * spacing * 0.05
-                for tilt: CGFloat in [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45] {
+                // No ring further out can come nearer.
+                if distance - extent >= nearest { break }
+                for turn in -8...8 {
+                    let tilt = CGFloat(turn) * 0.15
                     let point = CGPoint(x: center.x + distance * cos(away + tilt), y: center.y + distance * sin(away + tilt))
-                    if fits(point, labelSize(spacing: spacing), nil) { label = point; break search }
+                    guard fits(point, labelSize(spacing: spacing), nil) else { continue }
+                    // Ties go to the straighter line out.
+                    let gap = (spots.map { hypot($0.x - point.x, $0.y - point.y) }.min() ?? 0) + abs(tilt)
+                    if gap < nearest { nearest = gap; label = point }
                 }
             }
             placed.append(Placed(id: "crew:\(crew.title)", point: label, size: labelSize(spacing: spacing), crew: nil))
