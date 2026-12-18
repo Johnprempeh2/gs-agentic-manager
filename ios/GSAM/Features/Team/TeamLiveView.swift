@@ -73,7 +73,7 @@ struct TeamLiveView: View {
                         .padding(.horizontal, cardBeside ? 16 : 12)
                         .padding(.top, cardBeside ? 76 : 0)
                         .padding(.bottom, 8)
-                        .transition(.move(edge: cardBeside ? .trailing : .bottom).combined(with: .opacity))
+                        .gsTransition(.move(edge: cardBeside ? .trailing : .bottom).combined(with: .opacity))
                         .id(node.id)
                 }
             }

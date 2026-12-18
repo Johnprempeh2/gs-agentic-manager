@@ -47,7 +47,7 @@ struct RunWatchView: View {
         } action: { _, distance in
             follow.scrolled(distanceFromBottom: distance, byUser: userScrolling)
         }
-        .onChange(of: model.timeline.lastSeq) {
+        .onChange(of: model.timeline.revision) {
             let count = model.timeline.items.count
             if follow.received(max(0, count - shownCount)) {
                 withAnimation(.smooth(duration: 0.35)) { position.scrollTo(edge: .bottom) }
@@ -69,7 +69,7 @@ struct RunWatchView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, 10)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: follow.following)
@@ -137,7 +137,7 @@ struct RunWatchView: View {
             }
             ForEach(model.timeline.items) { item in
                 RunItemView(item: item)
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                    .gsTransition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
             if let run = model.run {
                 if run.isLive {

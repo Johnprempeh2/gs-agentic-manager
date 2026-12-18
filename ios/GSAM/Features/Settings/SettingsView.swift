@@ -137,7 +137,7 @@ struct SettingsView: View {
 
                 Section {
                     Button("Sign out", role: .destructive) { confirmingSignOut = true }
-                        .confirmationDialog("Sign out of GSAM on this iPhone?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                        .confirmationDialog("Sign out of GSAM on this device?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                             Button("Sign out", role: .destructive) {
                                 dismiss()
                                 account.signOut()

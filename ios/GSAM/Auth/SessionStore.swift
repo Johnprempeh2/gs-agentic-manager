@@ -349,7 +349,7 @@ enum SignInError: Error, Equatable, LocalizedError {
         case .expired:
             "Sign-in timed out. Try again."
         case .keychain:
-            "The phone could not save your sign-in. Try again."
+            "This device could not save your sign-in. Try again."
         }
     }
 }

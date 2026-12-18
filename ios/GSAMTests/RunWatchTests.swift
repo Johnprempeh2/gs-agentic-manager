@@ -19,9 +19,9 @@ import Testing
         return #"{"id":\#(seq),"companyId":"c1","runId":"r1","agentId":"ag1","seq":\#(seq),"eventType":"\#(type)","stream":"system","level":"\#(level)","color":null,"message":\#(text),"payload":\#(body),"createdAt":"2026-12-18T10:00:0\#(seq % 10).000Z"}"#
     }
 
-    static func run(_ status: String) -> String {
+    static func run(_ status: String, runtimeMode: String = "native") -> String {
         let finished = status == "running" ? "null" : #""2026-12-18T10:04:12.000Z""#
-        return #"{"id":"r1","companyId":"c1","agentId":"ag1","status":"\#(status)","startedAt":"2026-12-18T10:00:00.000Z","finishedAt":\#(finished),"createdAt":"2026-12-18T10:00:00.000Z","error":null,"contextSnapshot":{"issueId":"i1"},"currentStatusMessage":"Editing the plan","currentToolName":"Edit"}"#
+        return #"{"id":"r1","companyId":"c1","agentId":"ag1","status":"\#(status)","startedAt":"2026-12-18T10:00:00.000Z","finishedAt":\#(finished),"createdAt":"2026-12-18T10:00:00.000Z","error":null,"contextSnapshot":{"issueId":"i1"},"currentStatusMessage":"Editing the plan","currentToolName":"Edit","runtimeMode":"\#(runtimeMode)","logBytes":null}"#
     }
 
     // MARK: Decoding each event type

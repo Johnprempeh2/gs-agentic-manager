@@ -119,7 +119,7 @@ struct ChatView: View {
                 if unseenReply {
                     newReplyPill { jumpToLatest() }
                         .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(reduceMotion ? nil : .snappy, value: unseenReply)
@@ -293,7 +293,7 @@ struct ChatView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !model.pending.isEmpty, !recorder.isActive {
                 PendingAttachmentsRow(model: model)

@@ -222,7 +222,7 @@ struct TasksView: View {
             .gsGlass(cornerRadius: 24)
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 

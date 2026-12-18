@@ -103,6 +103,8 @@ struct QuestionAnswerSheet: View {
     @State private var drafts: [String: QuestionDraft] = [:]
     @State private var sending = false
     @State private var error: String?
+    /// Moves VoiceOver to the new prompt after Next or Back.
+    @AccessibilityFocusState private var promptFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -181,6 +183,7 @@ struct QuestionAnswerSheet: View {
                 Text(question.prompt).font(GS.font(.headline)).foregroundStyle(GS.foreground).textCase(nil)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityValue(question.required == true ? "Required" : "")
+                    .accessibilityFocused($promptFocused)
             } footer: {
                 if let help = question.helpText, !help.isEmpty { Text(help) }
             }
@@ -207,6 +210,7 @@ struct QuestionAnswerSheet: View {
             }
             .listRowBackground(Color.clear)
         }
+        .onChange(of: index) { promptFocused = true }
     }
 
     private func isPicked(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) -> Bool {

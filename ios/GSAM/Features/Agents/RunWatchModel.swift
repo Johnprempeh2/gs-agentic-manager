@@ -8,9 +8,13 @@ import Observation
 //   GET  /api/companies/:id/heartbeat-runs?agentId=   the agent's latest runs
 //   GET  /api/heartbeat-runs/:runId                   status, and what it is doing now
 //   GET  /api/heartbeat-runs/:runId/events?afterSeq=&limit=   the run log, polled every 2 s
+//   GET  /api/heartbeat-runs/:runId/log?offset=&limitBytes=  the run's output log, for
+//        runs that are not native (the acpx engine writes its acpx.* lines here;
+//        useLiveRunTranscripts.ts and acpx-engine/ui.ts on the website)
 //   POST /api/heartbeat-runs/:runId/cancel            the website's "Stop work" (board only)
-// The server redacts the run log before it answers (redactEventPayload, the
-// current-user redaction and the run's redaction rules); the app shows what it gets.
+// The server redacts both before it answers (redactEventPayload, the current-user
+// redaction and the run's redaction rules). The app also cuts long text and hides
+// anything shaped like a token or a secret's value before it shows a row.
 
 /// One row of the run log (`heartbeat_run_events`, shared type HeartbeatRunEvent).
 struct RunEvent: Decodable, Equatable, Sendable {
@@ -28,13 +32,18 @@ struct WatchedRun: Decodable, Equatable, Sendable {
     let run: AgentRun
     var statusMessage: String? = nil
     var toolName: String? = nil
+    /// "native" runs log PRP events; others (the acpx engine) write their steps to the output log.
+    var runtimeMode: String? = nil
+    /// How big the output log is, so a long run's first read starts near its end.
+    var logBytes: Int? = nil
 
-    private enum Keys: String, CodingKey { case currentStatusMessage, currentToolName }
+    private enum Keys: String, CodingKey { case currentStatusMessage, currentToolName, runtimeMode, logBytes }
 
-    init(run: AgentRun, statusMessage: String? = nil, toolName: String? = nil) {
+    init(run: AgentRun, statusMessage: String? = nil, toolName: String? = nil, runtimeMode: String? = nil) {
         self.run = run
         self.statusMessage = statusMessage
         self.toolName = toolName
+        self.runtimeMode = runtimeMode
     }
 
     init(from decoder: Decoder) throws {
@@ -42,9 +51,21 @@ struct WatchedRun: Decodable, Equatable, Sendable {
         let keys = try decoder.container(keyedBy: Keys.self)
         statusMessage = try keys.decodeIfPresent(String.self, forKey: .currentStatusMessage)
         toolName = try keys.decodeIfPresent(String.self, forKey: .currentToolName)
+        runtimeMode = try keys.decodeIfPresent(String.self, forKey: .runtimeMode)
+        logBytes = try? keys.decodeIfPresent(Int.self, forKey: .logBytes)
     }
 
     var isLive: Bool { ["queued", "running", "scheduled_retry"].contains(run.status) }
+    /// Whether its steps are in the output log: every run that is not native, once it has started.
+    var readsLog: Bool { runtimeMode != "native" && !["queued", "scheduled_retry"].contains(run.status) }
+}
+
+/// A page of a run's output log (`GET /heartbeat-runs/:id/log`): NDJSON rows
+/// `{"ts","stream","chunk"}`, the store's bytes from the offset asked for.
+struct RunLogPage: Decodable, Equatable, Sendable {
+    let content: String
+    /// Set when more bytes follow this page.
+    var nextOffset: Int? = nil
 }
 
 /// One line of the timeline.
@@ -76,9 +97,21 @@ struct RunItem: Identifiable, Equatable, Sendable {
 /// carry provider-neutral PRP events (`payload.prpEvent`), projected the way
 /// the website's native-run-events.ts does; older runs carry plain rows.
 struct RunTimeline: Equatable, Sendable {
+    /// What shows: each row cut to length and with secrets hidden.
     private(set) var items: [RunItem] = []
     private(set) var lastSeq = 0
+    /// Goes up on every change, from either source; the view follows it.
+    private(set) var revision = 0
+    /// The rows as they came, so streamed text is cleaned whole, not delta by delta.
+    private var raw: [RunItem] = []
     private var index: [String: Int] = [:]
+    /// Where the next output-log read starts; nil until the first.
+    private(set) var logOffset: Int?
+    private var logRowTail = ""
+    private var logLineTail = ""
+    private var logCount = 0
+    /// The acpx message that text deltas extend, until another row comes between.
+    private var openMessage: String?
 
     mutating func apply(_ events: [RunEvent]) {
         for event in events.sorted(by: { $0.seq < $1.seq }) where event.seq > lastSeq {
@@ -89,16 +122,20 @@ struct RunTimeline: Equatable, Sendable {
 
     private mutating func upsert(_ id: String, at: Date, _ change: (inout RunItem.Kind?) -> Void) {
         if let position = index[id] {
-            var kind: RunItem.Kind? = items[position].kind
+            var kind: RunItem.Kind? = raw[position].kind
             change(&kind)
-            if let kind { items[position].kind = kind }
+            guard let kind else { return }
+            raw[position].kind = kind
+            items[position].kind = kind.cleaned
         } else {
             var kind: RunItem.Kind?
             change(&kind)
             guard let kind else { return }
-            index[id] = items.count
-            items.append(RunItem(id: id, kind: kind, at: at))
+            index[id] = raw.count
+            raw.append(RunItem(id: id, kind: kind, at: at))
+            items.append(RunItem(id: id, kind: kind.cleaned, at: at))
         }
+        revision += 1
     }
 
     private mutating func add(_ kind: RunItem.Kind, _ event: RunEvent) {
@@ -219,6 +256,89 @@ struct RunTimeline: Equatable, Sendable {
         }
     }
 
+    // MARK: Output log (acpx engine)
+
+    /// Reads one page of the output log that was asked for at `offset`.
+    mutating func applyLog(_ page: RunLogPage, from offset: Int) {
+        logOffset = page.nextOffset ?? offset + page.content.utf8.count
+        let rows = (logRowTail + page.content).split(separator: "\n", omittingEmptySubsequences: false)
+        logRowTail = String(rows.last ?? "")
+        for row in rows.dropLast() {
+            // stderr stays out: it carries the engine's own diagnostics, not the agent's steps.
+            guard let record = try? JSONDecoder().decode(JSONValue.self, from: Data(row.utf8)),
+                  (record["stream"]?.string ?? "stdout") == "stdout", let chunk = record["chunk"]?.string else { continue }
+            let at = record["ts"]?.string.flatMap(ISO8601.parse) ?? .now
+            let lines = (logLineTail + chunk).split(separator: "\n", omittingEmptySubsequences: false)
+            let tail = String(lines.last ?? "")
+            logLineTail = tail.utf8.count > Self.maxLineTail ? "" : tail
+            for line in lines.dropLast() { acpx(String(line), at: at) }
+        }
+    }
+
+    /// A partial line longer than this is not an acpx event worth waiting for.
+    private static let maxLineTail = 1_000_000
+
+    /// One acpx.* line, read the way the website's parseAcpxStdoutLine does.
+    private mutating func acpx(_ line: String, at: Date) {
+        guard line.hasPrefix("{"), let event = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)),
+              let type = event["type"]?.string, type.hasPrefix("acpx.") else { return }
+        logCount += 1
+        let id = "log:\(logCount)"
+        switch type {
+        case "acpx.text_delta":
+            // Thinking stays out, as native reasoning does.
+            guard !["thought", "thinking"].contains(event["channel"]?.string ?? ""),
+                  let text = event["text"]?.string, !text.isEmpty else { return }
+            let key = openMessage ?? id
+            openMessage = key
+            upsert(key, at: at) { current in
+                if case let .text(sofar)? = current { current = .text(sofar + text) } else { current = .text(text) }
+            }
+        case "acpx.tool_call", "acpx.tool_result":
+            openMessage = nil
+            let callId = event["toolCallId"]?.string ?? event["toolUseId"]?.string ?? event["id"]?.string
+            upsert(callId.map { "acpx:\($0)" } ?? id, at: at) { current in
+                var tool: RunItem.Tool
+                if case let .tool(existing)? = current { tool = existing } else { tool = .init(name: "Tool") }
+                // The first real title names the call; ACP's later retitles and placeholders do not.
+                if tool.name == "Tool", let name = event["name"]?.string?.nonEmpty, !["tool call", "acp_tool"].contains(name) { tool.name = name }
+                if let input = event["input"], input != .null { tool.input = input }
+                if type == "acpx.tool_result" {
+                    let output = event["content"] ?? event["output"] ?? event["error"]
+                    tool.output = output.map { String(($0.string ?? $0.compactJSON).prefix(Self.maxRaw)) }
+                    tool.failed = event["isError"]?.bool == true || event["error"] != nil
+                    tool.done = true
+                } else if let status = event["status"]?.string, ["completed", "failed", "cancelled"].contains(status) {
+                    if let text = event["text"]?.string?.nonEmpty { tool.output = String(text.prefix(Self.maxRaw)) }
+                    tool.failed = status != "completed"
+                    tool.done = true
+                } else if tool.input == nil, let text = event["text"]?.string?.nonEmpty {
+                    tool.input = .string(String(text.prefix(Self.maxRaw))) // "read README.md": what it is doing
+                }
+                current = .tool(tool)
+            }
+        case "acpx.session":
+            logRow(.status("Session started"), id, at)
+        case "acpx.status":
+            // Bare context counters and tags are plumbing; a status with words shows.
+            if let text = event["text"]?.string?.nonEmpty { logRow(.status(text), id, at) }
+        case "acpx.result":
+            logRow(.status("Finished its turn"), id, at)
+        case "acpx.error":
+            logRow(.error(event["message"]?.string?.nonEmpty ?? event["stopReason"]?.string?.nonEmpty ?? "The run hit an error"), id, at)
+        default:
+            return
+        }
+    }
+
+    private mutating func logRow(_ kind: RunItem.Kind, _ id: String, _ at: Date) {
+        openMessage = nil
+        upsert(id, at: at) { $0 = kind }
+    }
+
+    /// The most of one tool output kept in memory; the row shows far less.
+    private static let maxRaw = 20_000
+
     /// Plumbing the website never shows: startup timing, runner and session
     /// housekeeping, usage counters and internal recovery evidence.
     static func quiet(_ type: String) -> Bool {
@@ -322,12 +442,79 @@ enum RunWatch {
         return false
     }
 
+    /// Text ready to show: secrets hidden, then cut to `limit` characters.
+    static func cleaned(_ text: String, limit: Int) -> String {
+        // Redact a little past the cut, so a token on the boundary is still caught whole.
+        let head = text.count > limit + 512 ? String(text.prefix(limit + 512)) : text
+        let safe = redacted(head)
+        guard text.count > limit else { return safe }
+        return String(safe.prefix(limit)) + "\n… \(text.count - limit) more characters"
+    }
+
+    /// Hides anything shaped like a credential: bearer tokens, provider keys,
+    /// JWTs, private keys, and the value after a key named like a secret.
+    static func redacted(_ text: String) -> String {
+        var text = text
+        for (pattern, template) in secretPatterns {
+            let range = NSRange(text.startIndex..., in: text)
+            text = pattern.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+        }
+        return text
+    }
+
+    private static let secretPatterns: [(NSRegularExpression, String)] = ([
+        (#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"#, "[private key hidden]"),
+        (#"(?i)\b(bearer|basic|token)(\s+)[A-Za-z0-9._~+/=-]{8,}"#, "$1$2[hidden]"),
+        (#"(?i)([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|private[_-]?key|access[_-]?key|authorization|credential|cookie)[A-Za-z0-9_.-]*)("?\s*[=:]\s*"?)(?!\[hidden\])[^\s"',;}&]{4,}"#, "$1$2[hidden]"),
+        (#"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}"#, "[hidden]"),
+        (#"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,})"#, "[hidden]"),
+        (#"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#, "[hidden]"),
+        (#"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"#, "[hidden]"),
+    ] as [(String, String)]).map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+
+    /// Key names whose whole value never shows: secrets and raw environments.
+    static func isSecretKey(_ key: String) -> Bool {
+        let key = key.lowercased()
+        return ["env", "environment", "headers"].contains(key)
+            || ["token", "secret", "password", "passwd", "apikey", "api_key", "privatekey", "private_key", "authorization", "credential", "cookie"].contains { key.contains($0) }
+    }
+
+    /// A tool's input with secrets hidden and long strings cut.
+    static func cleaned(_ value: JSONValue, depth: Int = 0) -> JSONValue {
+        switch value {
+        case let .string(text): return .string(cleaned(text, limit: 1_000))
+        case let .array(values): return .array(values.prefix(50).map { cleaned($0, depth: depth + 1) })
+        case let .object(fields):
+            guard depth < 6 else { return .string("…") }
+            return .object(Dictionary(uniqueKeysWithValues: fields.map { key, field -> (String, JSONValue) in
+                (key, isSecretKey(key) ? .string("[hidden]") : cleaned(field, depth: depth + 1))
+            }))
+        default: return value
+        }
+    }
+
     /// "12s", "4m 12s", "1h 3m".
     static func duration(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))
         if total < 60 { return "\(total)s" }
         if total < 3_600 { return "\(total / 60)m \(total % 60)s" }
         return "\(total / 3_600)h \((total % 3_600) / 60)m"
+    }
+}
+
+extension RunItem.Kind {
+    /// The row as it shows: secrets hidden and long text cut.
+    var cleaned: Self {
+        switch self {
+        case let .text(text): return .text(RunWatch.cleaned(text, limit: 8_000))
+        case let .error(text): return .error(RunWatch.cleaned(text, limit: 2_000))
+        case let .status(text): return .status(RunWatch.cleaned(text, limit: 500))
+        case let .other(type, message): return .other(type: type, message: message.map { RunWatch.cleaned($0, limit: 500) })
+        case var .tool(tool):
+            tool.input = tool.input.map { RunWatch.cleaned($0) }
+            tool.output = tool.output.map { RunWatch.cleaned($0, limit: 2_000) }
+            return .tool(tool)
+        }
     }
 }
 
@@ -375,6 +562,10 @@ extension GSAMClient {
         try await send("GET", "/api/heartbeat-runs/\(runId)/events", query: ["afterSeq": String(afterSeq), "limit": String(limit)])
     }
 
+    func heartbeatRunLog(runId: String, offset: Int, limitBytes: Int) async throws -> RunLogPage {
+        try await send("GET", "/api/heartbeat-runs/\(runId)/log", query: ["offset": String(offset), "limitBytes": String(limitBytes)])
+    }
+
     /// The website's "Stop work" on a run (board only).
     func cancelHeartbeatRun(id: String) async throws {
         let _: Ignored = try await send("POST", "/api/heartbeat-runs/\(id)/cancel")
@@ -397,6 +588,8 @@ final class RunWatchModel {
     @ObservationIgnored let agentId: String
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
     static let pageSize = 200
+    /// The website's log read size (RUN_LOG_READ_LIMIT_BYTES).
+    static let logPageBytes = 256_000
 
     init(client: GSAMClient, companyId: String, agentId: String, runId: String? = nil, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.client = client
@@ -430,9 +623,26 @@ final class RunWatchModel {
             fresh += page
             if page.count < Self.pageSize { break }
         }
-        run = status
         if !fresh.isEmpty { timeline.apply(fresh) }
+        if status.readsLog { try await readLog(id, status) }
+        run = status
         phase = .watching
+    }
+
+    /// The output log since the last read; the first read of a long run starts near its end.
+    private func readLog(_ id: String, _ status: WatchedRun) async throws {
+        var offset = timeline.logOffset ?? max(0, (status.logBytes ?? 0) - Self.logPageBytes)
+        while true {
+            let page: RunLogPage
+            do {
+                page = try await client.heartbeatRunLog(runId: id, offset: offset, limitBytes: Self.logPageBytes)
+            } catch GSAMError.server(404, _) {
+                return // No log yet; the next poll looks again.
+            }
+            timeline.applyLog(page, from: offset)
+            guard let next = page.nextOffset, next > offset else { return }
+            offset = next
+        }
     }
 
     /// Polls every `interval` while the run is live and the task runs (the
@@ -512,7 +722,10 @@ private extension String {
 
 /// Everest's live run on "Plan the Q1 hiring", one step every second or two,
 /// in the run log's native (PRP) shape. The clock starts at the first read.
+/// With `acpx` (`-GSAMDemo watchlive`) the run is on the acpx engine instead:
+/// its steps come as acpx.* lines in the output log, as the current runtime writes them.
 enum DemoWatch {
+    nonisolated(unsafe) static var acpx = false
     nonisolated(unsafe) private static var started: Date?
     nonisolated(unsafe) private static var stopped: Date?
     private static let finishesAfter: TimeInterval = 44
@@ -532,8 +745,23 @@ enum DemoWatch {
         if path.hasSuffix("/events") {
             let after = query.split(separator: "&").first { $0.hasPrefix("afterSeq=") }.flatMap { Int($0.dropFirst(9)) } ?? 0
             let now = elapsed
-            let shown = script.enumerated().filter { $0.offset + 1 > after && $0.element.at <= now }
+            let steps = acpx ? script.filter(\.legacy) : script
+            let shown = steps.enumerated().filter { $0.offset + 1 > after && $0.element.at <= now }
             return "[" + shown.map { event($0.offset + 1, $0.element) }.joined(separator: ",") + "]"
+        }
+        if path.hasSuffix("/log") {
+            guard acpx else { return nil }
+            let offset = query.split(separator: "&").first { $0.hasPrefix("offset=") }.flatMap { Int($0.dropFirst(7)) } ?? 0
+            let now = elapsed
+            let rows = acpxScript.filter { $0.at <= now }.map { step -> String in
+                let line = (try? JSONSerialization.data(withJSONObject: step.line)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                let row: [String: Any] = ["ts": (started ?? .now).addingTimeInterval(step.at).formatted(.iso8601), "stream": "stdout", "chunk": line + "\n"]
+                return (try? JSONSerialization.data(withJSONObject: row)).map { String(decoding: $0, as: UTF8.self) + "\n" } ?? ""
+            }
+            let all = Data(rows.joined().utf8)
+            let content = offset < all.count ? String(decoding: all[offset...], as: UTF8.self) : ""
+            let body: [String: Any] = ["runId": "r10", "store": "local_file", "logRef": "r10.ndjson", "content": content]
+            return (try? JSONSerialization.data(withJSONObject: body)).map { String(decoding: $0, as: UTF8.self) }
         }
         let now = elapsed
         let ended = stopped.map { _ in "cancelled" } ?? (now >= finishesAfter ? "succeeded" : nil)
@@ -541,7 +769,7 @@ enum DemoWatch {
         let finished = ended == nil ? "null" : "\"\(Date.now.formatted(.iso8601))\""
         let doing = now < 8 ? "Reading the team review" : now < 17 ? "Researching hiring benchmarks" : now < 26 ? "Writing the hiring plan" : "Posting the plan"
         let statusMessage = ended == nil ? "\"\(doing)\"" : "null"
-        return #"{"id":"r10","companyId":"c1","agentId":"ag1","status":"\#(ended ?? "running")","startedAt":"\#(startedAt)","finishedAt":\#(finished),"createdAt":"\#(startedAt)","error":null,"contextSnapshot":{"issueId":"pr1"},"currentStatusMessage":\#(statusMessage),"currentToolName":null}"#
+        return #"{"id":"r10","companyId":"c1","agentId":"ag1","status":"\#(ended ?? "running")","startedAt":"\#(startedAt)","finishedAt":\#(finished),"createdAt":"\#(startedAt)","error":null,"contextSnapshot":{"issueId":"pr1"},"currentStatusMessage":\#(statusMessage),"currentToolName":null,"runtimeMode":"\#(acpx ? "legacy" : "native")"}"#
     }
 
     private struct Step { let at: TimeInterval; let type: String; let payload: [String: Any]; var legacy = false; var level: String? = nil; var message: String? = nil }
@@ -603,6 +831,47 @@ enum DemoWatch {
             exec(27.2, "e4", "gsam comment GRE-4240 --file plans/2027-q1-hiring.md", output: "Posted comment c-8812 on GRE-4240"),
             message(29, "m4", "The plan is on GRE-4240 for your review. I'll start hiring the finance agent once you approve."),
             Step(at: 31, type: "run.result.accepted", payload: ["schema": "paperclip.run_result.v1", "summary": "Q1 hiring plan drafted: 3 roles, $1,450 a month, waiting for your review."]),
+        ]
+    }()
+
+    private static func say(_ text: String) -> [String: Any] { ["type": "acpx.text_delta", "text": text, "channel": "output"] }
+
+    private static func call(_ id: String, _ name: String, _ status: String, input: [String: Any]? = nil, text: String? = nil) -> [String: Any] {
+        var line: [String: Any] = ["type": "acpx.tool_call", "toolCallId": id, "name": name, "status": status]
+        if let input { line["input"] = input }
+        if let text { line["text"] = text }
+        return line
+    }
+
+    /// The same run as the acpx engine logs it.
+    nonisolated(unsafe) private static let acpxScript: [(at: TimeInterval, line: [String: Any])] = {
+        let parts = plan.split(separator: "\n\n", maxSplits: 2).map(String.init)
+        let check = "pnpm gsam:check plans/2027-q1-hiring.md"
+        return [
+            (0.4, ["type": "acpx.session", "agent": "claude", "acpSessionId": "s-1"]),
+            (0.6, say("I'll start with the team review from December and the open roles, ")),
+            (1.0, say("then draft the Q1 plan.")),
+            (2, call("c1", "Terminal", "pending", input: ["command": "gsam issues list --assignee everest --status in_progress"])),
+            (3.4, call("c1", "Terminal", "completed", text: "GRE-4240  Plan the Q1 hiring for the agent team\nGRE-4241  Review the new board header with Mica")),
+            (4.8, call("c2", "Read", "in_progress", input: ["file_path": "/workspace/greatstone/plans/2026-q4-team-review.md"])),
+            (6, ["type": "acpx.tool_result", "toolCallId": "c2", "name": "Read", "content": "# Q4 team review\n\n- Summit: 92% of budget, invoicing backlog of 31\n- Harbor: paused since 3 Dec\n- Mica: on track"]),
+            (6.8, ["type": "acpx.status", "tag": "usage_update", "used": 41_000, "size": 200_000]),
+            (7.5, call("c3", "WebFetch", "in_progress", input: ["url": "https://www.greatstone.example/careers/agent-roles", "prompt": "List the open agent roles"])),
+            (9, call("c3", "WebFetch", "completed", text: "Open roles: Finance agent, Delivery lead agent, Support agent")),
+            (10, say(parts[0] + "\n\n")),
+            (11, say(parts[1] + "\n\n")),
+            (12, say(parts[2])),
+            (13, call("c4", "Edit", "in_progress", input: ["file_path": "/workspace/greatstone/plans/2027-q1-hiring.md", "old_string": "## Roles\n", "new_string": "## Roles\n- Finance agent (January)\n"])),
+            (14, call("c4", "Edit", "completed", text: "Updated plans/2027-q1-hiring.md (+3 lines)")),
+            (14.8, call("c5", "Terminal", "in_progress", input: ["command": check])),
+            (15.8, call("c5", "Terminal", "failed", text: "✗ budget: the Support line has no monthly cap")),
+            (17, say("Added a **$400 monthly cap** to the Support line. Checking again.")),
+            (18, call("c6", "Terminal", "in_progress", input: ["command": check])),
+            (19.4, call("c6", "Terminal", "completed", text: "✓ 3 roles, $1,450 a month, all lines capped")),
+            (21, call("c7", "Terminal", "in_progress", input: ["command": "gsam comment GRE-4240 --file plans/2027-q1-hiring.md"])),
+            (22.2, call("c7", "Terminal", "completed", text: "Posted comment c-8812 on GRE-4240")),
+            (24, say("The plan is on GRE-4240 for your review. I'll start hiring the finance agent once you approve.")),
+            (26, ["type": "acpx.result", "summary": "end_turn", "stopReason": "end_turn"]),
         ]
     }()
 

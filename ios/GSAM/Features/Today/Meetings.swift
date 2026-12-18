@@ -233,7 +233,7 @@ struct MeetingsCard: View {
                 .accessibilityAddTraits(.isHeader)
             switch model.state {
             case .notAsked:
-                Text("See your next meetings here, so \(leadName) can prepare you. Your calendar stays on this iPhone.")
+                Text("See your next meetings here, so \(leadName) can prepare you. Your calendar stays on this device.")
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.foreground)
                     .fixedSize(horizontal: false, vertical: true)
