@@ -62,30 +62,6 @@ struct VoiceCallView: View {
     }
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(GS.background.ignoresSafeArea())
-            .task { await engine.start() }
-            // A soft tap when the call connects and when it ends.
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.startedAt) { (old: Date?, new: Date?) in old == nil && new != nil }
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.phase) { _, new in new == .ended }
-            .onChange(of: engine.phase) { _, phase in
-                // The agent hung up: show "Call ended" for a moment, then close.
-                guard phase == .ended else { return }
-                Task {
-                    try? await Task.sleep(for: .seconds(1.2))
-                    dismiss()
-                }
-            }
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-            .onDisappear {
-                UIApplication.shared.isIdleTimerDisabled = false
-                if engine.isLive { Task { await engine.hangUp() } }
-            }
-    }
-
-    // Split from `body` so the compiler can type-check it in time.
-    private var content: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 24)
             Avatar(name: name, imagePath: avatarPath, size: 160, live: engine.phase == .speaking)
@@ -146,6 +122,25 @@ struct VoiceCallView: View {
                 }
             }
             .padding(.bottom, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(GS.background.ignoresSafeArea())
+        .task { await engine.start() }
+        // A soft tap when the call connects and when it ends.
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.startedAt) { old, new in old == nil && new != nil }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.phase) { _, new in new == .ended }
+        .onChange(of: engine.phase) { _, phase in
+            // The agent hung up: show "Call ended" for a moment, then close.
+            guard phase == .ended else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                dismiss()
+            }
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            if engine.isLive { Task { await engine.hangUp() } }
         }
     }
 
