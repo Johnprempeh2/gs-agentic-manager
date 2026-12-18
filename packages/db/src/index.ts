@@ -32,6 +32,8 @@ export {
 export {
   createEmbeddedPostgresLogBuffer,
   formatEmbeddedPostgresError,
+  isSharedMemoryBlockInUseFailure,
+  startRetryingOnceWhenSharedMemoryInUse,
 } from "./embedded-postgres-error.js";
 export {
   ensureLinuxSharedLibraryAliases,
