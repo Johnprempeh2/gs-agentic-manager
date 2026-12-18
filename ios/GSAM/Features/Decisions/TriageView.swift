@@ -35,6 +35,22 @@ enum TriageStep: Equatable {
     }
 }
 
+/// The buttons under a triage card: one way to put it off and, when the card
+/// has one, one that acts. Never two that both only move on (John, GRE-9081).
+struct TriageButtons: Equatable {
+    /// Not now when the card has it, else a bare Skip.
+    let later: String
+    /// What the card's yes does, such as Answer; nil when it has none.
+    let main: String?
+}
+
+extension TriageButtons {
+    init(_ card: DecisionCard?) {
+        later = card?.notNowAction?.label ?? "Skip"
+        main = card?.primaryAction?.label
+    }
+}
+
 /// Triage: one decision at a time, big, with the next one peeking behind.
 /// Swipe right for the yes, left for Not now, or use the buttons at the bottom.
 struct TriageView: View {
@@ -179,20 +195,22 @@ struct TriageView: View {
                     .offset(isTop ? offset : .zero)
                     .rotationEffect(.degrees(isTop && !reduceMotion ? Double(offset.width / 22) : 0))
                     .simultaneousGesture(drag, including: isTop ? .all : .subviews)
+                    // A question opens all its answers from a tap anywhere on the card.
+                    .onTapGesture { if isTop && decision.card.answersOnTap { act(.yes) } }
                     .allowsHitTesting(isTop)
                     // The swipe as named actions: VoiceOver, Voice Control and Switch Control.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
                     .accessibilityValue(decision.card.spokenDetail)
                     .accessibilityInputLabels([decision.card.title])
-                    .accessibilityHint("Swipe up or down for actions")
+                    .accessibilityAddTraits(decision.card.answersOnTap ? .isButton : [])
+                    .accessibilityHint(decision.card.answersOnTap ? "Double tap to answer. Swipe up or down for actions" : "Swipe up or down for actions")
+                    .accessibilityAction { if decision.card.answersOnTap { act(.yes) } }
                     .accessibilityActions {
                         if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
-                        if let notNow = decision.card.notNowAction {
-                            Button(notNow.label) { act(.notNow) }
-                            // Not now sends something; Skip only moves on.
-                            Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
-                        }
+                        if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
+                        // Not now sends something; Skip only moves on, so it is never a visible second button.
+                        Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
                     }
                     .accessibilityFocused($focusedCard, equals: decision.id)
                     .accessibilityHidden(!isTop)
@@ -248,13 +266,12 @@ struct TriageView: View {
 
     private var buttons: some View {
         let card = current?.card
-        let notNowLabel = card?.notNowAction?.label ?? "Skip"
-        let yesLabel = card?.primaryAction?.label ?? "Skip"
+        let labels = TriageButtons(card)
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             Button { act(.notNow) } label: {
-                Label(notNowLabel, systemImage: "clock")
+                Label(labels.later, systemImage: "clock")
                     .font(GS.font(.body, .semibold))
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.center)
@@ -266,15 +283,17 @@ struct TriageView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
-            Button { act(.yes) } label: {
-                Label(yesLabel, systemImage: card?.primaryAction?.type == "review" ? "doc.text.magnifyingglass"
-                      : card?.primaryAction?.input == nil ? "checkmark" : "square.and.pencil")
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 56)
+            if let main = labels.main, let primary = card?.primaryAction {
+                Button { act(.yes) } label: {
+                    Label(main, systemImage: primary.type == "review" ? "doc.text.magnifyingglass"
+                          : card?.answersOnTap == true || primary.input != nil ? "square.and.pencil" : "checkmark")
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+                .accessibilityHint(primary.description)
             }
-            .buttonStyle(GSPrimaryButtonStyle())
-            .accessibilityHint(card?.primaryAction?.description ?? "Moves on without sending anything")
         }
         .padding(12)
         .gsGlass(cornerRadius: 28)
