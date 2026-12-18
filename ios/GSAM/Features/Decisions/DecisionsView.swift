@@ -299,6 +299,10 @@ struct DecisionCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Severity is a colour stripe: say it, with who asks and how long it has waited.
+            .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil))
+            .accessibilityValue(card.decision)
+            .accessibilityInputLabels([card.title, card.kindLabel])
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
             .accessibilityActions {
                 if card.atDesk == nil, let primary = card.primaryAction {

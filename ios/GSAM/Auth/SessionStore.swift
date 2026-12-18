@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import UserNotifications
 
 /// A signed-in GSAM session: who John is, which companies he can see, and a
@@ -40,6 +41,7 @@ final class SessionStore {
     @ObservationIgnored private let outbox: Outbox?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let protectedDataAvailable: @MainActor () -> Bool
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingChallenge: (client: GSAMClient, challenge: CLIAuthChallenge)?
     /// Signed in from the saved account because the server did not answer;
@@ -57,8 +59,10 @@ final class SessionStore {
         defaults: UserDefaults = .standard,
         cache: ResponseCache? = nil,
         outbox: Outbox? = nil,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     ) {
+        self.protectedDataAvailable = protectedDataAvailable
         self.tokenStore = tokenStore
         self.transport = transport
         self.cache = cache
@@ -87,11 +91,25 @@ final class SessionStore {
     // MARK: Restore
 
     func restore() async {
+        if defaults.string(forKey: Self.serverAddressKey) == nil, protectedDataAvailable() {
+            forgetStaleSignIn()
+        }
         guard case let .success(url) = validatedServerURL(), let token = try? tokenStore.read() else {
             state = .signedOut(message: nil)
             return
         }
         await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache), offlineFallback: true)
+    }
+
+    /// No saved address means a fresh install: deleting the app clears its
+    /// settings, but the Keychain keeps the old token and the widgets' copy.
+    /// Nothing can use that token without the address, yet the widgets, share
+    /// sheet and notification extension would, so both go. A sign-in saves the
+    /// address before the token, so this never removes a new sign-in. Skipped
+    /// while the phone is locked, when the settings may only look empty.
+    private func forgetStaleSignIn() {
+        try? tokenStore.delete()
+        WidgetBridge.publish(server: nil, token: nil)
     }
 
     private func loadSession(client: GSAMClient, offlineFallback: Bool = false) async {

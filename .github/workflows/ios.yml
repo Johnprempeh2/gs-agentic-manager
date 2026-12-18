@@ -121,7 +121,7 @@ jobs:
             xcrun simctl ui "$udid" appearance "$appearance"
             for screen in signIn messages chat decisions tasks agents blocked empty error; do
               xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
-              xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen"
+              xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
               sleep 4
               xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
             done

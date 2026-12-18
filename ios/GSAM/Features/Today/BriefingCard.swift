@@ -38,6 +38,9 @@ struct BriefingCard: View {
                             .monospacedDigit()
                             .foregroundStyle(GS.mutedForeground)
                             .contentTransition(.numericText())
+                            // The clock goes in the value: a label that changes every second is noise.
+                            .accessibilityLabel(subtitleLabel)
+                            .accessibilityValue(player.isActive ? Spoken.clock(player.elapsed) : "")
                     }
                     Spacer(minLength: 4)
                     playButton
@@ -60,6 +63,7 @@ struct BriefingCard: View {
                             .monospacedDigit()
                             .foregroundStyle(GS.mutedForeground)
                             .accessibilityLabel("Time left")
+                            .accessibilityValue(Spoken.clock(max(0, player.duration - player.elapsed)))
                     }
                     if let caption = player.caption {
                         Text(caption)
@@ -105,6 +109,14 @@ struct BriefingCard: View {
         }
         if let name = lead?.name { return "About a minute, read by \(name)" }
         return "Your day in about a minute"
+    }
+
+    private var subtitleLabel: String {
+        switch player.phase {
+        case .playing: "Reading your day"
+        case .paused: "Paused"
+        default: subtitle
+        }
     }
 
     private var playButton: some View {

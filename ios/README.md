@@ -164,6 +164,11 @@ Debug builds take `-GSAMDemo <screen>` (`signIn`, `messages`, `chat`, `decisions
 first-run tour; `tourLast` opens it on the last card. CI uses it for the light
 and dark screenshots it uploads as the `ios-screenshots` artifact.
 
+Launch with `xcrun simctl launch --terminate-running-process <udid> com.greatstone.gsam -GSAMDemo today`.
+Without that flag, if the app is already running (from Xcode, a simulator
+tool's launch, or an earlier `simctl launch`), simctl only brings it to the
+front and drops the arguments, so you see the real sign-in screen.
+
 ## Rules
 
 - Apple frameworks only. No third-party package without Harbor's licence check.
