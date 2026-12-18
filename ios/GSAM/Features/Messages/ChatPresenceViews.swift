@@ -8,13 +8,14 @@ struct ChatPresenceRows: View {
     var body: some View {
         if !model.typingNames.isEmpty {
             TypingBubble(names: model.typingNames, showsNames: model.conversation.kind != .agent)
-                .padding(.top, 6)
+                .padding(.top, ChatLayout.gapAbove(startsRun: true, startsDay: false) / 2)
                 .transition(.opacity)
         }
     }
 }
 
-/// Three dots in an incoming bubble while someone else writes.
+/// Three dots where the reply will appear while someone else writes: no
+/// bubble, as replies have none, just a soft pill at the reply's margin.
 struct TypingBubble: View {
     let names: [String]
     /// In group chats say who; an agent chat has only the agent.
@@ -35,9 +36,8 @@ struct TypingBubble: View {
             }
             dots
                 .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(UnevenRoundedRectangle(cornerRadii: MessageBubble.corners(fromMe: false, startsRun: true, endsRun: true), style: .continuous).fill(GS.bubbleIn))
-                .overlay(UnevenRoundedRectangle(cornerRadii: MessageBubble.corners(fromMe: false, startsRun: true, endsRun: true), style: .continuous).strokeBorder(GS.bubbleInBorder))
+                .frame(height: 32)
+                .background(Capsule().fill(GS.muted))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
