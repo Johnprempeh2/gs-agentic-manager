@@ -95,18 +95,25 @@ struct WhatsNewRow: View {
                 .background(Circle().fill(GS.limeWash))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.title)
-                    .font(GS.font(.body, .bold))
-                    .foregroundStyle(GS.foreground)
-                Text(entry.detail)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.mutedForeground)
-                    .fixedSize(horizontal: false, vertical: true)
+                // Title and line read as one, then Try it.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.title)
+                        .font(GS.font(.body, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(entry.detail)
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
                 if let link = entry.link, let onTry {
                     Button("Try it") { onTry(link) }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
                         .frame(minHeight: 44)
+                        // Six rows each say "Try it": name which one.
+                        .accessibilityLabel("Try \(entry.title)")
+                        .accessibilityInputLabels(["Try it", entry.title])
                         .accessibilityHint("Opens \(entry.title.lowercased())")
                 }
             }

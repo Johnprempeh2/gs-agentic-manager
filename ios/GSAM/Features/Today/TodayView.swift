@@ -36,6 +36,7 @@ struct TodayView: View {
     @State private var searchQuery = ""
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -302,41 +303,51 @@ struct TodayView: View {
         if let next = decisions.phoneCards.first {
             section("Decide next", trailing: decisions.count > 1 ? "All \(decisions.count)" : nil) { go(.needsYou) }
             VStack(alignment: .leading, spacing: 10) {
-                // Stacked at the largest sizes so "APPROVAL" is not broken mid-word.
-                let header = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(spacing: 8))
-                header {
-                    HStack(spacing: 8) {
-                        Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
-                        if let face = agent(for: next) {
-                            Avatar(name: face.name, imagePath: face.avatarPath, size: 22, live: face.isWorking)
-                                .dynamicTypeSize(.large)
-                                .accessibilityHidden(true)
+                // Same spacing as the card, so nothing moves: one element for VoiceOver.
+                VStack(alignment: .leading, spacing: 10) {
+                    // Stacked at the largest sizes so "APPROVAL" is not broken mid-word.
+                    let header = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    header {
+                        HStack(spacing: 8) {
+                            Circle().fill(GS.severity(next.card.severity)).frame(width: 8, height: 8)
+                            if let face = agent(for: next) {
+                                Avatar(name: face.name, imagePath: face.avatarPath, size: 22, live: face.isWorking)
+                                    .dynamicTypeSize(.large)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(next.card.kindLabel.uppercased())
+                                .font(GS.font(.caption2, .bold))
+                                .kerning(0.8)
+                                .foregroundStyle(GS.mutedForeground)
                         }
-                        Text(next.card.kindLabel.uppercased())
-                            .font(GS.font(.caption2, .bold))
-                            .kerning(0.8)
+                        if !typeSize.isAccessibilitySize { Spacer() }
+                        Text(next.card.waitingLabel())
+                            .font(GS.font(.caption))
                             .foregroundStyle(GS.mutedForeground)
                     }
-                    if !typeSize.isAccessibilitySize { Spacer() }
-                    Text(next.card.waitingLabel())
-                        .font(GS.font(.caption))
+                    Text(next.card.title)
+                        .font(GS.font(.headline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    if let text = next.card.recommendation?.text, !text.isEmpty {
+                        Label {
+                            Text(text)
+                        } icon: {
+                            Image(systemName: "sparkle")
+                        }
+                        .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                }
-                Text(next.card.title)
-                    .font(GS.font(.headline, .bold))
-                    .foregroundStyle(GS.foreground)
-                if let text = next.card.recommendation?.text, !text.isEmpty {
-                    Label {
-                        Text(text)
-                    } icon: {
-                        Image(systemName: "sparkle")
+                        .lineLimit(3)
                     }
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(3)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(next.card.spokenSummary(company: session.companies.count > 1 ? next.company.name : nil))
+                .accessibilityValue(next.card.recommendation?.text ?? "")
+                .accessibilityInputLabels([next.card.title])
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens the decision")
+                .accessibilityAction { focus = FocusedDecision(id: next.id) }
                 if let primary = next.card.primaryAction {
                     HStack(spacing: 10) {
                         Button {
@@ -366,8 +377,7 @@ struct TodayView: View {
             // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .onTapGesture { focus = FocusedDecision(id: next.id) }
-            .accessibilityAction(named: "Open the decision") { focus = FocusedDecision(id: next.id) }
-            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
+            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
             upNext(after: next)
@@ -431,6 +441,8 @@ struct TodayView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
+                    .accessibilityInputLabels([decision.card.title])
                     .accessibilityHint("Opens the decision")
                     if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, 52) }
                 }

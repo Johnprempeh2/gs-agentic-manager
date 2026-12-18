@@ -59,6 +59,8 @@ struct TriageView: View {
     /// A review card open on the full-screen review.
     @State private var reviewing: CompanyDecision?
     @Environment(\.scenePhase) private var scenePhase
+    /// VoiceOver lands on the new top card after each decision.
+    @AccessibilityFocusState private var focusedCard: CompanyDecision.ID?
 
     init(model: DecisionsModel, session: Session) {
         self.model = model
@@ -178,11 +180,27 @@ struct TriageView: View {
                     .rotationEffect(.degrees(isTop && !reduceMotion ? Double(offset.width / 22) : 0))
                     .simultaneousGesture(drag, including: isTop ? .all : .subviews)
                     .allowsHitTesting(isTop)
+                    // The swipe as named actions: VoiceOver, Voice Control and Switch Control.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
+                    .accessibilityValue(decision.card.spokenDetail)
+                    .accessibilityInputLabels([decision.card.title])
+                    .accessibilityHint("Swipe up or down for actions")
+                    .accessibilityActions {
+                        if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
+                        if let notNow = decision.card.notNowAction {
+                            Button(notNow.label) { act(.notNow) }
+                            // Not now sends something; Skip only moves on.
+                            Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
+                        }
+                    }
+                    .accessibilityFocused($focusedCard, equals: decision.id)
                     .accessibilityHidden(!isTop)
                     .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: index) { focusedCard = current?.id }
     }
 
     /// Emerald or lime towards yes, muted towards Not now, with the word, so

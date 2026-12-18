@@ -157,6 +157,8 @@ struct QuestionAnswerSheet: View {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Image(systemName: symbol(option, in: question))
                                 .foregroundStyle(isPicked(option, in: question) ? GS.primary : GS.mutedForeground)
+                                // The Selected trait says it; "circle" would not.
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(option.label).font(GS.font(.body)).foregroundStyle(GS.foreground)
                                 if let description = option.description, !description.isEmpty {
@@ -169,6 +171,7 @@ struct QuestionAnswerSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isPicked(option, in: question) ? .isSelected : [])
+                    .accessibilityHint(question.isMulti ? "Choose any that apply" : "Choose one")
                 }
                 if QuestionRules.takesNote(question, drafts[question.id]) {
                     TextField(question.options.isEmpty ? "Your answer" : "Or say it in your own words", text: noteBinding(question), axis: .vertical)
@@ -176,6 +179,8 @@ struct QuestionAnswerSheet: View {
                 }
             } header: {
                 Text(question.prompt).font(GS.font(.headline)).foregroundStyle(GS.foreground).textCase(nil)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityValue(question.required == true ? "Required" : "")
             } footer: {
                 if let help = question.helpText, !help.isEmpty { Text(help) }
             }

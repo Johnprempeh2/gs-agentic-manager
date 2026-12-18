@@ -66,6 +66,7 @@ struct ChatView: View {
                             .foregroundStyle(GS.mutedForeground)
                             .padding(.top, 16)
                             .padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
                     }
                     let startsRun = ChatRun.starts(message, after: previous)
                     MessageBubble(
@@ -466,6 +467,17 @@ struct MessageBubble: View {
         }
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .accessibilityElement(children: .combine)
+        // Only a run's first bubble shows the name: say who wrote every one.
+        .accessibilityLabel { label in
+            if let sender = Self.spokenSender(message, showsAuthor: showsAuthor) { Text(sender) }
+            label
+        }
+    }
+
+    /// Who a bubble is from when the screen does not say: "You", or the author.
+    nonisolated static func spokenSender(_ message: ChatModel.Message, showsAuthor: Bool) -> String? {
+        guard !(showsAuthor && message.author != nil) else { return nil }
+        return message.fromMe ? "You" : message.author
     }
 
     /// Messages are Markdown: bold, links and code render; block layout stays as typed.

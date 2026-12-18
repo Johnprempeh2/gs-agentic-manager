@@ -217,8 +217,10 @@ private struct RunWatchHeader: View {
                                     .monospacedDigit()
                                     .foregroundStyle(GS.mutedForeground)
                                     .contentTransition(.numericText())
+                                    // The label alone hid the time; it goes in the value.
+                                    .accessibilityLabel("Elapsed")
+                                    .accessibilityValue(Spoken.clock(end.timeIntervalSince(started)))
                             }
-                            .accessibilityLabel("Elapsed")
                         }
                     }
                 }
