@@ -317,18 +317,56 @@ struct VoiceRecordingBar: View {
 
 // MARK: Dictating
 
+/// Everything heard in one listen. After a pause the recognizer starts a
+/// new run of words, either with a final result or with partials that
+/// begin again, so earlier runs are kept rather than replaced (GRE-9114).
+struct DictationTranscript: Equatable {
+    /// Runs that have ended.
+    private(set) var kept = ""
+    /// The run still being heard; the recognizer may still revise it.
+    private(set) var current = ""
+
+    var text: String { Dictation.merge(kept, current) }
+
+    /// The recognizer's latest words for the current run.
+    mutating func heard(_ words: String) {
+        if Self.beginsAgain(from: current, to: words) { settle() }
+        current = words
+    }
+
+    /// The current run has ended; the next words start a new one.
+    mutating func settle() {
+        kept = text
+        current = ""
+    }
+
+    /// A revision keeps the start of the run; new words after a pause do not.
+    static func beginsAgain(from old: String, to new: String) -> Bool {
+        guard !old.isEmpty, !new.isEmpty else { return false }
+        let shared = zip(old.lowercased(), new.lowercased()).prefix { $0 == $1 }.count
+        return shared < max(1, min(old.count, new.count) / 2)
+    }
+}
+
 /// Speech to text into a composer as John speaks, on the device when it
-/// can. The words land after whatever was already typed.
+/// can. The words land after whatever was already typed, and it keeps
+/// listening across pauses until John taps stop.
 @MainActor
 @Observable
 final class Dictation {
     private(set) var isListening = false
     var error: String?
     @ObservationIgnored private let engine = AVAudioEngine()
+    @ObservationIgnored private let feed = AudioFeed()
+    @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
-    /// Words from an earlier listen that arrive late are dropped.
-    @ObservationIgnored private var listen: UUID?
+    @ObservationIgnored private var transcript = DictationTranscript()
+    /// Runs in a row that ended in an error with no words; three ends the listen.
+    @ObservationIgnored private var silentFailures = 0
+    @ObservationIgnored private var heardWords = false
+    /// Words from an earlier run that arrive late are dropped.
+    @ObservationIgnored private var run: UUID?
 
     /// The draft with the spoken words after it, one space between.
     nonisolated static func merge(_ draft: String, _ spoken: String) -> String {
@@ -355,59 +393,107 @@ final class Dictation {
             error = "Dictation is not available right now. Try again later."
             return
         }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-        let id = UUID()
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            task = try Self.run(engine: engine, recognizer: recognizer, request: request) { [weak self] text, done in
-                Task { @MainActor in
-                    guard let self, self.listen == id else { return }
-                    if let text { onText(Self.merge(draft, text)) }
-                    if done { self.stop() }
-                }
-            }
+            try Self.startMicrophone(engine: engine, feed: feed)
         } catch {
             engine.inputNode.removeTap(onBus: 0)
             self.error = "Could not start listening. Try again."
             return
         }
-        self.request = request
-        listen = id
+        self.recognizer = recognizer
+        transcript = DictationTranscript()
+        silentFailures = 0
         isListening = true
+        listenAgain(after: draft, onText: onText)
     }
 
     func stop() {
         guard isListening else { return }
-        listen = nil
+        run = nil
         isListening = false
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
+        endRun()
+        recognizer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// One run of recognition. The microphone keeps going between runs.
+    private func listenAgain(after draft: String, onText: @escaping @MainActor @Sendable (String) -> Void) {
+        guard let recognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        let id = UUID()
+        run = id
+        heardWords = false
+        self.request = request
+        feed.send(to: request)
+        task = Self.recognize(recognizer: recognizer, request: request) { [weak self] text, ended, failed in
+            Task { @MainActor in
+                guard let self, self.run == id else { return }
+                if let text, !text.isEmpty {
+                    self.heardWords = true
+                    self.transcript.heard(text)
+                    onText(Self.merge(draft, self.transcript.text))
+                }
+                guard ended else { return }
+                // A pause ends the run; keep its words and listen on.
+                self.transcript.settle()
+                self.endRun()
+                self.silentFailures = failed && !self.heardWords ? self.silentFailures + 1 : 0
+                if self.silentFailures >= 3 {
+                    self.stop()
+                } else {
+                    self.listenAgain(after: draft, onText: onText)
+                }
+            }
+        }
+    }
+
+    private func endRun() {
+        feed.send(to: nil)
         request?.endAudio()
         task?.cancel()
         request = nil
         task = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Off the main actor: the tap and the results come on audio threads.
-    nonisolated private static func run(
-        engine: AVAudioEngine,
-        recognizer: SFSpeechRecognizer,
-        request: SFSpeechAudioBufferRecognitionRequest,
-        update: @escaping @Sendable (String?, Bool) -> Void
-    ) throws -> SFSpeechRecognitionTask {
+    /// Off the main actor: the tap comes on an audio thread.
+    nonisolated private static func startMicrophone(engine: AVAudioEngine, feed: AudioFeed) throws {
         let input = engine.inputNode
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
-            request.append(buffer)
+            feed.append(buffer)
         }
         engine.prepare()
         try engine.start()
-        return recognizer.recognitionTask(with: request) { result, error in
-            update(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
+    }
+
+    /// Off the main actor: the results come on a background queue.
+    nonisolated private static func recognize(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        update: @escaping @Sendable (String?, Bool, Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            update(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true, error != nil)
         }
+    }
+}
+
+/// Hands the microphone's audio to whichever run is listening now.
+private final class AudioFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func send(to request: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.withLock { self.request = request }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.withLock { request }?.append(buffer)
     }
 }
