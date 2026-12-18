@@ -163,10 +163,17 @@ struct SiriCommands: Sendable {
         }
     }
 
-    /// Approves the card. Never a review card: that needs looking at first.
+    /// What Siri says instead of a high or critical yes: that needs Face ID in the app.
+    static let faceIDRefusal = "It needs Face ID. Open GSAM to decide it."
+
+    /// Approves the card, only with the action a notification's one tap may run
+    /// (DecisionAlerts.oneTapAction): never a review, a high or critical yes, or cancel_task.
     func approve(_ decision: CompanyDecision) async throws -> String {
         if decision.card.opensReview { return "\(Self.sentence(decision.card.title)) \(Self.reviewRefusal)" }
-        guard let action = decision.card.primaryAction, action.type == "request" else { return "There is nothing to approve." }
+        guard decision.card.primaryAction?.type == "request" else { return "There is nothing to approve." }
+        guard let action = DecisionAlerts.oneTapAction(decision.card) else {
+            return "\(Self.sentence(decision.card.title)) \(Self.faceIDRefusal)"
+        }
         let requestId = UUID().uuidString.lowercased()
         for request in action.requests {
             var body = request.body

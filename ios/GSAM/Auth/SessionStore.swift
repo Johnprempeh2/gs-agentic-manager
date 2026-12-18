@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 /// A signed-in GSAM session: who John is, which companies he can see, and a
 /// client that sends his token.
@@ -259,31 +260,46 @@ final class SessionStore {
     // MARK: Sign out
 
     func signOut() async {
-        WidgetBridge.publish(server: nil, token: nil)
-        Spotlight.clear()
-        LiveActivityController.endAll()
         cancelPolling()
         if case let .signedIn(session) = state {
             // Best effort: the token is gone from the phone either way.
             await RemotePush.unregister(client: session.client)
             try? await session.client.revokeCurrentToken()
         }
-        try? tokenStore.delete()
-        forgetAccount()
-        cache?.clear()
-        outbox?.clear()
-        RecentSearches().clear()
+        clearLocalData()
         state = .signedOut(message: nil)
     }
 
     /// A screen got 401: the token expired or was revoked on the server.
+    /// The server already dropped it, so there is nothing to unregister.
     func sessionEnded() {
+        cancelPolling()
+        clearLocalData()
+        state = .signedOut(message: GSAMError.signedOut.localizedDescription)
+    }
+
+    /// Everything the sign-in left on the phone, for sign-out and a 401 alike:
+    /// the token (the app's and the widgets'), the saved account, saved
+    /// answers, the outbox, iPhone search, the Live Activity, alerts waiting or
+    /// shown (the daily rhythm too), the badge, recent searches and pictures.
+    private func clearLocalData() {
+        WidgetBridge.publish(server: nil, token: nil)
         Spotlight.clear()
+        LiveActivityController.endAll()
         try? tokenStore.delete()
         forgetAccount()
         cache?.clear()
         outbox?.clear()
-        state = .signedOut(message: GSAMError.signedOut.localizedDescription)
+        RecentSearches(defaults: defaults).clear()
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, RemotePush.deliveringKey] {
+            defaults.removeObject(forKey: key)
+        }
+        let alerts = UNUserNotificationCenter.current()
+        alerts.removeAllPendingNotificationRequests()
+        alerts.removeAllDeliveredNotifications()
+        alerts.setBadgeCount(0, withCompletionHandler: nil)
+        AvatarCache.shared.images.removeAllObjects()
+        URLCache.shared.removeAllCachedResponses()
     }
 }
 

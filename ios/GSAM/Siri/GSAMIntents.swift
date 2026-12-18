@@ -34,6 +34,8 @@ struct NeedsApprovalIntent: AppIntent {
 
 struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add a GSAM task"
+    /// It changes data: never from a locked iPhone.
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
     @Parameter(title: "Title", requestValueDialog: "What is the task?")
     var taskTitle: String
@@ -83,14 +85,16 @@ struct PlayBriefingIntent: AppIntent {
 
 struct ApproveTopIntent: AppIntent {
     static let title: LocalizedStringResource = "Approve the top decision"
+    /// It changes data: never from a locked iPhone.
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let commands = try await SiriCommands.spoken { try SiriCommands.live() }
         guard let top = try await SiriCommands.spoken({ try await commands.topApprovable() }) else {
             return .result(dialog: "Nothing is waiting for a one-tap yes.")
         }
-        // A review is never approved by voice: no confirmation, just where to do it.
-        if top.card.opensReview {
+        // A review, or a yes that needs Face ID, is never approved by voice: no confirmation, just where to do it.
+        if top.card.opensReview || DecisionAlerts.oneTapAction(top.card) == nil {
             return .result(dialog: "\(try await commands.approve(top))")
         }
         let label = top.card.primaryAction?.label ?? "Approve"
@@ -102,6 +106,8 @@ struct ApproveTopIntent: AppIntent {
 
 struct TellAgentIntent: AppIntent {
     static let title: LocalizedStringResource = "Tell an agent"
+    /// It changes data: never from a locked iPhone.
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
     static let description = IntentDescription("Sends a message to one of your agents, your lead agent if you do not pick one.")
 
     @Parameter(title: "Agent", requestValueDialog: "Which agent?")
@@ -125,6 +131,8 @@ struct TellAgentIntent: AppIntent {
 /// 25 seconds arrives as the usual push alert.
 struct AskAgentIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Ask an agent"
+    /// It changes data: never from a locked iPhone.
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
     static let description = IntentDescription("Asks one of your agents a question and reads you the reply, your lead agent if you do not pick one.")
 
     @Parameter(title: "Question", requestValueDialog: "What do you want to ask?")

@@ -286,6 +286,20 @@ indirect enum AnyJSON: Codable, Equatable, Sendable {
     }
 }
 
+/// Where a path from the server's data (an avatar, a file) may be fetched with
+/// the token: only on the GSAM server itself. An absolute or `//host` URL that
+/// names another host, scheme or port gives nil, so the token never leaves.
+enum SameServer {
+    static func url(_ path: String, server: URL) -> URL? {
+        guard let url = URL(string: path, relativeTo: server)?.absoluteURL,
+              url.scheme?.lowercased() == server.scheme?.lowercased(),
+              url.host()?.lowercased() == server.host()?.lowercased(),
+              url.port == server.port
+        else { return nil }
+        return url
+    }
+}
+
 /// Just enough of an agent for a widget.
 struct WAgent: Decodable, Sendable {
     let id: String

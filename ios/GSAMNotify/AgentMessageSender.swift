@@ -28,7 +28,7 @@ struct AgentMessageSender: Equatable, Sendable {
 
     /// The avatar request, signed in with the app's token; 5 s, well inside the extension's ~30 s.
     func avatarRequest(server: URL, token: String) -> URLRequest? {
-        guard let avatarPath, let url = URL(string: avatarPath, relativeTo: server)?.absoluteURL else { return nil }
+        guard let avatarPath, let url = SameServer.url(avatarPath, server: server) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request

@@ -96,7 +96,8 @@ final class DecisionsModel: FreshLoading {
     /// leaves the list at once; a failure brings it back with the reason.
     @discardableResult
     func run(_ action: DecisionCardAction, on decision: CompanyDecision, value: String? = nil) async -> Bool {
-        guard action.type == "request", !working.contains(decision.id) else { return false }
+        // Sending, or held for Undo (its release runs this after letting go): never twice.
+        guard action.type == "request", !working.contains(decision.id), held?.decision.id != decision.id else { return false }
         working.insert(decision.id)
         defer { working.remove(decision.id) }
         do {
@@ -121,7 +122,7 @@ final class DecisionsModel: FreshLoading {
     /// hold sends the earlier one straight away, so nothing is dropped.
     /// `onDone` hears whether the send went through.
     func hold(_ action: DecisionCardAction, on decision: CompanyDecision, onDone: @escaping @MainActor (Bool) -> Void = { _ in }) {
-        guard action.type == "request", action.input == nil, held?.decision.id != decision.id else { return }
+        guard action.type == "request", action.input == nil, held?.decision.id != decision.id, !working.contains(decision.id) else { return }
         flush()
         hidden.insert(decision.id)
         held = Held(decision: decision, action: action)

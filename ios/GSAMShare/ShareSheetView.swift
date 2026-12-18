@@ -16,6 +16,8 @@ final class ShareModel {
     var error: String?
     var faces: [String: UIImage] = [:]
     let api: ShareAPI?
+    /// One per share: Send again after a lost answer never posts the message twice.
+    let requestId = UUID().uuidString
 
     init(api: ShareAPI?) { self.api = api }
 
@@ -46,7 +48,7 @@ final class ShareModel {
         phase = .sending
         error = nil
         do {
-            try await api.deliver(note: note, items: items, to: target)
+            try await api.deliver(note: note, items: items, to: target, requestId: requestId)
             phase = .sent(target.agent.name)
             return true
         } catch {
@@ -60,7 +62,7 @@ final class ShareModel {
 extension ShareAPI {
     /// An agent's gem, shrunk to the sheet's size. Nil when it cannot be had cheaply.
     func face(_ agent: WAgent) async -> UIImage? {
-        guard let path = agent.avatarPath, let url = URL(string: path, relativeTo: server)?.absoluteURL else { return nil }
+        guard let path = agent.avatarPath, let url = SameServer.url(path, server: server) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await send(request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }

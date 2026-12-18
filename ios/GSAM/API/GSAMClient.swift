@@ -254,7 +254,7 @@ struct GSAMClient: Sendable {
 
     /// Image bytes from a GSAM path, such as an agent's gem.
     func imageData(path: String) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else { throw GSAMError.cannotReach }
+        guard let url = SameServer.url(path, server: baseURL) else { throw GSAMError.cannotReach }
         var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await inFlight.send(request, via: transport)
