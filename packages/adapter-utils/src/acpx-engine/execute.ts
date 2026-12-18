@@ -1598,6 +1598,14 @@ async function writePaperclipClaudeSettings(input: {
   companyId: string;
   killCommandHookPath: string | null;
 }): Promise<PaperclipClaudeSettingsResult> {
+  // A test that gives no cwd falls back to process.cwd(), which is the worktree
+  // running the tests. Writing there replaces the live session's settings,
+  // including its kill-command hook (GRE-9178). Tests must pass a temp dir.
+  if (process.env.VITEST && path.resolve(input.cwd) === path.resolve(process.cwd())) {
+    throw new Error(
+      `Refusing to write Claude settings into process.cwd() (${input.cwd}) during tests; give the run a temp-dir cwd.`,
+    );
+  }
   const filePath = path.join(input.cwd, ".claude", "settings.local.json");
   const instanceRoot = defaultPaperclipInstanceDir();
   const companyRoot = path.join(instanceRoot, "companies", input.companyId);

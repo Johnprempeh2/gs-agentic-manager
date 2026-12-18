@@ -62,7 +62,12 @@ async function makeTempRoot() {
   return root;
 }
 
+// The cwd `runExecutor` gives a run that names none. It stays the same within
+// one test, so session fingerprints match across that test's runs.
+let defaultRunCwd: string | null = null;
+
 afterEach(async () => {
+  defaultRunCwd = null;
   // A remote run stages a process-session bridge whose detached event writer can
   // still be flushing a trailing event file into `.../process-sessions/<id>/events`
   // when the run's own best-effort `client.remove(sessionDir)` (which production
@@ -188,6 +193,13 @@ async function runExecutor(
   const meta: Record<string, unknown>[] = [];
   const logs: Array<{ stream: string; text: string }> = [];
   const events: Array<{ eventType: string; payload?: Record<string, unknown> }> = [];
+  // With no cwd the engine falls back to process.cwd(), so a Claude run would
+  // rewrite the test worktree's .claude/settings.local.json (GRE-9178).
+  const workspaceCwd = (options.context?.paperclipWorkspace as Record<string, unknown> | undefined)?.cwd;
+  if (!config.cwd && !workspaceCwd) {
+    defaultRunCwd ??= await makeTempRoot();
+    config = { ...config, cwd: defaultRunCwd };
+  }
   const execute = createAcpxEngineExecutor({
     ...(options.prepareRemoteManagedHome
       ? { prepareRemoteManagedHome: options.prepareRemoteManagedHome }
@@ -632,6 +644,19 @@ describe("shared ACPX engine runtime behavior", () => {
 
     const codex = await runExecutor({ agent: "codex" });
     expect((codex.meta[0]?.env as Record<string, string>).GSAM_ACPX_STRICT_MCP_CONFIG).toBeUndefined();
+  });
+
+  // GRE-9178: a Claude run in tests that targets process.cwd() would rewrite the
+  // test worktree's settings.local.json and drop the live session's kill hook.
+  it("refuses to write Claude settings into process.cwd() during tests", async () => {
+    const settingsPath = path.join(process.cwd(), ".claude", "settings.local.json");
+    const before = await fs.readFile(settingsPath, "utf8").catch(() => null);
+
+    await expect(runExecutor({ agent: "claude", cwd: process.cwd() })).rejects.toThrow(
+      /Refusing to write Claude settings into process\.cwd\(\)/,
+    );
+
+    expect(await fs.readFile(settingsPath, "utf8").catch(() => null)).toBe(before);
   });
 
   it("does not inject CODEX_CONFIG or session config when Codex overrides are absent", async () => {
