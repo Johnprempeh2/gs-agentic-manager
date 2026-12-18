@@ -21,7 +21,7 @@ export interface NewMessageDialogProps {
 }
 
 /**
- * New message, as in every messenger: one search over agents and people, with
+ * New chat, as in every messenger: one search over agents and people, with
  * "New group" on top. Picking someone opens the chat with them (an agent chat
  * starts on the first send; a direct message reuses an existing one).
  */
@@ -30,7 +30,7 @@ export function NewMessageDialog({ open, onOpenChange, ...props }: NewMessageDia
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
         <div className="px-4 pb-3 pt-4">
-          <DialogTitle>New message</DialogTitle>
+          <DialogTitle>New chat</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">Message an agent or a person, or start a group.</DialogDescription>
         </div>
         <NewMessageResults

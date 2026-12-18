@@ -111,10 +111,12 @@ export function buildConversations(sources: ConversationSources): Conversation[]
   return [...agentRows, ...chatRows];
 }
 
-/** Everest first, then the reader's pins in the order they pinned them, then the newest message first. */
-export function orderConversations(rows: readonly Conversation[], leadKey: string | null, pinnedKeys: readonly string[]): Conversation[] {
+/**
+ * The reader's pins in the order they pinned them (Everest is pinned by
+ * default, GRE-9170), then the newest message first.
+ */
+export function orderConversations(rows: readonly Conversation[], pinnedKeys: readonly string[]): Conversation[] {
   const rank = (row: Conversation) => {
-    if (row.key === leadKey) return -1;
     const pin = pinnedKeys.indexOf(row.key);
     return pin === -1 ? pinnedKeys.length : pin;
   };
