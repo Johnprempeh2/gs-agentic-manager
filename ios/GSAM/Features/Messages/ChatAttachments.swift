@@ -232,7 +232,7 @@ struct MessageAttachments: View {
             defer { opening = nil }
             do {
                 let data = try await client.imageData(path: file.contentPath)
-                let folder = FileManager.default.temporaryDirectory.appending(path: "chat-files").appending(path: file.id.replacingOccurrences(of: "/", with: "-"))
+                let folder = PreviewFiles.folder.appending(path: "chat-files").appending(path: file.id.replacingOccurrences(of: "/", with: "-"))
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let url = folder.appending(path: file.displayName.replacingOccurrences(of: "/", with: "-"))
                 try data.write(to: url)

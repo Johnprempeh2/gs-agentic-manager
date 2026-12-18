@@ -47,6 +47,9 @@ final class DecisionsModel: FreshLoading {
     @ObservationIgnored var holdDelay: Duration = .seconds(5)
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     @ObservationIgnored private var onHeldDone: (@MainActor (Bool) -> Void)?
+    /// The request id of a send that failed, by card, action and typed value,
+    /// so trying again posts the same message and the server keeps one.
+    @ObservationIgnored private var retryIds: [String: String] = [:]
 
     /// Cards that can be decided from the phone.
     var phoneCards: [CompanyDecision] {
@@ -100,8 +103,11 @@ final class DecisionsModel: FreshLoading {
         guard action.type == "request", !working.contains(decision.id), held?.decision.id != decision.id else { return false }
         working.insert(decision.id)
         defer { working.remove(decision.id) }
+        let key = "\(decision.id)/\(action.id)/\(value ?? "")"
+        let requestId = retryIds[key] ?? UUID().uuidString.lowercased()
         do {
-            try await session.client.run(action, value: value)
+            try await session.client.run(action, value: value, requestId: requestId)
+            retryIds[key] = nil
             if case var .loaded(rows) = state {
                 rows.removeAll { $0.id == decision.id }
                 state = .loaded(rows)
@@ -112,6 +118,7 @@ final class DecisionsModel: FreshLoading {
             onSessionEnded()
             return false
         } catch {
+            retryIds[key] = requestId
             actionError = "\(action.label) did not go through. \(error.localizedDescription)"
             return false
         }
@@ -184,9 +191,9 @@ final class DecisionsModel: FreshLoading {
 
 extension GSAMClient {
     /// Sends a card action's requests in order, as the website does: the
-    /// typed value goes in the input's field, and a fresh id where asked.
-    func run(_ action: DecisionCardAction, value: String? = nil) async throws {
-        let requestId = UUID().uuidString.lowercased()
+    /// typed value goes in the input's field, and `requestId` where asked
+    /// (fresh unless this is a retry of a send that failed).
+    func run(_ action: DecisionCardAction, value: String? = nil, requestId: String = UUID().uuidString.lowercased()) async throws {
         for request in action.requests {
             var body = request.body
             if let input = action.input, let value, !value.isEmpty {

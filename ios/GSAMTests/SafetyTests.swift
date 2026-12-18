@@ -155,7 +155,7 @@ import Testing
         let item = try GSAMClient.decoder.decode(WSDeliverable.self, from: Data(
             #"{"id":"../w1","title":"T","kind":"report","openPath":"/api/x","originalFilename":"../../Library/Application Support/gsam-outbox/outbox.json"}"#.utf8
         ))
-        let folder = FileManager.default.temporaryDirectory.standardizedFileURL.path()
+        let folder = PreviewFiles.folder.standardizedFileURL.path()
         #expect(item.localFile.standardizedFileURL.path().hasPrefix(folder))
         #expect(item.localFile.lastPathComponent == "..-..-Library-Application Support-gsam-outbox-outbox.json")
     }
@@ -177,5 +177,127 @@ import Testing
         }
         // An API path in `open` opens a screen, never the request itself.
         #expect(AppLink(href: "/api/approvals/a/approve", server: Fixtures.baseURL) == .tab("decisions"))
+    }
+
+    // MARK: Low findings, fixed in build 60
+
+    var session: Session {
+        Session(
+            client: client,
+            account: try! GSAMClient.decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
+            companies: [Company(id: "c1", name: "One", issuePrefix: nil)]
+        )
+    }
+
+    func requestIds(_ path: String) -> [String?] {
+        transport.sent.filter { $0.httpMethod == "POST" && $0.url?.path() == path }.map {
+            (try? JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any])?["clientRequestId"] as? String
+        }
+    }
+
+    /// L5: Try again after a failed send posts the same message, so the server keeps one.
+    @Test func tryingAgainAfterAFailureReusesTheRequestId() async throws {
+        transport.on("GET /api/companies/c1/decisions-feed", json: DecisionsTests.feed([
+            DecisionsTests.card(id: "a", severity: "low", at: "2026-12-15T10:00:00.000Z", actions: "[\(DecisionsTests.reject)]"),
+        ]))
+        transport.on("POST /api/issues/i1/comments", .init(status: 502), .init(body: "{}"))
+        let model = DecisionsModel(session: session)
+        await model.load()
+        let decision = try #require(model.phoneCards.first)
+
+        #expect(await model.run(decision.card.actions[0], on: decision, value: "Not this week") == false)
+        #expect(await model.run(decision.card.actions[0], on: decision, value: "Not this week"))
+
+        let ids = requestIds("/api/issues/i1/comments")
+        #expect(ids.count == 2)
+        #expect(ids[0] != nil && ids[0] == ids[1])
+
+        // A chat message's Try again keeps its id too.
+        transport.on("POST /api/issues/chat9/comments", .init(status: 500), .init(body: """
+        {"id":"m9","issueId":"chat9","authorType":"user","authorAgentId":null,"authorUserId":"u1","body":"Hi","createdAt":"2026-12-15T12:00:00.000Z"}
+        """))
+        let chat = ChatModel(conversation: Conversation(
+            id: "chat:chat9", kind: .group, company: session.companies[0], name: "Ops", agentId: nil, issueId: "chat9",
+            lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: [:]
+        ), session: session, outbox: .fresh)
+        chat.draft = "Hi"
+        await chat.send()
+        await chat.retry(try #require(chat.messages.first))
+        let chatIds = requestIds("/api/issues/chat9/comments")
+        #expect(chatIds.count == 2)
+        #expect(chatIds[0] != nil && chatIds[0] == chatIds[1])
+    }
+
+    /// L7: a Face ID answer that comes back after the deck moved does not skip the card now on top.
+    @Test func triageMovesOnOnlyPastTheCardItDecided() async throws {
+        transport.on("GET /api/companies/c1/decisions-feed", json: DecisionsTests.feed([
+            DecisionsTests.card(id: "a", severity: "high", at: "2026-12-15T10:00:00.000Z", actions: "[\(DecisionsTests.approve)]"),
+            DecisionsTests.card(id: "b", severity: "low", at: "2026-12-15T10:00:00.000Z", actions: "[\(DecisionsTests.approve)]"),
+        ]))
+        let model = DecisionsModel(session: session)
+        await model.load()
+        let deck = model.phoneCards
+        try #require(deck.count == 2)
+
+        #expect(TriageView.index(after: deck[0].id, in: deck, at: 0) == 1)
+        // Face ID began on "a"; the deck is on "b" when it answers: "b" stays.
+        #expect(TriageView.index(after: deck[0].id, in: deck, at: 1) == 1)
+        #expect(TriageView.index(after: deck[1].id, in: deck, at: 2) == 2)
+    }
+
+    /// L10: sign-out deletes the files saved for Quick Look and the review screen.
+    @Test func signOutDeletesPreviewFiles() throws {
+        let item = try GSAMClient.decoder.decode(WSDeliverable.self, from: Data(
+            #"{"id":"w1","title":"Brief","kind":"report","openPath":"/api/x","originalFilename":"brief.pdf"}"#.utf8
+        ))
+        let chatFile = PreviewFiles.folder.appending(path: "chat-files/f1/photo.jpg")
+        for file in [item.localFile, chatFile] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: file)
+        }
+        let store = SessionStore(tokenStore: InMemoryTokenStore(token: "t"), transport: transport, defaults: .fresh, outbox: .fresh, sleep: { _ in })
+
+        store.sessionEnded()
+
+        #expect(!FileManager.default.fileExists(atPath: item.localFile.path()))
+        #expect(!FileManager.default.fileExists(atPath: chatFile.path()))
+    }
+
+    /// L9: a flush in flight at sign-out sends nothing after the request it is on.
+    @Test func anOutboxFlushStopsAtSignOut() async throws {
+        let outbox = Outbox.fresh
+        let signsOut = SignsOutOnFirstPost(outbox: outbox)
+        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: signsOut)
+        for (id, issue) in [("r1", "a"), ("r2", "b"), ("r3", "a")] {
+            try outbox.add(id: id, conversation: Conversation(
+                id: "chat:\(issue)", kind: .group, company: session.companies[0], name: "Ops", agentId: nil, issueId: issue,
+                lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: [:]
+            ), body: "Hi", files: [])
+        }
+
+        await outbox.flush(client: client)
+
+        #expect(signsOut.posted == ["r1"])
+        #expect(outbox.items.isEmpty)
+        #expect(outbox.sent.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: outbox.directory.path()))
+    }
+}
+
+/// Posts the comment, but signs out (clears the outbox) while doing it.
+private final class SignsOutOnFirstPost: HTTPTransport, @unchecked Sendable {
+    let outbox: Outbox
+    private let lock = NSLock()
+    private var ids: [String] = []
+    var posted: [String] { lock.withLock { ids } }
+
+    init(outbox: Outbox) { self.outbox = outbox }
+
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+        lock.withLock { ids.append(body["clientRequestId"] as? String ?? "?") }
+        await outbox.clear()
+        let comment = #"{"id":"c1","issueId":"a","authorType":"user","authorAgentId":null,"authorUserId":"u1","body":"Hi","createdAt":"2026-12-15T12:00:00.000Z"}"#
+        return (Data(comment.utf8), HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
     }
 }

@@ -300,7 +300,14 @@ final class SessionStore {
         alerts.setBadgeCount(0, withCompletionHandler: nil)
         AvatarCache.shared.images.removeAllObjects()
         URLCache.shared.removeAllCachedResponses()
+        try? FileManager.default.removeItem(at: PreviewFiles.folder)
     }
+}
+
+/// Deliverables and chat files saved for Quick Look and the review screen.
+/// One folder, so sign-out deletes them all.
+enum PreviewFiles {
+    static var folder: URL { FileManager.default.temporaryDirectory.appending(path: "gsam-previews") }
 }
 
 enum SignInError: Error, Equatable, LocalizedError {

@@ -1,0 +1,112 @@
+import Foundation
+
+/// "What's new in GSAM": what each TestFlight build added, shown once after
+/// an update, on the first Today after sign-in, and in full in Settings.
+enum WhatsNew {
+    /// Where "Try it" goes.
+    enum Try: Equatable {
+        case link(DeepLink)
+        case settings
+    }
+
+    struct Entry: Identifiable, Equatable {
+        let build: Int
+        let symbol: String
+        let title: String
+        let detail: String
+        let link: Try?
+
+        var id: String { "\(build)-\(title)" }
+    }
+
+    static let lastSeenKey = "gsam.whatsNew.lastSeenBuild"
+    /// The most the sheet lists; Settings has the rest.
+    static let sheetLimit = 6
+
+    static var currentBuild: Int {
+        Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+    }
+
+    /// What to show now, newest first. Stores `current` as seen either way, so
+    /// it shows once. A fresh install (no record, tour not done) shows nothing;
+    /// someone who used the app before this list existed sees this build's items.
+    static func toShow(current: Int, defaults: UserDefaults = .standard, entries: [Entry] = all) -> [Entry] {
+        let stored = defaults.object(forKey: lastSeenKey) as? Int
+        defaults.set(max(current, stored ?? 0), forKey: lastSeenKey)
+        guard let last = stored ?? (defaults.bool(forKey: Tour.seenKey) ? current - 1 : nil), current > last else { return [] }
+        return Array(since(last, upTo: current, in: entries).prefix(sheetLimit))
+    }
+
+    /// Entries after `last`, up to `current`, newest first.
+    static func since(_ last: Int, upTo current: Int, in entries: [Entry] = all) -> [Entry] {
+        entries.enumerated()
+            .filter { $0.element.build > last && $0.element.build <= current }
+            .sorted { $0.element.build != $1.element.build ? $0.element.build > $1.element.build : $0.offset < $1.offset }
+            .map(\.element)
+    }
+
+    /// Every build in the list, newest first, for Settings.
+    static func byBuild(upTo current: Int = currentBuild, in entries: [Entry] = all) -> [(build: Int, entries: [Entry])] {
+        var groups: [(build: Int, entries: [Entry])] = []
+        for entry in since(0, upTo: current, in: entries) {
+            if groups.last?.build == entry.build { groups[groups.count - 1].entries.append(entry) } else { groups.append((entry.build, [entry])) }
+        }
+        return groups
+    }
+
+    // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
+    static let all: [Entry] = [
+        Entry(build: 60, symbol: "sparkles", title: "See what's new after each update",
+              detail: "A short list, once per update. Find it any time in Settings.", link: .settings),
+        Entry(build: 59, symbol: "faceid", title: "Big decisions always need Face ID",
+              detail: "Siri hands high-stakes cards back to the app, and changes need an unlocked iPhone.", link: .link(.decisions)),
+        Entry(build: 56, symbol: "waveform.path.ecg", title: "Watch an agent work",
+              detail: "Follow a run live from an agent's profile or Team live, and stop it if you need to.", link: nil),
+        Entry(build: 54, symbol: "sunrise", title: "Get a morning briefing alert",
+              detail: "Optional weekday alerts for your briefing and an evening wrap-up. Pick the times in Settings.", link: .settings),
+        Entry(build: 54, symbol: "bubble.left.and.text.bubble.right", title: "Ask your lead about anything",
+              detail: "Long-press a task, deliverable, project or decision, then choose Ask.", link: .link(.tasks)),
+        Entry(build: 53, symbol: "text.bubble", title: "Reply with smart suggestions",
+              detail: "Three replies fitted to the agent's last message. Tap one to edit it first.", link: .link(.agent(DeepLink.lead))),
+        Entry(build: 53, symbol: "questionmark.bubble", title: "Explain a decision",
+              detail: "Tap Explain on a card to see what you are asked and what to watch out for.", link: .link(.decisions)),
+        Entry(build: 52, symbol: "text.quote", title: "Catch up on long chats",
+              detail: "Apple Intelligence sums up a chat on your iPhone. Nothing leaves the phone.", link: .link(.messages)),
+        Entry(build: 51, symbol: "calendar", title: "See your next meetings",
+              detail: "Join with one tap from Today, and ask your lead to prep you.", link: .link(.today)),
+        Entry(build: 50, symbol: "chart.bar.xaxis", title: "Plan on a timeline",
+              detail: "See which projects and goals are on track, at risk or late.", link: nil),
+        Entry(build: 49, symbol: "doc.text.magnifyingglass", title: "Review deliverables full screen",
+              detail: "Read the work, then approve it or ask for changes.", link: .link(.decisions)),
+        Entry(build: 49, symbol: "rectangle.split.3x1", title: "Drag tasks on a board",
+              detail: "Move tasks between columns, with Undo.", link: .link(.tasks)),
+        Entry(build: 48, symbol: "waveform", title: "Ask Everest from Siri",
+              detail: "Say \"Ask my lead in GSAM\" and hear the reply.", link: nil),
+        Entry(build: 48, symbol: "app.badge", title: "Match the icon to your Home Screen",
+              detail: "GSAM now has dark and tinted icons.", link: nil),
+        Entry(build: 47, symbol: "arrow.clockwise", title: "Widgets update in the background",
+              detail: "Widgets, the badge and the Live Activity refresh about every 15 minutes.", link: nil),
+        Entry(build: 46, symbol: "person.3", title: "See who is working from the Lock Screen",
+              detail: "Up to three agents in the Live Activity, with live timers.", link: nil),
+        Entry(build: 45, symbol: "tray.and.arrow.up", title: "Send with no signal",
+              detail: "Messages wait on your iPhone and go when you are back online.", link: .link(.messages)),
+        Entry(build: 45, symbol: "mic", title: "Dictate in any chat",
+              detail: "Tap the mic and speak your message.", link: .link(.messages)),
+        Entry(build: 44, symbol: "bell.badge", title: "See who wrote from the alert",
+              detail: "Message alerts show the agent's face and group by chat.", link: nil),
+        Entry(build: 43, symbol: "phone", title: "Call an agent",
+              detail: "Call from the chat header and hear the agent answer.", link: .link(.agent(DeepLink.lead))),
+        Entry(build: 42, symbol: "lock.shield", title: "Confirm big yeses with Face ID",
+              detail: "High and critical approvals ask for Face ID first.", link: .link(.decisions)),
+        Entry(build: 42, symbol: "mic.fill", title: "Speak to your lead",
+              detail: "Hold the Ask bar on Today and talk.", link: .link(.today)),
+        Entry(build: 41, symbol: "magnifyingglass", title: "Search everything",
+              detail: "Find tasks, agents, chats and clients from Today.", link: .link(.today)),
+        Entry(build: 41, symbol: "sparkles.rectangle.stack", title: "Play your week",
+              detail: "A recap of what shipped, who shone and what is next. Share it as an image.", link: .link(.week)),
+        Entry(build: 40, symbol: "square.and.arrow.up", title: "Send to GSAM from any app",
+              detail: "Share links, text, photos and files with an agent, with a note.", link: nil),
+        Entry(build: 40, symbol: "person.crop.circle", title: "Open an agent's profile",
+              detail: "See its budget, this week's work and recent runs.", link: nil),
+    ]
+}

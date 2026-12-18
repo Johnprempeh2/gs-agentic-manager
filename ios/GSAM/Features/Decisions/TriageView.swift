@@ -67,6 +67,12 @@ struct TriageView: View {
     }
 
     private var current: CompanyDecision? { deck.indices.contains(index) ? deck[index] : nil }
+
+    /// Where the deck stands after deciding `decided`: past it while it is on
+    /// top, unchanged if the deck moved meanwhile (Undo during Face ID).
+    static func index(after decided: CompanyDecision.ID, in deck: [CompanyDecision], at index: Int) -> Int {
+        deck.indices.contains(index) && deck[index].id == decided ? index + 1 : index
+    }
     /// How far the drag is towards deciding, 0 to 1.
     private var progress: CGFloat { min(abs(offset.width) / TriageVerdict.threshold, 1) }
     private var leaning: TriageVerdict? { offset.width > 0 ? .yes : offset.width < 0 ? .notNow : nil }
@@ -101,12 +107,12 @@ struct TriageView: View {
         .sheet(item: $pending) { pending in
             if pending.action.type == "answer" {
                 QuestionAnswerSheet(decision: pending.decision, client: session.client) {
-                    decide(.yes, send: nil, value: nil); Task { await model.load() }
+                    decide(.yes, on: pending.decision, send: nil, value: nil); Task { await model.load() }
                 }
             } else {
             ActionInputSheet(decision: pending.decision, action: pending.action) { value in
                 self.pending = nil
-                decide(.yes, send: pending.action, value: value)
+                decide(.yes, on: pending.decision, send: pending.action, value: value)
             }
             }
         }
@@ -114,7 +120,7 @@ struct TriageView: View {
         // A verdict went from the review screen: count it and move on.
         .reviewCover($reviewing, session: session, onSessionEnded: model.onSessionEnded) { _ in
             decided += 1
-            decide(.yes, send: nil, value: nil)
+            if let current { decide(.yes, on: current, send: nil, value: nil) }
             Task { await model.load() }
         }
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
@@ -265,9 +271,10 @@ struct TriageView: View {
         switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
         case let .run(action) where decision.card.needsConfirmation(action):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
-            gate.ask(action, on: decision) { decide(verdict, send: action, value: nil) }
+            // The card from when Face ID began, not whatever is on top when it answers.
+            gate.ask(action, on: decision) { decide(verdict, on: decision, send: action, value: nil) }
         case let .run(action):
-            decide(verdict, send: action, value: nil)
+            decide(verdict, on: decision, send: action, value: nil)
         case let .ask(action):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
             pending = DecisionsView.PendingInput(decision: decision, action: action)
@@ -285,14 +292,13 @@ struct TriageView: View {
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
             reviewing = decision
         case .skip:
-            decide(verdict, send: nil, value: nil)
+            decide(verdict, on: decision, send: nil, value: nil)
         }
     }
 
     /// Sends in the background and moves to the next card at once. A failure
     /// puts the card back at the end and shows why.
-    private func decide(_ verdict: TriageVerdict, send action: DecisionCardAction?, value: String?) {
-        guard let decision = current else { return }
+    private func decide(_ verdict: TriageVerdict, on decision: CompanyDecision, send action: DecisionCardAction?, value: String?) {
         if let action {
             // A failure puts the card back at the end of the deck.
             let onDone: @MainActor (Bool) -> Void = { ok in
@@ -309,7 +315,7 @@ struct TriageView: View {
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.25)) {
                 offset = .zero
-                index += 1
+                index = Self.index(after: decision.id, in: deck, at: index)
             }
         } else {
             let direction: CGFloat = verdict == .yes ? 1 : -1
@@ -320,7 +326,7 @@ struct TriageView: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     offset = .zero
-                    index += 1
+                    index = Self.index(after: decision.id, in: deck, at: index)
                 }
             }
         }
