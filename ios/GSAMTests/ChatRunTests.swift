@@ -57,4 +57,20 @@ import Testing
         #expect(!ChatRun.showsNewReplyPill(isAtBottom: false, newest: mine))
         #expect(!ChatRun.showsNewReplyPill(isAtBottom: false, newest: nil))
     }
+
+    @Test func aBubbleTakesAboutFourFifthsOfTheChat() {
+        // iPhone 16 Pro width: 369pt of room after the side margins.
+        #expect(ChatLayout.bubbleMaxWidth(in: 393) == (393 - 24) * 0.8)
+        // A wide screen keeps a comfortable line length.
+        #expect(ChatLayout.bubbleMaxWidth(in: 1024) == 520)
+        // Before the first layout there is no width yet, so no cap.
+        #expect(ChatLayout.bubbleMaxWidth(in: 0) == .infinity)
+    }
+
+    @Test func aNewSenderGetsSpaceButARunStaysClose() {
+        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: false) == 12)
+        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false) == 0)
+        // The day label already gives the first message of a day its space.
+        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: true) == 0)
+    }
 }
