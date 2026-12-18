@@ -31,9 +31,12 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Three jobs run side by side on separate Macs (GSAM iPhone ticket #1):
-  # tests (~9 min), the unsigned Release build (~4 min) and the screenshots
-  # (~5 min build + ~3 min of shots). One after another they took ~21 min.
+  # GSAM iPhone ticket #1: one job took ~21 min (tests 9, Release build 4,
+  # screenshots 7), and GitHub's macOS arm64 pool is short of machines, so
+  # runs also queued for a long time. Pull requests now need ONE Mac and run
+  # only the tests. The Release build and screenshots run on main and when
+  # started by hand (Actions > iOS > Run workflow); every TestFlight upload
+  # also makes a full Release archive first.
   test:
     name: Build and test (iPhone simulator)
     # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
@@ -93,6 +96,7 @@ jobs:
 
   release:
     name: Release build for a device (unsigned)
+    if: github.event_name != 'pull_request'
     # Catches what only a TestFlight build would hit: the app icon,
     # the merged Info.plist and whole-module Release compilation.
     runs-on: macos-26
@@ -121,6 +125,7 @@ jobs:
 
   screenshots:
     name: Screenshots (light and dark)
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
     defaults:
