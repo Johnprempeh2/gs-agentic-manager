@@ -151,17 +151,20 @@ struct ChatView: View {
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
-                        HStack(spacing: 4) {
-                            if model.conversation.isWorking {
-                                Circle().fill(GS.live).frame(width: 6, height: 6)
+                        if let task = headerTask {
+                            // What it is on: tap to open the task.
+                            Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
+                                subtitleLine.contentShape(Rectangle())
                             }
-                            Text(headerSubtitle).lineLimit(1)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(ChatHeader.subtitle(isWorking: true, task: task.task.title))
+                            .accessibilityHint("Opens the task")
+                        } else {
+                            subtitleLine
                         }
-                        .font(GS.font(.caption2))
-                        .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
                     }
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: headerTask == nil ? .combine : .contain)
             }
             if model.conversation.kind == .agent, !isTask {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -255,11 +258,24 @@ struct ChatView: View {
         .padding(.horizontal, 32)
     }
 
-    /// The website's composer: a floating card over the page, not a system bar.
+    /// The task the agent is on, in an agent chat while it works.
+    private var headerTask: TaskRow? { isTask || !model.conversation.isWorking ? nil : model.currentTask }
+
+    private var subtitleLine: some View {
+        HStack(spacing: 4) {
+            if model.conversation.isWorking {
+                Circle().fill(GS.live).frame(width: 6, height: 6)
+            }
+            Text(headerSubtitle).lineLimit(1).truncationMode(.tail)
+        }
+        .font(GS.font(.caption2))
+        .foregroundStyle(model.conversation.isWorking ? GS.live : GS.mutedForeground)
+    }
+
     private var headerSubtitle: String {
         if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
-        case .agent: model.conversation.isWorking ? "Working now" : "Idle"
+        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -274,6 +290,7 @@ struct ChatView: View {
             && (model.messages.last.map { !$0.fromMe } ?? false)
     }
 
+    /// The website's composer: a floating card over the page, not a system bar.
     private var composer: some View {
         VStack(spacing: 6) {
             if showsQuickReplies {
@@ -606,5 +623,21 @@ enum ChatTime {
     static func startsNewDay(_ message: ChatModel.Message, after previous: ChatModel.Message?) -> Bool {
         guard let previous else { return true }
         return !Calendar.current.isDate(message.createdAt, inSameDayAs: previous.createdAt)
+    }
+}
+
+/// The agent chat header's line under the name.
+enum ChatHeader {
+    /// "Working on Verify the December invoices", "Working now" or "Idle". One
+    /// line: a title's line breaks become spaces; the view truncates the rest.
+    static func subtitle(isWorking: Bool, task: String?) -> String {
+        guard isWorking else { return "Idle" }
+        let title = task?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        return title.isEmpty ? "Working now" : "Working on \(title)"
+    }
+
+    /// The agent's task right now, as Team live shows it: only while it works.
+    static func currentTask(agentId: String, in rows: [AgentRow]) -> TaskRow? {
+        TeamLive.nodes(rows, waiting: []).first { $0.id == agentId }?.task
     }
 }

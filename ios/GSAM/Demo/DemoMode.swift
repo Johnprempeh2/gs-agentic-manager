@@ -231,7 +231,8 @@ struct DemoTransport: HTTPTransport {
         } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
-            body = Self.agents
+            // In the chat, Everest is at work, so the header names its task.
+            body = screen == .chat ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
         } else if path.hasSuffix("/chats") {
             body = screen == .empty ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
@@ -249,7 +250,9 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "") : Self.tasks
+            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+                : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
+                : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {

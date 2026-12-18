@@ -46,6 +46,10 @@ final class ChatModel {
     /// Others typing now: the agent while it works on a reply, or people.
     private(set) var typingNames: [String] = []
     private(set) var receipts: [ChatReadReceipts.Receipt] = []
+    /// What the agent is on while it works: Team live's task, from the same team load.
+    private(set) var currentTask: TaskRow?
+    /// The agent's status and task reload at most once a `Freshness.window`.
+    @ObservationIgnored private var agentFreshness = Freshness()
     /// "Seen 10:42" under John's last message once it is read.
     var seenLabel: String? { ChatPresence.seenLabel(messages: messages, receipts: receipts) }
     @ObservationIgnored private var lastTypingPing: Date?
@@ -79,6 +83,7 @@ final class ChatModel {
     func run() async {
         await loadLatest()
         await refreshPresence(receipts: true)
+        await refreshAgent()
         var tick = 0
         while !Task.isCancelled {
             do { try await Task.sleep(for: pollInterval) } catch { break }
@@ -87,8 +92,23 @@ final class ChatModel {
             tick += 1
             // Typing on every check, receipts every third (the website: 3 s and 10 s).
             await refreshPresence(receipts: tick % 3 == 0)
+            await refreshAgent()
         }
         stopTyping()
+    }
+
+    /// An agent chat's live dot and current task, from the team rows Team live
+    /// draws (agents from `AgentsStore`, the same open-tasks GET, shared while in flight).
+    func refreshAgent() async {
+        guard conversation.kind == .agent, !conversation.id.hasPrefix("task:"),
+              let agentId = conversation.agentId, !agentFreshness.isFresh() else { return }
+        agentFreshness.mark()
+        guard let rows = try? await AgentsModel.rows(
+            client: session.client, companies: [conversation.company],
+            me: session.account.userId, myName: session.account.user?.name ?? "You"
+        ), let row = rows.first(where: { $0.id == agentId }) else { return }
+        conversation.isWorking = row.agent.isWorking
+        currentTask = ChatHeader.currentTask(agentId: agentId, in: rows)
     }
 
     /// Who is typing and who has read; an older server without these answers 404, so it shows neither.
