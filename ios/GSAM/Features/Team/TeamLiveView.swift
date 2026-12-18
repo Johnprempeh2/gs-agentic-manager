@@ -64,6 +64,14 @@ struct TeamLiveView: View {
                         .padding(.top, 96)
                 } else {
                     TeamLiveMap(nodes: nodes, links: links, leadId: rows.first(where: \.isLead)?.id, selected: $selected)
+                        // Zoomed in, the map stays below the header and fades
+                        // out at its top edge instead of running under the title.
+                        .mask {
+                            VStack(spacing: 0) {
+                                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                                Rectangle()
+                            }
+                        }
                         .padding(.top, 96)
                         .padding(.bottom, selected == nil ? 24 : 220)
                 }
