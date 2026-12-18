@@ -28,7 +28,7 @@ struct ChatCatchUp: ViewModifier {
                             Label("Catch me up", systemImage: "sparkles")
                         }
                         .disabled(catchUp.isBusy)
-                        .accessibilityHint("Summarises this chat on your iPhone")
+                        .accessibilityHint("Summarises this chat on your \(UIDevice.current.model)")
                     }
                 }
             }
@@ -113,7 +113,7 @@ struct ChatCatchUpCard: View {
                 .accessibilityElement(children: .combine)
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
-            Text(done ? "Summarised on your iPhone" : "Summarising on your iPhone…")
+            Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
                 .font(GS.font(.caption2))
                 .foregroundStyle(GS.mutedForeground)
         }
@@ -183,7 +183,7 @@ struct InboxCatchUp: View {
                     .gsGlass(cornerRadius: 22, interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Summarises your unread items on your iPhone")
+            .accessibilityHint("Summarises your unread items on your \(UIDevice.current.model)")
             if case let .failed(message) = catchUp.phase {
                 CatchUpQuietFailure(message: message, onDone: catchUp.dismiss)
             }
@@ -226,7 +226,7 @@ struct InboxCatchUp: View {
             }
             .accessibilityHint("Opens this task")
         }
-        Text(done ? "Summarised on your iPhone" : "Summarising on your iPhone…")
+        Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
             .font(GS.font(.caption2))
             .foregroundStyle(GS.mutedForeground)
     }
