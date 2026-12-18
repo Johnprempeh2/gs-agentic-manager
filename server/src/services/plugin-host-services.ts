@@ -154,7 +154,7 @@ async function executePluginGuardedFetch(
 
   if (!ALLOWED_PROTOCOLS.has(endpoint.protocol)) {
     throw new Error(
-      `Disallowed protocol "${endpoint.protocol}" — only http: and https: are permitted`,
+      `Disallowed protocol "${endpoint.protocol}": only http: and https: are permitted`,
     );
   }
 
