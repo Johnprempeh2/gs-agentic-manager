@@ -8,8 +8,11 @@ import {
   approvals,
   companies,
   createDb,
+  documents,
   heartbeatRuns,
   issueApprovals,
+  issueComments,
+  issueDocuments,
   issueRecoveryActions,
   issueRelations,
   issueThreadInteractions,
@@ -51,6 +54,9 @@ describeEmbeddedPostgres("issue blocker attention", () => {
     await db.delete(agentWakeupRequests);
     await db.delete(issueRelations);
     await db.delete(issueRecoveryActions);
+    await db.delete(issueComments);
+    await db.delete(issueDocuments);
+    await db.delete(documents);
     await db.delete(issues);
     await db.delete(agents);
     await db.delete(companies);
@@ -228,6 +234,124 @@ describeEmbeddedPostgres("issue blocker attention", () => {
       coveredBlockerCount: 1,
       attentionBlockerCount: 0,
       sampleBlockerIdentifier: "PBU-2",
+    });
+  });
+
+  describe("person-owned blocker idle for 14 days (GRE-9173)", () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
+
+    async function userBlockedParent(prefix: string, blockerCreatedDaysAgo: number) {
+      const { companyId } = await createCompany(prefix);
+      const parentId = await insertIssue({ companyId, identifier: `${prefix}-1`, title: "Parent", status: "blocked" });
+      const blockerId = await insertIssue({
+        companyId,
+        identifier: `${prefix}-2`,
+        title: "Ben's task",
+        status: "todo",
+        assigneeUserId: "ben-user-1",
+      });
+      const createdAt = daysAgo(blockerCreatedDaysAgo);
+      await db.update(issues).set({ createdAt, updatedAt: createdAt }).where(eq(issues.id, blockerId));
+      await block({ companyId, blockerIssueId: blockerId, blockedIssueId: parentId });
+      return { companyId, parentId, blockerId };
+    }
+
+    async function parentAttention(companyId: string, parentId: string) {
+      return (await svc.list(companyId, { status: "blocked" })).find((issue) => issue.id === parentId)
+        ?.blockerAttention;
+    }
+
+    it("shows the waiting task as stalled when the person's blocker has been idle 14+ days", async () => {
+      const { companyId, parentId, blockerId } = await userBlockedParent("PUI", 15);
+
+      expect(await parentAttention(companyId, parentId)).toMatchObject({
+        state: "needs_attention",
+        reason: "attention_required",
+        coveredBlockerCount: 0,
+        attentionBlockerCount: 1,
+        blockingTreeLive: false,
+        terminalBlockerIssueId: blockerId,
+      });
+      const inbox = await svc.list(companyId, { attention: "blocked" });
+      expect(inbox.find((issue) => issue.id === parentId)?.blockedInboxAttention).toMatchObject({
+        state: "needs_attention",
+        reason: "blocked_chain_stalled",
+        sampleIssueIdentifier: "PUI-2",
+      });
+    });
+
+    it("keeps the waiting task covered while the person's blocker is under 14 days idle", async () => {
+      const { companyId, parentId } = await userBlockedParent("PUF", 10);
+
+      expect(await parentAttention(companyId, parentId)).toMatchObject({
+        state: "covered",
+        coveredBlockerCount: 1,
+        attentionBlockerCount: 0,
+      });
+    });
+
+    it("keeps it covered when the person's blocker got a comment 13 days ago", async () => {
+      const { companyId, parentId, blockerId } = await userBlockedParent("PUC", 30);
+      await db.insert(issueComments).values({
+        companyId,
+        issueId: blockerId,
+        authorUserId: "ben-user-1",
+        body: "Still on it.",
+        createdAt: daysAgo(13),
+      });
+
+      expect(await parentAttention(companyId, parentId)).toMatchObject({ state: "covered", coveredBlockerCount: 1 });
+    });
+
+    it("keeps it covered after a recent status change or document update", async () => {
+      const status = await userBlockedParent("PUS", 30);
+      await db.insert(activityLog).values({
+        companyId: status.companyId,
+        actorType: "user",
+        actorId: "ben-user-1",
+        action: "issue.updated",
+        entityType: "issue",
+        entityId: status.blockerId,
+        details: { status: "in_progress", changes: { status: { from: "todo", to: "in_progress" } } },
+        createdAt: daysAgo(2),
+      });
+      expect(await parentAttention(status.companyId, status.parentId)).toMatchObject({ state: "covered" });
+
+      const doc = await userBlockedParent("PUD", 30);
+      const documentId = randomUUID();
+      await db.insert(documents).values({
+        id: documentId,
+        companyId: doc.companyId,
+        latestBody: "Plan",
+        updatedAt: daysAgo(3),
+      });
+      await db.insert(issueDocuments).values({
+        companyId: doc.companyId,
+        issueId: doc.blockerId,
+        documentId,
+        key: "plan",
+        createdAt: daysAgo(30),
+        updatedAt: daysAgo(30),
+      });
+      expect(await parentAttention(doc.companyId, doc.parentId)).toMatchObject({ state: "covered" });
+    });
+
+    it("does not count a status update that left the status unchanged", async () => {
+      const { companyId, parentId } = await userBlockedParent("PUN", 30);
+      const blocker = (await db.select().from(issues).where(eq(issues.identifier, "PUN-2")))[0]!;
+      await db.insert(activityLog).values({
+        companyId,
+        actorType: "system",
+        actorId: "system",
+        action: "issue.updated",
+        entityType: "issue",
+        entityId: blocker.id,
+        details: { title: "Renamed", _previous: { title: "Ben's task" } },
+        createdAt: daysAgo(1),
+      });
+
+      expect(await parentAttention(companyId, parentId)).toMatchObject({ state: "needs_attention" });
     });
   });
 
