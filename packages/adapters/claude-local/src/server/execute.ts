@@ -40,6 +40,7 @@ import {
   ensureAbsoluteDirectory,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   isForbiddenConfigEnvKey,
   isPaperclipRuntimeEnvKey,
   refreshPaperclipWorkspaceEnvForExecution,
@@ -86,6 +87,7 @@ import {
   materializeRemoteClaudeConfig,
   prepareClaudeConfigSeed,
   resolveManagedClaudeRuntimeStateDir,
+  resolveRemoteClaudeToolShellPrefixPath,
   resolveSharedClaudeConfigDir,
   writePaperclipClaudeMcpConfig,
 } from "./claude-config.js";
@@ -324,8 +326,11 @@ async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<Cl
     env.GSAM_API_KEY = authToken;
   }
 
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
   const runtimeEnv = Object.fromEntries(
-    Object.entries(ensurePathInEnv(mergeAgentHostEnv(env))).filter(
+    Object.entries(ensurePathInEnv(
+      executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : mergeAgentHostEnv(env),
+    )).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -517,6 +522,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     0,
     asNumber(config.terminalResultCleanupGraceMs, 5_000),
   );
+  // Local reads only (billing type, local model): no command runs with this env.
   const effectiveEnv = Object.fromEntries(
     Object.entries(mergeAgentHostEnv(env)).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -738,18 +744,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const remoteClaudeConfigDir = useManagedRemoteClaudeConfig && remoteClaudeRuntimeRoot
     ? path.posix.join(remoteClaudeRuntimeRoot, "config")
     : null;
-  if (remoteClaudeConfigDir && remoteClaudeConfigSeedDir) {
+  if (remoteClaudeConfigDir && remoteClaudeConfigSeedDir && remoteClaudeRuntimeRoot) {
     env.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
     loggedEnv.CLAUDE_CONFIG_DIR = remoteClaudeConfigDir;
+    const remoteToolShellPrefixPath = resolveRemoteClaudeToolShellPrefixPath(env, remoteClaudeRuntimeRoot);
     await onLog(
       "stdout",
       `[gsam] Materializing Claude auth/config into ${remoteClaudeConfigDir}.\n`,
     );
-    await materializeRemoteClaudeConfig({
+    const { toolShellPrefixInstalled } = await materializeRemoteClaudeConfig({
       runId,
       target: executionTarget,
       remoteClaudeConfigDir,
       remoteClaudeConfigSeedDir,
+      remoteToolShellPrefixPath,
       options: {
         cwd,
         env,
@@ -758,6 +766,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         onLog,
       },
     });
+    if (toolShellPrefixInstalled && remoteToolShellPrefixPath) {
+      env.CLAUDE_CODE_SHELL_PREFIX = remoteToolShellPrefixPath;
+      loggedEnv.CLAUDE_CODE_SHELL_PREFIX = remoteToolShellPrefixPath;
+    }
   }
   let paperclipBridge: Awaited<ReturnType<typeof startAdapterExecutionTargetPaperclipBridge>> = null;
   if (executionTargetIsRemote && adapterExecutionTargetUsesPaperclipBridge(runtimeExecutionTarget)) {
@@ -774,7 +786,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     });
     if (paperclipBridge) {
       Object.assign(env, paperclipBridge.env);
-      const runtimeEnv = ensurePathInEnv(mergeAgentHostEnv(env));
+      const runtimeEnv = ensurePathInEnv(mergeRemoteAgentHostEnv(env));
       loggedEnv = buildInvocationEnvForLogs(env, {
         runtimeEnv,
         includeRuntimeKeys: ["HOME", "CLAUDE_CONFIG_DIR"],

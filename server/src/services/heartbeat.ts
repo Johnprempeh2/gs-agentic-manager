@@ -440,6 +440,7 @@ import { createToolGatewayService } from "./tool-gateway.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
+import { isParkedBlockerWake } from "./parked-blocker.js";
 import {
   buildIssueMonitorClearedPatch,
   buildIssueMonitorDeferredPatch,
@@ -648,6 +649,7 @@ import {
   redactQuarantinedBodyForHigherTrust,
   sanitizeQuarantinedCommentForHigherTrust,
 } from "./source-trust.js";
+import { loadCommentReplyTargets, replyTargetFor } from "./issue-comment-replies.js";
 import {
   redactCurrentUserText,
   redactCurrentUserValue,
@@ -673,10 +675,16 @@ import {
   removeChildOutputCaptureFiles,
   unregisterActiveOutputCapture,
   selectPaperclipTaskMarkdown,
+  readOpenBackgroundTasks,
   UNMANAGED_BACKGROUND_TASK_LIVENESS_REASON,
   UNMANAGED_BACKGROUND_TASK_STOP_REASON,
   writePaperclipSkillSyncPreference,
 } from "@greatstone/adapter-utils/server-utils";
+import {
+  BACKGROUND_TASK_ENDED_WAKE_REASON,
+  buildBackgroundTaskEndedNotice,
+  decideBackgroundTaskWake,
+} from "./recovery/background-task-wake.js";
 import { extractSkillMentionIds, isUuidLike } from "@greatstone/shared";
 import { isIssueTabledById } from "./issue-tabling.js";
 import { isPracticeIssueById } from "./practice-issues.js";
@@ -8106,6 +8114,8 @@ export async function buildPaperclipWakePayload(input: {
             authorUserId: issueComments.authorUserId,
             presentation: issueComments.presentation,
             metadata: issueComments.metadata,
+            companyId: issueComments.companyId,
+            replyToCommentId: issueComments.replyToCommentId,
             deletedAt: issueComments.deletedAt,
             deletedByType: issueComments.deletedByType,
             deletedByAgentId: issueComments.deletedByAgentId,
@@ -8122,6 +8132,9 @@ export async function buildPaperclipWakePayload(input: {
               inArray(issueComments.id, commentIds),
             ),
           );
+  const replyTargets = await loadCommentReplyTargets(input.db, commentRows, {
+    hideQuarantined: !input.exposeLowTrustRaw,
+  });
 
   const commentsById = new Map(
     commentRows.map((comment) => [comment.id, comment]),
@@ -8187,6 +8200,7 @@ export async function buildPaperclipWakePayload(input: {
       bodyTruncated,
       presentation: deletedAt ? null : (safeRow.presentation ?? null),
       metadata: deletedAt ? null : (safeRow.metadata ?? null),
+      replyTo: deletedAt ? null : replyTargetFor(row, replyTargets),
       deletedAt: deletedAt ? deletedAt.toISOString() : null,
       deletedByType: deletedAt ? (row.deletedByType ?? null) : null,
       deletedByAgentId: deletedAt ? (row.deletedByAgentId ?? null) : null,
@@ -8997,7 +9011,7 @@ export async function phoneMirrorNoteFor(db: Db, companyId: string, issueId: str
   const linked = list.filter((row) => !row.bound).map((row) => label(row.provider));
   const lines = ["", "Phone chat:"];
   if (bound.length) lines.push(`This chat is also this person's ${bound.join(" and ")} chat with you. Everything you write here is texted to their phone, and their texts arrive here. To text them, reply here or use the messaging send tool; nothing else is needed. Files you attach here are sent too. Approval requests you send reach them with an APPROVE/REJECT code they can text back. When they send you a voice note, your text reply is also spoken and sent as a voice note after it, so write it to be heard (no link in the middle of a sentence); nothing else is needed. For a voice note at other times, when they ask for one, POST {"text": "what to say"} to /api/agents/me/voice-notes, save the audio/x-caf reply as voice-note.caf, and attach it with the upload helper's --chat-comment, giving the same words as the comment; it arrives as a voice note. Their voice notes arrive here written out after "Voice note, transcribed:".`);
-    if (bound.length) lines.push("How to text: you are their personal assistant on the phone. Answer first, in plain words, as a sharp colleague would text. Keep it short: a few short paragraphs at most, each sent as its own text; no headings, tables or long lists. Acknowledge long work in one line (\"On it, back in 10\") and follow up with the result. End with the single most useful next step you could take for them, as a yes/no offer (\"Shall I draft the reply to Ben?\"), not a menu. If they sent a voice note, keep your reply speakable: it goes as a voice note too. If they ask for a document or link, send the file itself. Notice what would help that they did not ask for (a deadline tomorrow, a deal gone quiet, a quicker route to their goal) and mention it once. When they mention a time (\"remind me at 5\", \"chase Ben Friday\") or you promise to come back, schedule it: messaging_send with sendAt (POST /api/agents/me/messages with sendAt), and confirm the time in your reply; list or cancel with messaging_list_scheduled and messaging_cancel_scheduled.");
+    if (bound.length) lines.push("How to text: you are their personal assistant on the phone. Answer first, in plain words, as a sharp colleague would text. Sound like a person, not a status report: warm, relaxed, contractions, talk about the work by what it is rather than task codes or IDs unless they ask. Keep it short: a few short paragraphs at most, each sent as its own text; no headings, tables or long lists. Acknowledge long work in one line (\"On it, back in 10\") and follow up with the result. End with the single most useful next step you could take for them, as a yes/no offer (\"Shall I draft the reply to Ben?\"), not a menu. If they sent a voice note, keep your reply speakable: it goes as a voice note too. If they ask for a document or link, send the file itself. Notice what would help that they did not ask for (a deadline tomorrow, a deal gone quiet, a quicker route to their goal) and mention it once. When they mention a time (\"remind me at 5\", \"chase Ben Friday\") or you promise to come back, schedule it: messaging_send with sendAt (POST /api/agents/me/messages with sendAt), and confirm the time in your reply; list or cancel with messaging_list_scheduled and messaging_cancel_scheduled.");
   if (linked.length) lines.push(`This person has linked ${linked.join(" and ")} to you. As soon as they text you once from it, this chat continues there and your messages here reach their phone. Until then you cannot start that chat yourself, so ask them to send you one text.`);
   return lines.join("\n");
 }
@@ -14513,6 +14527,109 @@ export function heartbeatService(
     });
   }
 
+  // GRE-8955: an ACPX run that ended with a background job still open wakes its
+  // agent once on the issue, naming the job. It runs after the issue lock is
+  // released and before disposition repair, so repair sees a live path.
+  async function handleOpenBackgroundTaskWake(
+    run: typeof heartbeatRuns.$inferSelect,
+    agent: typeof agents.$inferSelect,
+  ) {
+    if (run.status !== "succeeded") return;
+    const tasks = readOpenBackgroundTasks(parseObject(run.resultJson));
+    if (tasks.length === 0) return;
+    const context = parseObject(run.contextSnapshot);
+    const issueId =
+      readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
+    if (!issueId) return;
+    const issue = await db
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+        projectId: issues.projectId,
+        status: issues.status,
+        assigneeAgentId: issues.assigneeAgentId,
+        assigneeUserId: issues.assigneeUserId,
+        monitorNextCheckAt: issues.monitorNextCheckAt,
+      })
+      .from(issues)
+      .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+      .then((rows) => rows[0] ?? null);
+    const decision = decideBackgroundTaskWake({ run, issue, tasks });
+    if (decision.kind !== "enqueue" || !issue) {
+      await appendRunEvent(run, {
+        eventType: "lifecycle",
+        stream: "system",
+        level: "info",
+        message: "Background job wake skipped",
+        payload: { reason: decision.kind === "skip" ? decision.reason : "no_issue", tasks },
+      });
+      return;
+    }
+    const [budgetBlock, pauseHold] = await Promise.all([
+      budgets.getInvocationBlock(issue.companyId, run.agentId, {
+        issueId: issue.id,
+        projectId: issue.projectId,
+      }),
+      treeControlSvc.getActivePauseHoldGate(issue.companyId, issue.id),
+    ]);
+    if (budgetBlock || pauseHold) return;
+
+    await db
+      .update(heartbeatRuns)
+      .set({ livenessReason: decision.livenessReason, updatedAt: new Date() })
+      .where(eq(heartbeatRuns.id, run.id));
+    const notice = buildBackgroundTaskEndedNotice({ run, tasks });
+    const comment = await issuesSvc.addComment(
+      issue.id,
+      notice.body,
+      { runId: run.id },
+      {
+        authorType: "system",
+        presentation: notice.presentation,
+        metadata: notice.metadata,
+      },
+    );
+    const wakeRun = await enqueueWakeup(agent.id, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+      payload: {
+        issueId: issue.id,
+        sourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id } : {}),
+      },
+      contextSnapshot: {
+        issueId: issue.id,
+        taskId: issue.id,
+        wakeReason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+        source: "issue.background_task_ended",
+        parentRunId: run.id,
+        backgroundTaskSourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id, wakeCommentId: comment.id } : {}),
+      },
+      idempotencyKey: decision.idempotencyKey,
+      requestedByActorType: "system",
+      requestedByActorId: "heartbeat",
+    });
+    await logActivity(db, {
+      companyId: issue.companyId,
+      actorType: "system",
+      actorId: "heartbeat",
+      agentId: run.agentId,
+      runId: run.id,
+      action: "issue.background_task_wake_queued",
+      entityType: "issue",
+      entityId: issue.id,
+      details: {
+        sourceRunId: run.id,
+        wakeRunId: wakeRun?.id ?? null,
+        backgroundTasks: tasks,
+      },
+    });
+  }
+
   async function handleIssueReviewPathDisposition(
     run: typeof heartbeatRuns.$inferSelect,
   ) {
@@ -18599,6 +18716,7 @@ export function heartbeatService(
       if (
         unresolvedBlockerCount > 0 &&
         !blockedAgentQuestionWake &&
+        !isParkedBlockerWake(context) &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -23222,6 +23340,11 @@ export function heartbeatService(
             .resumeSessionGoalHeartbeat === true,
       });
       if (!conversationSettled) {
+        try {
+          await handleOpenBackgroundTaskWake(livenessRun, agent);
+        } catch (err) {
+          logger.error({ err, runId: livenessRun.id }, "failed to wake the agent for an open background job");
+        }
         await handleIssueReviewPathDisposition(livenessRun);
         if (livenessRun.runtimeMode !== "native") {
           await recovery.reconcileLegacyContinuation(livenessRun.id);
@@ -30766,8 +30889,17 @@ export function heartbeatService(
                 contextSnapshot: enrichedContextSnapshot,
               })));
 
-          if (blockedInteractionWake) {
-            enrichedContextSnapshot.dependencyBlockedInteraction = true;
+          // GRE-8958: a parked-blocker wake asks the agent to find another
+          // way round the open blocker, so it must reach the blocked task.
+          const parkedBlockerWake =
+            dependencyReadiness &&
+            !dependencyReadiness.isDependencyReady &&
+            isParkedBlockerWake(enrichedContextSnapshot);
+
+          if (blockedInteractionWake || parkedBlockerWake) {
+            if (blockedInteractionWake) {
+              enrichedContextSnapshot.dependencyBlockedInteraction = true;
+            }
             enrichedContextSnapshot.unresolvedBlockerIssueIds =
               dependencyReadiness.unresolvedBlockerIssueIds;
             enrichedContextSnapshot.unresolvedBlockerCount =
@@ -30785,7 +30917,8 @@ export function heartbeatService(
             !activeExecutionRun &&
             dependencyReadiness &&
             !dependencyReadiness.isDependencyReady &&
-            !blockedInteractionWake
+            !blockedInteractionWake &&
+            !parkedBlockerWake
           ) {
             await recordExecutionWait(tx as unknown as Db, {
               issueId: issue.id,

@@ -39,6 +39,7 @@ import {
   ensurePaperclipSkillSymlink,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   renderTemplate,
   renderPaperclipWakePrompt,
@@ -332,11 +333,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const localRuntimeConfigHome =
     preparedRuntimeConfig.notes.length > 0 ? preparedRuntimeConfig.env.XDG_CONFIG_HOME : "";
   try {
-    const runtimeEnv = Object.fromEntries(
+    // Local read only (biller): no command runs with this env.
+    const hostEnv = Object.fromEntries(
       Object.entries(ensurePathInEnv(mergeAgentHostEnv(preparedRuntimeConfig.env))).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );
+    // A remote target gets the run env, not the server's provider keys (upstream #25479).
+    const runtimeEnv = executionTargetIsRemote
+      ? Object.fromEntries(
+        Object.entries(ensurePathInEnv(mergeRemoteAgentHostEnv(preparedRuntimeConfig.env))).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      )
+      : hostEnv;
     const timeoutSec = resolveAdapterExecutionTargetTimeoutSec(
       executionTarget,
       asNumber(config.timeoutSec, 0),
@@ -491,7 +501,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         Object.assign(preparedRuntimeConfig.env, paperclipBridge.env);
         loggedEnv = buildInvocationEnvForLogs(preparedRuntimeConfig.env, {
           runtimeEnv: Object.fromEntries(
-            Object.entries(ensurePathInEnv(mergeAgentHostEnv(preparedRuntimeConfig.env))).filter(
+            Object.entries(ensurePathInEnv(mergeRemoteAgentHostEnv(preparedRuntimeConfig.env))).filter(
               (entry): entry is [string, string] => typeof entry[1] === "string",
             ),
           ),
@@ -725,7 +735,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         sessionParams: resolvedSessionParams,
         sessionDisplayId: resolvedSessionId,
         provider: parseModelProvider(modelId),
-        biller: resolveOpenCodeBiller(runtimeEnv, parseModelProvider(modelId)),
+        biller: resolveOpenCodeBiller(hostEnv, parseModelProvider(modelId)),
         model: modelId,
         billingType: "unknown",
         costUsd: attempt.parsed.costUsd,

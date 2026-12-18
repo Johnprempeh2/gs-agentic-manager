@@ -155,6 +155,8 @@ type IssueDetailChatTabProps = {
   reviewReply?: ReviewReplyTarget | null;
   mentions: MentionOption[];
   conversationMode?: boolean;
+  /** False when reading someone else's chat: only its owner writes (GRE-8949). */
+  showComposer?: boolean;
   composerPause?: TaskComposerPause | null;
   composerDisabledReason: string | null;
   composerHint: string | null;
@@ -170,6 +172,8 @@ type IssueDetailChatTabProps = {
     reassignment?: CommentReassignment,
     attachmentIds?: string[],
     clientRequestId?: string,
+    interrupt?: boolean,
+    replyToCommentId?: string,
   ) => Promise<void>;
   onReviewConversation: () => Promise<void>;
   onImageUpload: (file: File) => Promise<string>;
@@ -285,6 +289,7 @@ export const IssueDetailChatTab = memo(function IssueDetailChatTab({
   reviewReply,
   mentions,
   conversationMode,
+  showComposer = true,
   composerPause,
   composerDisabledReason,
   composerHint,
@@ -1359,6 +1364,7 @@ export const IssueDetailChatTab = memo(function IssueDetailChatTab({
             userProfileMap={userProfileMap}
             draftKey={draftKey}
             conversationMode={conversationMode}
+            showComposer={showComposer}
             enableReassign={!conversationMode}
             reassignOptions={reassignOptions}
             currentAssigneeValue={currentAssigneeValue}

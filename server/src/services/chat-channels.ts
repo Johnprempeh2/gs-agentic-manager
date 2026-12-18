@@ -29,7 +29,7 @@ import { takePhotonCompanion } from "./photon/attachments.js";
 import { writePhotonCheckpoint } from "./photon/receiver.js";
 import { PhotonState } from "./photon/state.js";
 import { nativeSha256 } from "./native-runtime/canonical.js";
-import { HEIF_CONTENT_TYPES, photonHeifPreview, validatePhotonImage } from "./photon/media.js";
+import { HEIF_CONTENT_TYPES, photonHeifPreview, validatePhotonAudio, validatePhotonImage } from "./photon/media.js";
 import { projectSafeChatPublicationText } from "./chat-publication-projection.js";
 import { PhotonAnswerValidationError, nativePhotonInteraction, publishPhotonPrompt, photonResponseCommand, parsePhotonQuestionAnswer, type PhotonPromptReceipt, type PhotonInteractionBinding, type PhotonDraft } from "./photon/interactions.js";
 import { validateNativeQuestionResponseInput } from "./native-runtime/native-question-bridge.js";
@@ -232,7 +232,7 @@ import { logger } from "../middleware/logger.js";
 import { providerSetupJson } from "./provider-setup-errors.js";
 import { redactSensitiveText } from "../redaction.js";
 import type { StorageService } from "../storage/types.js";
-import { spokenReplyText, VOICE_NOTE_TRANSCRIPT_PREFIX, withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
+import { spokenReplyText, VOICE_NOTE_TRANSCRIPT_PREFIX, withUntranscribedVoiceNote, withVoiceNoteTranscript } from "./voice-calls/voice-notes.js";
 import {
   createChatSdkRuntime,
   DiscordAdapterCompatibilityError,
@@ -269,6 +269,7 @@ import {
   type IssueAssignmentWakeupDeps,
 } from "./issue-assignment-wakeup.js";
 import { issueService } from "./issues.js";
+import { personalChatTitleFor } from "./personal-chat-title.js";
 import {
   authorizeNativeChatReviewPresentation,
   NativeChatReviewPresentationContentionError,
@@ -3161,7 +3162,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     const [agent] = await tx.select({ name: agents.name }).from(agents)
       .where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
     return issuesSvc.create(companyId, {
-      title: `Chat with ${agent?.name ?? "agent"}`,
+      title: await personalChatTitleFor(tx, userId, agent?.name ?? "agent"),
       assigneeAgentId: agentId,
       conversationAgentId: agentId,
       conversationUserId: userId,
@@ -11493,6 +11494,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           .digest("hex");
         if (input.endpoint.provider === "imessage-photon") {
           await validatePhotonImage(body, contentType);
+          validatePhotonAudio(body, contentType);
           const companion = takePhotonCompanion(body);
           if (companion?.unavailable) omit("companion_unavailable");
           else if (companion) {
@@ -11653,25 +11655,31 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         );
       }
     }
-    await transcribePhoneVoiceNotes(input, storedIds);
+    const audioSent = boundedAttachments.filter(
+      (attachment) => attachment.type === "audio" || normalizeContentType(attachment.mimeType).startsWith("audio/"),
+    ).length;
+    await transcribePhoneVoiceNotes(input, storedIds, audioSent);
     return { storedIds, omissionReasons };
   }
 
   /**
    * Agents cannot listen to audio, so a voice note from a phone chat is
-   * written out into the message it came with (John, 10 Dec 2026). A failed
-   * transcription leaves the message and the audio as they were.
+   * written out into the message it came with (John, 10 Dec 2026). When no
+   * words come out, or the audio never arrived, the message says so instead
+   * of being left as an empty box (GRE-8691). The audio stays attached.
    */
   async function transcribePhoneVoiceNotes(
     input: { endpoint: EndpointRow; issueCommentId: string },
     storedIds: string[],
+    audioSent: number,
   ) {
+    if (!["imessage-photon", "whatsapp-web"].includes(input.endpoint.provider)) return;
     const transcribe = options.transcribeVoiceNote;
     const storage = options.storage;
-    if (!transcribe || !storage || storedIds.length === 0) return;
-    if (!["imessage-photon", "whatsapp-web"].includes(input.endpoint.provider)) return;
+    const transcripts: string[] = [];
+    let heard = audioSent > 0;
     try {
-      const audio = await db
+      const audio = storedIds.length === 0 ? [] : await db
         .select({ objectKey: assets.objectKey, contentType: assets.contentType })
         .from(issueAttachments)
         .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
@@ -11682,22 +11690,35 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           like(assets.contentType, "audio/%"),
         ))
         .orderBy(asc(issueAttachments.createdAt), asc(issueAttachments.id));
-      if (audio.length === 0) return;
-      const transcripts: string[] = [];
-      for (const file of audio.slice(0, 3)) {
-        const object = await storage.getObject(input.endpoint.companyId, file.objectKey);
-        const chunks: Buffer[] = [];
-        for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        const text = await transcribe(Buffer.concat(chunks), file.contentType);
-        if (text?.trim()) transcripts.push(text.trim());
+      if (audio.length > 0) heard = true;
+      if (!heard) return;
+      for (const file of transcribe && storage ? audio.slice(0, 3) : []) {
+        try {
+          const object = await storage!.getObject(input.endpoint.companyId, file.objectKey);
+          const chunks: Buffer[] = [];
+          for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          const text = await transcribe!(Buffer.concat(chunks), file.contentType);
+          if (text?.trim()) transcripts.push(text.trim());
+        } catch (error) {
+          logger.warn(
+            { endpointId: input.endpoint.id, commentId: input.issueCommentId, contentType: file.contentType, error: redactError(error) },
+            "phone voice note could not be transcribed",
+          );
+        }
       }
-      if (transcripts.length === 0) return;
+      if (transcripts.length === 0)
+        logger.warn(
+          { endpointId: input.endpoint.id, commentId: input.issueCommentId, audioSent, audioStored: audio.length, transcriber: Boolean(transcribe) },
+          "phone voice note has no transcript",
+        );
       const [comment] = await db
         .select({ body: issueComments.body })
         .from(issueComments)
         .where(and(eq(issueComments.id, input.issueCommentId), eq(issueComments.companyId, input.endpoint.companyId)));
       if (!comment) return;
-      const body = withVoiceNoteTranscript(comment.body, transcripts);
+      const body = transcripts.length > 0
+        ? withVoiceNoteTranscript(comment.body, transcripts)
+        : withUntranscribedVoiceNote(comment.body);
       if (body !== comment.body) {
         await db
           .update(issueComments)
@@ -11707,7 +11728,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     } catch (error) {
       logger.warn(
         { endpointId: input.endpoint.id, commentId: input.issueCommentId, error: redactError(error) },
-        "phone voice note could not be transcribed",
+        "phone voice note could not be written out",
       );
     }
   }
@@ -17036,12 +17057,33 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             updatedAt: new Date(),
           })
           .where(eq(chatEndpoints.id, taskEndpoint.id));
+        // An iMessage swipe-reply names the message it answers by guid; link it
+        // to that message's comment in this conversation, if there is one.
+        const inboundReply =
+          endpoint.provider === "imessage-photon"
+            ? photonReplyReference(message.raw)
+            : null;
+        const replyToCommentId = inboundReply
+          ? await taskTx
+              .select({ commentId: chatMessageLinks.commentId })
+              .from(chatMessageLinks)
+              .where(
+                and(
+                  eq(chatMessageLinks.endpointId, endpoint.id),
+                  eq(chatMessageLinks.conversationId, conversation!.id),
+                  eq(chatMessageLinks.providerMessageId, inboundReply.guid),
+                ),
+              )
+              .limit(1)
+              .then((rows) => rows[0]?.commentId ?? null)
+          : null;
         comment = await issuesSvc.addComment(
           conversation!.issueId,
           body.slice(0, MAX_INBOUND_TEXT),
           taskUserId ? { userId: taskUserId } : {},
           {
             authorType: taskUserId ? "user" : "system",
+            replyToCommentId,
             metadata: {
               version: 1,
               ...(endpoint.provider === "imessage-photon"
@@ -34308,11 +34350,39 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       );
       let replyTo = reply?.guid ?? null;
       if (!reply) {
-        const sourceRunId = await receiptReactionCompletionRunId(
-          db,
-          input.publication,
-          input.payload,
-        );
+        // An agent message that replies to a specific chat message threads
+        // under that message (its first part) when it was sent in this chat.
+        const quoted = input.publication.commentId
+          ? await db
+              .select({ guid: chatMessageLinks.providerMessageId })
+              .from(issueComments)
+              .innerJoin(
+                chatMessageLinks,
+                and(
+                  eq(chatMessageLinks.companyId, input.endpoint.companyId),
+                  eq(chatMessageLinks.endpointId, input.endpoint.id),
+                  eq(chatMessageLinks.conversationId, input.conversation.id),
+                  eq(chatMessageLinks.commentId, issueComments.replyToCommentId),
+                ),
+              )
+              .where(
+                and(
+                  eq(issueComments.id, input.publication.commentId),
+                  eq(issueComments.companyId, input.endpoint.companyId),
+                ),
+              )
+              .orderBy(asc(chatMessageLinks.createdAt))
+              .limit(1)
+              .then((rows) => rows[0] ?? null)
+          : null;
+        const sourceRunId = quoted
+          ? null
+          : await receiptReactionCompletionRunId(
+              db,
+              input.publication,
+              input.payload,
+            );
+        if (quoted) replyTo = quoted.guid;
         if (sourceRunId) {
           const source = await db
             .select({ guid: chatMessageLinks.providerMessageId })

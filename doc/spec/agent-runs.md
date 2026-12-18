@@ -610,6 +610,8 @@ Primary transport: websocket channel per company.
 
 - Endpoint: `GET /api/companies/:companyId/events/ws`
 - Auth: board session or agent API key (company-bound)
+- Send an agent API key in the `Authorization: Bearer` header. The server refuses a `token` query parameter with `400`, because a URL can end up in logs.
+- A local board that requires the operator credential offers the subprotocols `gsam.local-operator` and `gsam.local-operator.<token>`; the server selects the first, so the token never comes back. An `operator` query parameter is refused with `400` for the same reason as `token`.
 
 ## 11.2 Event envelope
 

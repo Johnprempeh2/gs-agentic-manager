@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import sharp from "sharp";
-import { MAX_ATTACHMENT_BYTES } from "../../attachment-types.js";
+import { GENERIC_ATTACHMENT_CONTENT_TYPES, MAX_ATTACHMENT_BYTES } from "../../attachment-types.js";
 
 const require = createRequire(import.meta.url);
 const MAX_PIXELS = 50_000_000;
@@ -123,6 +123,50 @@ export async function validatePhotonImage(
     metadata.width * metadata.height * (metadata.pages ?? 1) > MAX_PIXELS
   )
     throw new Error("Decoded image exceeds the pixel limit");
+}
+
+/**
+ * Messages hands voice notes over as "Audio Message.caf" with no MIME type,
+ * which Photon reports as application/octet-stream (GRE-8691). The audio type
+ * comes from the Apple type identifier or the file extension instead.
+ */
+const PHOTON_AUDIO_BY_UTI: Record<string, string> = {
+  "com.apple.coreaudio-format": "audio/x-caf",
+  "org.3gpp.adaptive-multi-rate-audio": "audio/amr",
+  "com.apple.m4a-audio": "audio/mp4",
+  "public.mpeg-4-audio": "audio/mp4",
+};
+const PHOTON_AUDIO_BY_EXTENSION: Record<string, string> = {
+  caf: "audio/x-caf",
+  amr: "audio/amr",
+  m4a: "audio/mp4",
+};
+
+/** The declared type, or the audio type a generic declaration stands for. */
+export function photonAttachmentContentType(attachment: {
+  mimeType?: string | null;
+  uti?: string | null;
+  fileName?: string | null;
+}): string {
+  const declared = (attachment.mimeType ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (declared && !GENERIC_ATTACHMENT_CONTENT_TYPES.includes(declared))
+    return attachment.mimeType!;
+  const extension = /\.([a-z0-9]+)$/iu.exec(attachment.fileName ?? "")?.[1]?.toLowerCase() ?? "";
+  return (
+    PHOTON_AUDIO_BY_UTI[(attachment.uti ?? "").toLowerCase()] ??
+    PHOTON_AUDIO_BY_EXTENSION[extension] ??
+    (attachment.mimeType || "application/octet-stream")
+  );
+}
+
+/** Voice-note audio must carry its format's signature before it is stored. */
+export function validatePhotonAudio(body: Buffer, contentType: string): void {
+  const signature =
+    contentType === "audio/x-caf" ? body.length >= 4 && body.toString("latin1", 0, 4) === "caff"
+    : contentType === "audio/amr" ? body.toString("latin1", 0, 6) === "#!AMR\n"
+    : contentType === "audio/mp4" || contentType === "audio/x-m4a" ? body.length >= 8 && body.toString("latin1", 4, 8) === "ftyp"
+    : true;
+  if (!signature) throw new Error("Audio bytes do not match the declared content type");
 }
 
 /** Isolate the native converter with a deadline and bounded input/output.

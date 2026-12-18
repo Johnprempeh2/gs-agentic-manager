@@ -24,7 +24,8 @@ export interface SpeechClient {
   provider: "local" | "openai";
   health(): Promise<{ ok: boolean; detail?: string }>;
   transcribe(audio: Buffer, contentType: string, opts?: TranscribeOptions): Promise<Transcript>;
-  synthesize(text: string, signal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }>;
+  /** style "note": a relaxed voice note rather than a quick answer on a call (hosted speech only). */
+  synthesize(text: string, signal?: AbortSignal, opts?: { style?: "call" | "note" }): Promise<{ audio: Buffer; contentType: string }>;
   /** Encodes a WAV as an Opus CAF voice note, where the service can; null where it cannot. */
   voiceNote?(wav: Buffer, signal?: AbortSignal): Promise<Buffer | null>;
 }
@@ -102,6 +103,24 @@ export const DEFAULT_OPENAI_SPEECH = {
   voice: "marin",
 } as const;
 
+const OPENAI_CALL_STYLE = "Warm, quick and natural, like a sharp colleague on the phone. British English.";
+/** A voice note is listened to later: slower, relaxed, never read-out (GRE-8692). */
+export const OPENAI_VOICE_NOTE_STYLE =
+  "Warm, relaxed British colleague leaving a quick voice note for someone they work with. Easy natural pace, friendly and conversational, small natural pauses; talking, not reading out a report. British English.";
+
+/**
+ * The file name hosted speech reads the format from. An iPhone records AAC in
+ * an MP4 container (Safari and the native app), which named ".webm" fails.
+ */
+export function recordingExtension(contentType: string): string {
+  const type = contentType.toLowerCase();
+  if (type.includes("wav")) return "wav";
+  if (type.includes("ogg")) return "ogg";
+  if (type.includes("mp4") || type.includes("m4a") || type.includes("aac")) return "m4a";
+  if (type.includes("mpeg") || type.includes("mp3")) return "mp3";
+  return "webm";
+}
+
 /** Hosted speech on an OpenAI API key, for installs that do not run the voice service. Metered. */
 export function createOpenAiSpeechClient(opts: {
   apiKey: string;
@@ -121,7 +140,7 @@ export function createOpenAiSpeechClient(opts: {
     },
     async transcribe(audio, contentType, transcribeOpts = {}) {
       const form = new FormData();
-      const extension = contentType.includes("wav") ? "wav" : contentType.includes("ogg") ? "ogg" : "webm";
+      const extension = recordingExtension(contentType);
       form.append("file", new Blob([new Uint8Array(audio)], { type: contentType || "audio/wav" }), `turn.${extension}`);
       form.append("model", opts.transcribeModel ?? DEFAULT_OPENAI_SPEECH.transcribeModel);
       form.append("language", "en");
@@ -131,7 +150,7 @@ export function createOpenAiSpeechClient(opts: {
       const body = (await response.json()) as { text?: string };
       return { text: (body.text ?? "").trim(), unsure: [] };
     },
-    async synthesize(text, signal) {
+    async synthesize(text, signal, synthOpts = {}) {
       const response = await fetchImpl(`${root}/audio/speech`, {
         method: "POST",
         headers: { ...auth, "Content-Type": "application/json" },
@@ -140,7 +159,7 @@ export function createOpenAiSpeechClient(opts: {
           voice: opts.voice ?? DEFAULT_OPENAI_SPEECH.voice,
           input: text,
           response_format: "wav",
-          instructions: "Warm, quick and natural, like a sharp colleague on the phone. British English.",
+          instructions: synthOpts.style === "note" ? OPENAI_VOICE_NOTE_STYLE : OPENAI_CALL_STYLE,
         }),
         signal,
       });

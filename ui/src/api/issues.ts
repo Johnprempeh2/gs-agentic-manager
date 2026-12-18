@@ -4,7 +4,10 @@ import type {
   IssueFollowWithRollup,
   IssueTree,
   IssueWorkFilter,
+  IssueReadReceiptsResponse,
+  IssueTypingResponse,
   RecentlyOpenedIssue,
+  ProjectFocus,
 } from "@greatstone/shared";
 import type { OpenChildSummary } from "../lib/open-children-warning";
 import type {
@@ -275,6 +278,9 @@ export const issuesApi = {
   listRecentlyOpened: (companyId: string) =>
     api.get<RecentlyOpenedIssue[]>(`/companies/${companyId}/recent-issues`),
   recordOpened: (id: string) => api.post<void>(`/issues/${id}/recent-view`, {}),
+  /** A project's Focus view for the signed-in user: recent chats, pins and work waiting on them. */
+  getProjectFocus: (companyId: string, projectId: string) =>
+    api.get<ProjectFocus>(`/companies/${companyId}/projects/${projectId}/focus`),
   /** "Not finished": clears the hourly check's looks-finished flag. */
   dismissLooksFinished: (id: string) =>
     api.post<Issue>(`/issues/${id}/looks-finished/dismiss`, {}),
@@ -282,6 +288,10 @@ export const issuesApi = {
     api.post<{ id: string; lastReadAt: Date }>(`/issues/${id}/read`, {}),
   markUnread: (id: string) =>
     api.delete<{ id: string; removed: boolean }>(`/issues/${id}/read`),
+  /** Chat presence (GRE-8763): tell the chat this person is (or stopped) typing. */
+  setTyping: (id: string, typing: boolean) => api.post<void>(`/issues/${id}/typing`, { typing }),
+  listTyping: (id: string) => api.get<IssueTypingResponse>(`/issues/${id}/typing`),
+  listReadReceipts: (id: string) => api.get<IssueReadReceiptsResponse>(`/issues/${id}/read-receipts`),
   archiveFromInbox: (id: string) =>
     api.post<{ id: string; archivedAt: Date }>(
       `/issues/${id}/inbox-archive`,
@@ -562,10 +572,12 @@ export const issuesApi = {
     interrupt?: boolean,
     attachmentIds?: string[],
     clientRequestId?: string,
+    replyToCommentId?: string,
   ) =>
     confirmedCommentResponse(
       api.post<IssueComment>(`/issues/${id}/comments`, {
         body,
+        ...(replyToCommentId ? { replyToCommentId } : {}),
         ...(clientRequestId ? { clientRequestId } : {}),
         ...(reopen === undefined ? {} : { reopen }),
         ...(interrupt === undefined ? {} : { interrupt }),

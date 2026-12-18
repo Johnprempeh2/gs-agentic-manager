@@ -32,6 +32,7 @@ import {
   ne,
   notExists,
   notInArray,
+  notLike,
   or,
   sql,
   type SQL,
@@ -216,6 +217,7 @@ import { buildIssueChanges } from "./issue-change-receipt.js";
 import { projectSafeChatPublication } from "./chat-publication-projection.js";
 import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-interaction-resolution.js";
 import { listOpenBlockedDependents } from "./issue-blocker-handoff.js";
+import { loadCommentReplyTargets, replyTargetFor, resolveReplyToCommentId } from "./issue-comment-replies.js";
 import { parseStatusFilter } from "../lib/status-filter.js";
 
 const ALL_ISSUE_STATUSES = [
@@ -1959,6 +1961,10 @@ export interface IssueFilters {
   teamId?: string;
   originKind?: string;
   originKindPrefix?: string;
+  /** Leave out issues whose `originKind` starts with any of these (the opposite of `originKindPrefix`). */
+  excludeOriginKindPrefixes?: string[];
+  /** Leave out issues whose goal has one of these kinds; no goal or a goal with no kind stays in. */
+  excludeGoalKinds?: string[];
   originId?: string;
   includeRoutineExecutions?: boolean;
   excludeRoutineExecutions?: boolean;
@@ -2255,6 +2261,19 @@ function escapeLikePattern(value: string): string {
 
 function originKindPrefixCondition(prefix: string) {
   return like(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
+}
+
+function excludeOriginKindPrefixesCondition(prefixes: string[]) {
+  return and(...prefixes.map((prefix) => notLike(issues.originKind, `${escapeLikePattern(prefix)}%`)))!;
+}
+
+/** Same lookup as the list's `goalKind`, so a stale `goalId` does not count. */
+function excludeGoalKindsCondition(kinds: string[]) {
+  return sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM ${goals}
+    WHERE ${goals.id} = ${issues.goalId} AND ${goals.companyId} = ${issues.companyId}
+      AND ${inArray(goals.kind, kinds)}
+  )`;
 }
 
 export function clampIssueListLimit(limit: number): number {
@@ -6881,6 +6900,10 @@ async function blockedInboxIssueConditions(
     conditions.push(eq(issues.originKind, filters.originKind));
   if (filters?.originKindPrefix)
     conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+  if (filters?.excludeOriginKindPrefixes?.length)
+    conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
+  if (filters?.excludeGoalKinds?.length)
+    conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
   if (filters?.originId) conditions.push(eq(issues.originId, filters.originId));
   if (filters?.hasPlanDocument !== undefined) {
     conditions.push(
@@ -8658,6 +8681,10 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
+      if (filters?.excludeGoalKinds?.length)
+        conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
@@ -8947,6 +8974,10 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
+      if (filters?.excludeGoalKinds?.length)
+        conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
         conditions.push(eq(issues.originId, filters.originId));
       if (filters?.hasPlanDocument !== undefined) {
@@ -11411,7 +11442,10 @@ export function issueService(db: Db) {
         updatedAt: new Date(),
       };
       if (issueData.unblockDescriptor !== undefined) {
-        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor);
+        const blockedFrom = existing.status !== "blocked" && issueData.status === "blocked"
+          ? patch.updatedAt!
+          : existing.blockedTransitionAt ?? existing.createdAt;
+        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor, blockedFrom);
       }
       if (existing.status !== "blocked" && issueData.status === "blocked") {
         patch.blockedTransitionAt = patch.updatedAt;
@@ -12804,9 +12838,14 @@ export function issueService(db: Db) {
         comments[0]?.companyId ?? "",
         comments.map((comment) => comment.id),
       );
+      const replyTargets = await loadCommentReplyTargets(db, comments);
       return enrichedComments.map((comment) =>
         redactIssueComment(
-          { ...comment, chatDelivery: chatDeliveries.get(comment.id) ?? null },
+          {
+            ...comment,
+            chatDelivery: chatDeliveries.get(comment.id) ?? null,
+            replyTo: replyTargetFor(comment, replyTargets),
+          },
           censorUsernameInLogs,
         ),
       );
@@ -12959,6 +12998,8 @@ export function issueService(db: Db) {
         clientRequestId?: string;
         /** Server-only: authenticated GS Agentic Manager messages also belong in the Slack thread. */
         mirrorToSlack?: boolean;
+        /** Reply to this message on the same task; ignored when it is gone or elsewhere. */
+        replyToCommentId?: string | null;
       },
       dbOrTx: any = db,
     ): Promise<IssueComment> {
@@ -13060,6 +13101,15 @@ export function issueService(db: Db) {
             const name = owner?.name ?? "another agent";
             throw forbidden(`This is ${name}'s chat; only ${name} can post here. ` +
               `Hand the message to ${name} on one of their tasks.`);
+          }
+          // The chat's own agent on a run with no task (a timer wake) is not a
+          // turn either; retrying cannot help, so name the path that delivers a
+          // first message to the person's phone (GRE-8956).
+          if (actor.agentId === issue.conversationAgentId && run?.agentId === actor.agentId &&
+            runIssueId == null && run?.contextSnapshot?.conversationSessionGeneration == null) {
+            throw unprocessable("This run is not a turn of this chat, so it cannot reply here. " +
+              "To message the person first, send POST /api/agents/me/messages with their userId; " +
+              "it lands in this chat and goes to their phone.");
           }
           throw conflict("Conversation session changed; this reply belongs to an earlier session");
         }
@@ -13182,6 +13232,11 @@ export function issueService(db: Db) {
               )
             : (options?.metadata ?? null),
         );
+      const replyToCommentId = await resolveReplyToCommentId(dbOrTx, {
+        companyId: issue.companyId,
+        issueId,
+        replyToCommentId: options?.replyToCommentId,
+      });
       let comment: typeof issueComments.$inferSelect | null = null;
       if (createdByRunId) {
         const existing = await dbOrTx
@@ -13299,6 +13354,7 @@ export function issueService(db: Db) {
             clientRequestId: options?.clientRequestId ?? null,
             presentation,
             metadata,
+            replyToCommentId,
             sourceTrust: resolvedSourceTrust ?? null,
             ...(createdAt && !Number.isNaN(createdAt.getTime())
               ? { createdAt }
@@ -13641,7 +13697,11 @@ export function issueService(db: Db) {
         }
       }
 
-      return redactIssueComment(comment, currentUserRedactionOptions.enabled);
+      const replyTargets = await loadCommentReplyTargets(dbOrTx, [comment]);
+      return redactIssueComment(
+        { ...comment, replyTo: replyTargetFor(comment, replyTargets) },
+        currentUserRedactionOptions.enabled,
+      );
     },
 
     createAttachment: async (input: {

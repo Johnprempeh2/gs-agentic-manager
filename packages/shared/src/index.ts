@@ -71,6 +71,10 @@ export {
   type StrategyBoardActionTask,
 } from "./strategy-board.js";
 export * from "./team-chat.js";
+export * from "./default-chat-agent.js";
+export * from "./personal-chat-title.js";
+export * from "./chat.js";
+export * from "./issue-comment-reply.js";
 export * from "./agent-messages.js";
 export * from "./agent-watches.js";
 export * from "./agent-decisions.js";
@@ -551,6 +555,8 @@ export * from "./types/chat-channels.js";
 export * from "./types/chat-github.js";
 export * from "./validators/chat-github.js";
 export * from "./validators/chat-channels.js";
+export * from "./types/issue-presence.js";
+export * from "./validators/issue-presence.js";
 export {
   humanizeConnectionDisplayName,
   connectionDisplaySecondaryHint,
@@ -1422,6 +1428,7 @@ export type {
   IssueExecutionStagePrincipal,
   IssueExecutionDecision,
   IssueComment,
+  IssueCommentReplyTo,
   IssueQueuedCommentEntry,
   IssueQueuedCommentProtocol,
   IssueQueuedCommentQueue,
@@ -1654,6 +1661,11 @@ export type {
   IssueFollowWithRollup,
   IssueFollowState,
   RecentlyOpenedIssue,
+  ProjectFocus,
+  ProjectFocusItem,
+  ProjectFocusLastMessage,
+  ProjectFocusNextStep,
+  ProjectFocusNextStepKind,
   IssueTree,
   IssueTreeBlockLink,
   IssueTreeExternalBlocker,
@@ -2480,6 +2492,8 @@ export {
   setIssueDocumentApprovedRevisionSchema,
   tableIssueSchema,
   type TableIssue,
+  parkBehindBlockerSchema,
+  type ParkBehindBlocker,
   createIssueTreeHoldSchema,
   issueTreeControlModeSchema,
   issueTreeHoldReleasePolicySchema,
@@ -3353,7 +3367,7 @@ export * from "./client-install.js";
 export * from "./password-policy.js";
 export * from "./partner-branding.js";
 export { ASK_TYPES, ASK_TYPE_COPY, isAskType, readAskType, type AskType, type AskTypeCopy } from "./ask-types.js";
-export type { MorningSummary, MorningSummaryDeal, MorningSummaryHandoff, MorningSummaryTask, NotificationPreferences, RecentNotification } from "./types/notification-preferences.js";
+export type { DailyBrief, MorningSummary, MorningSummaryDeal, MorningSummaryHandoff, MorningSummaryTask, NotificationPreferences, RecentNotification } from "./types/notification-preferences.js";
 export { DEFAULT_NOTIFICATION_PREFERENCES } from "./types/notification-preferences.js";
 export {
   updateNotificationPreferencesSchema,

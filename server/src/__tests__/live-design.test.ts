@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   acceptLiveDesign,
   DEPLOY_ANSWER,
@@ -265,17 +265,34 @@ describe("live design through Impeccable's page tools", () => {
   });
 
   it("tells the agent it never deploys the public site: Deploy is John's button on the Website module", async () => {
+    vi.stubEnv("GSAM_WEBSITE_STAGING_URL", ""); // Netlify staging: the agent still runs deploy:staging
+    onTestFinished(() => vi.unstubAllEnvs());
     const { session: s } = startLiveDesign(ids);
     await pollLiveDesign(s, 1000);
     steerLiveDesign(s, "make the heading shorter");
     const event = (await pollLiveDesign(s, 1000)) as { _instructions: string; deploy?: boolean; message: string };
     expect(event.deploy).toBeUndefined();
     expect(event._instructions).toContain("Merge it yourself as soon as its checks pass");
-    expect(event._instructions).toContain("npm run deploy:staging");
+    expect(event._instructions).toContain("Then put it on staging at once: in a clean checkout detached at origin main run `npm run deploy:staging`");
+    expect(event._instructions).not.toContain("on PC staging");
     expect(event._instructions).toContain("Never deploy greatstoneint.com");
     expect(event._instructions).not.toContain("deploy:prod -- greatstone-home");
     expect(event._instructions).not.toContain("weekly-release");
     expect(event._instructions).not.toContain('"kind": "deploy"');
+  });
+
+  it("tells the agent PC staging follows main by itself when GSAM_WEBSITE_STAGING_URL is set (GRE-8732)", async () => {
+    vi.stubEnv("GSAM_WEBSITE_STAGING_URL", "https://gsam.example.ts.net:5180");
+    onTestFinished(() => vi.unstubAllEnvs());
+    const { session: s } = startLiveDesign(ids);
+    await pollLiveDesign(s, 1000);
+    steerLiveDesign(s, "make the heading shorter");
+    const event = (await pollLiveDesign(s, 1000)) as { _instructions: string };
+    expect(event._instructions).toContain("Merge it yourself as soon as its checks pass");
+    expect(event._instructions).toContain("follows main by itself, so do not run `npm run deploy:staging`");
+    expect(event._instructions).toContain('report "merged, on PC staging"');
+    expect(event._instructions).not.toContain("Then put it on staging at once");
+    expect(event._instructions).not.toContain("detached at origin main run `npm run deploy:staging`");
   });
 
   it("never deploys from a typed message: GSAM answers that Deploy is the button, the agent gets nothing", async () => {

@@ -801,6 +801,7 @@ export type {
   IssueReviewRequest,
   IssueExecutionDecision,
   IssueComment,
+  IssueCommentReplyTo,
   IssueQueuedCommentEntry,
   IssueQueuedCommentProtocol,
   IssueQueuedCommentQueue,
@@ -1099,6 +1100,11 @@ export type {
   IssueFollowWithRollup,
   IssueFollowState,
   RecentlyOpenedIssue,
+  ProjectFocus,
+  ProjectFocusItem,
+  ProjectFocusLastMessage,
+  ProjectFocusNextStep,
+  ProjectFocusNextStepKind,
 } from "./issue-follow.js";
 export type { IssueTree, IssueTreeBlockLink, IssueTreeExternalBlocker, IssueTreeNode, IssueTreePendingCard, IssueTreeWaitReason, ProjectTree, ProjectTreeLead } from "./issue-tree.js";
 export type {

@@ -118,6 +118,8 @@ export interface TaskChatComposerPrefill {
 }
 
 interface TaskChatComposerProps {
+  /** Every edit of the message text (typing dots, GRE-8763). */
+  onBodyChange?: (body: string) => void;
   onAdd: (
     body: string,
     reopen?: boolean,
@@ -446,6 +448,7 @@ function escapeMarkdownLabel(name: string): string {
  * states) between the editor and the comp-bar.
  */
 export function TaskChatComposer({
+  onBodyChange,
   onAdd,
   confirmedSubmissionIds,
   onStop,
@@ -554,6 +557,7 @@ export function TaskChatComposer({
   function changeBody(value: string) {
     bodyRef.current = value;
     setBody(value);
+    onBodyChange?.(value);
     const pending = pendingDraftRef.current;
     if (!pending || pending.draftKey !== draftKey ||
         loadDraftSubmission(pending.draftKey)?.attemptId !== pending.attemptId) return;

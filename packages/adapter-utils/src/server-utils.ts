@@ -18,6 +18,7 @@ import { projectAgentInheritedHostEnv, stripServerAuthorityEnv } from "./agent-h
 export {
   AGENT_INHERIT_ENV_KEYS_VAR,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   projectAgentInheritedHostEnv,
   stripServerAuthorityEnv,
 } from "./agent-host-env.js";
@@ -109,6 +110,44 @@ export interface TerminalResultCleanupEvidence {
   terminalResultSeen: boolean;
   signal: NodeJS.Signals | null;
   forceKilled: boolean;
+}
+
+// An ACPX turn ends the run, and the run closes the agent process, so a
+// background job the agent started and did not see finish stops with the run.
+// The engine records those jobs here so the server can name them and wake the
+// agent once on the issue (GRE-8955).
+export const OPEN_BACKGROUND_TASK_EVIDENCE_KIND = "turn_end_open_background_tasks";
+
+export interface OpenBackgroundTask {
+  taskId: string;
+  kind: "shell" | "monitor";
+  label: string | null;
+}
+
+export interface OpenBackgroundTaskEvidence {
+  kind: typeof OPEN_BACKGROUND_TASK_EVIDENCE_KIND;
+  stopped: true;
+  stopReason: typeof UNMANAGED_BACKGROUND_TASK_STOP_REASON;
+  reason: typeof UNMANAGED_BACKGROUND_TASK_LIVENESS_REASON;
+  tasks: OpenBackgroundTask[];
+}
+
+export function readOpenBackgroundTasks(
+  resultJson: Record<string, unknown> | null | undefined,
+): OpenBackgroundTask[] {
+  const evidence = parseObject(resultJson?.unmanagedBackgroundTask);
+  if (evidence.kind !== OPEN_BACKGROUND_TASK_EVIDENCE_KIND || !Array.isArray(evidence.tasks)) return [];
+  const tasks: OpenBackgroundTask[] = [];
+  for (const entry of evidence.tasks) {
+    const task = parseObject(entry);
+    if (typeof task.taskId !== "string" || !task.taskId.trim()) continue;
+    tasks.push({
+      taskId: task.taskId.trim(),
+      kind: task.kind === "monitor" ? "monitor" : "shell",
+      label: typeof task.label === "string" && task.label.trim() ? task.label.trim() : null,
+    });
+  }
+  return tasks;
 }
 
 interface RunningProcess {
@@ -628,6 +667,15 @@ type PaperclipWakeComment = {
   createdAt: string | null;
   authorType: string | null;
   authorId: string | null;
+  /** The chat message this comment replies to, as a short quote. */
+  replyTo: PaperclipWakeCommentReplyTo | null;
+};
+
+type PaperclipWakeCommentReplyTo = {
+  commentId: string | null;
+  authorType: string | null;
+  authorId: string | null;
+  excerpt: string;
 };
 
 type PaperclipWakePlanReviewAuthor = {
@@ -1057,6 +1105,26 @@ function normalizePaperclipWakeComment(
     createdAt: asString(comment.createdAt, "").trim() || null,
     authorType: asString(author.type, "").trim() || null,
     authorId: asString(author.id, "").trim() || null,
+    replyTo: normalizePaperclipWakeCommentReplyTo(comment.replyTo),
+  };
+}
+
+function normalizePaperclipWakeCommentReplyTo(
+  value: unknown,
+): PaperclipWakeCommentReplyTo | null {
+  const replyTo = parseObject(value);
+  const excerpt = asString(replyTo.excerpt, "").replace(/\s+/g, " ").trim();
+  if (!excerpt) return null;
+  const authorType = asString(replyTo.authorType, "").trim() || null;
+  return {
+    commentId: asString(replyTo.commentId, "").trim() || null,
+    authorType,
+    authorId:
+      (authorType === "agent"
+        ? asString(replyTo.authorAgentId, "")
+        : asString(replyTo.authorUserId, "")
+      ).trim() || null,
+    excerpt,
   };
 }
 
@@ -2323,6 +2391,27 @@ export function selectPaperclipTaskMarkdown(
   return compact || full;
 }
 
+// GRE-8958: parked-blocker wakes list the open blockers with ids, so the
+// agent can name the one it parks behind.
+function renderBlockerLines(normalized: {
+  unresolvedBlockerSummaries: PaperclipWakeBlockerSummary[];
+  unresolvedBlockerIssueIds: string[];
+}): string[] {
+  if (normalized.unresolvedBlockerSummaries.length > 0) {
+    const blockers = normalized.unresolvedBlockerSummaries
+      .map(
+        (blocker) =>
+          `${blocker.identifier ?? blocker.id ?? "unknown"}${blocker.title ? ` ${blocker.title}` : ""}${blocker.status ? ` (${blocker.status})` : ""}${blocker.id ? ` id ${blocker.id}` : ""}`,
+      )
+      .join("; ");
+    return [`- open blockers: ${blockers}`];
+  }
+  if (normalized.unresolvedBlockerIssueIds.length > 0) {
+    return [`- open blocker issue ids: ${normalized.unresolvedBlockerIssueIds.join(", ")}`];
+  }
+  return [];
+}
+
 // Runtime-only connector skills are supplied by the server after assignment resolution.
 // Shared-home adapters consume them here on fresh and resumed runs without installing
 // files into a user-wide skills directory. They are not part of serialized wake data.
@@ -2521,6 +2610,18 @@ function renderPaperclipWakePromptBody(
     ...(normalized.reason === "pull_request_merged"
       ? [
           "- instruction: A pull request attached to this task has merged. Check whether the task's work is now complete. If it is, record the task as done. If work remains, carry on with it. Do not create a new task to push or merge this pull request.",
+        ]
+      : []),
+    ...(normalized.reason === "issue_blocker_parked"
+      ? [
+          "- instruction: A task this one waits on was parked in backlog. Look for another way first: can this task be done without it (drop or replace the blocker, or do part of it now)? If yes, remove that blocker (PATCH this issue's `blockedByIssueIds` without it) and carry on. If no, say why in one line, then park this task behind it: `POST /api/issues/{this issue id}/park-behind-blocker` with `{ \"blockerIssueId\": \"<parked blocker id>\", \"reason\": \"<your one line>\" }`. It comes back to blocked, and you are woken, when that blocker leaves backlog.",
+          ...renderBlockerLines(normalized),
+        ]
+      : []),
+    ...(normalized.reason === "issue_blocker_unparked"
+      ? [
+          "- instruction: The task this one was parked behind has left backlog, so this task is back in blocked and waits on it again. Check that its blockers are still right; do not start blocker-dependent work until they are done.",
+          ...renderBlockerLines(normalized),
         ]
       : []),
     ...(normalized.reason === "waiting_date_passed"
@@ -3294,8 +3395,17 @@ function renderPaperclipWakePromptBody(
         : (comment.authorType ?? "unknown");
       lines.push(
         `${index + 1}. comment ${comment.id ?? "unknown"} at ${comment.createdAt ?? "unknown"} by ${authorLabel}`,
-        comment.body,
       );
+      if (comment.replyTo) {
+        const quoted = comment.replyTo;
+        const quotedAuthor = quoted.authorId
+          ? `${quoted.authorType ?? "unknown"} ${quoted.authorId}`
+          : (quoted.authorType ?? "unknown");
+        lines.push(
+          `Replying to: "${quoted.excerpt}" (comment ${quoted.commentId ?? "unknown"} by ${quotedAuthor})`,
+        );
+      }
+      lines.push(comment.body);
       if (comment.bodyTruncated) {
         lines.push("[comment body truncated]");
       }

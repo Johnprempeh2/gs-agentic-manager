@@ -70,6 +70,23 @@ function TwoStepRequiredPage() {
   );
 }
 
+function LocalOperatorSignIn() {
+  return (
+    <div className="mx-auto max-w-xl py-10">
+      <Card className="flex flex-col gap-3 p-6">
+        <h1 className="text-xl font-semibold">Open GSAM from your terminal</h1>
+        <p className="text-sm text-muted-foreground">
+          This board only opens in a browser you signed in from this computer. Run this command in a terminal:
+        </p>
+        <pre className="rounded-md bg-muted px-3 py-2 text-sm"><code>gsam open</code></pre>
+        <p className="text-sm text-muted-foreground">
+          It opens the board here and keeps this browser signed in.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
 function NotAnsweringPage({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="mx-auto max-w-xl py-10">
@@ -157,6 +174,10 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
   const onExportPage = /\/company\/export(\/|$)/.test(location.pathname);
   if (service && isServiceStopped(service) && !onExportPage) {
     return <ServiceHoldPage service={service} signedIn={Boolean(sessionQuery.data)} />;
+  }
+
+  if (healthQuery.data?.localOperatorSignInRequired) {
+    return <LocalOperatorSignIn />;
   }
 
   if (twoStepSetupRequired) {

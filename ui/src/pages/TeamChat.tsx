@@ -385,6 +385,7 @@ export function TeamChat() {
           comments={comments.data ?? []}
           currentUserId={userId}
           typing={typing}
+          issueId={chatId}
           agentMap={agentMap}
           senderName={senderName}
           companyId={selectedCompanyId}

@@ -44,6 +44,9 @@ export const lanes = {
       `${server}issue-reassignment-handoff-routes.test.ts`,
       // GRE-72: a blocked issue with no blocker, monitor or interaction is flagged.
       "server/src/services/recovery/blocked-without-action-path.test.ts",
+      // GRE-8955: an ACPX turn that ends with a background job open records it and wakes the agent once.
+      "packages/adapter-utils/src/acpx-engine/background-tasks.test.ts",
+      "server/src/services/recovery/background-task-wake.test.ts",
     ],
   },
   runner: {
@@ -103,6 +106,8 @@ export const lanes = {
       `${server}issue-review-attention.test.ts`,
       // GRE-7657: a hold from agent A's run is named in wake diagnostics, its parked wakes are not cover, and it clears to the new assignee.
       `${server}recovery-hold-after-reassign.test.ts`,
+      // GRE-8955: a run that ends with a background job open names it and wakes the agent once; no repair wake, no wake once the task is closed or moved.
+      `${server}background-task-ended-wake.test.ts`,
     ],
   },
   grading: {

@@ -1,11 +1,17 @@
 import { localAgentProcessBoundary } from "../middleware/local-agent-process-boundary.js";
+import { localOperatorCredential } from "../middleware/local-operator-credential.js";
+import { trustedWebSocketUpgradeOrigin } from "../middleware/board-mutation-guard.js";
+import {
+  LOCAL_OPERATOR_SOCKET_PARAM,
+  LOCAL_OPERATOR_SOCKET_PROTOCOL,
+} from "@greatstone/shared/local-operator-credential";
 import { createHash } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import { createRequire } from "node:module";
 import type { Duplex } from "node:stream";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { agentApiKeys, companyMemberships, instanceUserRoles } from "@greatstone/db";
+import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@greatstone/db";
 import type { DeploymentMode } from "@greatstone/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
@@ -39,7 +45,10 @@ interface WsServer {
 const require = createRequire(import.meta.url);
 const { WebSocket, WebSocketServer } = require("ws") as {
   WebSocket: { OPEN: number };
-  WebSocketServer: new (opts: { noServer: boolean }) => WsServer;
+  WebSocketServer: new (opts: {
+    noServer: boolean;
+    handleProtocols?: (protocols: Set<string>, req: IncomingMessage) => string | false;
+  }) => WsServer;
 };
 
 interface UpgradeContext {
@@ -110,6 +119,29 @@ function parseBearerToken(rawAuth: string | string[] | undefined) {
   return token.length > 0 ? token : null;
 }
 
+const OPERATOR_PROTOCOL_PREFIX = `${LOCAL_OPERATOR_SOCKET_PROTOCOL}.`;
+
+function offeredProtocols(req: IncomingMessage): string[] {
+  const raw = req.headers["sec-websocket-protocol"];
+  const values = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return values.flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
+}
+
+/** The board page's operator token, offered as a `Sec-WebSocket-Protocol` entry rather than in the URL. */
+function operatorTokenFromProtocols(req: IncomingMessage): string | null {
+  const offered = offeredProtocols(req).find((value) => value.startsWith(OPERATOR_PROTOCOL_PREFIX));
+  return offered ? offered.slice(OPERATOR_PROTOCOL_PREFIX.length) : null;
+}
+
+/** Selects a subprotocol for the handshake response without ever echoing the operator token. */
+function selectProtocol(protocols: Set<string>): string | false {
+  if (protocols.has(LOCAL_OPERATOR_SOCKET_PROTOCOL)) return LOCAL_OPERATOR_SOCKET_PROTOCOL;
+  for (const protocol of protocols) {
+    if (!protocol.startsWith(OPERATOR_PROTOCOL_PREFIX)) return protocol;
+  }
+  return false;
+}
+
 function headersFromIncomingMessage(req: IncomingMessage): Headers {
   const headers = new Headers();
   for (const [key, raw] of Object.entries(req.headers)) {
@@ -123,24 +155,23 @@ function headersFromIncomingMessage(req: IncomingMessage): Headers {
   return headers;
 }
 
-async function authorizeUpgrade(
+export async function authorizeUpgrade(
   db: Db,
   req: IncomingMessage,
   companyId: string,
-  url: URL,
   opts: {
     deploymentMode: DeploymentMode;
     resolveSessionFromHeaders?: (headers: Headers) => Promise<BetterAuthSessionResult | null>;
     resolveCloudActor?: (req: IncomingMessage) => Promise<CloudUpgradeActor | null>;
   },
 ): Promise<UpgradeContext | null> {
-  const queryToken = url.searchParams.get("token")?.trim() ?? "";
-  const authToken = parseBearerToken(req.headers.authorization);
-  const token = authToken ?? (queryToken.length > 0 ? queryToken : null);
+  const token = parseBearerToken(req.headers.authorization);
 
   // Browser board context has no bearer token in local_trusted and authenticated modes.
   if (!token) {
     if (opts.deploymentMode === "local_trusted") {
+      const operator = localOperatorCredential();
+      if (operator.required && !operator.hasBrowserToken(operatorTokenFromProtocols(req))) return null;
       if (!(await localAgentProcessBoundary().grantsImplicitBoard(req.socket))) return null;
       return {
         companyId,
@@ -171,6 +202,10 @@ async function authorizeUpgrade(
     if (opts.deploymentMode !== "authenticated" || !opts.resolveSessionFromHeaders) {
       return null;
     }
+
+    // A session cookie rides along on any cross-site upgrade, so the browser
+    // Origin must be one the board mutation guard trusts (upstream #25885).
+    if (!trustedWebSocketUpgradeOrigin(req)) return null;
 
     const session = await opts.resolveSessionFromHeaders(headersFromIncomingMessage(req));
     const userId = session?.user?.id;
@@ -220,7 +255,23 @@ async function authorizeUpgrade(
     .where(and(eq(agentApiKeys.keyHash, tokenHash), isNull(agentApiKeys.revokedAt)))
     .then((rows) => rows[0] ?? null);
 
-  if (!key || key.companyId !== companyId) {
+  if (!key || key.companyId !== companyId || !key.responsibleUserId?.trim()) {
+    return null;
+  }
+
+  // Same holds as the HTTP agent-key path (middleware/auth.ts): a terminated
+  // or pending-approval agent must not keep a live event stream.
+  const agentRecord = await db
+    .select({ companyId: agents.companyId, status: agents.status })
+    .from(agents)
+    .where(eq(agents.id, key.agentId))
+    .then((rows) => rows[0] ?? null);
+  if (
+    !agentRecord
+    || agentRecord.companyId !== companyId
+    || agentRecord.status === "terminated"
+    || agentRecord.status === "pending_approval"
+  ) {
     return null;
   }
 
@@ -250,7 +301,7 @@ export function setupLiveEventsWebSocketServer(
     resolveCloudActor?: (req: IncomingMessage) => Promise<CloudUpgradeActor | null>;
   },
 ) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: selectProtocol });
   const cleanupByClient = new Map<WsSocket, () => void>();
   const aliveByClient = new Map<WsSocket, boolean>();
 
@@ -305,8 +356,9 @@ export function setupLiveEventsWebSocketServer(
       return;
     }
 
+    const logPath = req.url?.split("?")[0];
     const onRawSocketError = (err: Error) => {
-      logger.warn({ err, path: req.url }, "live websocket upgrade socket error");
+      logger.warn({ err, path: logPath }, "live websocket upgrade socket error");
     };
     const cleanupRawSocketListeners = () => {
       socket.off("error", onRawSocketError);
@@ -328,7 +380,12 @@ export function setupLiveEventsWebSocketServer(
       return;
     }
 
-    void authorizeUpgrade(db, req, companyId, url, {
+    if (url.searchParams.has("token") || url.searchParams.has(LOCAL_OPERATOR_SOCKET_PARAM)) {
+      rejectUpgrade(socket, "400 Bad Request", "credentials are not accepted in the URL");
+      return;
+    }
+
+    void authorizeUpgrade(db, req, companyId, {
       deploymentMode: opts.deploymentMode,
       resolveSessionFromHeaders: opts.resolveSessionFromHeaders,
       resolveCloudActor: opts.resolveCloudActor,
@@ -353,7 +410,7 @@ export function setupLiveEventsWebSocketServer(
         });
       })
       .catch((err) => {
-        logger.error({ err, path: req.url }, "failed websocket upgrade authorization");
+        logger.error({ err, path: logPath }, "failed websocket upgrade authorization");
         rejectUpgrade(socket, "500 Internal Server Error", "upgrade failed");
       });
   });

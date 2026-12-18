@@ -26,6 +26,13 @@ import { MakeImageButton } from "../components/MakeImageDialog";
 import { ChatComposer, type ChatComposerAttachment, type ChatComposerHandle } from "../components/ChatComposer";
 import { boardChatApi, MAX_BOARD_CHAT_ATTACHMENTS } from "../api/boardChat";
 import {
+  ChatReplyButton,
+  ChatReplyQuote,
+  ChatReplyingTo,
+  chatReplyTarget,
+  type ChatReplyTarget,
+} from "../components/ChatReplyQuote";
+import {
   AgentBubbleActionRow,
   agentBubbleDateLabel,
 } from "../components/AgentBubbleActionRow";
@@ -33,6 +40,9 @@ import { cn, formatDateTime } from "../lib/utils";
 import type { FeedbackVoteValue } from "@greatstone/shared";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { LabelledMark } from "@/components/ui/labelled-mark";
+import { ReadAloudSwitch } from "@/components/ReadAloudSwitch";
+import { useReadRepliesAloud } from "@/lib/read-aloud-prefs";
+import { useAutoReadReplies, type ReadableReply } from "@/hooks/useAutoReadReplies";
 
 /**
  * Board Concierge Chat — a chat interface powered by the board-member skill.
@@ -182,6 +192,8 @@ export function BoardChat() {
   const [attachments, setAttachments] = useState<Array<ChatComposerAttachment & { attachmentId?: string }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [optimisticMessage, setOptimisticMessage] = useState<string | null>(null);
+  // The message the next send replies to, chosen with Reply on a bubble.
+  const [replyTarget, setReplyTarget] = useState<ChatReplyTarget | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasRestoredScrollRef = useRef(false);
@@ -318,11 +330,35 @@ export function BoardChat() {
     .slice()
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
+  // "Read replies aloud" (GRE-8807): each new agent reply is read once while the switch is on.
+  const [readRepliesAloud] = useReadRepliesAloud();
+  const agentReplies = useMemo<ReadableReply[]>(
+    () =>
+      (comments ?? [])
+        .filter((comment) => comment.authorAgentId || comment.authorUserId === "board-concierge")
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+        .map((comment) => ({ id: comment.id, text: comment.body ?? "" })),
+    [comments],
+  );
+  useAutoReadReplies({ enabled: readRepliesAloud, ready: comments !== undefined, companyId: selectedCompanyId, replies: agentReplies });
+
   // Agent lookup so each bubble can show its author's name + icon header.
   const agentMap = useMemo(
     () => new Map((agents ?? []).map((a) => [a.id, a] as const)),
     [agents],
   );
+
+  // Who wrote a message, as a reply quote names them.
+  const authorName = (comment: { authorAgentId: string | null; authorUserId: string | null }) =>
+    comment.authorAgentId
+      ? agentMap.get(comment.authorAgentId)?.name ?? "Agent"
+      : comment.authorUserId === "board-concierge"
+        ? ceoAgent?.name ?? "Assistant"
+        : "You";
+  const replyTo = (comment: { id: string; body: string; authorAgentId: string | null; authorUserId: string | null }) => {
+    setReplyTarget(chatReplyTarget(comment, authorName(comment)));
+    composerRef.current?.focus();
+  };
 
   // Feedback votes for the board issue power the 👍/👎 affordance — the same
   // store the task thread reads (PAP-105 shares the action row).
@@ -544,6 +580,8 @@ export function BoardChat() {
         attachment.status === "attached" && attachment.attachmentId ? [attachment.attachmentId] : [],
       );
       setAttachments([]);
+      const replyTo = replyTarget;
+      setReplyTarget(null);
 
       // Show user message immediately
       setOptimisticMessage(trimmed);
@@ -564,6 +602,7 @@ export function BoardChat() {
             message: trimmed,
             taskId: boardIssueId ?? undefined,
             ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+            ...(replyTo ? { replyToCommentId: replyTo.commentId } : {}),
           }),
           signal: controller.signal,
         });
@@ -575,6 +614,7 @@ export function BoardChat() {
           setErrorText(refusal?.error ?? "The board assistant could not take those files.");
           setOptimisticMessage(null);
           setInput(trimmed);
+          setReplyTarget(replyTo);
           return;
         }
         if (!res.ok || !res.body) {
@@ -646,7 +686,7 @@ export function BoardChat() {
         composerRef.current?.focus();
       }
     },
-    [sending, selectedCompanyId, boardIssueId, queryClient, attachments],
+    [sending, selectedCompanyId, boardIssueId, queryClient, attachments, replyTarget],
   );
 
   const attachFiles = useCallback(
@@ -849,15 +889,24 @@ export function BoardChat() {
 
               {sortedComments.map((comment) => {
                 const isUser = !comment.authorAgentId && comment.authorUserId !== "board-concierge";
+                const quote = comment.replyTo
+                  ? {
+                      commentId: comment.replyTo.commentId,
+                      name: authorName(comment.replyTo),
+                      excerpt: comment.replyTo.excerpt,
+                    }
+                  : null;
                 if (isUser) {
                   return (
-                    <div key={comment.id} className="flex justify-end">
+                    <div key={comment.id} id={`comment-${comment.id}`} className="group/reply flex items-center justify-end gap-1">
+                      <ChatReplyButton onReply={() => replyTo(comment)} />
                       <div
                         className={cn(
                           boardChatBubbleShell,
                           "gs-human-bubble rounded-2xl rounded-br-sm",
                         )}
                       >
+                        {quote ? <ChatReplyQuote target={quote} own /> : null}
                         {comment.body ?? ""}
                       </div>
                     </div>
@@ -871,20 +920,25 @@ export function BoardChat() {
                 const agentName = agent?.name ?? "Assistant";
                 const agentIconValue = agent?.icon ?? null;
                 return (
-                  <div key={comment.id} className="flex flex-col items-start">
+                  <div key={comment.id} id={`comment-${comment.id}`} className="group/reply flex flex-col items-start">
                     <AgentBubbleHeader agent={agent ?? { id: comment.authorAgentId ?? undefined, name: agentName }} />
-                    <div
-                      className={cn(
-                        boardChatBubbleShell,
-                        "bg-card border border-border text-foreground [border-radius:14px_14px_14px_4px]",
-                      )}
-                    >
-                      <MarkdownBody className={BOARD_CHAT_MARKDOWN_CLASS}>
-                        {comment.body ?? ""}
-                      </MarkdownBody>
+                    <div className="flex w-full items-center gap-1">
+                      <div
+                        className={cn(
+                          boardChatBubbleShell,
+                          "bg-card border border-border text-foreground [border-radius:14px_14px_14px_4px]",
+                        )}
+                      >
+                        {quote ? <ChatReplyQuote target={quote} /> : null}
+                        <MarkdownBody className={BOARD_CHAT_MARKDOWN_CLASS}>
+                          {comment.body ?? ""}
+                        </MarkdownBody>
+                      </div>
+                      <ChatReplyButton onReply={() => replyTo(comment)} />
                     </div>
                     <AgentBubbleActionRow
                       copyText={comment.body ?? ""}
+                      listen={{ id: comment.id, text: comment.body ?? "" }}
                       dateLabel={agentBubbleDateLabel(comment.createdAt)}
                       dateTitle={formatDateTime(comment.createdAt)}
                       anchorHref={`#comment-${comment.id}`}
@@ -1001,6 +1055,14 @@ export function BoardChat() {
                (mirrors IssueChatThread's composer dock). pointer-events pass through
                the fade so the scrollbar stays usable; the composer re-enables them. */}
           <div className="board-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-raised bg-gradient-to-t from-background via-background/95 to-background/0 px-3 pt-6 pb-3 transition-[bottom] duration-200 ease-out motion-reduce:transition-none sm:px-6 sm:pb-5" data-tour="conference-room-composer">
+            <ReadAloudSwitch className="pointer-events-auto pb-1" />
+            {replyTarget ? (
+              <ChatReplyingTo
+                target={replyTarget}
+                onCancel={() => setReplyTarget(null)}
+                className="pointer-events-auto"
+              />
+            ) : null}
             <ChatComposer
               ref={composerRef}
               value={input}

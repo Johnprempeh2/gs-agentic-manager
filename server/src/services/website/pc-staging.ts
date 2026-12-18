@@ -19,6 +19,15 @@ export function pcDevPreviewUrl(site: { netlifySiteId: string | null; devPreview
   return pc ? `${pc}/` : null;
 }
 
+/**
+ * GRE-8732: what agents do after a website merge when staging is the PC copy. Null when it is not (they still run
+ * `deploy:staging`). An upload made anyway costs about 15 credits and leaves a second, stale Netlify staging.
+ */
+export function pcStagingAfterMerge(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!pcStagingUrl(env)) return null;
+  return 'staging is the copy the GSAM PC runs and it follows main by itself, so do not run `npm run deploy:staging` or any other Netlify staging upload; report "merged, on PC staging"';
+}
+
 export function pcStagingUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env.GSAM_WEBSITE_STAGING_URL?.trim();
   if (!raw) return null;

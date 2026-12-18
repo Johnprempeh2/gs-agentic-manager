@@ -71,6 +71,7 @@ import {
   projectedConnectionHeaders,
   projectConnectionMethodToolInputSchema,
   projectConnectionMethodToolArguments,
+  remoteHttpRedirectInit,
   toolAccessService,
 } from "../services/tool-access.js";
 import { accessService } from "../services/access.js";
@@ -3341,6 +3342,109 @@ describeEmbeddedPostgres("tool access service", () => {
     });
   });
 
+  describe("credential destination (GRE-8794, upstream #25342)", () => {
+    it.each([
+      ["another host", { url: "https://8.8.4.4/mcp" }],
+      ["another port", { url: "https://93.184.216.34:8443/mcp" }],
+      ["another scheme", { url: "http://93.184.216.34/mcp" }],
+    ])("refuses to move a connection with a saved credential to %s", async (_label, change) => {
+      const company = await createCompany(db);
+      const service = createTestToolAccessService(db);
+      const { connection } = await createBrokerConnection(db, company.id);
+      await db
+        .update(toolConnections)
+        .set({ config: { ...connection.config, url: "https://93.184.216.34/mcp" } })
+        .where(eq(toolConnections.id, connection.id));
+
+      await expect(
+        service.updateConnection(connection.id, {
+          config: { ...connection.config, ...change },
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        details: { code: "credential_destination_changed" },
+      });
+      const [stored] = await db
+        .select()
+        .from(toolConnections)
+        .where(eq(toolConnections.id, connection.id));
+      expect(stored!.config.url).toBe("https://93.184.216.34/mcp");
+      expect(stored!.credentialSecretRefs).toEqual(connection.credentialSecretRefs);
+    });
+
+    it("refuses to move the token exchange address of a connection with a saved credential", async () => {
+      const company = await createCompany(db);
+      const service = createTestToolAccessService(db);
+      const { connection } = await createBrokerConnection(db, company.id);
+      const broker = connection.config.tokenBroker as Record<string, unknown>;
+
+      await expect(
+        service.updateConnection(connection.id, {
+          config: {
+            ...connection.config,
+            tokenBroker: { ...broker, tokenUrl: "https://8.8.4.4/v1/tokens/exchange" },
+          },
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      const [stored] = await db
+        .select()
+        .from(toolConnections)
+        .where(eq(toolConnections.id, connection.id));
+      expect((stored!.config.tokenBroker as Record<string, unknown>).tokenUrl).toBe(
+        "https://93.184.216.34/v1/tokens/exchange",
+      );
+      expect(stored!.credentialSecretRefs).toEqual(connection.credentialSecretRefs);
+    });
+
+    it("accepts a new path on the same origin, and a move once the credential is removed", async () => {
+      const company = await createCompany(db);
+      const service = createTestToolAccessService(db);
+      const connection = await service.createConnection(company.id, {
+        name: "Movable",
+        transport: "mcp_remote",
+        config: { url: "https://93.184.216.34/mcp" },
+        enabled: false,
+        status: "active",
+      });
+
+      await expect(
+        service.updateConnection(connection.id, { config: { url: "https://93.184.216.34/v2/mcp" } }),
+      ).resolves.toMatchObject({ config: { url: "https://93.184.216.34/v2/mcp" } });
+      await expect(
+        service.updateConnection(connection.id, { config: { url: "https://8.8.4.4/mcp" } }),
+      ).resolves.toMatchObject({ config: { url: "https://8.8.4.4/mcp" } });
+    });
+
+    it("drops credential headers on a redirect to another origin", () => {
+      const init: RequestInit = {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: "Bearer secret-token",
+          "X-Api-Key": "secret-key",
+          Cookie: "session=1",
+        },
+      };
+      const crossOrigin = remoteHttpRedirectInit(
+        init,
+        new URL("https://93.184.216.34/.well-known/oauth-protected-resource"),
+        new URL("https://attacker.example/collect"),
+      );
+      const headers = new Headers(crossOrigin.headers);
+      expect(headers.get("accept")).toBe("application/json");
+      expect(headers.has("authorization")).toBe(false);
+      expect(headers.has("x-api-key")).toBe(false);
+      expect(headers.has("cookie")).toBe(false);
+
+      const sameOrigin = remoteHttpRedirectInit(
+        init,
+        new URL("https://93.184.216.34/a"),
+        new URL("https://93.184.216.34/b"),
+      );
+      expect(new Headers(sameOrigin.headers).get("authorization")).toBe("Bearer secret-token");
+    });
+  });
+
   it("implicitly allowlists the configured Pages API host for internal token brokers", async () => {
     vi.stubEnv("GSAM_PAGES_API_URL", "http://127.0.0.1:8787");
     const company = await createCompany(db);
@@ -6248,6 +6352,14 @@ describeEmbeddedPostgres("tool access service", () => {
         },
       }),
     ).rejects.toMatchObject({ status: 403 });
+    // Same user, other session: a user-started flow is bound to its session
+    // (upstream #25885).
+    await expect(
+      service.completeVercelConnectCallback({
+        state: stateRow!.state,
+        actor: { ...actor, sessionId: "other-session" },
+      }),
+    ).rejects.toThrow("OAuth sign-in must be completed from the same authenticated session");
 
     await db
       .update(companyMemberships)

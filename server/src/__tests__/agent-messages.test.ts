@@ -9,13 +9,14 @@ import {
   approvals,
   authUsers,
   companyMemberships,
+  heartbeatRuns,
   issueComments,
   issueParticipants,
   issueReadStates,
   issues,
   principalPermissionGrants,
 } from "@greatstone/db";
-import { TEAM_CHAT_ORIGIN_KIND } from "@greatstone/shared";
+import { AGENT_MESSAGE_HOURLY_SAFETY_LIMIT, TEAM_CHAT_ORIGIN_KIND } from "@greatstone/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { agentMessageRoutes } from "../routes/agent-messages.js";
@@ -75,12 +76,13 @@ describeEmbeddedPostgres("agent messages", () => {
       await db.delete(issueParticipants);
       await db.delete(issueComments);
       await db.delete(issues);
+      await db.delete(heartbeatRuns);
       await db.delete(agents);
       await resetCompanyIssueFixtures(db);
     },
   });
 
-  const pushes: Array<{ userId: string; title: string; url: string }> = [];
+  const pushes: Array<{ userId: string; title: string; url: string; sender?: { name: string; agentId: string; avatarUrl?: string } }> = [];
   const groupAlerts: string[] = [];
   let clock = new Date();
   beforeEach(() => {
@@ -90,7 +92,7 @@ describeEmbeddedPostgres("agent messages", () => {
   });
 
   const service = () => agentMessageService(ctx.db, {
-    push: { sendToUser: async (_companyId, userId, message) => { pushes.push({ userId, title: message.title, url: message.url }); return { targets: 1, delivered: 1 }; } },
+    push: { sendToUser: async (_companyId, userId, message) => { pushes.push({ userId, title: message.title, url: message.url, sender: message.sender }); return { targets: 1, delivered: 1 }; } },
     chats: { notifyPeople: async (issue) => { groupAlerts.push(issue.id); return 1; } },
     now: () => clock,
   });
@@ -120,11 +122,11 @@ describeEmbeddedPostgres("agent messages", () => {
     return { companyId, john, ben, everest, sales, rep };
   }
 
-  function agentApp(companyId: string, agentId: string) {
+  function agentApp(companyId: string, agentId: string, runId?: string) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      (req as any).actor = { type: "agent", agentId, companyId, source: "agent_key" };
+      (req as any).actor = { type: "agent", agentId, companyId, runId, source: "agent_key" };
       next();
     });
     app.use("/api", agentMessageRoutes(ctx.db, { service: service() }));
@@ -142,10 +144,17 @@ describeEmbeddedPostgres("agent messages", () => {
     const [chat] = await ctx.db.select().from(issues).where(eq(issues.id, res.body.issueId));
     expect(chat!.conversationAgentId).toBe(everest.id);
     expect(chat!.conversationUserId).toBe(john);
+    // The title names whose chat it is (GRE-8949).
+    expect(chat!.title).toBe("John's chat with Everest");
     const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
     expect(comment!.authorAgentId).toBe(everest.id);
     expect(comment!.metadata?.outreach).toEqual({ priority: "urgent", subjectKey: null });
-    expect(pushes).toEqual([{ userId: john, title: "Everest: urgent", url: expect.stringContaining(`/chats/everest#comment-${res.body.commentId}`) }]);
+    expect(pushes).toEqual([{
+      userId: john,
+      title: "Everest: urgent",
+      url: expect.stringContaining(`/chats/everest#comment-${res.body.commentId}`),
+      sender: { name: "Everest", agentId: everest.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/) },
+    }]);
     const logged = await ctx.db.select().from(activityLog).where(eq(activityLog.action, "agent.message_sent"));
     expect(logged).toHaveLength(1);
   });
@@ -204,6 +213,46 @@ describeEmbeddedPostgres("agent messages", () => {
     expect((await request(agentApp(companyId, everest.id)).post("/api/agents/me/team-chats").send({ title: "x", userIds: ["user-stranger"] })).status).toBe(403);
   });
 
+  it("lets Everest's timer run message the person in its own chat after the chat's session moved on (GRE-8956)", async () => {
+    const { companyId, john, everest, sales } = await seed();
+    const opened = await service().send(companyId, everest.id, { userId: john, body: "Hello", priority: "normal" });
+    // John typed /new twice: the chat's replies now belong to session 2.
+    await ctx.db.update(issues).set({ conversationSessionGeneration: 2 }).where(eq(issues.id, opened.issueId));
+    const [timerRun] = await ctx.db.insert(heartbeatRuns)
+      .values({ companyId, agentId: everest.id, status: "running", contextSnapshot: { wakeReason: "timer" } })
+      .returning();
+    const res = await request(agentApp(companyId, everest.id, timerRun!.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "The phone fix is live. Text me anything to test it." });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.issueId).toBe(opened.issueId);
+    const [comment] = await ctx.db.select().from(issueComments).where(eq(issueComments.id, res.body.commentId));
+    // No run binding, so the phone mirror sends it at once instead of waiting for the run.
+    expect(comment).toMatchObject({ authorAgentId: everest.id, createdByRunId: null });
+    const logged = await ctx.db.select().from(activityLog).where(eq(activityLog.action, "agent.message_sent"));
+    expect(logged.at(-1)!.runId).toBe(timerRun!.id);
+    // Another executive reaches John only in its own chat, never in Everest's.
+    const other = await service().send(companyId, sales.id, { userId: john, body: "From sales", priority: "normal" });
+    expect(other.issueId).not.toBe(opened.issueId);
+  });
+
+  it("refuses the next message once one agent has sent the hourly safety limit to one person", async () => {
+    const { companyId, john, everest } = await seed();
+    const first = await service().send(companyId, everest.id, { userId: john, body: "Message 1", priority: "normal" });
+    await ctx.db.insert(issueComments).values(Array.from({ length: AGENT_MESSAGE_HOURLY_SAFETY_LIMIT - 1 }, (_, index) => ({
+      companyId, issueId: first.issueId, authorAgentId: everest.id, authorType: "agent" as const,
+      body: `Message ${index + 2}`, metadata: { version: 1 as const, sections: [], outreach: { priority: "normal" as const, subjectKey: null } },
+    })));
+    const res = await request(agentApp(companyId, everest.id))
+      .post("/api/agents/me/messages")
+      .send({ userId: john, body: "One more" });
+    expect(res.status).toBe(429);
+    expect(res.body.error).toContain(`${AGENT_MESSAGE_HOURLY_SAFETY_LIMIT} messages`);
+    clock = new Date(clock.getTime() + 61 * 60_000);
+    const later = await service().send(companyId, everest.id, { userId: john, body: "One more", priority: "normal" });
+    expect(later.issueId).toBe(first.issueId);
+  });
+
   it("refuses agents below the executives and names who to report to", async () => {
     const { companyId, john, rep } = await seed();
     const res = await request(agentApp(companyId, rep.id))
@@ -238,7 +287,7 @@ describeEmbeddedPostgres("agent messages", () => {
       { companyId, issueId: group!.id, principalType: "agent", principalId: everest.id },
     ] as never);
     const chats = await service().listChats(companyId, everest.id, john);
-    expect(chats.map((c) => [c.kind, c.title])).toEqual([["direct", "Chat with Everest"], ["group", "Website"]]);
+    expect(chats.map((c) => [c.kind, c.title])).toEqual([["direct", "John's chat with Everest"], ["group", "Website"]]);
 
     const sent = await service().send(companyId, everest.id, { userId: john, body: "New copy is up", priority: "normal", chatId: group!.id });
     expect(sent.chat).toEqual({ kind: "group", title: "Website" });

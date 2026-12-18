@@ -6,9 +6,11 @@ import { companies } from "@greatstone/db";
 import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";
 import { updateNotificationPreferencesSchema, type UpdateNotificationPreferences } from "@greatstone/shared";
+import { dailyBriefService } from "../services/daily-brief.js";
 import { morningSummaryService } from "../services/morning-summary.js";
 import { notificationPreferencesService } from "../services/notification-preferences.js";
 import { pushNotificationService } from "../services/push-notifications.js";
+import { apnsConfigured, apnsEndpoint } from "../services/apns.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 
 const base64url = z.string().regex(/^[A-Za-z0-9_-]+={0,2}$/);
@@ -20,6 +22,12 @@ export const pushSubscriptionSchema = z.object({
 });
 
 const unsubscribeSchema = z.object({ endpoint: z.string().url().max(2048) });
+
+/** The native iPhone app's APNs device token. Sandbox for builds run from Xcode. */
+export const apnsDeviceSchema = z.object({
+  deviceToken: z.string().regex(/^[0-9a-fA-F]{32,200}$/),
+  environment: z.enum(["production", "sandbox"]).default("production"),
+});
 
 function boardUserId(req: Request, res: Response, companyId: string) {
   assertCompanyAccess(req, companyId);
@@ -36,6 +44,7 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
   const router = Router();
   const preferences = notificationPreferencesService(db);
   const morningSummaries = morningSummaryService(db);
+  const dailyBriefs = dailyBriefService(db);
 
   // The morning summary as a page: what needs you, what got done, what is stuck.
   // `?window=day` counts from the start of the person's day (the evening wrap-up).
@@ -44,6 +53,23 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
     const userId = boardUserId(req, res, companyId);
     if (!userId) return;
     res.json(await morningSummaries.build(companyId, userId, new Date(), req.query.window === "day" ? "day" : "24h"));
+  });
+
+  // The daily brief on the phone (GRE-9022). Opening records "last opened";
+  // the brief counts what finished since the open before today's first.
+  router.post("/companies/:companyId/daily-brief/open", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    res.json(await dailyBriefs.open(companyId, userId));
+  });
+
+  // Hide the daily brief until the person's next local day.
+  router.post("/companies/:companyId/daily-brief/dismiss", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    res.json(await dailyBriefs.dismiss(companyId, userId));
   });
 
   // What this person wants to hear about, and when. Their own choices only.
@@ -113,6 +139,51 @@ export function pushRoutes(db: Db, service = pushNotificationService(db)) {
       details: { pushService: new URL(body.endpoint).host },
     });
     res.status(201).json({ ok: true });
+  });
+
+  // The iPhone app registers its APNs token as a subscription, so it gets every message a browser gets.
+  router.post("/companies/:companyId/push/apns", validate(apnsDeviceSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    const body = req.body as z.infer<typeof apnsDeviceSchema>;
+    const row = await service.subscribe(companyId, userId, {
+      endpoint: apnsEndpoint(body.environment, body.deviceToken),
+      p256dh: "",
+      auth: "",
+      userAgent: req.get("user-agent")?.slice(0, 300) ?? null,
+    });
+    await logActivity(db, {
+      companyId,
+      actorType: "user",
+      actorId: userId,
+      action: "push_subscription.saved",
+      entityType: "push_subscription",
+      entityId: row.id,
+      details: { pushService: `apns-${body.environment}` },
+    });
+    // `delivering: false` until the operator sets the APNs key: the app keeps its own background checks meanwhile.
+    res.status(201).json({ ok: true, delivering: apnsConfigured() });
+  });
+
+  router.delete("/companies/:companyId/push/apns", validate(apnsDeviceSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const userId = boardUserId(req, res, companyId);
+    if (!userId) return;
+    const body = req.body as z.infer<typeof apnsDeviceSchema>;
+    const removed = await service.unsubscribe(companyId, userId, apnsEndpoint(body.environment, body.deviceToken));
+    if (removed) {
+      await logActivity(db, {
+        companyId,
+        actorType: "user",
+        actorId: userId,
+        action: "push_subscription.removed",
+        entityType: "push_subscription",
+        entityId: companyId,
+        details: { pushService: `apns-${body.environment}` },
+      });
+    }
+    res.json({ ok: true, removed });
   });
 
   router.delete("/companies/:companyId/push/subscriptions", validate(unsubscribeSchema), async (req, res) => {

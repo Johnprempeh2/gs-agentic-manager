@@ -9,7 +9,9 @@ import {
   pcmToCaf,
   readWav,
   speechChunks,
+  synthesizeReadAloud,
   synthesizeVoiceNote,
+  trimSpokenText,
   VOICE_NOTE_TRANSCRIPT_PREFIX,
   withVoiceNoteTranscript,
 } from "./voice-notes.js";
@@ -91,6 +93,41 @@ describe("voice notes", () => {
     await expect(synthesizeVoiceNote(speech, "a".repeat(2001))).rejects.toThrow(/2000/);
   });
 
+  it("reads a reply aloud as WAV in the voice-note voice, cut at a sentence when very long", async () => {
+    const spoken: string[] = [];
+    const styles: Array<string | undefined> = [];
+    const speech: SpeechClient = {
+      provider: "local",
+      health: async () => ({ ok: true }),
+      transcribe: async () => ({ text: "", unsure: [] }),
+      synthesize: async (text, _signal, opts) => {
+        spoken.push(text);
+        styles.push(opts?.style);
+        return { audio: wav([1, 2]), contentType: "audio/wav" };
+      },
+    };
+    const short = await synthesizeReadAloud(speech, "**Done.** The [deck](https://x.test/deck) is in your chat.");
+    expect(short.truncated).toBe(false);
+    expect(short.wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(spoken).toEqual(["Done. The deck is in your chat."]);
+    expect(styles).toEqual(["note"]);
+
+    spoken.length = 0;
+    const long = await synthesizeReadAloud(speech, "All good here. ".repeat(400));
+    expect(long.truncated).toBe(true);
+    expect(spoken.join(" ").length).toBeLessThanOrEqual(4000);
+    expect(spoken.join(" ").endsWith("here.")).toBe(true);
+
+    await expect(synthesizeReadAloud(speech, "```code only```")).rejects.toThrow(/nothing to say/);
+  });
+
+  it("trims spoken text at the last sentence end before the ceiling", () => {
+    expect(trimSpokenText("Short.", 100)).toEqual({ text: "Short.", truncated: false });
+    expect(trimSpokenText("One two. Three four. Five six seven.", 22)).toEqual({ text: "One two. Three four.", truncated: true });
+    // No sentence end in reach: cut at a word instead.
+    expect(trimSpokenText("alpha beta gamma delta", 12)).toEqual({ text: "alpha beta", truncated: true });
+  });
+
   it("prefers a compressed Opus voice note from the voice service, then FFmpeg", async () => {
     const opus = Buffer.alloc(40);
     opus.write("caff", 0, "ascii");
@@ -126,6 +163,24 @@ describe("voice notes", () => {
     expect(withVoiceNoteTranscript(first, ["again"])).toBe(first);
     expect(withVoiceNoteTranscript("See this", ["  "])).toBe("See this");
     expect(withVoiceNoteTranscript("See this", ["hello"])).toBe(`See this\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+  });
+
+  it("replaces the empty attachment box Messages sends with the transcript (GRE-8691)", () => {
+    expect(withVoiceNoteTranscript("\uFFFC", ["hello"])).toBe(`${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+    expect(withVoiceNoteTranscript("Listen \uFFFC", ["hello"])).toBe(`Listen\n\n${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+  });
+});
+
+describe("withUntranscribedVoiceNote", () => {
+  it("says a voice note came but has no words, once, and gives way to a later transcript", async () => {
+    const { withUntranscribedVoiceNote, VOICE_NOTE_UNTRANSCRIBED_LINE } = await import("./voice-notes.js");
+    const failed = withUntranscribedVoiceNote("\uFFFC");
+    expect(failed).toBe(VOICE_NOTE_UNTRANSCRIBED_LINE);
+    expect(withUntranscribedVoiceNote(failed)).toBe(failed);
+    expect(withUntranscribedVoiceNote("Quick one")).toBe(`Quick one\n\n${VOICE_NOTE_UNTRANSCRIBED_LINE}`);
+    expect(withVoiceNoteTranscript(failed, ["hello"])).toBe(`${VOICE_NOTE_TRANSCRIPT_PREFIX} "hello"`);
+    const heard = withVoiceNoteTranscript("", ["hello"]);
+    expect(withUntranscribedVoiceNote(heard)).toBe(heard);
   });
 });
 

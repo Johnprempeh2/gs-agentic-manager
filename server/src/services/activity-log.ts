@@ -199,6 +199,7 @@ export async function persistActivity(db: Db, input: LogActivityInput) {
   }).returning({ id: activityLog.id });
 
   const payload = {
+    activityId: activity?.id ?? null,
     actorType: input.actorType,
     actorId: input.actorId,
     action: input.action,

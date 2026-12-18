@@ -186,7 +186,7 @@ export async function synthesizeVoiceNote(
   }
   const clips: Pcm[] = [];
   for (const chunk of speechChunks(spoken)) {
-    const { audio } = await speech.synthesize(chunk, signal);
+    const { audio } = await speech.synthesize(chunk, signal, { style: "note" });
     clips.push(readWav(audio));
   }
   const pcm = joinPcm(clips);
@@ -199,15 +199,67 @@ export async function synthesizeVoiceNote(
   return pcmToCaf(pcm);
 }
 
+/** The most of a reply the app reads aloud (GRE-8807): about four minutes of speech. */
+export const MAX_READ_ALOUD_CHARS = 4000;
+
+/** Cuts spoken text at the last sentence end before `max`, or at a word when there is none. */
+export function trimSpokenText(spoken: string, max = MAX_READ_ALOUD_CHARS): { text: string; truncated: boolean } {
+  if (spoken.length <= max) return { text: spoken, truncated: false };
+  const head = spoken.slice(0, max);
+  const sentenceEnd = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  const cut = sentenceEnd > max / 2 ? sentenceEnd + 1 : Math.max(head.lastIndexOf(" "), max / 2);
+  return { text: head.slice(0, cut).trim(), truncated: true };
+}
+
+/**
+ * Speaks a reply for the app's Listen button (GRE-8807) in the voice-note
+ * voice, and returns plain WAV, which every browser plays. A reply longer than
+ * the ceiling is read up to its last whole sentence and marked truncated.
+ */
+export async function synthesizeReadAloud(
+  speech: SpeechClient,
+  text: string,
+  signal?: AbortSignal,
+): Promise<{ wav: Buffer; truncated: boolean }> {
+  const spoken = speakable(text);
+  if (!spoken) throw new Error("There is nothing to say");
+  const trimmed = trimSpokenText(spoken);
+  const clips: Pcm[] = [];
+  for (const chunk of speechChunks(trimmed.text)) {
+    const { audio } = await speech.synthesize(chunk, signal, { style: "note" });
+    clips.push(readWav(audio));
+  }
+  return { wav: pcmToWav(joinPcm(clips)), truncated: trimmed.truncated };
+}
+
 /** Marks a phone message's transcript so a retried delivery does not add it twice. */
 export const VOICE_NOTE_TRANSCRIPT_PREFIX = "Voice note, transcribed:";
+
+/** What the agent reads when a voice note arrived but no words came out of it (GRE-8691). */
+export const VOICE_NOTE_UNTRANSCRIBED_LINE = "Voice note received but could not be transcribed.";
+
+/**
+ * Messages puts U+FFFC (object replacement character) in the text where an
+ * attachment sits; on its own it reads as an empty box.
+ */
+function withoutAttachmentPlaceholders(body: string): string {
+  return body.replace(/￼/gu, "").replace(VOICE_NOTE_UNTRANSCRIBED_LINE, "").trim();
+}
 
 /** Adds a voice note's transcript to the message it came with. */
 export function withVoiceNoteTranscript(body: string, transcripts: string[]): string {
   const said = transcripts.map((text) => text.trim()).filter(Boolean);
   if (said.length === 0 || body.includes(VOICE_NOTE_TRANSCRIPT_PREFIX)) return body;
   const note = `${VOICE_NOTE_TRANSCRIPT_PREFIX} "${said.join(" ")}"`;
-  return body.trim() ? `${body.trim()}\n\n${note}` : note;
+  const text = withoutAttachmentPlaceholders(body);
+  return text ? `${text}\n\n${note}` : note;
+}
+
+/** Says plainly that a voice note came but could not be written out. */
+export function withUntranscribedVoiceNote(body: string): string {
+  if (body.includes(VOICE_NOTE_TRANSCRIPT_PREFIX) || body.includes(VOICE_NOTE_UNTRANSCRIBED_LINE)) return body;
+  const text = withoutAttachmentPlaceholders(body);
+  return text ? `${text}\n\n${VOICE_NOTE_UNTRANSCRIBED_LINE}` : VOICE_NOTE_UNTRANSCRIBED_LINE;
 }
 
 /** Longest reply, in characters, that is also sent as a voice note; longer ones stay text only. */

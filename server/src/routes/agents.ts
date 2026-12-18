@@ -4,7 +4,7 @@ import { listOpenRouterModels } from "../services/openrouter-models.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth, stripAiAuthBindings } from "../services/ai-connection-runtime.js";
 import { ADAPTER_AUTH_MISSING_CHECK_CODE, AI_CONNECTION_CAPABILITIES, aiConnectionBindingSchema, type AiConnectionBinding } from "@greatstone/shared";
 import { toolConnections } from "@greatstone/db";
-import { aiConnectionService } from "../services/ai-connections.js";
+import { aiConnectionService, aiSignInRefusedMessage } from "../services/ai-connections.js";
 import { defaultAiConnectionForHire } from "../services/agent-ai-connection-default.js";
 import { assertAiConnectionCreateAccess, canInstallSharedAiConnectionForNewAgent, responsibleUserForAiRequest, validateAiApiKey } from "./ai-connections.js";
 import { agentWebsiteAccess, isAiConnectionCompatible, normalizeAgentApiKeyScope } from "@greatstone/shared";
@@ -3461,6 +3461,19 @@ export function agentRoutes(
       result.checks.push(...probe.checks);
       result.status = probe.status === "fail" ? "fail" : result.status === "warn" || probe.status === "warn" ? "warn" : "pass";
     }
+    // The provider refused the saved sign-in (GRE-8963). Say so in plain words
+    // and record it on the connection, so Connectors stops calling it working.
+    const refused = result.checks.find(check => check.code.endsWith("_hello_probe_auth_required"));
+    const attribution = (context.config as { managedAiConnection?: { connectionId?: string; grantId?: string; identity?: string } }).managedAiConnection;
+    if (refused && resolvedMethod === "subscription") {
+      const message = aiSignInRefusedMessage(binding.provider, `${refused.message} ${refused.detail ?? ""}`);
+      result.status = "fail";
+      result.checks.push({ code: "ai_connection_sign_in_refused", level: "error", message });
+      if (attribution?.connectionId && attribution.grantId && attribution.identity) {
+        await aiConnectionService(db).recordSignInRefused({ companyId: context.companyId, connectionId: attribution.connectionId, grantId: attribution.grantId, identity: attribution.identity, message })
+          .catch((err: unknown) => logger.warn({ err, connectionId: attribution.connectionId }, "Could not record the refused AI sign-in"));
+      }
+    }
     if (!result.checks.some(check => /hello_probe_(passed|succeeded)$/.test(check.code))) {
       result.status = "fail";
       result.checks.push({ code: "ai_connection_validation_incomplete", level: "error", message: "The selected account has not completed a provider hello test. Retry before adopting it." });
@@ -3491,7 +3504,9 @@ export function agentRoutes(
         if (!target.executionTarget && target.fallbackChecks.length > 0) throw unprocessable("The agent environment is not available for adoption");
         managed = await prepareManagedAiRuntime(db, { companyId, agentId, responsibleUserId: userId, adapterType, binding, config, allowUninstalledPersonal: newAgent, allowUninstalledShared, allowLegacyValidation: true });
         const result = await testManagedEnvironment(adapterType, { companyId, adapterType, config: managed.config, executionTarget: target.executionTarget, environmentName: target.environmentName }, binding);
-        if (result.status === "fail" || result.checks.some(check => check.code === ADAPTER_AUTH_MISSING_CHECK_CODE)) throw unprocessable("The selected AI connection failed validation in this agent’s environment. Run the agent test to see the failing checks.", {
+        // Name the failing check, so the user sees the fault and its fix.
+        const failing = result.checks.find(check => check.code === "ai_connection_sign_in_refused") ?? result.checks.find(check => check.level === "error") ?? result.checks.find(check => check.code === ADAPTER_AUTH_MISSING_CHECK_CODE);
+        if (result.status === "fail" || result.checks.some(check => check.code === ADAPTER_AUTH_MISSING_CHECK_CODE)) throw unprocessable(failing?.code === "ai_connection_sign_in_refused" ? failing.message : `The selected AI connection failed this agent’s test: ${failing?.message ?? "no check passed"}`, {
           code: "ai_connection_validation_failed",
           checks: result.checks.filter(check => check.level === "error" || check.code === ADAPTER_AUTH_MISSING_CHECK_CODE).map(check => ({ code: check.code, level: check.level })),
         });

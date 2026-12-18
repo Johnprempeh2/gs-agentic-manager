@@ -141,6 +141,41 @@ test("pre-push guard refuses main, tags and deletes but allows a branch push", (
   assert.match(del.stderr, /deleting refs\/heads\/feature is not allowed/);
 });
 
+test("pre-push rebrand check: agent push stops on an old name, clean or --no-verify push goes through", () => {
+  const { main } = makeRepo();
+  fs.mkdirSync(path.join(main, "scripts"));
+  fs.copyFileSync(new URL("../greatstone-rebrand.mjs", import.meta.url).pathname, path.join(main, "scripts", "greatstone-rebrand.mjs"));
+  assert.equal(git(main, ["add", "."]).status, 0);
+  assert.equal(git(main, ["commit", "-q", "-m", "add check"]).status, 0);
+  const remote = path.join(path.dirname(main), "remote.git");
+  assert.equal(git(main, ["init", "-q", "--bare", remote]).status, 0);
+  assert.equal(git(main, ["remote", "add", "origin", remote]).status, 0);
+  const agent = { GSAM_WORKSPACE_BRANCH: "run-branch", GSAM_WORKSPACE_WORKTREE_PATH: main };
+  const push = (branch, env, extra = []) => git(main, ["push", "-q", ...extra, "origin", `HEAD:refs/heads/${branch}`], cleanEnv(env));
+
+  const started = Date.now();
+  const clean = push("clean", agent);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.ok(Date.now() - started < 5000, "the hook takes under 5 s");
+
+  // Built at run time so this file is no hit itself.
+  fs.writeFileSync(path.join(main, "env.ts"), `const port = process.env.${"PAPER" + "CLIP_"}PORT;\n`);
+  assert.equal(git(main, ["add", "."]).status, 0);
+  assert.equal(commit(main, agent).status, 0);
+
+  const hit = push("hit", agent);
+  assert.notEqual(hit.status, 0);
+  assert.match(hit.stderr, /greatstone-rebrand: 1 file\(s\) still need rebranding/);
+  assert.match(hit.stderr, /^ {2}env\.ts$/m);
+  assert.match(hit.stderr, /pre-push: old product names found.*\n.*node scripts\/greatstone-rebrand\.mjs/);
+  assert.notEqual(git(main, ["--git-dir", remote, "rev-parse", "--verify", "-q", "refs/heads/hit"]).status, 0);
+
+  const skipped = push("hit", agent, ["--no-verify"]);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  const person = push("person", {});
+  assert.equal(person.status, 0, `people at a terminal are not checked: ${person.stderr}`);
+});
+
 test("hygiene check runs only when greatstone.hygieneCheck is set", () => {
   const { main } = makeRepo();
   const scripts = new URL("../", import.meta.url).pathname;

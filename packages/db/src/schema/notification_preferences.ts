@@ -42,6 +42,13 @@ export const notificationPreferences = pgTable(
     lastEveningSummaryOn: text("last_evening_summary_on"),
     /** Local date (YYYY-MM-DD) of the last weekly report sent, so it goes once a week. */
     lastWeeklyReportOn: text("last_weekly_report_on"),
+    /** When this person last opened the app on their phone (the daily brief's "since last open"). */
+    lastAppOpenedAt: timestamp("last_app_opened_at", { withTimezone: true }),
+    /** Local date (YYYY-MM-DD) of today's daily brief, and the open it counts from, so reopening keeps the same window. */
+    dailyBriefOn: text("daily_brief_on"),
+    dailyBriefSince: timestamp("daily_brief_since", { withTimezone: true }),
+    /** Local date (YYYY-MM-DD) the daily brief was dismissed; it stays hidden until the next day. */
+    dailyBriefDismissedOn: text("daily_brief_dismissed_on"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

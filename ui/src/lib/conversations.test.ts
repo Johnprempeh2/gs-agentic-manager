@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentChatSummary, TeamChatSummary } from "@greatstone/shared";
 import {
   buildConversations,
+  canArchiveChat,
   conversationStatus,
   formatConversationTime,
   matchesConversation,
@@ -18,9 +19,9 @@ const agents = [
   { id: "gone", name: "Gone", status: "terminated" },
 ];
 const agentChats: AgentChatSummary[] = [
-  { agentId: "mica", issueId: "i-mica", lastMessageAt: "2026-11-13T09:00:00.000Z", lastMessagePreview: "Draft ready", lastMessageFromMe: false, unreadCount: 2 },
-  { agentId: "flint", issueId: "i-flint", lastMessageAt: "2026-11-13T11:00:00.000Z", lastMessagePreview: "Shipped", lastMessageFromMe: true, unreadCount: 0 },
-  { agentId: "gone", issueId: "i-gone", lastMessageAt: "2026-11-13T12:00:00.000Z", lastMessagePreview: "Bye", lastMessageFromMe: false, unreadCount: 4 },
+  { agentId: "mica", chatId: "chat-mica", issueId: "i-mica", lastMessageAt: "2026-11-13T09:00:00.000Z", lastMessagePreview: "Draft ready", lastMessageFromMe: false, unreadCount: 2 },
+  { agentId: "flint", chatId: "chat-flint", issueId: "i-flint", lastMessageAt: "2026-11-13T11:00:00.000Z", lastMessagePreview: "Shipped", lastMessageFromMe: true, unreadCount: 0 },
+  { agentId: "gone", chatId: "chat-gone", issueId: "i-gone", lastMessageAt: "2026-11-13T12:00:00.000Z", lastMessagePreview: "Bye", lastMessageFromMe: false, unreadCount: 4 },
 ];
 const teamChats: TeamChatSummary[] = [
   {
@@ -54,7 +55,9 @@ describe("Messages conversations", () => {
     const rows = build();
     expect(keys(rows).sort()).toEqual(["agent:everest", "agent:flint", "agent:mica", "chat:c-dm", "chat:c-ops"]);
     expect(rows.find((row) => row.key === "chat:c-dm")?.name).toBe("Sam Okafor");
-    expect(rows.find((row) => row.key === "agent:everest")).toMatchObject({ issueId: null, lastMessageAt: null, unreadCount: 0 });
+    expect(rows.find((row) => row.key === "agent:everest")).toMatchObject({ issueId: null, chatId: null, lastMessageAt: null, unreadCount: 0 });
+    // The chat's own record rides along, for Archive (GRE-8959).
+    expect(rows.find((row) => row.key === "agent:mica")).toMatchObject({ issueId: "i-mica", chatId: "chat-mica" });
     expect(rows.find((row) => row.key === "chat:c-ops")).toMatchObject({ unreadCount: 3, unreadForMe: 1 });
   });
 
@@ -93,5 +96,15 @@ describe("Messages conversations", () => {
     const now = new Date(2026, 10, 13, 15, 0);
     expect(formatConversationTime(new Date(2026, 10, 13, 9, 5).toISOString(), now)).toMatch(/09:05|9:05/);
     expect(formatConversationTime(new Date(2026, 10, 12, 9, 5).toISOString(), now)).toBe("Yesterday");
+  });
+
+  it("offers Archive only on your own agent chat while it is on screen (GRE-8959)", () => {
+    const rows = build();
+    const mica = rows.find((row) => row.key === "agent:mica")!;
+    expect(canArchiveChat(mica, "i-mica")).toBe(true);
+    // An admin reading someone else's chat with Mica sees another issue.
+    expect(canArchiveChat(mica, "someone-elses-chat")).toBe(false);
+    expect(canArchiveChat(rows.find((row) => row.key === "agent:everest")!, null)).toBe(false);
+    expect(canArchiveChat(rows.find((row) => row.key === "chat:c-ops")!, "c-ops")).toBe(false);
   });
 });

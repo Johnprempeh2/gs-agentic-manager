@@ -1456,7 +1456,7 @@ describe("IssueDetail", () => {
     // Messages: the thread header is under Messages, so a phone's back arrow returns to the list.
     expect(mockSetBreadcrumbs).toHaveBeenLastCalledWith([
       { label: "Messages", href: "/messages" },
-      expect.objectContaining({ label: agent.name, trailingKey: `conversation:${agent.id}` }),
+      expect.objectContaining({ label: agent.name, trailingKey: `conversation:${agent.id}:${canonical.id}` }),
     ]);
   });
 
@@ -1591,7 +1591,7 @@ describe("IssueDetail", () => {
     };
     if (kind === "message") {
       await act(async () => { await props.onAdd("Clarify this goal"); });
-      expect(mockIssuesApi.addComment).toHaveBeenCalledWith(canonical.id, "Clarify this goal", undefined, undefined, undefined, expect.any(String));
+      expect(mockIssuesApi.addComment).toHaveBeenCalledWith(canonical.id, "Clarify this goal", undefined, undefined, undefined, expect.any(String), undefined);
       expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.issues.comments(canonical.id) });
     } else {
       const file = new File(["image"], "first.png", { type: "image/png" });
@@ -1852,6 +1852,7 @@ describe("IssueDetail", () => {
           undefined,
           [id],
           expect.any(String),
+          undefined,
         );
         expect(mockIssuesApi.update).not.toHaveBeenCalled();
       }
@@ -5352,7 +5353,7 @@ describe("IssueDetail", () => {
     const composerProps = () => mockIssueChatThreadRender.mock.calls.at(-1)?.[0] as {
       composerDisabledReason: string | null;
       composerPause: TaskComposerPause | null;
-      onAdd: (body: string) => Promise<void>;
+      onAdd: (body: string, ...rest: unknown[]) => Promise<void>;
     };
 
     async function renderWithPendingTreeControl() {
@@ -5382,6 +5383,18 @@ describe("IssueDetail", () => {
       return response;
     }
 
+    it("sends the reply-to message id with a chat reply", async () => {
+      mockIssuesApi.addComment.mockClear().mockResolvedValue(createIssueComment({ body: "On that point" }));
+      const response = await renderWithPendingTreeControl();
+      await act(async () => {
+        await composerProps().onAdd("On that point", undefined, undefined, undefined, undefined, undefined, "comment-quoted");
+      });
+      expect(mockIssuesApi.addComment).toHaveBeenCalledWith(
+        "PAP-1", "On that point", undefined, undefined, undefined, expect.any(String), "comment-quoted",
+      );
+      response.resolve({ activePauseHold: null });
+    });
+
     it("allows a message while tree control is pending and remains enabled after success", async () => {
       mockIssuesApi.addComment.mockClear().mockResolvedValue(createIssueComment({ body: "Keep working" }));
       const response = await renderWithPendingTreeControl();
@@ -5391,7 +5404,7 @@ describe("IssueDetail", () => {
         await composerProps().onAdd("Keep working");
       });
       expect(mockIssuesApi.addComment).toHaveBeenCalledWith(
-        "PAP-1", "Keep working", undefined, undefined, undefined, expect.any(String),
+        "PAP-1", "Keep working", undefined, undefined, undefined, expect.any(String), undefined,
       );
       expect(queryClient.getQueryState(treeControlKey)?.status).toBe("pending");
 

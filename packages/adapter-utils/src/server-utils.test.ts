@@ -2158,6 +2158,38 @@ describe("renderPaperclipWakePrompt", () => {
     expect(prompt).toContain("say what you did in a comment.");
   });
 
+  // GRE-8958
+  it("asks the agent of a task whose blocker was parked to look for another way first", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_parked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
+      unresolvedBlockerSummaries: [
+        { id: "blocker-1", identifier: "PAP-1015", title: "Acme contract", status: "backlog", priority: "medium" },
+      ],
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_parked");
+    expect(prompt).toContain("Look for another way first");
+    expect(prompt).toContain("/park-behind-blocker");
+    expect(prompt).toContain("- open blockers: PAP-1015 Acme contract (backlog) id blocker-1");
+  });
+
+  it("tells the agent of a task brought back from behind a parked blocker that it waits again", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_unparked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_unparked");
+    expect(prompt).toContain("this task is back in blocked and waits on it again");
+  });
+
   it("tells an agent asked a question how to answer it", () => {
     const prompt = renderPaperclipWakePrompt({
       reason: "agent_question",
@@ -4150,6 +4182,57 @@ describe("runtime skill assignment boundaries", () => {
       expect(await readPaperclipRuntimeSkillEntries({ paperclipRuntimeSkills: [] }, root, [root])).toEqual([]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("renderPaperclipWakePrompt chat replies", () => {
+  const wake = (replyTo: unknown) => ({
+    reason: "issue_commented",
+    issue: { id: "issue-1", identifier: "GRE-1", title: "Chat", status: "in_progress", priority: "medium" },
+    commentIds: ["comment-2"],
+    latestCommentId: "comment-2",
+    comments: [
+      {
+        id: "comment-2",
+        issueId: "issue-1",
+        body: "What did you mean by this?",
+        bodyTruncated: false,
+        createdAt: "2026-12-15T12:00:00.000Z",
+        author: { type: "user", id: "user-1" },
+        replyTo,
+      },
+    ],
+    fallbackFetchNeeded: false,
+  });
+
+  it("shows the quoted message above the reply", () => {
+    const prompt = renderPaperclipWakePrompt(
+      wake({
+        commentId: "comment-1",
+        authorType: "agent",
+        authorAgentId: "agent-1",
+        authorUserId: null,
+        excerpt: "The first draft is ready.",
+      }),
+    );
+    expect(prompt).toContain(
+      'Replying to: "The first draft is ready." (comment comment-1 by agent agent-1)\nWhat did you mean by this?',
+    );
+    const normalized = JSON.parse(stringifyPaperclipWakePayload(wake({
+      commentId: "comment-1",
+      authorType: "agent",
+      authorAgentId: "agent-1",
+      excerpt: "The first draft is ready.",
+    })) ?? "{}");
+    expect(normalized.comments[0].replyTo).toMatchObject({ excerpt: "The first draft is ready." });
+  });
+
+  it("renders a plain message when there is no quote", () => {
+    for (const replyTo of [null, undefined, { commentId: "comment-1", excerpt: "  " }]) {
+      const prompt = renderPaperclipWakePrompt(wake(replyTo));
+      expect(prompt).toContain("What did you mean by this?");
+      expect(prompt).not.toContain("Replying to:");
     }
   });
 });

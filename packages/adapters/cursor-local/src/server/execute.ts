@@ -38,6 +38,7 @@ import {
   ensurePaperclipSkillSymlink,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -445,13 +446,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     env = finalSandboxCommand.env;
   }
   const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+  // Local reads only (billing type, biller): no command runs with this env.
   const effectiveEnv = Object.fromEntries(
     Object.entries(mergeAgentHostEnv(env)).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
   const billingType = resolveCursorBillingType(effectiveEnv);
-  const runtimeEnv = ensurePathInEnv(effectiveEnv);
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
+  const runtimeEnv = ensurePathInEnv(executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : effectiveEnv);
   await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
     installCommand: SANDBOX_INSTALL_COMMAND,
     timeoutSec,
@@ -477,7 +480,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (paperclipBridge) {
       Object.assign(env, paperclipBridge.env);
       loggedEnv = buildInvocationEnvForLogs(env, {
-        runtimeEnv: ensurePathInEnv(mergeAgentHostEnv(env)),
+        runtimeEnv: ensurePathInEnv(mergeRemoteAgentHostEnv(env)),
         includeRuntimeKeys: ["HOME"],
         resolvedCommand,
       });

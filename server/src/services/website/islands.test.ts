@@ -79,6 +79,17 @@ describe("website islands in live design", () => {
     for (const name of names) expect(FALLBACK_ISLANDS.placeholderCss).toContain(`gs-island[name="${name}"]::before`);
   });
 
+  it("tells the agent to run deploy:staging after an island merge only when staging is not the PC copy (GRE-8732)", () => {
+    const netlify = islandsForAgents(FALLBACK_ISLANDS, {});
+    expect(netlify).toContain("put it on staging (npm run deploy:staging from origin main, no card)");
+    expect(netlify).not.toContain("on PC staging");
+
+    const pc = islandsForAgents(FALLBACK_ISLANDS, { GSAM_WEBSITE_STAGING_URL: "https://gsam.example.ts.net:5180" });
+    expect(pc).toContain("follows main by itself, so do not run `npm run deploy:staging`");
+    expect(pc).toContain('report "merged, on PC staging"');
+    expect(pc).not.toContain("put it on staging (npm run deploy:staging");
+  });
+
   it("gives the agent the island names and allowed attributes on a website page", async () => {
     const note = islandsForAgents(FALLBACK_ISLANDS);
     expect(note).toContain("- quote: Quote. Attributes: data-service (matching /");

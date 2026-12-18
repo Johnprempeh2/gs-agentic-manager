@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, max } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { crmFiles, crmTimelineEntries, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { WEBSITE_ENQUIRIES_PIPELINE_KEY } from "./website/enquiries.js";
 
 /**
@@ -61,6 +61,8 @@ export interface MoneyRadarCase {
   engagementSentAt: Date | null;
   createdAt: Date;
   lastActivityAt: Date;
+  /** Newest dated entry in the case's imported CRM history (timeline or files); null when it has none. */
+  crmLastActivityAt?: Date | null;
 }
 
 export interface MoneyRadar {
@@ -78,6 +80,7 @@ export const MONEY_RADAR_THRESHOLDS = {
   engagementDays: 7,
   ndaDays: 7,
   clientQuietDays: 45,
+  importDormantDays: 365,
 } as const;
 
 /** A client organisation and the last time anything happened with it. */
@@ -118,9 +121,29 @@ function dealIsClosed(fields: Record<string, unknown>) {
  * NDAs waiting (GRE-8562). An imported case only counts once a person has
  * set its NDA status.
  */
+function isPipedriveImport(row: MoneyRadarCase) {
+  return row.caseKey.startsWith("pipedrive-") || text(row.fields.pipedriveDealId) !== null || text(row.fields.pipedriveLeadId) !== null;
+}
+
 function ndaIsImportDefault(row: MoneyRadarCase) {
-  const imported = row.caseKey.startsWith("pipedrive-") || text(row.fields.pipedriveDealId) !== null;
-  return imported && row.ndaStatusChangedAt === null;
+  return isPipedriveImport(row) && row.ndaStatusChangedAt === null;
+}
+
+/**
+ * An imported case looks touched on the import day (18 Oct), so its own
+ * timestamps say nothing about real silence. Its last real activity is the
+ * newest of its CRM history and the Pipedrive update and created dates. Over a
+ * year of that and it is dormant: old web-form spam and long-dead leads, not
+ * money going cold (GRE-8926).
+ */
+function importIsDormant(row: MoneyRadarCase, now: Date) {
+  if (!isPipedriveImport(row)) return false;
+  const dates = [row.crmLastActivityAt ?? null, dayOnly(row.fields.pipedriveUpdatedOn), dayOnly(row.fields.addedOn)]
+    .filter((date): date is Date => date !== null)
+    .map((date) => date.getTime());
+  // No real date at all: keep the current rules rather than guess.
+  if (dates.length === 0) return false;
+  return now.getTime() - Math.max(...dates) > MONEY_RADAR_THRESHOLDS.importDormantDays * DAY_MS;
 }
 
 const KIND_WEIGHT: Record<MoneyRadarKind, number> = {
@@ -196,8 +219,10 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
       continue;
     }
 
+    const dormant = importIsDormant(row, now);
     const closeBy = dayOnly(row.fields.expectedCloseDate);
     if (closeBy && closeBy.getTime() < now.getTime()) {
+      if (dormant) continue;
       const overdue = Math.floor((now.getTime() - closeBy.getTime()) / DAY_MS);
       add(
         "close_date_passed",
@@ -225,7 +250,11 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
       );
       continue;
     }
-    if (quietDays >= MONEY_RADAR_THRESHOLDS.dealQuietDays) {
+    // A planned next step today or later means the deal is not quiet, it is
+    // waiting on a date (GRE-8779). Imported deals look quiet from the import day.
+    const nextStep = dayOnly(row.fields.nextActivityDate);
+    const nextStepPlanned = nextStep !== null && nextStep.getTime() >= now.getTime();
+    if (quietDays >= MONEY_RADAR_THRESHOLDS.dealQuietDays && !nextStepPlanned && !dormant) {
       add(
         "deal_gone_quiet",
         `Nothing has happened for ${quietDays} days.`,
@@ -296,6 +325,7 @@ export function moneyRadarService(db: Db) {
         ));
       const ids = rows.map((row) => row.id);
       const lastEvents = new Map<string, Date>();
+      const crmLast = new Map<string, Date>();
       for (let i = 0; i < ids.length; i += 500) {
         const chunk = ids.slice(i, i + 500);
         const events = await db
@@ -304,6 +334,23 @@ export function moneyRadarService(db: Db) {
           .where(and(eq(pipelineCaseEvents.companyId, companyId), inArray(pipelineCaseEvents.caseId, chunk)))
           .groupBy(pipelineCaseEvents.caseId);
         for (const event of events) if (event.at) lastEvents.set(event.caseId, new Date(event.at));
+        // The newest dated CRM history (the same rows /cases/:id/crm-history shows).
+        const timeline = await db
+          .select({ caseId: crmTimelineEntries.caseId, at: max(crmTimelineEntries.occurredAt) })
+          .from(crmTimelineEntries)
+          .where(and(eq(crmTimelineEntries.companyId, companyId), inArray(crmTimelineEntries.caseId, chunk)))
+          .groupBy(crmTimelineEntries.caseId);
+        const files = await db
+          .select({ caseId: crmFiles.caseId, at: max(crmFiles.addedAt) })
+          .from(crmFiles)
+          .where(and(eq(crmFiles.companyId, companyId), inArray(crmFiles.caseId, chunk)))
+          .groupBy(crmFiles.caseId);
+        for (const entry of [...timeline, ...files]) {
+          if (!entry.caseId || !entry.at) continue;
+          const at = new Date(entry.at);
+          const known = crmLast.get(entry.caseId);
+          if (!known || at > known) crmLast.set(entry.caseId, at);
+        }
       }
       const cases: MoneyRadarCase[] = rows.map((row) => {
         const event = lastEvents.get(row.id);
@@ -312,6 +359,7 @@ export function moneyRadarService(db: Db) {
           ...row,
           fields: (row.fields ?? {}) as Record<string, unknown>,
           lastActivityAt: event && event > updated ? event : updated,
+          crmLastActivityAt: crmLast.get(row.id) ?? null,
         };
       });
       // Clients: the latest of the organisation's own update and any case of theirs.

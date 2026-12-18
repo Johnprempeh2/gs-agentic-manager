@@ -296,7 +296,9 @@ export function useThreadHandlers({
       attachmentIds?: string[],
       clientRequestId?: string,
       interrupt?: boolean,
+      replyToCommentId?: string,
     ) => {
+      // A reassigning send goes through the issue update, which has no reply link.
       if (reassignment) {
         await addCommentAndReassign.mutateAsync({
           body,
@@ -308,7 +310,7 @@ export function useThreadHandlers({
         });
         return;
       }
-      await addComment.mutateAsync({ body, reopen, attachmentIds, clientRequestId, interrupt });
+      await addComment.mutateAsync({ body, reopen, attachmentIds, clientRequestId, interrupt, replyToCommentId });
     },
     [addComment, addCommentAndReassign],
   );

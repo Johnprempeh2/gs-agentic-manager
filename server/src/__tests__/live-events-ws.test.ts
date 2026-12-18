@@ -2,8 +2,14 @@ import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";
+import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@greatstone/db";
+import { authorizeUpgrade, setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";
 import { logger } from "../middleware/logger.js";
+
+vi.mock("../auth/two-step-requirement.js", () => ({
+  isTwoStepExemptEmail: () => false,
+  isTwoStepSignInRequired: async () => false,
+}));
 
 vi.mock("../middleware/logger.js", () => ({
   logger: {
@@ -121,6 +127,48 @@ describe("setupLiveEventsWebSocketServer", () => {
     expect(socket.listenerCount("finish")).toBe(0);
   });
 
+  it.each([
+    "/api/companies/company-1/events/ws?token=pk_agent_key",
+    "/api/companies/company-1/events/ws?token=",
+    "/api/companies/company-1/events/ws?other=1&token=pk_agent_key",
+    "/api/companies/company-1/events/ws?operator=v1.operator_token",
+  ])("refuses a credential in the URL query string (%s)", async (url) => {
+    const server = new EventEmitter();
+    const select = vi.fn(() => {
+      throw new Error("the agent key store must not be consulted");
+    });
+    const resolveCloudActor = vi.fn(async () => ({ userId: "cloud-user-1", companyIds: ["company-1"] }));
+    setupLiveEventsWebSocketServer(server as never, { select } as never, {
+      deploymentMode: "authenticated",
+      resolveCloudActor,
+    });
+    const socket = new FakeUpgradeSocket();
+
+    server.emit("upgrade", createUpgradeRequest({ url }), socket as unknown as Duplex, Buffer.alloc(0));
+    await flushPromises();
+    await flushPromises();
+
+    expect(socket.endedChunks[0]).toContain("400 Bad Request");
+    expect(select).not.toHaveBeenCalled();
+    expect(resolveCloudActor).not.toHaveBeenCalled();
+  });
+
+  it("keeps a query-string credential out of upgrade socket error logs", async () => {
+    const server = new EventEmitter();
+    setupLiveEventsWebSocketServer(server as never, {} as never, { deploymentMode: "authenticated" });
+    const socket = new FakeUpgradeSocket();
+
+    server.emit("upgrade", createUpgradeRequest({ url: "/api/companies/company-1/events/ws?token=pk_secret_key" }), socket as unknown as Duplex, Buffer.alloc(0));
+    socket.emitSocketError(new Error("read ECONNRESET"));
+    await flushPromises();
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/api/companies/company-1/events/ws" }),
+      "live websocket upgrade socket error",
+    );
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain("pk_secret_key");
+  });
+
   it("authorizes a cloud-proxied browser for a company in its membership scope", async () => {
     const server = new EventEmitter();
     const resolveSessionFromHeaders = vi.fn(async () => null);
@@ -173,11 +221,95 @@ describe("setupLiveEventsWebSocketServer", () => {
     });
     const socket = new FakeUpgradeSocket();
 
-    server.emit("upgrade", createUpgradeRequest(), socket as unknown as Duplex, Buffer.alloc(0));
+    server.emit(
+      "upgrade",
+      createUpgradeRequest({ headers: { host: "board.example.test", origin: "https://board.example.test" } }),
+      socket as unknown as Duplex,
+      Buffer.alloc(0),
+    );
     await flushPromises();
     await flushPromises();
 
     expect(resolveSessionFromHeaders).toHaveBeenCalledTimes(1);
     expect(socket.endedChunks[0]).toContain("403 Forbidden");
+  });
+});
+
+function fakeUpgradeDb(rowsByTable: Map<unknown, unknown[]>) {
+  return {
+    select: () => ({
+      from: (table: unknown) => ({
+        where: () => Promise.resolve(rowsByTable.get(table) ?? []),
+      }),
+    }),
+    update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
+  } as never;
+}
+
+describe("authorizeUpgrade (upstream #25885)", () => {
+  const sessionOpts = (resolveSessionFromHeaders: ReturnType<typeof vi.fn>) => ({
+    deploymentMode: "authenticated" as const,
+    resolveSessionFromHeaders: resolveSessionFromHeaders as never,
+  });
+  const memberDb = () => fakeUpgradeDb(new Map<unknown, unknown[]>([
+    [instanceUserRoles, []],
+    [companyMemberships, [{ companyId: "company-1" }]],
+  ]));
+
+  it("rejects a session-cookie upgrade from a cross-site Origin", async () => {
+    const resolveSession = vi.fn(async () => ({ user: { id: "user-1" } }));
+    const req = createUpgradeRequest({ headers: { host: "board.example.test", origin: "https://evil.example" } });
+
+    await expect(authorizeUpgrade(memberDb(), req, "company-1", sessionOpts(resolveSession))).resolves.toBeNull();
+    expect(resolveSession).not.toHaveBeenCalled();
+  });
+
+  it("rejects a session-cookie upgrade with no Origin", async () => {
+    const resolveSession = vi.fn(async () => ({ user: { id: "user-1" } }));
+    const req = createUpgradeRequest({ headers: { host: "board.example.test" } });
+
+    await expect(authorizeUpgrade(memberDb(), req, "company-1", sessionOpts(resolveSession))).resolves.toBeNull();
+  });
+
+  it("accepts a same-origin session-cookie upgrade", async () => {
+    const resolveSession = vi.fn(async () => ({ user: { id: "user-1" } }));
+    const req = createUpgradeRequest({ headers: { host: "board.example.test", origin: "https://board.example.test" } });
+
+    await expect(authorizeUpgrade(memberDb(), req, "company-1", sessionOpts(resolveSession))).resolves.toEqual({
+      companyId: "company-1",
+      actorType: "board",
+      actorId: "user-1",
+    });
+  });
+
+  const key = { id: "key-1", agentId: "agent-1", companyId: "company-1", responsibleUserId: "user-1" };
+  const agentUpgrade = (keyRow: object, agentRow: object | null) =>
+    authorizeUpgrade(
+      fakeUpgradeDb(new Map<unknown, unknown[]>([[agentApiKeys, [keyRow]], [agents, agentRow ? [agentRow] : []]])),
+      createUpgradeRequest({ headers: { authorization: "Bearer pk_test" } }),
+      "company-1",
+      { deploymentMode: "authenticated" },
+    );
+
+  it("accepts an agent key for an active agent", async () => {
+    await expect(agentUpgrade(key, { companyId: "company-1", status: "idle" })).resolves.toEqual({
+      companyId: "company-1",
+      actorType: "agent",
+      actorId: "agent-1",
+    });
+  });
+
+  it.each(["terminated", "pending_approval"])("rejects an agent key for a %s agent", async (status) => {
+    await expect(agentUpgrade(key, { companyId: "company-1", status })).resolves.toBeNull();
+  });
+
+  it("rejects an agent key whose agent is missing or in another company", async () => {
+    await expect(agentUpgrade(key, null)).resolves.toBeNull();
+    await expect(agentUpgrade(key, { companyId: "company-2", status: "idle" })).resolves.toBeNull();
+  });
+
+  it("rejects an agent key with no responsible user", async () => {
+    await expect(agentUpgrade({ ...key, responsibleUserId: " " }, { companyId: "company-1", status: "idle" }))
+      .resolves.toBeNull();
   });
 });

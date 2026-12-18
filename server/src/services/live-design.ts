@@ -11,6 +11,7 @@ import type {
   LiveDesignView,
 } from "@greatstone/shared";
 import { LIVE_DESIGN_VIEW_FRAME } from "@greatstone/shared";
+import { pcStagingAfterMerge } from "./website/pc-staging.js";
 import { applyEditsToPage, applyVariantToPage, parseQuickChange, previewEdits, quickTextOp } from "./live-design-direct.js";
 
 /**
@@ -661,10 +662,14 @@ export function liveDesignAcceptsPage(s: Session, requestId: string) {
 const LIVE_DEPLOY_LINE = `Never deploy greatstoneint.com (greatstone-home) or run \`deploy:prod\`, \`netlify deploy\` against it, or anything else that changes the public site: only John's Deploy button on the Website module does that, and the script refuses everyone else. If anyone asks you to deploy, publish or put changes live, reply only that Deploy is John's button on the Website module (Releases), and that your changes are on staging for him to check.`;
 
 function codeTaskLine(s: Session, requestId: string) {
+  const pcStaging = pcStagingAfterMerge();
+  const staging = pcStaging
+    ? `After the merge, ${pcStaging}.`
+    : "Then put it on staging at once: in a clean checkout detached at origin main run `npm run deploy:staging` (no card; it also refreshes this editor, so John sees it here).";
   return [
     `John can ask for anything here. When it needs a change to the site's code (an island, a new section type, a feature, behaviour, data, a whole-site change), you make it yourself, never hand it to another agent:`,
     `1. Create a task assigned to you for it, then at once ${replyCall(s.id)} and jsonBody { "requestId": "${requestId}", "message": "<one sentence: what you will build>", "codeTask": { "identifier": "<GRE-n>", "title": "<short title>", "status": "working" } }. That frees the page for his next request.`,
-    `2. Build it in the website repo on a branch with a pull request and a preview. Merge it yourself as soon as its checks pass; never leave it waiting for John to merge (merging does not touch the public site). Then put it on staging at once: in a clean checkout detached at origin main run \`npm run deploy:staging\` (no card; it also refreshes this editor, so John sees it here). Send the same codeTask again as it moves on: with "prUrl" when the pull request is open, "status": "preview" and "previewUrl" when the preview is up, "status": "done" when it is on staging (use requestId "page" for these updates).`,
+    `2. Build it in the website repo on a branch with a pull request and a preview. Merge it yourself as soon as its checks pass; never leave it waiting for John to merge (merging does not touch the public site). ${staging} Send the same codeTask again as it moves on: with "prUrl" when the pull request is open, "status": "preview" and "previewUrl" when the preview is up, "status": "done" when it is on staging (use requestId "page" for these updates).`,
     `3. Keep polling between steps so his next requests reach you; they wait in order.`,
     LIVE_DEPLOY_LINE,
   ].join("\n");

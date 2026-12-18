@@ -356,10 +356,21 @@ describeEmbeddedPostgres("team chats", () => {
 
     wakes.length = 0;
     expect((await fromB(`${mention(a)} hop 4`)).status).toBe(201);
+    // The route posts the note and its activity row after it answers, and
+    // wakes nobody, so that row is the last write. Wait for it so a slow run
+    // neither misses the note nor races the reset (GRE-9133).
+    const note = await vi.waitFor(async () => {
+      const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+      const found = notes.find((n) => n.body.includes("3 times in a row"));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await vi.waitFor(async () => {
+      const logged = await ctx.db.select({ details: activityLog.details }).from(activityLog).where(eq(activityLog.entityId, chat.id));
+      expect(logged.some((row) => (row.details as { commentId?: string } | null)?.commentId === note.id)).toBe(true);
+    });
     await settle();
     expect(wakes).toEqual([]);
-    const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
-    expect(notes.some((n) => n.body.includes("3 times in a row"))).toBe(true);
 
     // A person speaking resets the count.
     expect((await say(alice.actor, chat.id, `${mention(a)} carry on`)).status).toBe(201);
@@ -599,6 +610,18 @@ describeEmbeddedPostgres("team chats", () => {
     await request(app(alice.actor)).post(`/api/issues/${opened.body.id}/read`).send({});
     const read = await request(app(alice.actor)).get(`/api/companies/${companyId}/chats`);
     expect(read.body[0].unreadCount).toBe(0);
+  });
+
+  it("names the agent who wrote a chat message, for the iPhone", async () => {
+    const { companyId, alice, a, chat } = await seed();
+    const sendToUser = vi.fn(async () => ({ targets: 1, delivered: 1 }));
+    const chats = teamChatService(ctx.db, { push: { sendToUser } });
+    const issue = (await ctx.db.select().from(issues).where(eq(issues.id, chat.id)))[0]!;
+    await chats.notifyPeople(issue, { body: `hi [@alice](user://${alice.userId})` }, { type: "agent", id: a.id });
+    expect(sendToUser).toHaveBeenCalledWith(companyId, alice.userId, expect.objectContaining({
+      tag: `chat:${chat.id}`,
+      sender: { name: "Atlas", agentId: a.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/) },
+    }));
   });
 
   it("pushes DMs and @mentions to the person, at most once per chat per window", async () => {

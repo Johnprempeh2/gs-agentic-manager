@@ -151,6 +151,8 @@ export interface IssueChatThreadProps {
     attachmentIds?: string[],
     clientRequestId?: string,
     interrupt?: boolean,
+    /** Reply to this message; the server ignores one that is gone or elsewhere. */
+    replyToCommentId?: string,
   ) => Promise<void>;
   onReviewConversation?: () => Promise<void>;
   onCancelRun?: () => Promise<void>;

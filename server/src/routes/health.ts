@@ -1,5 +1,6 @@
 import { supportsLocalAiLogin } from "../services/local-ai-login-policy.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { localOperatorCredential } from "../middleware/local-operator-credential.js";
 import { Router } from "express";
 import type { Db } from "@greatstone/db";
 import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
@@ -344,6 +345,10 @@ export function healthRoutes(
     // fuller-detail fetch. Omitted entirely when nothing is hidden, so
     // deployments without the env var keep today's byte-identical responses.
     const hiddenSettings = [...getHiddenSettings(runtimeEnv)];
+    // A local board that requires the operator credential tells a browser
+    // without it how to sign in, instead of failing every request.
+    const operatorSignIn = opts.deploymentMode === "local_trusted" && actorType !== "board"
+      && localOperatorCredential().required ? { localOperatorSignInRequired: true } : {};
     // Partner branding rides every response too, the redacted one included:
     // the sign-in page shows it before anyone is logged in. Omitted when unset.
     const branding = getPartnerBranding(runtimeEnv);
@@ -386,6 +391,7 @@ export function healthRoutes(
               serverInfo,
               ...(cloud ? { cloud } : {}),
               ...(hiddenSettings.length ? { hiddenSettings } : {}),
+              ...operatorSignIn,
               ...(branding ? { branding } : {}),
               ...(service ? { service } : {}),
             }
@@ -395,6 +401,7 @@ export function healthRoutes(
               commit,
               ...(cloud ? { cloud } : {}),
               ...(hiddenSettings.length ? { hiddenSettings } : {}),
+              ...operatorSignIn,
               ...(branding ? { branding } : {}),
               ...(service ? { service } : {}),
             },
@@ -419,8 +426,7 @@ export function healthRoutes(
         : null;
       res.status(503).json({
         status: "unhealthy",
-        version: serverVersion,
-        serverVersion,
+        ...(exposeFullDetails ? { version: serverVersion, serverVersion } : {}),
         commit,
         error: "database_unreachable",
         ...(sharedMemoryLost ? { reason: "shared_memory_lost", hint: SHARED_MEMORY_LOST_HINT } : {}),
@@ -539,6 +545,7 @@ export function healthRoutes(
         ...(workspaceReadiness ? { workspace: workspaceReadiness } : {}),
         ...(cloud ? { cloud } : {}),
         ...(hiddenSettings.length ? { hiddenSettings } : {}),
+        ...operatorSignIn,
         ...(branding ? { branding } : {}),
         ...(service ? { service } : {}),
       });
@@ -570,6 +577,7 @@ export function healthRoutes(
       ...(workspaceReadiness ? { workspace: workspaceReadiness } : {}),
       ...(cloud ? { cloud } : {}),
       ...(hiddenSettings.length ? { hiddenSettings } : {}),
+      ...operatorSignIn,
       ...(branding ? { branding } : {}),
       ...(service ? { service } : {}),
     });

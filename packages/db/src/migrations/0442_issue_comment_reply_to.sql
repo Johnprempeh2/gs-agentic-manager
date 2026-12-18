@@ -1,0 +1,2 @@
+ALTER TABLE "issue_comments" ADD COLUMN "reply_to_comment_id" uuid;--> statement-breakpoint
+ALTER TABLE "issue_comments" ADD CONSTRAINT "issue_comments_reply_to_comment_id_issue_comments_id_fk" FOREIGN KEY ("reply_to_comment_id") REFERENCES "public"."issue_comments"("id") ON DELETE set null ON UPDATE no action;

@@ -602,8 +602,9 @@ export interface IssueUnblockDescriptor {
    */
   interactionId?: string;
   /**
-   * Set by the server only: the `expectedBy` day the assignee was already woken
-   * for, so the "date passed" wake fires once per date.
+   * Set by the server only: the recheck day (`expectedBy`, or a date named in
+   * `action`) the unblock owner or assignee was already woken for, so the
+   * "date passed" wake fires once per date.
    */
   expectedByWokenFor?: string;
 }
@@ -861,7 +862,10 @@ export interface Issue {
   projectId: string | null;
   projectWorkspaceId: string | null;
   goalId: string | null;
-  /** Kind of the linked goal; list reads include it so rows can show strategic work. */
+  /**
+   * Kind of the linked goal (`goalId`), not of the issue itself: most issues link to the
+   * company `vision` goal and show `vision`. Only list reads set it; single-issue reads omit it.
+   */
   goalKind?: GoalKind | null;
   parentId: string | null;
   ancestors?: IssueAncestor[];
@@ -1082,8 +1086,22 @@ export interface IssueComment {
   followUpRequested?: boolean;
   /** Delivery of this comment to the task's linked external chat, if any. */
   chatDelivery?: IssueCommentChatDelivery | null;
+  /** The chat message this one replies to (same task only). */
+  replyToCommentId?: string | null;
+  /** A short quote of that message, for display and for the agent's wake. Null when it was removed. */
+  replyTo?: IssueCommentReplyTo | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** The message a chat reply answers, as a short quote. */
+export interface IssueCommentReplyTo {
+  commentId: string;
+  authorType: IssueCommentAuthorType;
+  authorAgentId: string | null;
+  authorUserId: string | null;
+  /** The first ~300 characters of the quoted message, on one line. */
+  excerpt: string;
 }
 
 /**

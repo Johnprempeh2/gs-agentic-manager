@@ -163,6 +163,42 @@ describe("BoardChat attachments", () => {
     expect(composer.props!.attachments).toEqual([]);
   });
 
+  it("replies to a chosen message: quote above the reply, link on the send (GRE-8705)", async () => {
+    mockIssuesApi.list.mockResolvedValue([{ id: "issue-board", title: "Board Operations", status: "in_progress" }]);
+    mockIssuesApi.listComments.mockResolvedValue([
+      { id: "c1", body: "Revenue is up 12% this quarter.", authorAgentId: null, authorUserId: "board-concierge", createdAt: "2026-12-15T12:00:00Z" },
+      {
+        id: "c2", body: "Why?", authorAgentId: null, authorUserId: "local-board", createdAt: "2026-12-15T12:01:00Z",
+        replyToCommentId: "c1",
+        replyTo: { commentId: "c1", authorType: "user", authorAgentId: null, authorUserId: "board-concierge", excerpt: "Revenue is up 12% this quarter." },
+      },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <BoardChat />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    const quote = container.querySelector('[data-testid="chat-reply-quote"]');
+    expect(quote?.textContent).toContain("Revenue is up 12% this quarter.");
+
+    const replyButtons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Reply"]');
+    expect(replyButtons).toHaveLength(2);
+    await act(async () => replyButtons[0]!.click());
+    expect(container.querySelector('[data-testid="chat-replying-to"]')?.textContent).toContain("Revenue is up 12%");
+
+    await act(async () => composer.props!.onChange("Break that down"));
+    await flush();
+    await act(async () => composer.props!.onSubmit());
+    await flush();
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(init.body)).toMatchObject({ message: "Break that down", replyToCommentId: "c1" });
+    expect(container.querySelector('[data-testid="chat-replying-to"]')).toBeNull();
+  });
+
   it("refuses a sixth file on one message", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {

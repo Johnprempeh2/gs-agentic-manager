@@ -10,6 +10,7 @@ import { IssueGalleryContext } from "@/context/IssueGalleryContext";
 import { AttachmentPreviewContext } from "@/context/AttachmentPreviewContext";
 import { TaskChatBubble } from "./TaskChatBubble";
 import type { TaskChatMessageItem } from "./task-chat-model";
+import { TaskChatReplyContext } from "./task-chat-reply";
 
 describe("TaskChatBubble attachment chips", () => {
   let container: HTMLDivElement;
@@ -53,6 +54,37 @@ describe("TaskChatBubble attachment chips", () => {
     }
     renderMessage("Board reply");
     expect(container.textContent).not.toContain("Sent from iMessage");
+  });
+
+  it("shows the quote above a reply and offers Reply on a person's message (GRE-8705)", () => {
+    const pick = vi.fn();
+    const item: TaskChatMessageItem = {
+      id: "m2",
+      kind: "message",
+      author: "human",
+      text: "What did you mean?",
+      timestamp: "12:00 PM",
+      replyTo: { commentId: "m1", name: "Everest", excerpt: "The draft is ready." },
+    };
+    flushSync(() => root!.render(
+      <ThemeProvider>
+        <TaskChatReplyContext.Provider value={pick}>
+          <TaskChatBubble item={item} />
+        </TaskChatReplyContext.Provider>
+      </ThemeProvider>,
+    ));
+    const quote = container.querySelector('[data-testid="chat-reply-quote"]');
+    expect(quote?.textContent).toContain("Everest");
+    expect(quote?.textContent).toContain("The draft is ready.");
+    expect(quote?.getAttribute("href")).toBe("#comment-m1");
+    const reply = container.querySelector<HTMLButtonElement>('button[aria-label="Reply"]');
+    flushSync(() => reply!.click());
+    expect(pick).toHaveBeenCalledWith(item);
+
+    // Without the live thread (previews), there is no Reply and no quote for a plain message.
+    renderMessage("Plain message");
+    expect(container.querySelector('button[aria-label="Reply"]')).toBeNull();
+    expect(container.querySelector('[data-testid="chat-reply-quote"]')).toBeNull();
   });
 
   it("says when a reply did not reach the linked chat (GRE-7898)", () => {

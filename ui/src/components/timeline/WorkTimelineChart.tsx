@@ -24,6 +24,7 @@ import {
   formatDuration,
   isCancelledStatus,
   shortLabel,
+  TIMELINE_BAR_STROKE,
   TIMELINE_COLORS,
   type LayoutOptions,
   type PositionedBar,
@@ -622,7 +623,7 @@ export function WorkTimelineChart({
                           height={bar.height}
                           rx={3}
                           fill={cancelled ? "transparent" : color}
-                          stroke={cancelled ? TIMELINE_COLORS.cancelled : "var(--color-foreground)"}
+                          stroke={cancelled ? TIMELINE_COLORS.cancelled : TIMELINE_BAR_STROKE}
                           strokeWidth={1.5}
                           strokeDasharray={cancelled ? "4 3" : undefined}
                           opacity={barOpacity}

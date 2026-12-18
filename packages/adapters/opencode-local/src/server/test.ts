@@ -15,6 +15,7 @@ import {
   parseObject,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
 } from "@greatstone/adapter-utils/server-utils";
 import {
   ensureAdapterExecutionTargetCommandResolvable,
@@ -181,7 +182,12 @@ export async function testEnvironment(
         configDir: preparedExecutionTargetRuntime.assetDirs.xdgConfig,
       });
     }
-    const runtimeEnv = normalizeEnv(ensurePathInEnv(mergeAgentHostEnv(preparedRuntimeConfig.env)));
+    // A remote target gets the run env, not the server's provider keys (upstream #25479).
+    const runtimeEnv = normalizeEnv(ensurePathInEnv(
+      targetIsRemote
+        ? mergeRemoteAgentHostEnv(preparedRuntimeConfig.env)
+        : mergeAgentHostEnv(preparedRuntimeConfig.env),
+    ));
 
     const cwdInvalid = checks.some((check) => check.code === "opencode_cwd_invalid");
     if (cwdInvalid) {

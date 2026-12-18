@@ -33,6 +33,7 @@ import {
   joinPromptSections,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -138,9 +139,11 @@ function buildKimiHeadlessEnv(env: Record<string, string>): Record<string, strin
   return next;
 }
 
-function buildKimiRuntimeEnv(env: Record<string, string>): Record<string, string> {
+// A remote target gets the run env, not the server's provider keys (upstream #25479).
+function buildKimiRuntimeEnv(env: Record<string, string>, remote = false): Record<string, string> {
+  const headless = buildKimiHeadlessEnv(env);
   return Object.fromEntries(
-    Object.entries(ensurePathInEnv(mergeAgentHostEnv(buildKimiHeadlessEnv(env)))).filter(
+    Object.entries(ensurePathInEnv(remote ? mergeRemoteAgentHostEnv(headless) : mergeAgentHostEnv(headless))).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -306,8 +309,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const kimiEffort = resolveKimiThinkingEffort(configuredEffort);
     if (kimiEffort) env.KIMI_MODEL_THINKING_EFFORT = kimiEffort;
   }
-  const runtimeEnv = buildKimiRuntimeEnv(env);
-  const billingType = resolveKimiBillingType(runtimeEnv);
+  const runtimeEnv = buildKimiRuntimeEnv(env, executionTargetIsRemote);
+  // Local read only (billing type): no command runs with this env.
+  const billingType = resolveKimiBillingType(buildKimiRuntimeEnv(env));
   const timeoutSec = resolveAdapterExecutionTargetTimeoutSec(
     executionTarget,
     asNumber(config.timeoutSec, 0),
@@ -583,7 +587,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ]);
     const args = buildArgs(resumeSessionId, prompt);
     const invocationEnv = buildKimiHeadlessEnv(env);
-    const invocationRuntimeEnv = buildKimiRuntimeEnv(env);
+    const invocationRuntimeEnv = buildKimiRuntimeEnv(env, executionTargetIsRemote);
     const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
       runtimeEnv: invocationRuntimeEnv,
       includeRuntimeKeys: ["HOME"],

@@ -4,6 +4,8 @@ import {
   experimentalApiQueries,
 } from "./experimental-api-paths.js";
 import { Router } from "express";
+import type { DeploymentMode } from "@greatstone/shared";
+import { unauthorized } from "../errors.js";
 import { markTourSeenSchema } from "./tour-dismissals.js";
 import { issueReviewOverrideFieldsSchema } from "../services/review-override.js";
 import { z } from "zod";
@@ -54,6 +56,7 @@ import {
   addIssueCommentSchema,
   checkoutIssueSchema,
   linkIssueApprovalSchema,
+  setIssueTypingSchema,
   createIssueWorkProductSchema,
   updateIssueWorkProductSchema,
   createDeliverableSchema,
@@ -253,6 +256,7 @@ import {
   // Issue tree
   createIssueTreeHoldSchema,
   tableIssueSchema,
+  parkBehindBlockerSchema,
   previewIssueTreeControlSchema,
   releaseIssueTreeHoldSchema,
   // Issue interactions
@@ -565,6 +569,7 @@ import {
   addTeamChatMembersSchema,
   createDirectMessageSchema,
   createTeamChatSchema,
+  updateChatSchema,
   setTeamChatListeningSchema,
   toggleTeamChatReactionSchema,
   setTeamChatPinSchema,
@@ -1601,7 +1606,6 @@ const PUBLIC_OPERATIONS = new Set([
   // GSAM for Mac P3: Stripe events; the HMAC signature (GSAM_BILLING_EVENTS_SECRET) is the authorization.
   "POST /api/fleet/billing/events",
   "GET /api/health",
-  "GET /api/openapi.json",
   "GET /api/board-claim/{token}",
   "POST /api/cli-auth/challenges",
   "GET /api/cli-auth/challenges/{id}",
@@ -2412,7 +2416,7 @@ registry.registerPath({
   path: "/api/openapi.json",
   tags: ["health"],
   summary: "Get the generated OpenAPI document",
-  responses: { 200: r.ok() },
+  responses: { 200: r.ok(), 401: r.unauthorized },
 });
 
 // ─── Companies ───────────────────────────────────────────────────────────────
@@ -2474,6 +2478,15 @@ registry.registerPath({
   summary: "Get a company",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/default-chat-agent",
+  tags: ["companies"],
+  summary: "The agent a new chat opens with: the board's choice when it can chat, else the team's lead",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({
@@ -6208,6 +6221,36 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/read-receipts",
+  tags: ["issues"],
+  summary: "List who has read an issue's messages (Seen receipts)",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/typing",
+  tags: ["issues"],
+  summary: "List who is typing on an issue",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/typing",
+  tags: ["issues"],
+  summary: "Set or clear the caller's typing state on an issue",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(setIssueTypingSchema),
+  },
+  responses: { 204: r.noContent, 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
   method: "post",
   path: "/api/issues/{id}/inbox-archive",
   tags: ["issues"],
@@ -8719,6 +8762,26 @@ registry.registerPath({
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
+const apnsDeviceBody = z.object({ deviceToken: z.string(), environment: z.enum(["production", "sandbox"]).optional() });
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/push/apns",
+  tags: ["inbox"],
+  summary: "Register the iPhone app's Apple push token (returns whether the server delivers through APNs yet)",
+  request: { params: z.object({ companyId: z.string() }), body: { content: { "application/json": { schema: apnsDeviceBody } } } },
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/push/apns",
+  tags: ["inbox"],
+  summary: "Stop Apple push notifications to this iPhone",
+  request: { params: z.object({ companyId: z.string() }), body: { content: { "application/json": { schema: apnsDeviceBody } } } },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
 registry.registerPath({
   method: "post",
   path: "/api/companies/{companyId}/push/test",
@@ -8743,6 +8806,24 @@ registry.registerPath({
   tags: ["inbox"],
   summary: "The caller's morning summary: what needs them, what finished in the last 24 hours (or since the start of their day with window=day), what is stuck",
   request: { params: z.object({ companyId: z.string() }), query: z.object({ window: z.enum(["24h", "day"]).optional() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/daily-brief/open",
+  tags: ["inbox"],
+  summary: "The caller opened the phone app: record it and return today's brief (needs you, finished since the last open, stuck); brief is null when dismissed today",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/daily-brief/dismiss",
+  tags: ["inbox"],
+  summary: "Hide the caller's daily brief until their next local day",
+  request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 
@@ -9823,6 +9904,15 @@ registry.registerPath({
   summary: "List the tasks the current user opened most recently",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/projects/{projectId}/focus",
+  tags: ["projects"],
+  summary: "The current user's Focus view of a project: recent chats, pinned tasks and work waiting on them",
+  request: { params: z.object({ companyId: z.string(), projectId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({
@@ -11506,6 +11596,24 @@ registry.registerPath({
     body: jsonBody(tableIssueSchema),
   },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+// GRE-8958: park a blocked task behind its parked blocker.
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/park-behind-blocker",
+  tags: ["issues"],
+  summary: "Park a blocked task behind its parked blocker; it returns to blocked and its agent is woken when the blocker leaves backlog",
+  description: [
+    "Use this only after checking for another way to do the task without the blocker.",
+    "The task must be blocked, and `blockerIssueId` must be one of its blockers that is parked in backlog.",
+    "Agents may call this only for a task assigned to them.",
+  ].join(" "),
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(parkBehindBlockerSchema),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
 });
 
 registry.registerPath({
@@ -16768,6 +16876,25 @@ registerCurrentRoute({
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
 });
 
+// A chat by its own id (GRE-8959). Its messages, cards and files still use the
+// issue routes. Only the owner archives; admins read other people's chats.
+registerCurrentRoute({
+  method: "get",
+  path: "/api/chats/{chatId}",
+  tags: ["team-chats"],
+  summary: "Get a chat by its id, with its title for the caller, the caller's access and its backing issue",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  method: "patch",
+  path: "/api/chats/{chatId}",
+  tags: ["team-chats"],
+  summary: "Archive or bring back your own chat with an agent; cards stay open",
+  body: updateChatSchema,
+  responses: teamChatResponses,
+});
+
 registerCurrentRoute({
   method: "get",
   path: "/api/companies/{companyId}/team-chats",
@@ -16910,6 +17037,15 @@ registerCurrentRoute({
   path: "/api/companies/{companyId}/voice-calls/status",
   tags: ["voice-calls"],
   summary: "Whether voice calls are available here, and if not, why",
+  responses: voiceCallResponses,
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/speech",
+  tags: ["voice-calls"],
+  summary: "Read text aloud: answers WAV audio in the voice-note voice (the app's Listen button); X-Speech-Truncated is 1 when only the first part was spoken",
+  body: z.object({ text: z.string().min(1) }),
   responses: voiceCallResponses,
 });
 
@@ -18746,9 +18882,18 @@ export function buildOpenApiDocument(): any {
 
 export const buildOpenApiSpec = buildOpenApiDocument;
 
-export function openApiRoutes() {
+export function openApiRoutes(
+  opts: { deploymentMode?: DeploymentMode } = {},
+) {
   const router = Router();
-  router.get("/openapi.json", (_req, res) => {
+  const deploymentMode = opts.deploymentMode ?? "local_trusted";
+  router.get("/openapi.json", (req, res) => {
+    if (
+      deploymentMode === "authenticated" &&
+      (!req.actor || req.actor.type === "none")
+    ) {
+      throw unauthorized();
+    }
     res.json(buildOpenApiDocument());
   });
   return router;

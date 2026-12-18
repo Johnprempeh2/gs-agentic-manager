@@ -16,7 +16,9 @@ import {
   AGENT_MESSAGE_HOURLY_SAFETY_LIMIT,
   AGENT_MESSAGE_SUBJECT_WINDOW_MS,
   TEAM_CHAT_ORIGIN_KIND,
+  agentAvatarUrl,
   normalizeAgentUrlKey,
+  resolveAgentAppearance,
   teamChatSnippet,
   type AgentMessageChat,
   type AgentMessagePerson,
@@ -37,6 +39,7 @@ import { instanceSettingsService } from "./instance-settings.js";
 import { resolveVoiceCallSettings, speechClientFor } from "./voice-calls/calls.js";
 import { synthesizeVoiceNote } from "./voice-calls/voice-notes.js";
 import { teamChatService } from "./team-chats.js";
+import { personalChatTitleFor } from "./personal-chat-title.js";
 
 /**
  * Agent messages (John, 6 Dec 2026): Everest and the executive agents message
@@ -221,7 +224,7 @@ export function agentMessageService(
         {
           kind: "direct",
           issueId: direct && !direct.hiddenAt ? direct.id : null,
-          title: `Chat with ${self.name}`,
+          title: direct && !direct.hiddenAt ? direct.title : await personalChatTitleFor(db, userId, self.name),
           lastActivityAt: direct && !direct.hiddenAt ? direct.updatedAt.toISOString() : null,
         },
         ...groups.map((group) => ({
@@ -265,7 +268,7 @@ export function agentMessageService(
         if (direct?.hiddenAt) throw unprocessable("This person has closed their chat with you. Use a shared group chat instead.");
         if (!direct) {
           direct = await issuesSvc.create(companyId, {
-            title: `Chat with ${self.name}`,
+            title: await personalChatTitleFor(db, input.userId, self.name),
             assigneeAgentId: agentId,
             conversationAgentId: agentId,
             conversationUserId: input.userId,
@@ -397,11 +400,14 @@ export function agentMessageService(
         } else {
           const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, companyId));
           const ref = normalizeAgentUrlKey(self.name) ?? agentId;
+          const [look] = await db.select({ appearance: agents.appearance }).from(agents).where(eq(agents.id, agentId));
           await push.sendToUser(companyId, input.userId, {
             title: input.priority === "urgent" ? `${self.name}: urgent` : self.name,
             body: teamChatSnippet(input.body),
             url: `/${company?.prefix ?? ""}/chats/${encodeURIComponent(ref)}#comment-${commentId}`,
             tag: `chat:${chat.id}`,
+            // The phone asks for the gem at 96pt, 2x (as the app does).
+            sender: { name: self.name, agentId, avatarUrl: agentAvatarUrl(resolveAgentAppearance(look?.appearance, agentId), 96, 2) },
           });
         }
       } catch (err) {

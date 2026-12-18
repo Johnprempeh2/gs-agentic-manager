@@ -40,6 +40,7 @@ import {
   joinPromptSections,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -100,9 +101,11 @@ function buildGeminiHeadlessEnv(env: Record<string, string>): Record<string, str
   return next;
 }
 
-function buildGeminiRuntimeEnv(env: Record<string, string>): Record<string, string> {
+// A remote target gets the run env, not the server's provider keys (upstream #25479).
+function buildGeminiRuntimeEnv(env: Record<string, string>, remote = false): Record<string, string> {
+  const headless = buildGeminiHeadlessEnv(env);
   return Object.fromEntries(
-    Object.entries(ensurePathInEnv(mergeAgentHostEnv(buildGeminiHeadlessEnv(env)))).filter(
+    Object.entries(ensurePathInEnv(remote ? mergeRemoteAgentHostEnv(headless) : mergeAgentHostEnv(headless))).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -327,8 +330,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   if (authToken) {
     env.GSAM_API_KEY = authToken;
   }
-  const runtimeEnv = buildGeminiRuntimeEnv(env);
-  const billingType = resolveGeminiBillingType(runtimeEnv);
+  const runtimeEnv = buildGeminiRuntimeEnv(env, executionTargetIsRemote);
+  // Billing still reads the server keys: a managed sandbox gets the key as a
+  // per-run secret from the host env, never through this command env.
+  const billingType = resolveGeminiBillingType(buildGeminiRuntimeEnv(env));
   const timeoutSec = resolveAdapterExecutionTargetTimeoutSec(
     executionTarget,
     asNumber(config.timeoutSec, 0),
@@ -617,7 +622,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ]);
     const args = buildArgs(resumeSessionId, prompt);
     const invocationEnv = buildGeminiHeadlessEnv(env);
-    const invocationRuntimeEnv = buildGeminiRuntimeEnv(env);
+    const invocationRuntimeEnv = buildGeminiRuntimeEnv(env, executionTargetIsRemote);
     const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
       runtimeEnv: invocationRuntimeEnv,
       includeRuntimeKeys: ["HOME"],

@@ -3081,6 +3081,48 @@
       "when": 1797284081091,
       "tag": "0441_alert_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 442,
+      "version": "7",
+      "when": 1797335804945,
+      "tag": "0442_issue_comment_reply_to",
+      "breakpoints": true
+    },
+    {
+      "idx": 443,
+      "version": "7",
+      "when": 1797406804308,
+      "tag": "0443_company_default_chat_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 444,
+      "version": "7",
+      "when": 1797496838548,
+      "tag": "0444_personal_agent_chat_owner",
+      "breakpoints": true
+    },
+    {
+      "idx": 445,
+      "version": "7",
+      "when": 1797503450420,
+      "tag": "0445_chats_layer",
+      "breakpoints": true
+    },
+    {
+      "idx": 446,
+      "version": "7",
+      "when": 1797548464237,
+      "tag": "0446_daily_brief_last_open",
+      "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1797596335876,
+      "tag": "0447_agent_watch_attention",
+      "breakpoints": true
     }
   ]
 }

@@ -58,6 +58,8 @@ import { issueThreadInteractionService } from "../../services/issue-thread-inter
 import { resolveExternalChatQuestionResponse } from "../../services/native-runtime/external-chat-question-response.js";
 import { resolveChatRunPresentationAuthorizationReason } from "../../services/chat-run-publications.js";
 import { PhotonChatAdapter } from "../../services/photon/adapter.js";
+import { buildPaperclipWakePayload } from "../../services/heartbeat.js";
+import { renderPaperclipWakePrompt } from "@greatstone/adapter-utils/server-utils";
 import { PhotonCloudClient, PhotonError } from "../../services/photon/cloud.js";
 import { photonFixture, photonEvent, photonChat, stream } from "./fixture.js";
 
@@ -306,7 +308,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
       return conversation;
     };
     /** Posts an agent reply to the latest inbound text, as a chat run presents it. */
-    const reply = async (body: string) => {
+    const reply = async (body: string, options: { replyToCommentId?: string } = {}) => {
       const [conversation] = await service.listConversations(endpoint.id);
       const [source] = await db
         .select()
@@ -343,7 +345,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
         conversation.issueId,
         body,
         { agentId, runId },
-        { authorType: "agent", authorizationReason },
+        { authorType: "agent", authorizationReason, ...options },
       );
       await service.processPendingPublications();
       return comment;
@@ -933,7 +935,7 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const t = await setup(false, { transcribeVoiceNote });
     await t.start();
     await t.qualify();
-    const audio = Buffer.from("caf voice note bytes");
+    const audio = Buffer.concat([Buffer.from("caff\u0000\u0001\u0000\u0000", "latin1"), Buffer.from("caf voice note bytes")]);
     const event = photonEvent(3, t.f.chat, "");
     event.message.content.attachments.push({
       guid: "voice-guid",
@@ -966,6 +968,89 @@ describe.sequential("iMessage Photon channel control plane", () => {
       .from(issueComments)
       .where(eq(issueComments.id, link.commentId!));
     expect(comment.body).toContain('Voice note, transcribed: "Can you send me the Northwind deck?"');
+  }, 30_000);
+  // GRE-8691: the shape Photon really delivered for John's voice note on
+  // 15 Dec. Messages gives the .caf no MIME type, so Photon says
+  // application/octet-stream, and the text is only U+FFFC.
+  function realVoiceNote(t: Awaited<ReturnType<typeof setup>>, audio: Buffer) {
+    const event = photonEvent(3, t.f.chat, "\uFFFC");
+    event.message.content.attachments.push({
+      guid: "spc-att-3a67da90-80ae-48e4-be02-1ee7282facbf",
+      fileName: "Audio Message.caf",
+      mimeType: "application/octet-stream",
+      uti: "com.apple.coreaudio-format",
+      totalBytes: audio.length,
+      transferState: "finished",
+      isOutgoing: false,
+      isHidden: false,
+      isSticker: false,
+    } as any);
+    (event.message as any).isAudioMessage = true;
+    t.f.client.attachments.downloadStream.mockImplementation(() =>
+      stream([
+        { type: "header", info: { guid: "spc-att-3a67da90-80ae-48e4-be02-1ee7282facbf", totalBytes: audio.length } },
+        { type: "primaryChunk", data: audio },
+      ]),
+    );
+    return event;
+  }
+  async function voiceNoteComment(t: Awaited<ReturnType<typeof setup>>, messageGuid: string) {
+    const [link] = await db
+      .select()
+      .from(chatMessageLinks)
+      .where(and(eq(chatMessageLinks.endpointId, t.endpoint.id), eq(chatMessageLinks.providerMessageId, messageGuid)));
+    const [comment] = await db
+      .select({ body: issueComments.body })
+      .from(issueComments)
+      .where(eq(issueComments.id, link.commentId!));
+    const files = await db
+      .select({ contentType: assets.contentType, originalFilename: assets.originalFilename })
+      .from(issueAttachments)
+      .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+      .where(eq(issueAttachments.issueCommentId, link.commentId!));
+    return { body: comment.body, files };
+  }
+  const cafVoiceNote = Buffer.concat([
+    Buffer.from("caff\u0000\u0001\u0000\u0000desc", "latin1"),
+    Buffer.alloc(32),
+    Buffer.from("opus voice note frames"),
+  ]);
+  it("writes out an iMessage voice note that Photon sends as application/octet-stream", async () => {
+    const transcribeVoiceNote = vi.fn(async () => "Can you hear this one?");
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, cafVoiceNote);
+    await t.deliver(event);
+    expect(transcribeVoiceNote).toHaveBeenCalledWith(cafVoiceNote, "audio/x-caf");
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(body).toBe('Voice note, transcribed: "Can you hear this one?"');
+    expect(files).toEqual([{ contentType: "audio/x-caf", originalFilename: "Audio Message.caf" }]);
+  }, 30_000);
+  it("tells the agent a voice note could not be transcribed instead of leaving an empty box", async () => {
+    const transcribeVoiceNote = vi.fn(async () => {
+      throw new Error("Speech to text failed (500)");
+    });
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, cafVoiceNote);
+    await t.deliver(event);
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(body).toBe("Voice note received but could not be transcribed.");
+    expect(files).toEqual([{ contentType: "audio/x-caf", originalFilename: "Audio Message.caf" }]);
+  }, 30_000);
+  it("does not store bytes that only pretend to be a voice note", async () => {
+    const transcribeVoiceNote = vi.fn(async () => "never");
+    const t = await setup(false, { transcribeVoiceNote });
+    await t.start();
+    await t.qualify();
+    const event = realVoiceNote(t, Buffer.from("<html>not audio</html>"));
+    await t.deliver(event);
+    expect(transcribeVoiceNote).not.toHaveBeenCalled();
+    const { body, files } = await voiceNoteComment(t, event.message.guid);
+    expect(files).toEqual([]);
+    expect(body).toBe("Voice note received but could not be transcribed.");
   }, 30_000);
   it("retries a delayed HEIC after restart without another comment or a premature wake", async () => {
     const t = await setup();
@@ -1141,6 +1226,62 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const bodies = (await db.select({ body: issueComments.body }).from(issueComments)
       .where(eq(issueComments.issueId, original.issueId))).map((row) => row.body);
     expect(bodies).toEqual(expect.arrayContaining(["/close", "Still the same chat"]));
+  }, 30_000);
+  it("links an iMessage swipe-reply to the quoted message and shows the quote in the wake", async () => {
+    const t = await setup();
+    const conversation = await t.start();
+    await t.qualify();
+    const [agentText] = await db
+      .select()
+      .from(chatMessageLinks)
+      .where(
+        and(
+          eq(chatMessageLinks.endpointId, t.endpoint.id),
+          eq(chatMessageLinks.direction, "outbound"),
+        ),
+      );
+    expect(agentText.commentId).toBeTruthy();
+    // Recorded shape of a Photon inbound reply: the quoted text's guid rides
+    // on replyTargetGuid (threadOriginatorGuid on older lines).
+    const swipe = photonEvent(3, t.f.chat, "What did you mean by this?");
+    Object.assign(swipe.message, { replyTargetGuid: agentText.providerMessageId, threadOriginatorPart: "0" });
+    await t.deliver(swipe);
+    const unknown = photonEvent(4, t.f.chat, "And this one?");
+    Object.assign(unknown.message, { replyTargetGuid: "guid-from-another-chat" });
+    await t.deliver(unknown);
+
+    const comments = await issueService(db).listComments(conversation.issueId, { order: "asc" });
+    const replied = comments.find((comment) => comment.body === "What did you mean by this?")!;
+    expect(replied.replyToCommentId).toBe(agentText.commentId);
+    expect(replied.replyTo).toMatchObject({
+      commentId: agentText.commentId,
+      authorType: "agent",
+      excerpt: "Agent reply through Photon",
+    });
+    // A reply to a message GSAM does not know is a plain message, with no error.
+    const plain = comments.find((comment) => comment.body === "And this one?")!;
+    expect(plain.replyToCommentId).toBeNull();
+    expect(plain.replyTo).toBeNull();
+
+    const wake = await buildPaperclipWakePayload({
+      db,
+      companyId: t.companyId,
+      contextSnapshot: {
+        issueId: conversation.issueId,
+        wakeCommentIds: [replied.id],
+        wakeReason: "issue_commented",
+      },
+      exposeLowTrustRaw: true,
+    });
+    expect(wake?.comments[0]).toMatchObject({ replyTo: { excerpt: "Agent reply through Photon" } });
+    expect(renderPaperclipWakePrompt(wake)).toContain('Replying to: "Agent reply through Photon"');
+
+    // The agent's answer to a quoted message threads under that message.
+    t.f.client.messages.sendText.mockClear();
+    await t.reply("I meant the first draft.", { replyToCommentId: agentText.commentId! });
+    expect(t.f.client.messages.sendText.mock.calls.at(-1)?.[2]).toMatchObject({
+      replyTo: agentText.providerMessageId,
+    });
   }, 30_000);
   it("retains accepted pending input through pause and blocks publication after group removal", async () => {
     const t = await setup();

@@ -21,6 +21,7 @@ import { budgetService } from "../../../services/budgets.js";
 import { isHeartbeatWakeOnDemandEnabled } from "../../../services/heartbeat-policy.js";
 import { isUnstartedTaskQuestionAnswer } from "../../../services/unstarted-task-question-answer.js";
 import { collectDispositionRepairSourceState } from "../../../services/recovery/disposition-repair.js";
+import { WAITING_DATE_PASSED_WAKE_REASON, unblockOwnerAgentId } from "../../../services/recovery/waiting-date.js";
 import { legacyDispositionEpisode, legacyDispositionFingerprint } from "../../../services/recovery/legacy-continuation.js";
 import { appendHeartbeatRunEvent } from "../../../services/heartbeat-run-events.js";
 import { REFERENCED_ROW_LOCK } from "../../../row-locks.js";
@@ -589,6 +590,7 @@ export function createPostgresRunDispatchAdapter(
         executionRunId: issues.executionRunId,
         checkoutRunId: issues.checkoutRunId,
         executionState: issues.executionState,
+        unblockDescriptor: issues.unblockDescriptor,
       })
       .from(issues)
       .where(and(eq(issues.id, issueId), eq(issues.companyId, input.companyId)));
@@ -664,6 +666,16 @@ export function createPostgresRunDispatchAdapter(
         })
       : false;
 
+    // GRE-9026: the recheck date on a blocked task passed and its unblock
+    // owner, not its assignee, was woken. Excused only while the task is still
+    // blocked and still names this agent as the owner.
+    const isUnblockOwnerDateWake = Boolean(
+      issue &&
+        issue.status === "blocked" &&
+        wakeReason === WAITING_DATE_PASSED_WAKE_REASON &&
+        unblockOwnerAgentId(issue.unblockDescriptor) === input.agentId,
+    );
+
     const retryReasonKind = classifyRetryReasonKind(retryReason);
     // Dependency edges can change after scheduled promotion without changing
     // the displayed status. Read them again under the queued/final issue lock.
@@ -691,6 +703,7 @@ export function createPostgresRunDispatchAdapter(
         || context.source === "connection_tools.refreshed",
       isInteractionWake,
       isAgentQuestionParticipantWake,
+      isUnblockOwnerDateWake,
       isAuthorizedSourceScopedRecovery,
       isNonAssigneeWorkspaceBusyRetry: isNonAssigneeWorkspaceBusyRetry(retryReason, context),
       resumeIntent,

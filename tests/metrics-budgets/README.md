@@ -84,6 +84,13 @@ table. `pnpm test:metrics:s2` fails the same way and prints the age on its
   fixtures (1 cold and 10 warm samples) and writes `test-results/skill-prep/metrics.json`.
   `pnpm bench:skill-prep --slow[=ms]` adds a delay (default 1000 ms) to each timed call
   to show the budget failing (GRE-7191).
+  The workflow runs every Monday at 04:00 UTC (and by hand). The weekly
+  tracked-numbers routine then runs `node scripts/metric-budgets-breach-task.mjs`
+  (`--dry-run` to preview). It reads the latest scheduled run on main. A failed,
+  timed-out or cancelled run opens one task, "Metric budgets weekly run failed:
+  UI speed or skill-prep budget broken" (default assignee Everest, who routes it
+  to W3/W4), or comments on that task while it is open. A run already named on
+  the task is not added again. A later pass is noted on the open task (GRE-9023).
 - **weekly** — R1, R2 and S1. These need a real instance's run history, which
   CI does not have. The weekly routine runs `metrics:collect` against the
   local instance and then this check. A breach is reported on the weekly task.

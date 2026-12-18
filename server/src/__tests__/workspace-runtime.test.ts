@@ -288,8 +288,13 @@ async function pushRemoteOnlyBranch(
   return sha;
 }
 
-function realizeWorktreeForTest(repoRoot: string, repoRef: string | null) {
+function realizeWorktreeForTest(
+  repoRoot: string,
+  repoRef: string | null,
+  recorder?: WorkspaceOperationRecorder | null,
+) {
   return realizeExecutionWorkspace({
+    recorder,
     base: {
       baseCwd: repoRoot,
       source: "project_primary",
@@ -1229,6 +1234,83 @@ describe("realizeExecutionWorkspace", () => {
     expect(reused.created).toBe(false);
     await expect(fs.stat(indexLockPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readGit(reused.cwd, ["rev-parse", "HEAD"])).toBe(newBaseSha);
+  });
+
+  // GRE-8833: two runs preparing one worktree race. The lock check passes, then
+  // the sibling run's git takes `index.lock` before `git reset --keep` runs. The
+  // shim below plays that sibling: it creates the lock just before the reset.
+  async function withGitResetShim<T>(resetPrelude: string, fn: () => Promise<T>): Promise<T> {
+    // git's own binary, not a PATH wrapper that would call back into this shim.
+    const realGit = path.join((await execFileAsync("git", ["--exec-path"])).stdout.trim(), "git");
+    const shimDir = await fs.mkdtemp(path.join(os.tmpdir(), "gsam-git-shim-"));
+    await fs.writeFile(
+      path.join(shimDir, "git"),
+      [
+        "#!/bin/sh",
+        `if [ "$1" = "reset" ] && [ "$2" = "--keep" ]; then`,
+        resetPrelude.replaceAll("$REAL_GIT", `"${realGit}"`),
+        "fi",
+        `exec "${realGit}" "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${shimDir}${path.delimiter}${previousPath ?? ""}`;
+    try {
+      return await fn();
+    } finally {
+      process.env.PATH = previousPath;
+      await fs.rm(shimDir, { recursive: true, force: true });
+    }
+  }
+
+  it("skips the base refresh when another git process takes index.lock during the reset", async () => {
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
+
+    const initial = await realizeWorktreeForTest(repoRoot, null);
+    const initialHead = await readGit(initial.cwd, ["rev-parse", "HEAD"]);
+    const indexLockPath = path.resolve(
+      initial.cwd,
+      await readGit(initial.cwd, ["rev-parse", "--git-path", "index.lock"]),
+    );
+    await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
+
+    const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+    // The sibling holds the lock across this reset, then releases it.
+    const reused = await withGitResetShim(
+      [
+        `  lock="$($REAL_GIT rev-parse --git-path index.lock)"; : > "$lock"`,
+        `  $REAL_GIT "$@"; code=$?; rm -f "$lock"; exit $code`,
+      ].join("\n"),
+      () => realizeWorktreeForTest(repoRoot, null, recorder),
+    );
+
+    expect(reused.created).toBe(false);
+    expect(await readGit(reused.cwd, ["rev-parse", "HEAD"])).toBe(initialHead);
+    const lockOps = operations.filter((op) => op.metadata?.reason === "git_index_locked");
+    expect(lockOps).toHaveLength(1);
+    expect(lockOps[0]).toMatchObject({
+      phase: "worktree_prepare",
+      metadata: { indexLockPath, status: "taken_during_reset" },
+      result: { status: "succeeded" },
+    });
+  });
+
+  it("still fails setup when the base refresh reset fails for another reason", async () => {
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
+
+    await realizeWorktreeForTest(repoRoot, null);
+    await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
+
+    const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+    await expect(
+      withGitResetShim(
+        `  echo "fatal: simulated reset failure" >&2; exit 128`,
+        () => realizeWorktreeForTest(repoRoot, null, recorder),
+      ),
+    ).rejects.toThrow("simulated reset failure");
+    expect(operations.some((op) => op.metadata?.reason === "git_index_locked")).toBe(false);
   });
 
   it("bases a fresh worktree on a remote-only branch supplied as fix/foo", async () => {
