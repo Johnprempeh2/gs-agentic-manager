@@ -139,6 +139,7 @@ struct DecisionsView: View {
             onAction: { action in handle(action, on: decision) },
             onOpen: { open(decision.card.task?.href) }
         )
+        .contextMenu { AskAboutButton(AskAbout.decision(decision)) }
     }
 
     /// Leading full swipe decides (when nothing needs typing); trailing is Not now.

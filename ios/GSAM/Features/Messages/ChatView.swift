@@ -12,6 +12,8 @@ struct ChatView: View {
     var dictates = false
     /// Starts dictating as soon as the chat shows (a long press on the Ask bar).
     var listensOnAppear = false
+    /// Brings the keyboard up as the chat shows (a draft to add to).
+    var focusesOnAppear = false
     @FocusState private var composerFocused: Bool
     @State private var sentCount = 0
     /// Replies written on the iPhone for the agent's last message, when it can.
@@ -169,7 +171,15 @@ struct ChatView: View {
         } message: {
             Text(dictation.error ?? "")
         }
-        .task { if listensOnAppear { dictate() } }
+        .task {
+            if listensOnAppear {
+                dictate()
+            } else if focusesOnAppear {
+                // After the sheet settles, or the focus is dropped.
+                try? await Task.sleep(for: .milliseconds(350))
+                composerFocused = true
+            }
+        }
         .onDisappear { dictation.stop() }
         // Typing takes over from the voice.
         .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }

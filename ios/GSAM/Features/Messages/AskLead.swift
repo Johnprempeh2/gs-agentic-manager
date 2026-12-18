@@ -72,18 +72,21 @@ struct AskLeadSheet: View {
     @Environment(\.dismiss) private var dismiss
     let showsCompany: Bool
     let listening: Bool
+    /// The keyboard comes up with the draft, ready to add to it.
+    let focused: Bool
 
-    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "", listening: Bool = false) {
+    init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "", listening: Bool = false, focused: Bool = false) {
         let model = ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded)
         model.draft = draft
         _model = State(initialValue: model)
         showsCompany = session.companies.count > 1
         self.listening = listening
+        self.focused = focused
     }
 
     var body: some View {
         NavigationStack {
-            ChatView(model: model, showsCompany: showsCompany, dictates: true, listensOnAppear: listening)
+            ChatView(model: model, showsCompany: showsCompany, dictates: true, listensOnAppear: listening, focusesOnAppear: focused)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", systemImage: "xmark") { dismiss() }

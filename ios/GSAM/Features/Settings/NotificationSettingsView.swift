@@ -49,6 +49,11 @@ struct NotificationSettingsView: View {
     @State private var saveError: String?
     @State private var testNote: String?
     @AppStorage(LiveActivityController.enabledKey) private var liveActivity = true
+    @AppStorage(DailyRhythm.Slot.morning.onKey) private var morningOn = false
+    @AppStorage(DailyRhythm.Slot.morning.minutesKey) private var morningMinutes = DailyRhythm.Slot.morning.defaultMinutes
+    @AppStorage(DailyRhythm.Slot.evening.onKey) private var eveningOn = false
+    @AppStorage(DailyRhythm.Slot.evening.minutesKey) private var eveningMinutes = DailyRhythm.Slot.evening.defaultMinutes
+    @State private var rhythmNote: String?
 
     var body: some View {
         Form {
@@ -68,6 +73,20 @@ struct NotificationSettingsView: View {
             case let .loaded(p):
                 form(p)
             }
+            Section {
+                Toggle(isOn: $morningOn) { Label("Morning briefing", systemImage: "sunrise") }
+                    .tint(GS.primary)
+                if morningOn { timePicker($morningMinutes) }
+                Toggle(isOn: $eveningOn) { Label("Evening wrap", systemImage: "sunset") }
+                    .tint(GS.primary)
+                if eveningOn { timePicker($eveningMinutes) }
+            } header: {
+                Text("Daily rhythm")
+            } footer: {
+                Text(rhythmNote ?? "On weekdays. The morning one plays your briefing; the evening one opens Today. On this phone only.")
+            }
+            // Each change (and a time picked) rebuilds the alerts; same identifiers, so never twice.
+            .task(id: "\(morningOn) \(morningMinutes) \(eveningOn) \(eveningMinutes)") { await updateRhythm() }
             Section {
                 Toggle(isOn: $liveActivity) {
                     Label("Show agents on the Lock Screen", systemImage: "sparkles")
@@ -176,6 +195,36 @@ struct NotificationSettingsView: View {
         Picker(title, selection: Binding(get: { value }, set: { save([key: $0]) })) {
             ForEach(0..<24, id: \.self) { Text(Self.hourLabel($0)).tag($0) }
         }
+    }
+
+    /// A time of day kept as minutes after midnight.
+    private func timePicker(_ minutes: Binding<Int>) -> some View {
+        DatePicker("At", selection: Binding(
+            get: { Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date() },
+            set: {
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: $0)
+                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            }
+        ), displayedComponents: .hourAndMinute)
+    }
+
+    /// Asks for notifications the first time one is turned on; without them both go off.
+    private func updateRhythm() async {
+        if morningOn || eveningOn {
+            var status = await DecisionAlerts.permission()
+            if status == .notDetermined {
+                _ = await DecisionAlerts.requestPermission()
+                status = await DecisionAlerts.permission()
+            }
+            guard status == .authorized || status == .provisional || status == .ephemeral else {
+                morningOn = false
+                eveningOn = false
+                rhythmNote = "Notifications are off for GSAM. Turn them on in the Settings app to use these."
+                return
+            }
+            rhythmNote = nil
+        }
+        await DailyRhythm.reschedule()
     }
 
     static func hourLabel(_ hour: Int) -> String {

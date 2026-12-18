@@ -739,6 +739,7 @@ struct WSProjectsView: View {
                             WSProjectRow(project: project)
                         }
                         .gsHidesDisclosure()
+                        .contextMenu { AskAboutButton(AskAbout.project(WSLink(company: section.company, item: project))) }
                         .wsRow()
                     }
                 } header: {
@@ -993,6 +994,7 @@ struct WSGoalsView: View {
                             WSGoalRow(goal: goal)
                         }
                         .gsHidesDisclosure()
+                        .contextMenu { AskAboutButton(AskAbout.goal(WSLink(company: section.company, item: goal))) }
                         .wsRow()
                     }
                 } header: {
