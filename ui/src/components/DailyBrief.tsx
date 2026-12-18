@@ -5,7 +5,7 @@ import { dailyBriefApi } from "../api/notificationPreferences";
 import { useCompany } from "../context/CompanyContext";
 import { openAskEverestDraft } from "../lib/ask-everest-events";
 import { Link } from "@/lib/router";
-import { cn } from "@/lib/utils";
+import { cn, formatClockTime, formatWeekdayShortDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
@@ -13,10 +13,10 @@ const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 /** "today at 08:15", "yesterday at 18:00" or "Tue 15 Dec at 18:00", on the person's own clock. */
 export function sinceLabel(since: string, now = new Date()): string {
   const at = new Date(since);
-  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const time = formatClockTime(at);
   if (sameDay(at, now)) return `today at ${time}`;
   if (sameDay(at, new Date(now.getTime() - 24 * 60 * 60 * 1000))) return `yesterday at ${time}`;
-  return `${at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} at ${time}`;
+  return `${formatWeekdayShortDate(at)} at ${time}`;
 }
 
 /** What "Catch me up" puts in Everest's box. */
