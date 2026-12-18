@@ -73,7 +73,7 @@ struct ChatCatchUpCard: View {
     private func card(_ summary: ChatSummary?, done: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Catch up", systemImage: "sparkles")
+                Label("Catch me up", systemImage: "sparkles")
                     .font(GS.font(.subheadline, .bold))
                     .foregroundStyle(GS.primary)
                 Spacer()
@@ -123,7 +123,7 @@ struct ChatCatchUpCard: View {
         .padding(.top, 6)
         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Catch up")
+        .accessibilityLabel("Catch me up")
     }
 }
 
