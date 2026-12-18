@@ -1,8 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BetterAuthOptions } from "better-auth";
 import { getCookies } from "better-auth/cookies";
 import {
+  AUTH_CLIENT_IP_HEADER,
   buildBetterAuthAdvancedOptions,
+  createBetterAuthHandler,
+  normalizeClientIpForBetterAuth,
+  resolveBetterAuthSession,
   buildBetterAuthRateLimitOptions,
   deriveAuthCookiePrefix,
   deriveAuthTrustedOrigins,
@@ -259,5 +263,42 @@ describe("Better Auth cookie scoping", () => {
     ]));
     expect(trustedOrigins).not.toContain("https://board.example.test:3100");
     expect(trustedOrigins).not.toContain("http://board.example.test:3100");
+  });
+});
+
+describe("Better Auth client IP (upstream #25885)", () => {
+  it("normalizes IPs and refuses non-IP values", () => {
+    expect(normalizeClientIpForBetterAuth("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(normalizeClientIpForBetterAuth("fe80::1%eth0")).toBe("fe80::1");
+    expect(normalizeClientIpForBetterAuth(" 2001:db8::1 ")).toBe("2001:db8::1");
+    expect(normalizeClientIpForBetterAuth("203.0.113.7, 198.51.100.1")).toBeNull();
+    expect(normalizeClientIpForBetterAuth("not-an-ip")).toBeNull();
+    expect(normalizeClientIpForBetterAuth(undefined)).toBeNull();
+  });
+
+  it("replaces a client-sent IP header with Express's req.ip on the auth handler", () => {
+    const handler = createBetterAuthHandler({ handler: async () => new Response(null, { status: 204 }) } as never);
+    const req = {
+      ip: "::ffff:198.51.100.4",
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { host: "board.example.test", [AUTH_CLIENT_IP_HEADER]: "10.9.9.9", "x-forwarded-for": "10.8.8.8" },
+      method: "GET",
+      url: "/api/auth/get-session",
+    };
+    const next = vi.fn();
+    handler(req as never, {} as never, next);
+    expect(req.headers[AUTH_CLIENT_IP_HEADER]).toBe("198.51.100.4");
+  });
+
+  it("sends the verified IP, not a client-sent one, when resolving a session", async () => {
+    const getSession = vi.fn(async () => null);
+    await resolveBetterAuthSession({ api: { getSession } } as never, {
+      ip: "203.0.113.20",
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { [AUTH_CLIENT_IP_HEADER]: "10.9.9.9", cookie: "a=b" },
+    } as never);
+    const headers = (getSession.mock.calls[0] as unknown as [{ headers: Headers }])[0].headers;
+    expect(headers.get(AUTH_CLIENT_IP_HEADER)).toBe("203.0.113.20");
+    expect(headers.get("cookie")).toBe("a=b");
   });
 });

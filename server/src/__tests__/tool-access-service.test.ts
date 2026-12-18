@@ -6352,6 +6352,14 @@ describeEmbeddedPostgres("tool access service", () => {
         },
       }),
     ).rejects.toMatchObject({ status: 403 });
+    // Same user, other session: a user-started flow is bound to its session
+    // (upstream #25885).
+    await expect(
+      service.completeVercelConnectCallback({
+        state: stateRow!.state,
+        actor: { ...actor, sessionId: "other-session" },
+      }),
+    ).rejects.toThrow("OAuth sign-in must be completed from the same authenticated session");
 
     await db
       .update(companyMemberships)

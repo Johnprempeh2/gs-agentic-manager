@@ -8,12 +8,14 @@ describe("span URL attribute scrubbing", () => {
       "http.url": "https://tenant.example.test/api/tools/oauth/callback?code=code-canary#frag",
       "url.full": "https://user:pass-canary@provider.example.test/token?access_token=token-canary",
       "url.query": "code=code-canary",
+      "url.fragment": "access_token=fragment-canary",
       "http.method": "GET",
     });
     expect(JSON.stringify(scrubbed)).not.toMatch(/canary/);
     expect(scrubbed["http.target"]).toBe("/api/tools/oauth/callback");
     expect(scrubbed["http.url"]).toBe("https://tenant.example.test/api/tools/oauth/callback");
     expect(scrubbed).not.toHaveProperty("url.query");
+    expect(scrubbed).not.toHaveProperty("url.fragment");
     expect(scrubbed["http.method"]).toBe("GET");
   });
 

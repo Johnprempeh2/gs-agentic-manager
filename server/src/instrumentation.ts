@@ -36,6 +36,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { checkExactPeerVersions } from "./peer-version-check.js";
+import { stripSecretBearingUrlParts } from "./credential-names.js";
 import { withUrlScrubbingExporter } from "./telemetry-url-scrub.js";
 
 export { checkExactPeerVersions } from "./peer-version-check.js";
@@ -446,6 +447,54 @@ export function resolveServiceVersion(
   return buildStamp || gitCommit || envVersion || "unknown";
 }
 
+const LIVE_SPAN_URL_KEYS = ["http.url", "http.target", "url.full", "url.original", "url.path"] as const;
+const LIVE_SPAN_DELETED_QUERY_KEYS = ["url.query", "url.fragment"] as const;
+
+type LiveSpanLike = { attributes?: Record<string, unknown>; setAttribute(name: string, value: string): unknown };
+
+/**
+ * Strips query strings and fragments (OAuth `?code=`, `?state=`) from a live
+ * HTTP span, so in-process span processors never see them either. The export
+ * wrapper (`withUrlScrubbingExporter`) stays as the backstop.
+ */
+export function scrubLiveSpanUrlAttributes(span: LiveSpanLike, requestUrl?: string): void {
+  const attrs = span.attributes;
+  if (!attrs || typeof attrs !== "object") return;
+  if (typeof requestUrl === "string" && requestUrl.length > 0 && "http.target" in attrs) {
+    const strippedTarget = stripSecretBearingUrlParts(requestUrl);
+    if (attrs["http.target"] !== strippedTarget) {
+      span.setAttribute("http.target", strippedTarget);
+      attrs["http.target"] = strippedTarget;
+    }
+  }
+  for (const key of LIVE_SPAN_URL_KEYS) {
+    const value = attrs[key];
+    if (typeof value !== "string") continue;
+    const stripped = stripSecretBearingUrlParts(value);
+    if (stripped !== value) {
+      span.setAttribute(key, stripped);
+      attrs[key] = stripped;
+    }
+  }
+  for (const key of LIVE_SPAN_DELETED_QUERY_KEYS) {
+    if (key in attrs) delete attrs[key];
+  }
+}
+
+export function buildHttpInstrumentationConfig(): {
+  requestHook: (span: LiveSpanLike, request: unknown) => void;
+} {
+  return {
+    requestHook(span, request) {
+      const requestUrl =
+        request && typeof request === "object" && typeof (request as { url?: unknown }).url === "string"
+          ? (request as { url: string }).url
+          : undefined;
+      scrubLiveSpanUrlAttributes(span, requestUrl);
+    },
+  };
+}
+
 async function bootstrapOtel(endpoint: string): Promise<void> {
   const { protocol, packageName: exporterPackage } = resolveProtocol();
 
@@ -506,8 +555,9 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
       // `SpanExporter` breaks the compile when the optional packages are
       // absent. Cast to `never` instead: `never` is assignable to
       // `SpanExporter` and needs no import.
-      // The wrapper exports span views with query strings removed from URL
-      // attributes (OAuth callback codes); recorded spans do not change.
+      // The wrapper exports span views with query strings and fragments
+      // removed from URL attributes (OAuth callback codes); the HTTP
+      // instrumentation's requestHook also scrubs live spans.
       traceExporter: withUrlScrubbingExporter((protocol === "grpc"
         ? new OTLPTraceExporter({ url: endpoint })
         : new OTLPTraceExporter()) as Parameters<typeof withUrlScrubbingExporter>[0]) as never,
@@ -517,6 +567,7 @@ async function bootstrapOtel(endpoint: string): Promise<void> {
           "@opentelemetry/instrumentation-fs": { enabled: false },
           "@opentelemetry/instrumentation-dns": { enabled: false },
           "@opentelemetry/instrumentation-net": { enabled: false },
+          "@opentelemetry/instrumentation-http": buildHttpInstrumentationConfig() as never,
         }),
       ],
     });

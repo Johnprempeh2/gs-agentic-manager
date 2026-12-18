@@ -1,5 +1,6 @@
 import type { Request, RequestHandler } from "express";
 import type { IncomingHttpHeaders } from "node:http";
+import { isIP } from "node:net";
 import { betterAuth, type Auth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { twoFactor } from "better-auth/plugins";
@@ -85,6 +86,21 @@ export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()
  * rate limit.
  */
 export const AUTH_CLIENT_IP_HEADER = "x-gsam-client-ip";
+
+/** A bare IP for Better Auth, or null (drops zone ids, unwraps IPv4-mapped IPv6). */
+export function normalizeClientIpForBetterAuth(rawIp: string | undefined | null): string | null {
+  if (typeof rawIp !== "string") return null;
+  let candidate = rawIp.trim();
+  const zoneIdx = candidate.indexOf("%");
+  if (zoneIdx > 0) candidate = candidate.slice(0, zoneIdx);
+  candidate = candidate.replace(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i, "$1");
+  return isIP(candidate) !== 0 ? candidate : null;
+}
+
+/** Express's proxy-validated client IP (TRUST_PROXY), never a raw X-Forwarded-For. */
+export function resolveVerifiedClientIpFromRequest(req: Pick<Request, "ip" | "socket">): string | null {
+  return normalizeClientIpForBetterAuth(req.ip) ?? normalizeClientIpForBetterAuth(req.socket?.remoteAddress);
+}
 
 /** The name an authenticator app shows next to the code. */
 export const TWO_FACTOR_ISSUER = "GSAM";
@@ -211,7 +227,12 @@ function headersFromNodeHeaders(rawHeaders: IncomingHttpHeaders): Headers {
 }
 
 function headersFromExpressRequest(req: Request): Headers {
-  return headersFromNodeHeaders(req.headers);
+  const headers = headersFromNodeHeaders(req.headers);
+  // Never trust a client-sent value; see AUTH_CLIENT_IP_HEADER.
+  headers.delete(AUTH_CLIENT_IP_HEADER);
+  const clientIp = resolveVerifiedClientIpFromRequest(req);
+  if (clientIp) headers.set(AUTH_CLIENT_IP_HEADER, clientIp);
+  return headers;
 }
 
 export function deriveAuthTrustedOrigins(config: Config, opts?: { listenPort?: number }): string[] {
@@ -446,8 +467,8 @@ export function createBetterAuthHandler(auth: BetterAuthHandlerTarget): RequestH
   return (req, res, next) => {
     // Never trust a client-sent value; see AUTH_CLIENT_IP_HEADER.
     delete req.headers[AUTH_CLIENT_IP_HEADER];
-    const clientIp = req.ip ?? req.socket?.remoteAddress;
-    if (clientIp) req.headers[AUTH_CLIENT_IP_HEADER] = clientIp.replace(/^::ffff:/, "");
+    const clientIp = resolveVerifiedClientIpFromRequest(req);
+    if (clientIp) req.headers[AUTH_CLIENT_IP_HEADER] = clientIp;
     void Promise.resolve(handler(req, res)).catch(next);
   };
 }

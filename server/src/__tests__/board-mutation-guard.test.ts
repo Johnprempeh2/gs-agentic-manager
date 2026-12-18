@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
-import { boardMutationGuard } from "../middleware/board-mutation-guard.js";
+import { boardMutationGuard, trustedWebSocketUpgradeOrigin } from "../middleware/board-mutation-guard.js";
 
 function createApp(
   actorType: "board" | "agent",
@@ -158,5 +158,70 @@ describe("boardMutationGuard", () => {
 
     expect(next).toHaveBeenCalledOnce();
     expect(res.status).not.toHaveBeenCalled();
+  });
+});
+
+describe("boardMutationGuard in HTTPS deployments (upstream #25885)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects dev and cleartext origins when GSAM_PUBLIC_URL is HTTPS", async () => {
+    vi.stubEnv("GSAM_PUBLIC_URL", "https://board.example.test");
+    const app = createApp("board");
+    for (const origin of ["http://localhost:3100", "http://board.example.test"]) {
+      const res = await request(app).post("/mutate").set("Host", "board.example.test").set("Origin", origin).send({});
+      expect(res.status, origin).toBe(403);
+    }
+    const ok = await request(app)
+      .post("/mutate")
+      .set("Host", "board.example.test")
+      .set("Origin", "https://board.example.test")
+      .send({});
+    expect(ok.status).toBe(204);
+  });
+
+  it("rejects a cleartext origin when a trusted proxy forwards https", async () => {
+    const app = createApp("board");
+    app.set("trust proxy", "loopback");
+    const res = await request(app)
+      .post("/mutate")
+      .set("Host", "board.example.test")
+      .set("X-Forwarded-Proto", "https")
+      .set("Origin", "http://board.example.test")
+      .send({});
+    expect(res.status).toBe(403);
+  });
+
+  it("trusts dev origins only for a loopback host", async () => {
+    const app = createApp("board");
+    const loopback = await request(app).post("/mutate").set("Host", "127.0.0.1:3100").set("Origin", "http://localhost:3100").send({});
+    expect(loopback.status).toBe(204);
+    const remote = await request(app).post("/mutate").set("Host", "board.example.test").set("Origin", "http://localhost:3100").send({});
+    expect(remote.status).toBe(403);
+  });
+});
+
+describe("trustedWebSocketUpgradeOrigin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const upgrade = (headers: Record<string, string>, remoteAddress = "203.0.113.9") =>
+    ({ headers, socket: { remoteAddress } }) as never;
+
+  it("accepts a same-origin upgrade and rejects missing or cross-site origins", () => {
+    expect(trustedWebSocketUpgradeOrigin(upgrade({ host: "board.example.test", origin: "https://board.example.test" })))
+      .toBe("https://board.example.test");
+    expect(trustedWebSocketUpgradeOrigin(upgrade({ host: "board.example.test" }))).toBeNull();
+    expect(trustedWebSocketUpgradeOrigin(upgrade({ host: "board.example.test", origin: "https://evil.example" }))).toBeNull();
+  });
+
+  it("honours X-Forwarded-Host only from a TRUST_PROXY peer", () => {
+    const headers = { host: "internal:3100", "x-forwarded-host": "board.example.test", origin: "https://board.example.test" };
+    expect(trustedWebSocketUpgradeOrigin(upgrade(headers, "127.0.0.1"))).toBeNull();
+    vi.stubEnv("TRUST_PROXY", "loopback");
+    expect(trustedWebSocketUpgradeOrigin(upgrade(headers, "127.0.0.1"))).toBe("https://board.example.test");
+    expect(trustedWebSocketUpgradeOrigin(upgrade(headers, "203.0.113.9"))).toBeNull();
   });
 });

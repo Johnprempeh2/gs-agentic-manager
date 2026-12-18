@@ -15352,6 +15352,17 @@ export function toolAccessService(
           "OAuth callback user does not match the requested subject",
         );
       }
+      // A user-started flow must finish in the session that started it.
+      // Agent-started handoffs stay open to any session of the subject user.
+      if (
+        stateRow.createdByActorType === "user" &&
+        stateRow.createdBySessionId &&
+        actorBinding(actor).sessionId !== stateRow.createdBySessionId
+      ) {
+        throw forbidden(
+          "OAuth sign-in must be completed from the same authenticated session",
+        );
+      }
     } else {
       assertSameOAuthActor(stateRow, actor);
     }
