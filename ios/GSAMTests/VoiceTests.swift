@@ -33,6 +33,47 @@ import Testing
         #expect(detector.step(level: 0.03, at: 1.2, threshold: 0.05) == nil)
     }
 
+    /// John's call, 18 Dec 2026 (GRE-9115): after he spoke, steady room noise
+    /// above the old fixed quiet level kept the utterance open for good, so
+    /// nothing was sent for 36 s while the meter moved.
+    @Test func steadyNoiseAfterSpeechStillEndsTheUtterance() {
+        var detector = VoiceActivityDetector()
+        var clock: TimeInterval = 0
+        var events: [VoiceActivityDetector.Event] = []
+        func feed(seconds: TimeInterval, _ level: (Int) -> Float) {
+            let block = 2048.0 / 48_000
+            for index in 0 ..< Int(seconds / block) {
+                clock += block
+                if let event = detector.listen(level: level(index), at: clock, agentTalking: false, bargeInFactor: 2.5) { events.append(event) }
+            }
+        }
+        feed(seconds: 2) { _ in 0.003 }
+        // Words with short gaps between them: one utterance, not cut early.
+        feed(seconds: 4) { $0 % 5 == 4 ? 0.005 : 0.08 }
+        #expect(events == [.start])
+        // A street or a car: louder than a quiet room, quieter than speech.
+        feed(seconds: 8) { _ in 0.03 }
+        #expect(events == [.start, .end])
+        #expect(detector.threshold > 0.03)
+    }
+
+    @Test func anUtteranceIsSentAfterFifteenSecondsWhateverTheRoom() {
+        var detector = VoiceActivityDetector()
+        #expect(detector.step(level: 0.2, at: 0) == nil)
+        #expect(detector.step(level: 0.2, at: 0.2) == .start)
+        #expect(detector.step(level: 0.2, at: 15) == nil)
+        #expect(detector.step(level: 0.2, at: 15.2) == .end)
+    }
+
+    /// The agent's own echo or a cough must not cut it off (GRE-9115).
+    @Test func talkingOverTheAgentNeedsAFewHundredMilliseconds() {
+        var detector = VoiceActivityDetector()
+        _ = detector.listen(level: 0.003, at: 0, agentTalking: true, bargeInFactor: 2.5)
+        #expect(detector.listen(level: 0.2, at: 0.1, agentTalking: true, bargeInFactor: 2.5) == nil)
+        #expect(detector.listen(level: 0.2, at: 0.3, agentTalking: true, bargeInFactor: 2.5) == nil)
+        #expect(detector.listen(level: 0.2, at: 0.41, agentTalking: true, bargeInFactor: 2.5) == .start)
+    }
+
     @Test func encodesSixteenKilohertzMonoWav() {
         let wav = WAV.encode([Float](repeating: 0.5, count: 48_000), inputRate: 48_000)
         #expect(wav.count == 44 + 16_000 * 2)
@@ -142,6 +183,43 @@ import Testing
         #expect(transport.sent.last?.httpMethod == "DELETE")
     }
 
+    /// John, 18 Dec 2026 (GRE-9115): one barge-in cancelled three turns, so
+    /// questions he had already asked were never answered.
+    @Test func talkingOverAnAnswerKeepsTheQuestionsNotYetAnswered() async throws {
+        transport.on("POST /api/companies/c1/voice-calls", json: #"{"callId":"call1"}"#, status: 201)
+        transport.on("POST /api/voice-calls/call1/turns",
+            .init(body: #"{"type":"done"}"#),
+            .init(body: """
+            {"type":"heard","text":"What is Dave's project?"}
+            {"type":"say","seq":0,"text":"Let me look.","audio":"AAEC","contentType":"audio/wav","answerId":"a1"}
+            {"type":"done"}
+            """),
+            .init(body: """
+            {"type":"heard","text":"Can you hear me?"}
+            {"type":"say","seq":0,"text":"Yes, I can.","audio":"AAEC","contentType":"audio/wav","answerId":"a2"}
+            {"type":"done"}
+            """, delay: .milliseconds(300)))
+        transport.on("/played", .init(status: 204, body: ""))
+        transport.on("DELETE /api/voice-calls/call1", .init(status: 204, body: ""))
+        let audio = FakeCallAudio()
+        audio.holdPlays = 1
+        let engine = VoiceCallEngine(client: client, companyId: "c1", agentId: "ag1", audio: audio)
+        await engine.start()
+        try await waitUntil { engine.phase == .listening }
+
+        engine.runTurn(Data(repeating: 1, count: 2000))
+        try await waitUntil { audio.holding }
+        // Asked while the first answer plays; the server answers it next.
+        engine.runTurn(Data(repeating: 2, count: 2000))
+        engine.speechStarted(agentWasTalking: true)
+        #expect(audio.playbackStops == 1)
+
+        try await waitUntil { engine.reply == "Yes, I can." && engine.phase == .listening }
+        #expect(engine.heard == "Can you hear me?")
+        #expect(audio.played == 2)
+        await engine.hangUp()
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0 ..< 200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(condition())
@@ -156,14 +234,35 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
     var played: Int { lock.withLock { _played } }
     var playbackStops: Int { lock.withLock { _stops } }
     var stopped: Bool { lock.withLock { _stopped } }
+    /// The first this many clips play until playback is stopped.
+    var holdPlays: Int {
+        get { lock.withLock { _holdPlays } }
+        set { lock.withLock { _holdPlays = newValue } }
+    }
+    var holding: Bool { lock.withLock { held != nil } }
+    private var _holdPlays = 0
+    private var held: CheckedContinuation<Bool, Never>?
 
     func requestPermission() async -> Bool { true }
     func start(onSpeechStart: @escaping @Sendable (Bool) -> Void, onUtterance: @escaping @Sendable (Data) -> Void) throws {}
     func play(_ audio: Data, contentType: String?) async -> Bool {
-        lock.withLock { _played += 1 }
-        return true
+        let hold = lock.withLock { () -> Bool in
+            _played += 1
+            guard _holdPlays > 0 else { return false }
+            _holdPlays -= 1
+            return true
+        }
+        guard hold else { return true }
+        return await withCheckedContinuation { continuation in lock.withLock { held = continuation } }
     }
-    func stopPlayback() { lock.withLock { _stops += 1 } }
+    func stopPlayback() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            _stops += 1
+            defer { held = nil }
+            return held
+        }
+        continuation?.resume(returning: false)
+    }
     func setAgentTalking(_ talking: Bool) {}
     func setMuted(_ muted: Bool) {}
     func stop() { lock.withLock { _stopped = true } }
@@ -262,7 +361,9 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
     @Test func thresholdFollowsTheRoomWithinLimits() {
         #expect(VoiceActivityDetector.threshold(noiseFloor: 0) == 0.006)
         #expect(abs(VoiceActivityDetector.threshold(noiseFloor: 0.003) - 0.0105) < 0.0001)
-        #expect(VoiceActivityDetector.threshold(noiseFloor: 0.5) == 0.02)
+        #expect(VoiceActivityDetector.threshold(noiseFloor: 0.01) == 0.02)
+        // A loud room: above the noise, so a pause can end a turn.
+        #expect(abs(VoiceActivityDetector.threshold(noiseFloor: 0.05) - 0.08) < 0.0001)
     }
 
     /// The real engine on the simulator: two clips back to back both play to
