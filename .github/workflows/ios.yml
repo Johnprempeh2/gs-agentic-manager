@@ -31,6 +31,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Three jobs run side by side on separate Macs (GSAM iPhone ticket #1):
+  # tests (~9 min), the unsigned Release build (~4 min) and the screenshots
+  # (~5 min build + ~3 min of shots). One after another they took ~21 min.
   test:
     name: Build and test (iPhone simulator)
     # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
@@ -78,10 +81,31 @@ jobs:
           grep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300
           exit $status
 
-      - name: Release build for a device (unsigned)
-        # Catches what only a TestFlight build would hit: the app icon,
-        # the merged Info.plist and whole-module Release compilation.
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: |
+            ios/build/TestResults.xcresult
+            ios/build/xcodebuild.log
+          if-no-files-found: ignore
+
+  release:
+    name: Release build for a device (unsigned)
+    # Catches what only a TestFlight build would hit: the app icon,
+    # the merged Info.plist and whole-module Release compilation.
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release build
         run: |
+          mkdir -p build
           set +e
           xcodebuild build \
             -project GSAM.xcodeproj \
@@ -95,25 +119,70 @@ jobs:
           grep -E "error:|warning:|\*\* " build/release.log | tail -200
           exit $status
 
-      - name: Screenshots (light and dark)
+  screenshots:
+    name: Screenshots (light and dark)
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick two iPhone simulators
+        id: sim
+        run: |
+          ids=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+"))] | map(.udid) | .[-2:] | join(" ")')
+          set -- $ids
+          if [ $# -lt 1 ]; then
+            echo "No iPhone simulator found" >&2
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "light=$1" >> "$GITHUB_OUTPUT"
+          echo "dark=${2:-$1}" >> "$GITHUB_OUTPUT"
+
+      - name: Build for the simulator
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild build \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -destination "id=${{ steps.sim.outputs.light }}" \
+            -derivedDataPath build \
+            > build/screens.log 2>&1
+          status=$?
+          grep -E "error:|\*\* " build/screens.log | tail -100
+          exit $status
+
+      - name: Take screenshots
         run: |
           set -euo pipefail
-          udid="${{ steps.sim.outputs.udid }}"
           app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
-          xcrun simctl boot "$udid" 2>/dev/null || true
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-          xcrun simctl install "$udid" "$app"
           mkdir -p screenshots
-          for appearance in light dark; do
+          shoot() {
+            udid=$1; appearance=$2
+            xcrun simctl boot "$udid" 2>/dev/null || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$udid" "$app"
             xcrun simctl ui "$udid" appearance "$appearance"
             for screen in signIn messages chat decisions triage answer tasks agents team blocked empty error; do
-              xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
               xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
               sleep 4
               xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
             done
-          done
+          }
+          light="${{ steps.sim.outputs.light }}"; dark="${{ steps.sim.outputs.dark }}"
+          if [ "$light" = "$dark" ]; then
+            shoot "$light" light; shoot "$dark" dark
+          else
+            shoot "$light" light & a=$!
+            shoot "$dark" dark & b=$!
+            wait $a; wait $b
+          fi
           ls -l screenshots
 
       - name: Upload screenshots
@@ -122,14 +191,4 @@ jobs:
         with:
           name: ios-screenshots
           path: ios/screenshots
-          if-no-files-found: ignore
-
-      - name: Upload test results
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-test-results
-          path: |
-            ios/build/TestResults.xcresult
-            ios/build/xcodebuild.log
           if-no-files-found: ignore
