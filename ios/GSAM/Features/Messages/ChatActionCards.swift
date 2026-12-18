@@ -73,8 +73,12 @@ struct ChatDecisionReceipt: View {
 struct ChatLinkCardView: View {
     let link: ChatLink
     let onOpen: () -> Void
+    @Environment(\.gsamClient) private var client
+    /// The task's title, once the session's cache has it.
+    @State private var known: TaskTitles.Entry?
 
     var body: some View {
+        let shown = link.shown(known ?? link.taskRef.flatMap { client?.taskTitles.entry($0) })
         Button(action: onOpen) {
             HStack(spacing: 12) {
                 Image(systemName: link.symbol)
@@ -83,14 +87,16 @@ struct ChatLinkCardView: View {
                     .frame(width: 36, height: 36)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GS.limeWash))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(link.title)
+                    Text(shown.title)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
                         .lineLimit(1)
-                    Text(link.subtitle)
-                        .font(GS.font(.caption))
-                        .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                    if !shown.subtitle.isEmpty {
+                        Text(shown.subtitle)
+                            .font(GS.font(.caption))
+                            .foregroundStyle(GS.mutedForeground)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -106,9 +112,13 @@ struct ChatLinkCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(link.title), \(link.subtitle)")
+        .accessibilityLabel(shown.subtitle.isEmpty ? shown.title : "\(shown.title), \(shown.subtitle)")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens in GSAM")
+        .task(id: link.taskRef) {
+            guard let ref = link.taskRef, let client else { return }
+            known = await client.taskTitles([ref])[ref]
+        }
     }
 }
 

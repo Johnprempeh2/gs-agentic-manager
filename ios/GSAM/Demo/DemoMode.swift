@@ -441,9 +441,11 @@ struct DemoTransport: HTTPTransport {
 
     private static var teamChats: String {
         """
-        [{"id":"tc1","identifier":"GRE-9001","kind":"group","title":"Ops room","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag3","name":"Ridge"}],
+        [{"id":"tc3","identifier":"GRE-9003","kind":"group","title":"GRE-4101","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag2","name":"Mica"}],
+          "lastMessageAt":"\(ago(5_400))","lastMessagePreview":"Option B is in the design system now.","lastMessageFromMe":false,"unreadCount":1,"muted":false},
+         {"id":"tc1","identifier":"GRE-9001","kind":"group","title":"Ops room","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag3","name":"Ridge"}],
           "lastMessageAt":"\(ago(86_400))","lastMessagePreview":"You can deploy after six.","lastMessageFromMe":false,"unreadCount":0,"muted":false},
-         {"id":"tc2","identifier":"GRE-9002","kind":"direct","title":"Ben Carter","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"}],
+         {"id":"tc2","identifier":"GRE-9002","kind":"direct","title":"Direct message","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"}],
           "lastMessageAt":"\(ago(172_800))","lastMessagePreview":"Thanks, I will look at the deck tomorrow.","lastMessageFromMe":false,"unreadCount":0,"muted":true}]
         """
     }
