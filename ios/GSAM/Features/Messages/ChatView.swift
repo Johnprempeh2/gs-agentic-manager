@@ -147,7 +147,8 @@ struct ChatView: View {
             }
             .animation(reduceMotion ? nil : .snappy, value: unseenReply)
         }
-        .safeAreaInset(edge: .bottom) { composer }
+        // The composer sits in the thread's centred column; a phone is narrower, so no change there.
+        .safeAreaInset(edge: .bottom) { composer.frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity) }
         .chatCatchUp(model)
         .navigationTitle(model.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
