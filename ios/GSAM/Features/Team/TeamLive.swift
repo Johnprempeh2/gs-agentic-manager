@@ -176,11 +176,12 @@ enum TeamLive {
     /// The ecosystem: the lead in the middle and the team around it in
     /// crews (builders, review and release, research...), each a loose
     /// cloud in its own slice of the circle, at its own distance. A
-    /// manager's reports join the manager's crew. Each agent keeps a
+    /// manager's reports join the manager's crew, and sit beside it and
+    /// beside who they work with (`links`), so lines stay short. Each agent keeps a
     /// `footprint` to itself, so any two are at least `spacing` apart and
     /// names never overlap, and crews keep a gap between them. The same
     /// team and `seed` always give the same map.
-    static func layout(_ members: [Agent], leadId: String?, in bounds: CGSize, spacing: CGFloat, margin: CGFloat, seed: UInt64 = 0) -> Layout {
+    static func layout(_ members: [Agent], leadId: String?, links: [Link] = [], in bounds: CGSize, spacing: CGFloat, margin: CGFloat, seed: UInt64 = 0) -> Layout {
         let chart = OrgChart.build(members, leadId: leadId)
         let ordered = (chart.tree + chart.unmanaged).map(\.member)
         guard let lead = ordered.first else { return Layout(size: bounds, center: CGPoint(x: bounds.width / 2, y: bounds.height / 2)) }
@@ -247,12 +248,53 @@ enum TeamLive {
             distance *= 0.92 + noise(crew.title + "/far", seed) * 0.16
             let hub = CGPoint(x: distance * cos(angle) / stretch, y: distance * sin(angle) * stretch)
             let turn = noise(crew.title, seed) * 2 * .pi
+            // Who each agent is tied to inside its crew: its manager, its
+            // reports and who it works with.
+            let entries = crews[crew] ?? []
+            let inCrew = Set(entries.map(\.member.id))
+            var ties: [String: Set<String>] = [:]
+            func tie(_ a: String, _ b: String) {
+                guard a != b, inCrew.contains(a), inCrew.contains(b) else { return }
+                ties[a, default: []].insert(b)
+                ties[b, default: []].insert(a)
+            }
+            for (member, _) in entries { if let boss = member.reportsTo { tie(boss, member.id) } }
+            for link in links { tie(link.from, link.to) }
+            // Each group together, breadth first from its head, out on the
+            // far side; then agents tied only to the lead, on the near side,
+            // where the lead's lines to them cross nothing.
+            var order: [String] = []
+            var seen = Set<String>()
+            for (member, _) in entries where ties[member.id] != nil && seen.insert(member.id).inserted {
+                var queue = [member.id]
+                while !queue.isEmpty {
+                    let id = queue.removeFirst()
+                    order.append(id)
+                    for next in (ties[id] ?? []).sorted() where seen.insert(next).inserted { queue.append(next) }
+                }
+            }
+            order += entries.map(\.member.id).filter { ties[$0] == nil }
+
             var ids: [String] = []
-            for (member, _) in crews[crew] ?? [] {
-                let nudge = CGPoint(x: (noise(member.id + "/x", seed) - 0.5) * spacing * 0.2, y: (noise(member.id + "/y", seed) - 0.5) * spacing * 0.2)
-                let point = spot(near: CGPoint(x: hub.x + nudge.x, y: hub.y + nudge.y), turn: turn, step: spacing * 0.3, size: box, crew: crew)
-                placed.append(Placed(id: member.id, point: point, size: box, crew: crew))
-                ids.append(member.id)
+            var spots: [String: CGPoint] = [:]
+            let hubLength = max(hypot(hub.x, hub.y), 1)
+            for id in order {
+                let nudge = CGPoint(x: (noise(id + "/x", seed) - 0.5) * spacing * 0.2, y: (noise(id + "/y", seed) - 0.5) * spacing * 0.2)
+                let shift = (ties[id] == nil ? -0.5 : 0.5) * spacing / hubLength
+                var near = CGPoint(x: hub.x * (1 + shift) + nudge.x, y: hub.y * (1 + shift) + nudge.y)
+                var outward = turn
+                // Next to its manager, or else someone it works with, a
+                // little further from the lead, so their line stays short.
+                let partner = byId[id]?.reportsTo.flatMap { spots[$0] } ?? ties[id]?.sorted().lazy.compactMap { spots[$0] }.first
+                if let partner {
+                    let length = max(hypot(partner.x, partner.y), 1)
+                    near = CGPoint(x: partner.x + partner.x / length * spacing * 0.8, y: partner.y + partner.y / length * spacing * 0.8)
+                    outward = atan2(partner.y, partner.x)
+                }
+                let point = spot(near: near, turn: outward, step: spacing * 0.3, size: box, crew: crew)
+                placed.append(Placed(id: id, point: point, size: box, crew: crew))
+                spots[id] = point
+                ids.append(id)
             }
             hubs.append((crew, ids))
         }
@@ -263,9 +305,19 @@ enum TeamLive {
             let spots = ids.compactMap { points[$0] }
             let center = CGPoint(x: spots.map(\.x).reduce(0, +) / CGFloat(spots.count), y: spots.map(\.y).reduce(0, +) / CGFloat(spots.count))
             let radius = (spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0) + spacing * 0.6
-            // The name goes above the crew, or the nearest free spot.
-            let top = (spots.map(\.y).min() ?? center.y) - (box.height + labelSize(spacing: spacing).height) / 2
-            let label = spot(near: CGPoint(x: center.x, y: top), turn: -.pi / 2, step: spacing * 0.15, size: labelSize(spacing: spacing), crew: nil)
+            // The name sits just outside the crew, on the side facing away
+            // from the lead: the first free spot out along that line, tilting
+            // a little either way if another crew is in the way.
+            let away = atan2(center.y, center.x)
+            let extent = spots.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0
+            var label = CGPoint(x: center.x + extent * cos(away), y: center.y + extent * sin(away))
+            search: for step in 0..<400 {
+                let distance = extent + CGFloat(step) * spacing * 0.05
+                for tilt: CGFloat in [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45] {
+                    let point = CGPoint(x: center.x + distance * cos(away + tilt), y: center.y + distance * sin(away + tilt))
+                    if fits(point, labelSize(spacing: spacing), nil) { label = point; break search }
+                }
+            }
             placed.append(Placed(id: "crew:\(crew.title)", point: label, size: labelSize(spacing: spacing), crew: nil))
             clusters.append(Cluster(crew: crew, members: ids, center: center, radius: radius, label: label))
         }
@@ -285,6 +337,17 @@ enum TeamLive {
             center: moved(.zero),
             clusters: clusters.map { Cluster(crew: $0.crew, members: $0.members, center: moved($0.center), radius: $0.radius, label: moved($0.label)) }
         )
+    }
+
+    /// The lines worth drawing: each manager's line to a report, and "works
+    /// together" lines inside a crew. Lines between crews run long and
+    /// tangle the middle, so they show only while one of the two is selected.
+    static func shown(_ links: [Link], in layout: Layout, selected: String?) -> [Link] {
+        let crews = Dictionary(layout.clusters.flatMap { cluster in cluster.members.map { ($0, cluster.crew) } }, uniquingKeysWith: { first, _ in first })
+        return links.filter { link in
+            link.kind == .manager || link.from == selected || link.to == selected
+                || (crews[link.from] != nil && crews[link.from] == crews[link.to])
+        }
     }
 
     /// A steady number in 0..<1 for a key: FNV-1a, then SplitMix64. Not
