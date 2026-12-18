@@ -94,11 +94,19 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
         let seconds: TimeInterval
     }
 
-    func run(companies: Int) async -> (phases: [Phase], peak: Int, log: [RecordingTransport.Entry]) {
+    /// The host app's window scene; right after a fresh simulator boot it can take a while to connect.
+    func windowScene(timeout: Duration = .seconds(30)) async throws -> UIWindowScene {
+        let deadline = ContinuousClock.now + timeout
+        func find() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+        while find() == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        return try #require(find(), "No window scene connected within \(timeout)")
+    }
+
+    func run(companies: Int) async throws -> (phases: [Phase], peak: Int, log: [RecordingTransport.Entry]) {
         let transport = RecordingTransport(DemoTransport(screen: .today), latency: Self.roundTrip)
         let session = session(transport, companies: companies)
         let store = SessionStore(tokenStore: InMemoryTokenStore(token: "demo"), transport: transport, defaults: .fresh)
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let scene = try await windowScene()
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: HomeView(store: store, session: session, tab: .today))
         window.makeKeyAndVisible()
@@ -123,20 +131,20 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
         return (phases, transport.maxInFlight, transport.entries)
     }
 
-    @Test func homeRequestsStayParallelAndDeduped() async {
-        _ = await run(companies: 1) // warm up: the first SwiftUI host is slow to draw
+    @Test func homeRequestsStayParallelAndDeduped() async throws {
+        _ = try await run(companies: 1) // warm up: the first SwiftUI host is slow to draw
         for companies in [1, 3] {
-            let (phases, peak, log) = await run(companies: companies)
+            let (phases, peak, log) = try await run(companies: companies)
             print("PERF ==== \(companies) compan\(companies == 1 ? "y" : "ies"), \(Self.roundTrip) round trip, peak in flight \(peak)")
             for phase in phases {
                 print(String(format: "PERF %@: %d requests, %.2f s to last answer, %d duplicate GETs", phase.name, phase.requests, phase.seconds, phase.duplicates.count))
                 for dupe in phase.duplicates { print("PERF   dup \(dupe)") }
             }
             for entry in log { print(String(format: "PERF   %.3f–%.3f %@", entry.start, entry.end ?? -1, entry.label)) }
-            let launch = phases[0]
+            let launch = try #require(phases.first)
             #expect(launch.duplicates.isEmpty, "Duplicate GETs at launch: \(launch.duplicates)")
             // Coming back to Today within the freshness window asks for nothing it already has.
-            #expect(phases.last!.requests <= 2)
+            #expect(try #require(phases.last).requests <= 2)
         }
     }
 }

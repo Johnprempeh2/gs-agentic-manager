@@ -172,8 +172,11 @@ import UIKit
         #expect(model.messages.first?.status == .sent)
         #expect(model.messages.first?.files.map(\.id) == ["att9"])
         #expect(model.messages.first?.voiceNote == nil)
-        let upload = try #require(transport.sent.last)
-        #expect(upload.url?.path() == "/api/companies/c1/issues/chat1/attachments")
+        // Find the upload by path: typing the draft pings "typing" in the
+        // background, and under load that ping can land after the upload.
+        let uploads = transport.sent.filter { $0.url?.path() == "/api/companies/c1/issues/chat1/attachments" }
+        #expect(uploads.count == 1)
+        let upload = try #require(uploads.first)
         #expect(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
         let form = String(decoding: upload.httpBody ?? Data(), as: UTF8.self)
         #expect(form.contains("name=\"issueCommentId\"\r\n\r\nm9\r\n"))
