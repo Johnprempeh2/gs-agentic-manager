@@ -194,40 +194,57 @@ struct TriageView: View {
     private var stack: some View {
         ZStack {
             ForEach(Array(deck[index ..< min(index + 2, deck.count)]).reversed()) { decision in
-                let isTop = decision.id == current?.id
-                TriageCard(decision: decision, showsCompany: session.companies.count > 1)
-                    .overlay { if isTop { dragTint.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) } }
-                    // The next card grows into place as the top one leaves.
-                    .scaleEffect(isTop ? 1 : 0.95 + 0.05 * progress)
-                    .offset(y: isTop ? 0 : 32 * (1 - progress))
-                    .opacity(isTop ? 1 : 0.7 + 0.3 * progress)
-                    .offset(isTop ? offset : .zero)
-                    .rotationEffect(.degrees(isTop && !reduceMotion ? Double(offset.width / 22) : 0))
-                    .simultaneousGesture(drag, including: isTop ? .all : .subviews)
-                    // A question opens all its answers from a tap anywhere on the card.
-                    .onTapGesture { if isTop && decision.card.answersOnTap { act(.yes) } }
-                    .allowsHitTesting(isTop)
-                    // The swipe as named actions: VoiceOver, Voice Control and Switch Control.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
-                    .accessibilityValue(decision.card.spokenDetail)
-                    .accessibilityInputLabels([decision.card.title])
-                    .accessibilityAddTraits(decision.card.answersOnTap ? .isButton : [])
-                    .accessibilityHint(decision.card.answersOnTap ? "Double tap to answer. Swipe up or down for actions" : "Swipe up or down for actions")
-                    .accessibilityAction { if decision.card.answersOnTap { act(.yes) } }
-                    .accessibilityActions {
-                        if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
-                        if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
-                        // Not now sends something; Skip only moves on, so it is never a visible second button.
-                        Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
-                    }
-                    .accessibilityFocused($focusedCard, equals: decision.id)
-                    .accessibilityHidden(!isTop)
-                    .transition(.opacity)
+                deckCard(decision, isTop: decision.id == current?.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: index) { focusedCard = current?.id }
+    }
+
+    // One card in the deck, split from `stack` and into a few steps so the
+    // compiler can type-check it in reasonable time (Xcode 26 gave up on it).
+    private func deckCard(_ decision: CompanyDecision, isTop: Bool) -> some View {
+        // The next card grows into place as the top one leaves.
+        let scale: CGFloat = isTop ? 1 : 0.95 + 0.05 * progress
+        let lift: CGFloat = isTop ? 0 : 32 * (1 - progress)
+        let fade: Double = isTop ? 1 : 0.7 + 0.3 * Double(progress)
+        let tilt: Double = isTop && !reduceMotion ? Double(offset.width / 22) : 0
+        let card = TriageCard(decision: decision, showsCompany: session.companies.count > 1)
+            .overlay { if isTop { dragTint.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) } }
+            .scaleEffect(scale)
+            .offset(y: lift)
+            .opacity(fade)
+            .offset(isTop ? offset : .zero)
+            .rotationEffect(.degrees(tilt))
+            .simultaneousGesture(drag, including: isTop ? .all : .subviews)
+            // A question opens all its answers from a tap anywhere on the card.
+            .onTapGesture { if isTop && decision.card.answersOnTap { act(.yes) } }
+            .allowsHitTesting(isTop)
+        return deckCardAccessibility(card, decision: decision, isTop: isTop)
+    }
+
+    /// The swipe as named actions: VoiceOver, Voice Control and Switch Control.
+    private func deckCardAccessibility(_ card: some View, decision: CompanyDecision, isTop: Bool) -> some View {
+        let answersOnTap: Bool = decision.card.answersOnTap
+        let company: String? = session.companies.count > 1 ? decision.company.name : nil
+        let hint: String = answersOnTap ? "Double tap to answer. Swipe up or down for actions" : "Swipe up or down for actions"
+        return card
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(decision.card.spokenSummary(company: company))
+            .accessibilityValue(decision.card.spokenDetail)
+            .accessibilityInputLabels([decision.card.title])
+            .accessibilityAddTraits(answersOnTap ? .isButton : [])
+            .accessibilityHint(hint)
+            .accessibilityAction { if answersOnTap { act(.yes) } }
+            .accessibilityActions {
+                if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
+                if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
+                // Not now sends something; Skip only moves on, so it is never a visible second button.
+                Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
+            }
+            .accessibilityFocused($focusedCard, equals: decision.id)
+            .accessibilityHidden(!isTop)
+            .transition(.opacity)
     }
 
     /// Emerald or lime towards yes, muted towards Not now, with the word, so
@@ -294,8 +311,7 @@ struct TriageView: View {
             .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
             if let main = labels.main, let primary = card?.primaryAction {
                 Button { act(.yes) } label: {
-                    Label(main, systemImage: primary.type == "review" ? "doc.text.magnifyingglass"
-                          : card?.answersOnTap == true || primary.input != nil ? "square.and.pencil" : "checkmark")
+                    Label(main, systemImage: primarySymbol(primary, answersOnTap: card?.answersOnTap == true))
                         .multilineTextAlignment(.center)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: 56)
@@ -308,6 +324,11 @@ struct TriageView: View {
         .gsGlass(cornerRadius: 28)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+    }
+
+    private func primarySymbol(_ primary: DecisionCardAction, answersOnTap: Bool) -> String {
+        if primary.type == "review" { return "doc.text.magnifyingglass" }
+        return answersOnTap || primary.input != nil ? "square.and.pencil" : "checkmark"
     }
 
     // MARK: Deciding
