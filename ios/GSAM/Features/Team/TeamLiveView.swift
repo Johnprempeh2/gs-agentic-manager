@@ -225,6 +225,7 @@ private struct TeamLiveMap: View {
     private struct LayoutKey: Equatable {
         let agents: [Agent]
         let leadId: String?
+        let links: [TeamLive.Link]
         let size: CGSize
         let spacing: CGFloat
     }
@@ -235,9 +236,9 @@ private struct TeamLiveMap: View {
             let fit = min(1, geo.size.width / max(layout.size.width, 1), geo.size.height / max(layout.size.height, 1))
             let scale = fit * zoom * pinch
             ZStack {
-                TeamLiveLinks(nodes: nodes, links: links, layout: layout)
+                TeamLiveLinks(nodes: nodes, links: TeamLive.shown(links, in: layout, selected: selected), layout: layout, spacing: spacing, selected: selected)
                 ForEach(layout.clusters) { cluster in
-                    TeamLiveCrewName(title: cluster.crew.title, width: TeamLive.labelSize(spacing: spacing).width)
+                    TeamLiveCrewName(title: cluster.crew.title, tint: cluster.crew.tint, width: TeamLive.labelSize(spacing: spacing).width)
                         .position(cluster.label)
                 }
                 ForEach(nodes) { node in
@@ -272,28 +273,29 @@ private struct TeamLiveMap: View {
                 }
             }
             .onTapGesture { selected = nil }
-            .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, size: geo.size, spacing: spacing), initial: true) { _, key in
+            .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, links: links, size: geo.size, spacing: spacing), initial: true) { _, key in
                 // The first map shows at once, already fitted; later changes glide.
                 var transaction = Transaction()
                 transaction.disablesAnimations = layout.points.isEmpty
                 withTransaction(transaction) {
-                    layout = TeamLive.layout(key.agents, leadId: key.leadId, in: key.size, spacing: key.spacing, margin: 76)
+                    layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, in: key.size, spacing: key.spacing, margin: 76)
                 }
             }
         }
     }
 }
 
-/// A crew's name, faint, above its cloud.
+/// A crew's name, in its tint, just outside its cloud.
 private struct TeamLiveCrewName: View {
     let title: String
+    let tint: Color
     let width: CGFloat
 
     var body: some View {
         Text(title.uppercased())
             .font(GS.font(.caption2, .semibold))
             .tracking(1.2)
-            .foregroundStyle(TeamLiveColors.emerald.opacity(0.55))
+            .foregroundStyle(tint.opacity(0.8))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(width: width)
@@ -303,25 +305,40 @@ private struct TeamLiveCrewName: View {
     }
 }
 
-/// A soft halo behind each crew, a line from each agent to its manager and
-/// a lighter dotted one between agents who work together. Lines bend a
-/// little, like threads. Drawn once per change, not per frame.
+extension TeamLive.Crew {
+    /// The crew's own hue from the avatar palette, so the map stays in the
+    /// app's colours: green builders, lime review, teal research, amber
+    /// client work, coral marketing, slate operations.
+    var tint: Color {
+        let index = [0, 1, 2, 3, 5, 4][rawValue]
+        let hue = AvatarTint.palette[index]
+        return Color(uiColor: GS.dynamicUI(light: hue.lightInk, dark: hue.darkInk))
+    }
+}
+
+/// A soft cloud of its tint behind each crew, a line from each agent to its
+/// manager and a lighter dotted one between agents who work together. Lines
+/// bend a little, like threads. Drawn once per change, not per frame.
 private struct TeamLiveLinks: View {
     let nodes: [TeamLiveNode]
     let links: [TeamLive.Link]
     let layout: TeamLive.Layout
+    let spacing: CGFloat
+    let selected: String?
 
     var body: some View {
         Canvas { context, _ in
+            // One blurred shape round each crew's agents: a shared tint, not a ring.
+            let reach = spacing * 0.6
             for cluster in layout.clusters {
-                let rect = CGRect(x: cluster.center.x - cluster.radius, y: cluster.center.y - cluster.radius, width: cluster.radius * 2, height: cluster.radius * 2)
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .radialGradient(
-                        Gradient(colors: [TeamLiveColors.emerald.opacity(0.07), TeamLiveColors.emerald.opacity(0)]),
-                        center: cluster.center, startRadius: 0, endRadius: cluster.radius
-                    )
-                )
+                var cloud = Path()
+                for point in cluster.members.compactMap({ layout.points[$0] }) {
+                    cloud.addEllipse(in: CGRect(x: point.x - reach, y: point.y - reach, width: reach * 2, height: reach * 2))
+                }
+                context.drawLayer { layer in
+                    layer.addFilter(.blur(radius: spacing * 0.22))
+                    layer.fill(cloud, with: .color(cluster.crew.tint.opacity(0.13)))
+                }
             }
             let working = Set(nodes.filter { $0.activity == .working }.map(\.id))
             for link in links {
@@ -338,7 +355,7 @@ private struct TeamLiveLinks: View {
                         lineWidth: live ? 1.4 : 1
                     )
                 case .together:
-                    let live = working.contains(link.from) && working.contains(link.to)
+                    let live = (working.contains(link.from) && working.contains(link.to)) || link.from == selected || link.to == selected
                     context.stroke(
                         thread(from, to, bend: 0.18),
                         with: .color(live ? TeamLiveColors.emerald.opacity(0.4) : .white.opacity(0.16)),

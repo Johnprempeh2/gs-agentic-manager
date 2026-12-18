@@ -73,7 +73,7 @@ struct ChatAttachButton: View {
             Image(systemName: "paperclip")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(GS.mutedForeground)
-                .frame(width: 36, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Attach a photo, file or voice note")

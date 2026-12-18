@@ -1,19 +1,11 @@
 import SwiftUI
 
-/// "Seen 10:42" under John's last message, then the typing bubble where the
-/// next reply will appear.
+/// The typing bubble where the next reply will appear. ("Seen" sits beside
+/// the time under your last bubble.)
 struct ChatPresenceRows: View {
     let model: ChatModel
 
     var body: some View {
-        if let seen = model.seenLabel {
-            Text(seen)
-                .font(GS.font(size: 11, .semibold, relativeTo: .caption2))
-                .foregroundStyle(GS.mutedForeground)
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, -4)
-        }
         if !model.typingNames.isEmpty {
             TypingBubble(names: model.typingNames, showsNames: model.conversation.kind != .agent)
                 .padding(.top, 6)

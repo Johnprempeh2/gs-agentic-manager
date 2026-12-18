@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 71, symbol: "bubble.left.and.bubble.right", title: "A tidier chat",
+              detail: "Roomier bubbles, links that wrap, and one big mic or send button.", link: .link(.messages)),
         Entry(build: 67, symbol: "person.3.sequence", title: "See your team in crews",
               detail: "Team live groups agents by the work they do, with names you can read.", link: nil),
         Entry(build: 67, symbol: "hand.tap", title: "Tap a question to answer it",

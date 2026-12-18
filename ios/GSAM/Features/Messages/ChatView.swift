@@ -29,6 +29,8 @@ struct ChatView: View {
     @State private var link: AppLink?
     @State private var recorder = VoiceNoteRecorder()
     @State private var dictation = Dictation()
+    /// The chat's width, so a bubble never runs edge to edge.
+    @State private var width: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -74,12 +76,16 @@ struct ChatView: View {
                         showsAuthor: !message.fromMe && startsRun,
                         startsRun: startsRun,
                         endsRun: ChatRun.ends(message, before: next),
+                        // "Seen" joins the last bubble's time, not a line of its own.
+                        seen: next == nil ? model.seenLabel : nil,
+                        maxWidth: ChatLayout.bubbleMaxWidth(in: width),
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         issuePrefixes: model.issuePrefixes,
                         onRetry: { Task { await model.retry(message) } },
                         onSendNow: { Task { await model.sendNow() } },
                         onDelete: { model.deleteQueued(message) }
                     )
+                    .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
                     .id(message.id)
                     // Yours rises from the composer, replies rise and fade in.
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
@@ -93,6 +99,9 @@ struct ChatView: View {
             .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
         }
         .defaultScrollAnchor(header == nil ? .bottom : .top)
+        // The newest message stays in view as the keyboard rises or the composer grows.
+        .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
         .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -173,6 +182,9 @@ struct ChatView: View {
             Text(dictation.error ?? "")
         }
         .task {
+            #if DEBUG
+            if let draft = DemoMode.chatDraft { DemoMode.chatDraft = nil; model.draft = draft }
+            #endif
             if listensOnAppear {
                 dictate()
             } else if focusesOnAppear {
@@ -247,7 +259,7 @@ struct ChatView: View {
     private var headerSubtitle: String {
         if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
         let what: String = switch model.conversation.kind {
-        case .agent: model.conversation.isWorking ? "Working now" : "Agent"
+        case .agent: model.conversation.isWorking ? "Working now" : "Idle"
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -298,6 +310,12 @@ struct ChatView: View {
             }
             composerCard
         }
+        // A solid band under the composer, so messages fade out behind it
+        // instead of showing through around the card.
+        .background {
+            LinearGradient(stops: [.init(color: GS.background.opacity(0), location: 0), .init(color: GS.background, location: 0.3)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+        }
         .animation(.snappy, value: showsQuickReplies)
         .animation(.snappy, value: model.pending.count)
         .task(id: model.messages.last?.id) {
@@ -319,13 +337,15 @@ struct ChatView: View {
                 typingRow
             }
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
-        .shadow(color: Color(red: 18 / 255, green: 32 / 255, blue: 24 / 255).opacity(0.18), radius: 24, y: 12)
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous).strokeBorder(GS.border))
+        // Black, so it lifts the card in light mode and adds no halo in dark.
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .animation(.snappy, value: model.canSend)
     }
 
     @ViewBuilder
@@ -338,35 +358,43 @@ struct ChatView: View {
         }
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
-            .lineLimit(1 ... 6)
+            // Grows to five lines, then scrolls, as in Messages.
+            .lineLimit(1 ... 5)
             .focused($composerFocused)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 4)
             .padding(.vertical, 11)
         // The mic dictates into the message in every chat (John, 17 Dec 2026).
+        // As in Messages, an empty box shows the mic and a typed one shows Send.
         if !model.canSend || dictation.isListening {
             Button { dictation.isListening ? dictation.stop() : dictate() } label: {
-                Image(systemName: dictation.isListening ? "stop.circle.fill" : "mic.fill")
+                Image(systemName: dictation.isListening ? "stop.fill" : "mic.fill")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(dictation.isListening ? GS.destructive : GS.primary)
                     .symbolEffect(.pulse, isActive: dictation.isListening)
                     .frame(width: 44, height: 44)
+                    .background(Circle().fill((dictation.isListening ? GS.destructive : GS.primary).opacity(0.12)))
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
         }
-        Button {
-            dictation.stop()
-            sentCount += 1
-            Task { await model.send() }
-        } label: {
-            Image(systemName: "arrow.up")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(model.canSend ? GS.primaryForeground : GS.mutedForeground)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(model.canSend ? GS.primary : GS.muted))
+        if model.canSend {
+            Button {
+                dictation.stop()
+                sentCount += 1
+                Task { await model.send() }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(GS.primaryForeground)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(GS.primary))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Send")
+            .transition(.scale.combined(with: .opacity))
         }
-        .disabled(!model.canSend)
-        .accessibilityLabel("Send")
-        .opacity(model.canSend ? 1 : 0.35)
     }
 }
 
@@ -383,6 +411,10 @@ struct MessageBubble: View {
     let showsAuthor: Bool
     var startsRun = true
     let endsRun: Bool
+    /// "Seen 10:42" for your last message, beside its time.
+    var seen: String? = nil
+    /// The widest a bubble may be; the rest of the row stays empty.
+    var maxWidth: CGFloat = .infinity
     /// The sender's gem beside their name (agent chats).
     var authorAvatarPath: String? = nil
     /// Company prefixes whose task ids ("GRE-12") become links.
@@ -415,38 +447,36 @@ struct MessageBubble: View {
                         .font(GS.font(size: 14, .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                 }
-                .padding(.top, 10)
             }
-            HStack {
-                if message.fromMe { Spacer(minLength: 40) }
-                VStack(alignment: .leading, spacing: 4) {
-                    if let note = message.voiceNote {
-                        VoiceNoteRow(attachment: note, fromMe: message.fromMe)
-                    }
-                    if !message.files.isEmpty {
-                        MessageAttachments(files: message.files, fromMe: message.fromMe)
-                    }
-                    Text(Self.render(message.body, issuePrefixes: issuePrefixes))
-                        .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
-                        .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
-                        .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
-                        .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                if let note = message.voiceNote {
+                    VoiceNoteRow(attachment: note, fromMe: message.fromMe)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(shape.fill(message.fromMe ? GS.bubbleOut : GS.bubbleIn))
-                .overlay {
-                    if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
+                if !message.files.isEmpty {
+                    MessageAttachments(files: message.files, fromMe: message.fromMe)
                 }
-                .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
-                .contextMenu {
-                    if message.status.isInOutbox {
-                        if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
-                        Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
-                    }
-                }
-                if !message.fromMe { Spacer(minLength: 40) }
+                Text(Self.render(message.body, issuePrefixes: issuePrefixes))
+                    .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
+                    .foregroundStyle(message.fromMe ? GS.bubbleOutText : GS.foreground)
+                    .tint(message.fromMe ? GS.bubbleOutText : GS.primary)
+                    .textSelection(.enabled)
+                    // Long messages and links wrap; never cut off with "…".
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(shape.fill(message.fromMe ? GS.bubbleOut : GS.bubbleIn))
+            .overlay {
+                if !message.fromMe { shape.strokeBorder(GS.bubbleInBorder) }
+            }
+            .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
+            .contextMenu {
+                if message.status.isInOutbox {
+                    if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
+                    Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+                }
+            }
+            .frame(maxWidth: maxWidth, alignment: message.fromMe ? .trailing : .leading)
             if message.status.isInOutbox {
                 OutboxStatusLabel(status: message.status, onDelete: onDelete)
             } else if case let .failed(reason) = message.status {
@@ -458,7 +488,7 @@ struct MessageBubble: View {
                 }
                 .accessibilityHint(reason)
             } else if endsRun {
-                Text(message.status == .sending ? "Sending…" : ChatTime.clock(message.createdAt))
+                Text(message.status == .sending ? "Sending…" : ChatLayout.footer(time: ChatTime.clock(message.createdAt), seen: seen))
                     .font(GS.font(size: 11, relativeTo: .caption2))
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.horizontal, 4)
@@ -493,6 +523,32 @@ struct MessageBubble: View {
             markdown: body,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(body)
+    }
+}
+
+/// How much room a bubble gets, and the space between runs.
+enum ChatLayout {
+    /// About four fifths of the chat, as in Messages, and no wider than a
+    /// comfortable line on a big screen. Unknown width (first layout): no cap.
+    static func bubbleMaxWidth(in width: CGFloat) -> CGFloat {
+        guard width > 0 else { return .infinity }
+        return min((width - 24) * 0.8, 520)
+    }
+
+    /// A new sender gets clear space; bubbles in one run sit close.
+    /// The day label already spaces the first message of a day.
+    static func gapAbove(startsRun: Bool, startsDay: Bool) -> CGFloat {
+        startsRun && !startsDay ? 12 : 0
+    }
+
+    /// Half of the composer's one-line height (44pt buttons in 6pt of
+    /// padding), so a one-line box reads as a capsule and a taller one stays soft.
+    static let composerRadius: CGFloat = 28
+
+    /// The quiet line under a run: its time, and "Seen" when the last one was read.
+    static func footer(time: String, seen: String?) -> String {
+        guard let seen else { return time }
+        return "\(time) · \(seen)"
     }
 }
 
