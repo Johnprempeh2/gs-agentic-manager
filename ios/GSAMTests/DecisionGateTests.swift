@@ -90,3 +90,39 @@ final class FakeAuthenticator: DeviceAuthenticator, @unchecked Sendable {
         #expect(Dictation.merge("Keep this", "") == "Keep this")
     }
 }
+
+/// GRE-9114: a pause must never remove words already shown.
+@Suite struct DictationTranscriptTests {
+    @Test func aFinalResultAfterAPauseKeepsBothRuns() {
+        var transcript = DictationTranscript()
+        transcript.heard("Book the")
+        transcript.heard("Book the venue")
+        transcript.settle()
+        transcript.heard("for")
+        transcript.heard("for Friday")
+        #expect(Dictation.merge("Typed first", transcript.text) == "Typed first Book the venue for Friday")
+    }
+
+    @Test func partialsThatBeginAgainAfterAPauseKeepBothRuns() {
+        var transcript = DictationTranscript()
+        transcript.heard("Book the venue")
+        transcript.heard("for Friday")
+        transcript.heard("for Friday please")
+        #expect(transcript.text == "Book the venue for Friday please")
+    }
+
+    @Test func revisionsReplaceTheirOwnRun() {
+        var transcript = DictationTranscript()
+        transcript.heard("I think we should sheep")
+        transcript.heard("I think we should ship it")
+        #expect(transcript.text == "I think we should ship it")
+    }
+
+    @Test func anEmptyRunAddsNothing() {
+        var transcript = DictationTranscript()
+        transcript.heard("Ship it")
+        transcript.settle()
+        transcript.settle()
+        #expect(transcript.text == "Ship it")
+    }
+}
