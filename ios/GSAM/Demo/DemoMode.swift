@@ -21,9 +21,10 @@ import UIKit
 /// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
 /// `smartReplies` opens Everest's chat with replies written by the fake summariser.
 /// `explain` opens Needs you with the release card explained by the fake summariser.
+/// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -89,7 +90,7 @@ struct DemoMode {
         case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -126,6 +127,8 @@ struct DemoMode {
             RecentSearches().clear()
             ["Mica", "pricing slide", "Northwind", "Innovation Day"].forEach(RecentSearches().add)
         }
+        // Only `whatsnew` shows What's new, as after an update from build 39.
+        UserDefaults.standard.set(screen == .whatsnew ? 39 : WhatsNew.currentBuild, forKey: WhatsNew.lastSeenKey)
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)

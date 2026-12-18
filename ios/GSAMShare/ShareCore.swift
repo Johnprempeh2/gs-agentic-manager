@@ -121,11 +121,12 @@ struct ShareAPI: Sendable {
     }
 
     /// Opens the chat with the agent, posts the message, then uploads the files onto it.
-    func deliver(note: String, items: [SharedItem], to target: ShareTarget) async throws {
+    /// The same `requestId` on a retry gets the first message back, never a second one.
+    func deliver(note: String, items: [SharedItem], to target: ShareTarget, requestId: String = UUID().uuidString) async throws {
         let chat: Created = try await call("POST", "/api/companies/\(target.company.id)/chats/\(target.agent.id)")
         let comment: Created = try await call("POST", "/api/issues/\(chat.id)/comments", json: [
             "body": ShareMessage.body(note: note, items: items),
-            "clientRequestId": UUID().uuidString,
+            "clientRequestId": requestId,
         ])
         for case let .file(file) in items {
             let boundary = "gsam-\(UUID().uuidString)"

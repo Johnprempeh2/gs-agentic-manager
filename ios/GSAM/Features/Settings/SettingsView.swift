@@ -121,6 +121,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Show the tour", systemImage: "sparkles")
                     }
+                    WhatsNewSettingsRow { dismiss() }
                     if let url = account.webURL {
                         Button {
                             webPage = WebPage(url: url)

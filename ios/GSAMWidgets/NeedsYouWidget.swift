@@ -58,6 +58,8 @@ struct NeedsYouProvider: TimelineProvider {
 struct WidgetDecisionIntent: AppIntent {
     static let title: LocalizedStringResource = "Decide"
     static let isDiscoverable = false
+    /// A Lock Screen button decides nothing until the iPhone is unlocked, as the notification's Approve.
+    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
     @Parameter(title: "Card") var cardId: String
     @Parameter(title: "Company") var companyId: String

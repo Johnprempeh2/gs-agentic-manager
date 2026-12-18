@@ -7,7 +7,7 @@ import Testing
     {"count":1,"assignableAgents":[],"cards":[
      {"id":"task:i9","kind":"approval","task":null,"title":"Release v2 to live","decision":"Approve it.","why":{"text":"x","waitingSince":null},
       "recommendation":{"by":{"id":"ag1","name":"Everest"},"text":"Approve. All checks passed","actionId":"approve"},
-      "questions":[],"reason":"r","waiting":null,"nextStep":"n","severity":"high","activityAt":"2026-12-15T10:00:00.000Z","atDesk":null,
+      "questions":[],"reason":"r","waiting":null,"nextStep":"n","severity":"medium","activityAt":"2026-12-15T10:00:00.000Z","atDesk":null,
       "actions":[{"id":"approve","label":"Approve","description":"d","recommended":true,"disabledReason":null,"type":"request",
         "requests":[{"method":"POST","path":"/approvals/ap9/approve","body":{},"clientRequestId":true}],"href":null,"input":null}]}]}
     """

@@ -152,7 +152,7 @@ enum WidgetAPI {
 
     /// An agent's gem, shrunk to a widget's size so the timeline stays light.
     static func face(_ agent: WAgent, _ credential: WidgetCredential) async -> Data? {
-        guard let path = agent.avatarPath, let url = URL(string: path, relativeTo: credential.server)?.absoluteURL else { return nil }
+        guard let path = agent.avatarPath, let url = SameServer.url(path, server: credential.server) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await URLSession.shared.data(for: request),

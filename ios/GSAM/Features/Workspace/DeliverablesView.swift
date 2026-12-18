@@ -59,8 +59,10 @@ extension WSDeliverable {
     /// Where a download is kept, so Quick Look and the thumbnail share it.
     var localFile: URL {
         let ext = fileType?.preferredFilenameExtension
-        let name = originalFilename ?? (title.replacingOccurrences(of: "/", with: "-") + (ext.map { ".\($0)" } ?? ""))
-        return FileManager.default.temporaryDirectory.appending(path: id).appending(path: name)
+        // Names from the server never leave the folder: no "/" means no "../../".
+        func flat(_ part: String) -> String { part.replacingOccurrences(of: "/", with: "-") }
+        let name = originalFilename ?? (title + (ext.map { ".\($0)" } ?? ""))
+        return PreviewFiles.folder.appending(path: flat(id)).appending(path: flat(name))
     }
 
     func matches(_ query: String) -> Bool {

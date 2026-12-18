@@ -45,6 +45,8 @@ final class Outbox {
     /// Posted from here this run, by request id, so an open chat swaps its copy for the real one.
     private(set) var sent: [String: ChatComment] = [:]
     @ObservationIgnored private var isFlushing = false
+    /// Goes up on each clear (sign-out), so a flush in flight stops before its next request.
+    @ObservationIgnored private var generation = 0
 
     init(directory: URL) {
         self.directory = directory
@@ -89,6 +91,7 @@ final class Outbox {
     }
 
     func clear() {
+        generation += 1
         items = []
         sent = [:]
         try? FileManager.default.removeItem(at: directory)
@@ -102,10 +105,12 @@ final class Outbox {
         isFlushing = true
         defer { isFlushing = false }
         var held = Set<String>()
+        let start = generation
         for id in items.map(\.id) {
+            guard generation == start, !Task.isCancelled else { return }
             guard let item = items.first(where: { $0.id == id }), item.failure == nil, !held.contains(item.conversationId) else { continue }
             do {
-                try await deliver(item, client: client)
+                try await deliver(item, client: client, generation: start)
             } catch where Self.isRefusal(error) {
                 markFailed(id, reason: error.localizedDescription)
             } catch GSAMError.server {
@@ -116,8 +121,10 @@ final class Outbox {
         }
     }
 
-    private func deliver(_ start: Item, client: GSAMClient) async throws {
+    private func deliver(_ start: Item, client: GSAMClient, generation: Int) async throws {
         var item = start
+        // Signed out mid-item: nothing more goes, and nothing is written back.
+        func stillSignedIn() throws { if self.generation != generation { throw CancellationError() } }
         if item.issueId == nil {
             guard let agentId = item.agentId else { throw GSAMError.unreadableResponse }
             item.issueId = try await client.openAgentChat(companyId: item.companyId, agentId: agentId).id
@@ -125,12 +132,15 @@ final class Outbox {
         }
         guard let issueId = item.issueId else { return }
         if item.commentId == nil {
+            try stillSignedIn()
             let comment = try await client.postComment(issueId: issueId, body: item.body, clientRequestId: item.id)
+            try stillSignedIn()
             item.commentId = comment.id
             sent[item.id] = comment
             update(item)
         }
         while let file = item.files.first, let commentId = item.commentId {
+            try stillSignedIn()
             let data = try Data(contentsOf: directory.appending(path: file.storedName))
             do {
                 _ = try await client.uploadAttachment(
@@ -145,6 +155,7 @@ final class Outbox {
             removeFile(file)
             update(item)
         }
+        try stillSignedIn()
         items.removeAll { $0.id == item.id }
         try? save()
     }

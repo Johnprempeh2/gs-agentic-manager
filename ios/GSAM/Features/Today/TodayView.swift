@@ -168,6 +168,7 @@ struct TodayView: View {
             await loadAll()
         }
         .sensoryFeedback(.success, trigger: decided)
+        .whatsNew()
     }
 
     /// Everything Today shows, at once. Coming back to Today skips what
