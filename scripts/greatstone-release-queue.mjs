@@ -35,7 +35,14 @@
 // newest main. With nothing queued, the worker records what GitHub says about
 // origin/main for the Releases page; it runs no tests itself.
 //
-//   node scripts/greatstone-release-queue.mjs enqueue [main | <rc-tag> | <sha>] ["<title>"] [--pc-gate] [--by <who>] [--json]
+// A request made with --issue <GRE-123 | issue id> gets one comment on that
+// issue when it ends (released, failed, cancelled, skipped, or merged into a
+// request that ended), with `resume: true` so the issue's assignee is woken
+// (GRE-9139). The worker posts it after the outcome is recorded; a post that
+// fails is logged, never changes the outcome, and is tried again by the next
+// worker, at most NOTICE_ATTEMPTS times.
+//
+//   node scripts/greatstone-release-queue.mjs enqueue [main | <rc-tag> | <sha>] ["<title>"] [--pc-gate] [--issue <id>] [--by <who>] [--json]
 //   node scripts/greatstone-release-queue.mjs status [--json]
 //   node scripts/greatstone-release-queue.mjs cancel <id> [--by <who>] [--json]
 //   node scripts/greatstone-release-queue.mjs releasing [--json]   exit 0 and name the commit while a request runs
@@ -101,6 +108,10 @@ const STOP_CONFIRM_MS = 60_000;
 const RESUME_ATTEMPTS = 5;
 /** Statuses on which a stopped assignee is woken by a `resume: true` comment; on any other it is woken directly. */
 const COMMENT_RESUME_STATUSES = new Set(["todo", "in_progress"]);
+/** How many times the outcome comment on a request's issue is tried before the worker leaves it in the log. */
+const NOTICE_ATTEMPTS = 3;
+/** An issue identifier (GRE-123) or an issue id (a uuid). */
+const ISSUE_REF = /^(?:[A-Z][A-Z0-9]{0,9}-\d{1,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 // ── State ──────────────────────────────────────────────────────────────────
 
@@ -162,8 +173,11 @@ export function refProblem(ref) {
   return `"${oneLine(ref)}" is not something the queue can release: give main, an rc-YYYY-MM-DD.N tag or a commit sha on main`;
 }
 
-export function enqueue(cfg, { ref = "main", title = null, by = null, pcGate = false }) {
-  const problem = refProblem(ref) ?? (title ? titleProblem(title, ref) : null) ?? (title && title.trim().length > 120 ? "the title must be at most 120 characters" : null);
+export function enqueue(cfg, { ref = "main", title = null, by = null, pcGate = false, issue = null }) {
+  const problem = refProblem(ref)
+    ?? (title ? titleProblem(title, ref) : null)
+    ?? (title && title.trim().length > 120 ? "the title must be at most 120 characters" : null)
+    ?? (issue !== null && !ISSUE_REF.test(issue) ? `"${oneLine(issue)}" is not an issue: give an identifier such as GRE-123 or an issue id` : null);
   if (problem) throw new Error(problem);
   return mutate(cfg, (s) => {
     const item = {
@@ -172,6 +186,8 @@ export function enqueue(cfg, { ref = "main", title = null, by = null, pcGate = f
       title: title ? title.trim() : null,
       requestedBy: by ? oneLine(by) : null,
       pcGate: pcGate === true,
+      issue: issue ?? null,
+      notice: null,
       requestedAt: nowIso(),
       status: "queued",
       step: null,
@@ -386,6 +402,60 @@ async function liveRunList(cfg) {
     }
   }
   return runs;
+}
+
+// ── Live server: the outcome on the request's issue ────────────────────────
+
+/**
+ * The comment for a request's issue once it ended: the outcome, the live tag
+ * or the reason, and the log. A merged request reports the request it was
+ * released with (`head`). Pure, for the tests.
+ */
+export function outcomeComment(item, head = item) {
+  const what = `${item.ref}${head.commit ? ` (${head.commit.slice(0, 9)})` : ""}`;
+  const ended = { released: "was released", failed: "failed", cancelled: "was cancelled", skipped: "was skipped" }[head.status] ?? head.status;
+  const lines = [];
+  if (item.status === "merged") lines.push(`Release request ${item.id} for ${what} joined ${head.id}, which ${ended}.`);
+  else lines.push(`Release request ${item.id} for ${what} ${ended}.`);
+  if (head.status === "released") lines.push(`Live now runs ${head.liveTag ?? head.tag ?? "the new tag"}.`);
+  else if (head.reason) lines.push(`Reason: ${oneLine(head.reason)}`);
+  if (head.rollback) lines.push(`Roll back with: \`${head.rollback}\``);
+  if (head.log) lines.push(`Log: \`${head.log}\``);
+  return lines.join("\n\n");
+}
+
+/**
+ * Posts the outcome on the issue of every request that ended and has not told
+ * it yet: one comment with `resume: true`. Live refuses `resume` on some
+ * statuses (in_review, or blocked with open blockers; 409), so then the comment
+ * is posted without it. The result is recorded on the request (notice); a
+ * failure never changes the outcome and is tried again by the next worker, at
+ * most NOTICE_ATTEMPTS times. A merged request waits for the one it joined.
+ * `tried` holds the requests this worker already tried: one try per worker.
+ */
+async function notifyOutcomes(cfg, tried) {
+  const items = load(cfg).items;
+  const byId = new Map(items.map((i) => [i.id, i]));
+  for (const item of items) {
+    if (!item.issue || !FINAL.has(item.status) || item.notice?.postedAt || (item.notice?.attempts ?? 0) >= NOTICE_ATTEMPTS || tried.has(item.id)) continue;
+    const head = item.status === "merged" ? byId.get(item.mergedInto) : item;
+    if (!head || !FINAL.has(head.status) || head.status === "merged") continue;
+    tried.add(item.id);
+    const path = `/api/issues/${encodeURIComponent(item.issue)}/comments`;
+    const body = outcomeComment(item, head);
+    let posted = await liveJson(cfg, "POST", path, { body, resume: true });
+    let note = "posted, the assignee is woken";
+    if (posted.status === 409) {
+      posted = await liveJson(cfg, "POST", path, { body });
+      note = "posted without resume (the issue cannot be resumed by a comment)";
+    }
+    if (!posted.ok) note = `the comment failed (${posted.status} ${oneLine(posted.text).slice(0, 200)})`;
+    mutate(cfg, (s) => {
+      const it = s.items.find((i) => i.id === item.id);
+      if (it) it.notice = { attempts: (it.notice?.attempts ?? 0) + 1, postedAt: posted.ok ? nowIso() : null, note };
+    });
+    logLine(item.log, `outcome on ${item.issue}: ${note}`);
+  }
 }
 
 /**
@@ -891,6 +961,10 @@ function createWorker(cfg) {
     }
   };
 
+  /** The outcome comments; nothing here may stop the worker or change an outcome. */
+  const toldOrTried = new Set();
+  const tellOutcomes = () => notifyOutcomes(cfg, toldOrTried).catch((e) => console.error(`release-queue: posting outcomes: ${oneLine(e.message)}`));
+
   const work = async () => {
     const free = (() => {
       try { return takeLock(cfg.root, "release-queue-worker", "greatstone-release-queue.mjs work"); } catch { return null; }
@@ -912,12 +986,15 @@ function createWorker(cfg) {
       for (const i of load(cfg).items.filter((x) => FINAL.has(x.status) && x.paused?.some((p) => !p.resumedAt && p.attempts < RESUME_ATTEMPTS))) {
         await resumePaused(i.id, i.liveTag ?? i.tag ?? i.ref);
       }
+      // Outcomes not posted yet: a request cancelled while queued, failed above, or a post that failed.
+      await tellOutcomes();
       for (;;) {
         heartbeat(cfg);
         git(cfg, "fetch", "--quiet", "origin", "main");
         const batch = nextBatch(load(cfg).items);
         if (batch) {
           await processItem(batch.head, batch.merged.map((i) => i.id));
+          await tellOutcomes();
           continue;
         }
         recordMainFromGitHub(cfg);
@@ -952,7 +1029,7 @@ function printStatus(v) {
   console.log(m ? `main at ${short(m.commit)}: ${m.status}${m.status === "failing" && m.summary?.length ? `\n  ${m.summary.join("\n  ")}` : ""}` : "main: not tested by the queue yet");
   console.log(`worker: ${v.worker ? `last seen ${v.worker.seenAt} (pid ${v.worker.pid})` : "has not run yet"}`);
   if (v.running) console.log(`running: ${v.running.id} ${v.running.ref} ${v.running.tag ?? ""} step ${v.running.step ?? "starting"}: ${v.running.detail ?? ""}\n  log: ${v.running.log}`);
-  for (const i of v.queued) console.log(`queued:  ${i.id} ${i.ref}${i.title ? ` "${i.title}"` : ""} (by ${i.requestedBy ?? "?"}, ${i.requestedAt})`);
+  for (const i of v.queued) console.log(`queued:  ${i.id} ${i.ref}${i.title ? ` "${i.title}"` : ""} (by ${i.requestedBy ?? "?"}, ${i.requestedAt}${i.issue ? `, outcome on ${i.issue}` : ""})`);
   for (const i of v.recent) console.log(`${i.status.padEnd(9)}${i.id} ${i.tag ?? i.ref}${i.liveTag ? ` as ${i.liveTag}` : ""}${i.reason ? `: ${i.reason}` : ""}${i.rollback ? `\n  roll back: ${i.rollback}` : ""}`);
 }
 
@@ -969,14 +1046,15 @@ async function main(argv) {
   const opt = (name) => { const i = args.indexOf(name); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v ?? null; };
   const json = flag("--json");
   const pcGate = flag("--pc-gate");
+  const issue = opt("--issue");
   const by = opt("--by") ?? `cli:${userInfo().username}`;
   const out = (value, text) => (json ? console.log(JSON.stringify(value)) : console.log(text));
   const [cmd, ...rest] = [...args, ...tail];
   switch (cmd) {
     case "enqueue": {
-      const item = enqueue(cfg, { ref: rest[0] || "main", title: rest[1] || null, by, pcGate });
+      const item = enqueue(cfg, { ref: rest[0] || "main", title: rest[1] || null, by, pcGate, issue });
       const ahead = view(load(cfg)).queued.length - 1 + (view(load(cfg)).running ? 1 : 0);
-      return out({ item }, `Queued ${item.id}: release ${item.ref}${item.title ? ` "${item.title}"` : ""} (${ahead} ahead). The worker starts within a minute; follow it with: node scripts/greatstone-release-queue.mjs status`);
+      return out({ item }, `Queued ${item.id}: release ${item.ref}${item.title ? ` "${item.title}"` : ""} (${ahead} ahead). The worker starts within a minute; follow it with: node scripts/greatstone-release-queue.mjs status${item.issue ? `. The outcome is posted on ${item.issue}.` : ""}`);
     }
     case "cancel":
       if (!rest[0]) throw new Error("usage: greatstone-release-queue.mjs cancel <id>");
@@ -1017,7 +1095,7 @@ async function main(argv) {
       await createWorker(cfg).work();
       return;
     default:
-      throw new Error("usage: greatstone-release-queue.mjs enqueue [main|<rc-tag>|<sha>] [\"<title>\"] | status | cancel <id> | tick | work  [--by <who>] [--json]");
+      throw new Error("usage: greatstone-release-queue.mjs enqueue [main|<rc-tag>|<sha>] [\"<title>\"] [--issue <id>] | status | cancel <id> | tick | work  [--by <who>] [--json]");
   }
 }
 
