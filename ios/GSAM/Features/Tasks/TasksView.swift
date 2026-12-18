@@ -165,6 +165,7 @@ struct TasksView: View {
                 TaskRowView(row: row, showsCompany: session.companies.count > 1)
             }
             .gsHidesDisclosure()
+            .contextMenu { AskAboutButton(AskAbout.task(row)) }
             .listRowSeparator(.hidden)
             // One thumb: swipe left to finish a task without opening it.
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {

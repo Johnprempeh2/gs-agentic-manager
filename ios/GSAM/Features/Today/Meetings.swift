@@ -1,0 +1,425 @@
+import EventKit
+import Observation
+import SwiftUI
+import UIKit
+
+/// One calendar event, read on the phone. Nothing here goes to the server
+/// unless John taps Prep and sends it.
+struct Meeting: Identifiable, Equatable, Sendable {
+    let id: String
+    var title: String
+    var start: Date
+    var end: Date
+    var isAllDay = false
+    /// John said no to it.
+    var declined = false
+    var location: String?
+    var url: URL?
+    var notes: String?
+    /// The other people invited: names, or emails when there is no name.
+    var attendees: [String] = []
+
+    /// How many meetings Today shows, and how far ahead it looks.
+    static let shown = 3
+    static let window: TimeInterval = 24 * 3600
+
+    /// The next meetings: not ended, starting in the next 24 hours, no
+    /// all-day or declined ones, soonest first, three at most.
+    static func upcoming(_ events: [Meeting], now: Date) -> [Meeting] {
+        events
+            .filter { !$0.isAllDay && !$0.declined && $0.end > now && $0.start < now.addingTimeInterval(window) }
+            .sorted { $0.start < $1.start }
+            .prefix(shown)
+            .map { $0 }
+    }
+
+    // MARK: Meeting links
+
+    enum Service: String, Equatable, Sendable { case zoom = "Zoom", teams = "Teams", meet = "Meet" }
+
+    /// The video call link, found in the URL, then the location, then the notes.
+    var meetingLink: (service: Service, url: URL)? {
+        for text in [url?.absoluteString, location, notes].compactMap({ $0 }) {
+            if let found = Self.meetingLink(in: text) { return found }
+        }
+        return nil
+    }
+
+    static func meetingLink(in text: String) -> (service: Service, url: URL)? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            // Only links written out in full; a bare "zoom.us" in a sentence is not one.
+            guard let range = Range(match.range, in: text), text[range].lowercased().hasPrefix("http"),
+                  let url = match.url, let host = url.host()?.lowercased() else { continue }
+            if host == "zoom.us" || host.hasSuffix(".zoom.us") { return (.zoom, url) }
+            if host == "teams.microsoft.com" || host == "teams.live.com" { return (.teams, url) }
+            if host == "meet.google.com" { return (.meet, url) }
+        }
+        return nil
+    }
+
+    /// Where it is: the location (unless it is just the call link), else the call's service.
+    var place: String? {
+        if let location = location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty, !location.hasPrefix("http") {
+            return location
+        }
+        return meetingLink?.service.rawValue
+    }
+
+    // MARK: Prep
+
+    /// What "Prep" sends the lead agent. John sees and can change it first.
+    func prepMessage(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let time = start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone))
+        var text = "Please prepare me for my meeting: \(title) at \(time), \(Self.duration(end.timeIntervalSince(start)))."
+        if !attendees.isEmpty { text += " With: \(attendees.joined(separator: ", "))." }
+        let notes = (notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // One full stop at the end, even when the notes already have one.
+        let cut = String(notes.prefix(500)).trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
+        if !cut.isEmpty { text += " Notes: \(cut)." }
+        return text + " Give me a short brief: who they are, what we last discussed, open items, and two questions to ask."
+    }
+
+    /// "30 minutes", "1 hour", "1 hour 30 minutes".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let minutes = max(0, Int((seconds / 60).rounded()))
+        let hours = minutes / 60, rest = minutes % 60
+        let h = hours == 1 ? "1 hour" : "\(hours) hours"
+        let m = rest == 1 ? "1 minute" : "\(rest) minutes"
+        if hours == 0 { return m }
+        return rest == 0 ? h : "\(h) \(m)"
+    }
+}
+
+// MARK: Calendar source
+
+enum CalendarAccess: Sendable { case notAsked, granted, denied }
+
+/// Where meetings come from: EventKit on the phone, or a fake in tests and demos.
+protocol CalendarSource: Sendable {
+    var access: CalendarAccess { get }
+    func requestAccess() async -> Bool
+    func events(from: Date, to: Date) -> [Meeting]
+}
+
+struct EventKitCalendar: CalendarSource {
+    // EKEventStore is thread-safe for reads; one store for the app.
+    nonisolated(unsafe) private static let store = EKEventStore()
+
+    var access: CalendarAccess {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: .notAsked
+        case .fullAccess: .granted
+        default: .denied
+        }
+    }
+
+    func requestAccess() async -> Bool {
+        (try? await Self.store.requestFullAccessToEvents()) ?? false
+    }
+
+    func events(from: Date, to: Date) -> [Meeting] {
+        let predicate = Self.store.predicateForEvents(withStart: from, end: to, calendars: nil)
+        return Self.store.events(matching: predicate).map { event in
+            let others = (event.attendees ?? []).filter { !$0.isCurrentUser }
+            return Meeting(
+                id: event.eventIdentifier ?? UUID().uuidString,
+                title: event.title ?? "Untitled meeting",
+                start: event.startDate,
+                end: event.endDate,
+                isAllDay: event.isAllDay,
+                declined: event.attendees?.first(where: \.isCurrentUser)?.participantStatus == .declined,
+                location: event.location,
+                url: event.url,
+                notes: event.notes,
+                attendees: others.compactMap { person in
+                    if let name = person.name, !name.isEmpty { return name }
+                    let address = person.url.absoluteString
+                    return address.hasPrefix("mailto:") ? String(address.dropFirst(7)) : address
+                }
+            )
+        }
+    }
+}
+
+// MARK: Model
+
+@MainActor
+@Observable
+final class MeetingsModel {
+    enum State: Equatable { case notAsked, denied, loaded([Meeting]) }
+
+    private(set) var state: State = .notAsked
+    @ObservationIgnored let source: CalendarSource
+
+    /// The Settings switch; on until John turns it off.
+    static let showKey = "meetings.showOnToday"
+
+    init(source: CalendarSource) {
+        self.source = source
+    }
+
+    /// Reads the calendar again, only if John already allowed it.
+    func refresh(now: Date = .now) {
+        switch source.access {
+        case .notAsked: state = .notAsked
+        case .denied: state = .denied
+        case .granted: load(now: now)
+        }
+    }
+
+    private func load(now: Date) {
+        state = .loaded(Meeting.upcoming(source.events(from: now, to: now.addingTimeInterval(Meeting.window)), now: now))
+    }
+
+    /// Asks for calendar access (John tapped "Show my meetings"), then reads it.
+    func ask(now: Date = .now) async {
+        if await source.requestAccess() { load(now: now) } else { state = .denied }
+    }
+
+    /// Sends the prep text into the lead agent's chat. Returns "Sent to <lead>."
+    static func sendPrep(_ text: String, client: GSAMClient) async throws -> String {
+        try await SiriCommands(client: client).tell(agentId: nil, message: text)
+    }
+}
+
+// MARK: Today card
+
+/// "Next meetings" on Today: the next three in 24 hours, each with Join and Prep.
+struct MeetingsCard: View {
+    let session: Session
+    let agents: AgentsModel
+    @State private var model = MeetingsModel(source: Self.source)
+    @AppStorage(MeetingsModel.showKey) private var shows = true
+    @State private var prepping: Prep?
+    @State private var note: String?
+    @State private var failure: String?
+    @Environment(\.openURL) private var openURL
+
+    struct Prep: Identifiable { let id: String; var text: String }
+
+    private static var source: CalendarSource {
+        #if DEBUG
+        if DemoMode.meetingsDemo { return DemoCalendar() }
+        #endif
+        return EventKitCalendar()
+    }
+
+    private var leadName: String {
+        guard case let .loaded(rows) = agents.state, let lead = rows.first(where: \.isLead) else { return "your lead" }
+        return lead.agent.name
+    }
+
+    var body: some View {
+        if shows {
+            content
+                .padding(16)
+                .gsGlass(cornerRadius: 22)
+                .task { model.refresh() }
+                .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
+                .sheet(item: $prepping) { prep in
+                    PrepSheet(text: prep.text, lead: leadName) { text in await send(text) }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("NEXT MEETINGS")
+                .font(GS.font(.caption2, .bold))
+                .kerning(1.1)
+                .foregroundStyle(GS.mutedForeground)
+                .accessibilityAddTraits(.isHeader)
+            switch model.state {
+            case .notAsked:
+                Text("See your next meetings here, so \(leadName) can prepare you. Your calendar stays on this iPhone.")
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { Task { await model.ask() } } label: {
+                    Label("Show my meetings", systemImage: "calendar")
+                        .font(GS.font(.subheadline, .semibold))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(GS.primary)
+                .foregroundStyle(GS.primaryForeground)
+            case .denied:
+                HStack(alignment: .firstTextBaseline) {
+                    Text("GSAM can't see your calendar.")
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                    Spacer(minLength: 4)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                    .font(GS.font(.footnote, .semibold))
+                    .foregroundStyle(GS.primary)
+                }
+            case let .loaded(meetings) where meetings.isEmpty:
+                Text("No meetings in the next 24 hours.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            case let .loaded(meetings):
+                ForEach(meetings) { meeting in
+                    row(meeting)
+                    if meeting.id != meetings.last?.id { Divider().overlay(GS.border) }
+                }
+            }
+            if let note {
+                Label(note, systemImage: "checkmark.circle.fill")
+                    .font(GS.font(.footnote, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .task(id: note) {
+                        try? await Task.sleep(for: .seconds(4))
+                        self.note = nil
+                    }
+            }
+            if let failure {
+                Text(failure)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.destructive)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sensoryFeedback(.success, trigger: note) { _, new in new != nil }
+    }
+
+    private func row(_ meeting: Meeting) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(meeting.start, format: .dateTime.hour().minute())
+                    .font(GS.font(.subheadline, .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(GS.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title)
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(2)
+                    Text(details(meeting))
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 8) {
+                if let link = meeting.meetingLink {
+                    Button { openURL(link.url) } label: {
+                        Label("Join", systemImage: "video.fill").frame(minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(GS.primary)
+                    .foregroundStyle(GS.primaryForeground)
+                    .accessibilityLabel("Join \(meeting.title) on \(link.service.rawValue)")
+                }
+                Button { prepping = Prep(id: meeting.id, text: meeting.prepMessage()) } label: {
+                    Label("Prep with \(leadName)", systemImage: "sparkles").frame(minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+                .tint(GS.primary)
+            }
+            .font(GS.font(.footnote, .semibold))
+        }
+    }
+
+    private func details(_ meeting: Meeting) -> String {
+        var parts = [Meeting.duration(meeting.end.timeIntervalSince(meeting.start))]
+        if let place = meeting.place { parts.append(place) }
+        if !meeting.attendees.isEmpty {
+            parts.append(meeting.attendees.count == 1 ? "1 person" : "\(meeting.attendees.count) people")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func send(_ text: String) async -> Bool {
+        do {
+            note = try await MeetingsModel.sendPrep(text, client: session.client)
+            failure = nil
+            return true
+        } catch {
+            failure = "Couldn't send it: \(error.localizedDescription)"
+            return false
+        }
+    }
+}
+
+/// Shows exactly what Prep sends, editable, before any calendar detail leaves the phone.
+private struct PrepSheet: View {
+    @State var text: String
+    let lead: String
+    let send: (String) async -> Bool
+    @State private var sending = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("This sends these meeting details to \(lead) on your GSAM server. Change anything first.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                TextEditor(text: $text)
+                    .font(GS.font(.body))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+            }
+            .padding(16)
+            .navigationTitle("Prep with \(lead)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        sending = true
+                        Task {
+                            if await send(text) { dismiss() }
+                            sending = false
+                        }
+                    }
+                    .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The Settings switch for the card.
+struct MeetingsSettingsToggle: View {
+    @AppStorage(MeetingsModel.showKey) private var shows = true
+
+    var body: some View {
+        Toggle(isOn: $shows) { Label("Show meetings on Today", systemImage: "calendar") }
+    }
+}
+
+#if DEBUG
+/// `-GSAMDemo meetings`: a calendar with a busy afternoon, already allowed.
+struct DemoCalendar: CalendarSource {
+    var access: CalendarAccess { .granted }
+    func requestAccess() async -> Bool { true }
+
+    func events(from: Date, to: Date) -> [Meeting] {
+        let base = Calendar.current.nextDate(after: from, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? from
+        func at(_ hours: Double) -> Date { base.addingTimeInterval(hours * 3600) }
+        return [
+            Meeting(id: "d0", title: "Company offsite", start: at(-2), end: at(20), isAllDay: true),
+            Meeting(
+                id: "d1", title: "Northwind pricing review", start: at(0.5), end: at(1.25),
+                location: "https://us02web.zoom.us/j/81234567890", notes: "Bring the revised deck. Ben wants the Q1 numbers.",
+                attendees: ["Ben Carter", "Priya Shah", "ana@northwind.example"]
+            ),
+            Meeting(id: "d2", title: "Lunch with Kofi", start: at(2), end: at(3), location: "Dishoom, King's Cross", attendees: ["Kofi Mensah"]),
+            Meeting(id: "d3", title: "Skipped standup", start: at(3), end: at(3.25), declined: true),
+            Meeting(
+                id: "d4", title: "Innovation Day planning", start: at(4), end: at(5),
+                notes: "Join: https://teams.microsoft.com/l/meetup-join/19%3ameeting", attendees: ["Mica", "Leah Okafor", "Sam Wu", "Tom Hale"]
+            ),
+        ]
+    }
+}
+#endif

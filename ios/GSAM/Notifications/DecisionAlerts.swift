@@ -227,6 +227,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
                 openCardId = cardId.isEmpty ? nil : cardId
                 openDecisions += 1
             }
+        } else if let link = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: link) {
+            // A daily rhythm alert: the briefing or Today.
+            await MainActor.run { pendingLink = DeepLink(url: url) }
         } else if let path = info.url, !path.contains("/decisions") {
             // A server push (task, chat, deal, summary): open the screen it is about.
             await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))

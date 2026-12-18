@@ -116,6 +116,7 @@ struct WSDeliverablesView: View {
                         }
                         .buttonStyle(WSPressStyle())
                         .disabled(!link.item.canOpen)
+                        .contextMenu { AskAboutButton(AskAbout.deliverable(link)) }
                     }
                 }
                 .padding(.horizontal, 16)

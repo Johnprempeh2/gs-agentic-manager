@@ -54,7 +54,14 @@ enum BackgroundRefresh {
     @discardableResult
     static func run() async -> Outcome? {
         guard let client = try? SiriCommands.live().client else { return nil }
-        let work = Task { await load(client: client) }
+        let work = Task {
+            let outcome = await load(client: client)
+            // The daily rhythm's teasers, only when one is on (it costs a request per company).
+            if case let .refreshed(_, _, state) = outcome, DailyRhythm.Slot.allCases.contains(where: { DailyRhythm.setting($0).on }) {
+                await DailyRhythm.refresh(client: client, decisions: state.decisions, working: state.working)
+            }
+            return outcome
+        }
         let timer = Task { try? await Task.sleep(for: timeLimit); work.cancel() }
         let outcome = await work.value
         timer.cancel()

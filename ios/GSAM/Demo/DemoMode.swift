@@ -16,9 +16,13 @@ import UIKit
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 /// `timeline` opens Projects as a timeline, with a fuller set of projects.
+/// `meetings` is Today with a sample calendar on the Next meetings card.
+/// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
+/// `smartReplies` opens Everest's chat with replies written by the fake summariser.
+/// `explain` opens Needs you with the release card explained by the fake summariser.
 struct DemoMode {
     enum Screen: String {
-        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline
+        case signIn, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -60,6 +64,12 @@ struct DemoMode {
     nonisolated(unsafe) static var opensReview = false
     /// Projects come back as the timeline's fuller sample.
     nonisolated(unsafe) static var timelineDemo = false
+    /// Today's meetings card reads a sample calendar.
+    nonisolated(unsafe) static var meetingsDemo = false
+    /// Catch me up uses the fake summariser, so it shows without Apple Intelligence.
+    nonisolated(unsafe) static var catchUpDemo = false
+    /// The first decision opens and explains itself.
+    nonisolated(unsafe) static var explainDemo = false
 
     let screen: Screen
 
@@ -73,10 +83,10 @@ struct DemoMode {
     var tab: HomeView.Tab {
         switch screen {
         case .blocked: .tasks
-        case .decisions: .needsYou
+        case .decisions, .explain: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .search, .searchEmpty: .today
-        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline: .today
+        case .today, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -84,7 +94,9 @@ struct DemoMode {
 
     @MainActor
     func makeStore() -> SessionStore {
-        Self.opensFirstChat = screen == .chat || screen == .outbox
+        Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
+        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
+        Self.explainDemo = screen == .explain
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -114,6 +126,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
         Self.timelineDemo = screen == .timeline
+        Self.meetingsDemo = screen == .meetings
+        if screen == .meetings { UserDefaults.standard.set(true, forKey: MeetingsModel.showKey) }
         // Timeline for the timeline screen; the list everywhere else.
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
@@ -164,6 +178,9 @@ private struct DemoTransport: HTTPTransport {
         }
         if path.hasSuffix("/speech"), let audio = DemoExtra.speech(request.httpBody) {
             return (audio, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "audio/wav", "X-Speech-Truncated": "0"])!)
+        }
+        if screen == .catchup, let data = DemoCatchUp.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

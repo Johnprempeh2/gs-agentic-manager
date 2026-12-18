@@ -190,6 +190,7 @@ private struct BoardColumn: View {
                 .frame(width: 260)
         }
         .contextMenu {
+            AskAboutButton(AskAbout.task(row))
             Menu("Move to…") {
                 ForEach(others, id: \.self) { status in
                     Button {

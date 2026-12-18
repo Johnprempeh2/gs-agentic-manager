@@ -69,6 +69,7 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     OfflineBanner()
                     HomeView(store: store, session: session, tab: startTab)
+                        .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
                 }
                     .id(session.account.userId)
                     .task(id: session.account.userId) { await RemotePush.start() }
@@ -80,7 +81,11 @@ struct RootView: View {
                     .onChange(of: phase) { _, new in
                         if new == .active { Task { await store.revalidate() } }
                         // Keeps the Live Activity, widgets and badge current once the app is closed.
-                        if new == .background { BackgroundRefresh.schedule() }
+                        if new == .background {
+                            BackgroundRefresh.schedule()
+                            // The morning and evening teasers, from the latest saved counts.
+                            Task { await DailyRhythm.reschedule() }
+                        }
                     }
                     .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
                         TourView { tourSeen = true }
