@@ -127,7 +127,7 @@ import UIKit
             id: "agent:ag1", kind: .agent, company: session.companies[0], name: "Everest", agentId: "ag1", issueId: "chat1",
             lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: ["ag1": "Everest"]
         )
-        return ChatModel(conversation: conversation, session: session)
+        return ChatModel(conversation: conversation, session: session, outbox: .fresh)
     }
 
     static func picture(width: CGFloat, height: CGFloat) -> Data {

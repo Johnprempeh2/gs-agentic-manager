@@ -125,7 +125,7 @@ import Testing
         let chat = ChatModel(conversation: Conversation(
             id: "task:1", kind: .group, company: row.company, name: "A", agentId: nil, issueId: "1", lastMessageAt: nil,
             lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: row.names, avatarPath: nil, isWorking: false
-        ), session: session)
+        ), session: session, outbox: .fresh)
         chat.draft = "half typed"
 
         #expect(await chat.post(try #require(row.nudgeText)))

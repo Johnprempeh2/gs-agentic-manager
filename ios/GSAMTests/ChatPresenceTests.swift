@@ -79,7 +79,7 @@ import Testing
             id: "agent:ag1", kind: .agent, company: session.companies[0], name: "Everest", agentId: "ag1", issueId: "chat1",
             lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: ["ag1": "Everest"]
         )
-        let chat = ChatModel(conversation: conversation, session: session)
+        let chat = ChatModel(conversation: conversation, session: session, outbox: .fresh)
 
         await chat.loadLatest()
         await chat.refreshPresence(receipts: true)
@@ -97,7 +97,7 @@ import Testing
             id: "agent:ag1", kind: .agent, company: session.companies[0], name: "Everest", agentId: "ag1", issueId: "chat1",
             lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: [:]
         )
-        let chat = ChatModel(conversation: conversation, session: session)
+        let chat = ChatModel(conversation: conversation, session: session, outbox: .fresh)
 
         await chat.refreshPresence(receipts: true)
 
