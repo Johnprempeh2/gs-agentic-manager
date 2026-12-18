@@ -71,6 +71,40 @@ export function createEmbeddedPostgresLogBuffer(limit = DEFAULT_RECENT_LOG_LIMIT
   };
 }
 
+// Windows: a fast restart can start PostgreSQL while the previous postgres.exe
+// still holds its shared memory, and the start fails with
+// "pre-existing shared memory block is still in use" (GRE-9175). This is not
+// the macOS leaked-segment case in embedded-postgres-shared-memory.ts.
+export const SHARED_MEMORY_IN_USE_RETRY_DELAY_MS = 5_000;
+
+const SHARED_MEMORY_IN_USE_PATTERN = /pre-existing shared memory block is still in use/i;
+
+export function isSharedMemoryBlockInUseFailure(error: unknown, recentLogs: string[] = []): boolean {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return SHARED_MEMORY_IN_USE_PATTERN.test(message) || recentLogs.some((line) => SHARED_MEMORY_IN_USE_PATTERN.test(line));
+}
+
+// Waits once for the old postgres to exit, then tries again. Any other error,
+// or a second shared-memory failure, is thrown as is.
+export async function startRetryingOnceWhenSharedMemoryInUse(input: {
+  start: () => Promise<void>;
+  isSharedMemoryInUse: (err: unknown) => boolean;
+  delayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  onRetry?: (err: unknown, delayMs: number) => void;
+}): Promise<void> {
+  try {
+    await input.start();
+    return;
+  } catch (err) {
+    if (!input.isSharedMemoryInUse(err)) throw err;
+    const delayMs = input.delayMs ?? SHARED_MEMORY_IN_USE_RETRY_DELAY_MS;
+    input.onRetry?.(err, delayMs);
+    await (input.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(delayMs);
+  }
+  await input.start();
+}
+
 export function formatEmbeddedPostgresError(
   error: unknown,
   input: {
