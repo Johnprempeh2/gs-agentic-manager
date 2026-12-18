@@ -113,6 +113,7 @@ enum DemoExtra {
     }
 
     static func body(path: String, query: String, method: String, empty: Bool, requestBody: Data? = nil) -> String? {
+        if DemoMode.profileDemo, let watch = DemoWatch.body(path: path, query: query, method: method) { return watch }
         if method == "POST", let made = created(path: path, body: requestBody) { return made }
         if method == "GET", path.hasSuffix("/search") { return DemoSearch.body(query: query) }
         if DemoMode.profileDemo, method == "GET", let profile = profile(path: path, query: query) { return profile }
