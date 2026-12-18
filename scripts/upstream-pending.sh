@@ -107,7 +107,9 @@
 # --watch-diff <branch> compares doc/upstream-watch.txt on <branch> (the GRE-82
 # branch) with the file here (the sync PR branch). It prints each watch or
 # decided line on <branch> that is not here (spaces collapsed), then "Watch
-# lines missing: N". Exits 2 when N > 0, else 0. Run it before each sync PR:
+# lines missing: N". A decided line counts as here when a decided line for the
+# same PR has the same or a later date here. Exits 2 when N > 0, else 0. Run it
+# before each sync PR:
 # a sync that takes only some of the GRE-82 lines must not drop the others.
 # --sort-append <file> adds the lines in <file> (verdict or sorted-through lines,
 # as for --sorted) to the "upstream-sort" document on GRE-82, just before its
@@ -169,7 +171,7 @@ while [ "$#" -gt 0 ]; do
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
     --check-range) CHECK_RANGE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,127p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,129p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -298,11 +300,20 @@ if [ -n "$WATCH_DIFF" ]; then
     echo "error: no doc/upstream-watch.txt on $WATCH_DIFF (fetch it first: git fetch origin)." >&2
     exit 1
   fi
-  # The "#<PR> ..." and "decided ..." lines, spaces collapsed.
+  # The "#<PR> ..." and "decided ..." lines, spaces collapsed. A "#<PR>" line
+  # must match exactly. A "decided #<PR> <date>" line is also present when the
+  # file here has a decided line for the same PR with the same or a later date
+  # (a later Beacon decision replaced it; GRE-9129).
   watch_lines() { awk '/^(#[0-9]|decided[[:space:]])/ { $1 = $1; print }'; }
   missing="$(printf '%s\n' "$theirs" | watch_lines | awk '
-    NR == FNR { here[$0] = 1; next }
-    !($0 in here)' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
+    NR == FNR {
+      here[$0] = 1
+      if ($1 == "decided" && (!($2 in latest) || $3 > latest[$2])) latest[$2] = $3
+      next
+    }
+    $0 in here { next }
+    $1 == "decided" && ($2 in latest) && latest[$2] >= $3 { next }
+    { print }' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
   n="$(printf '%s' "$missing" | grep -c . || true)"
   [ "$n" -eq 0 ] || printf '%s\n' "$missing"
   echo "Watch lines missing: $n"
