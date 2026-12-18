@@ -865,6 +865,73 @@ describeEmbeddedPostgres("access service", () => {
     expect(await db.select().from(userSecretDeclarations)).toHaveLength(2);
   });
 
+  it.each(["suspended", "pending"] as const)(
+    "sweeps a personal secret declared on the swept connection when membership becomes %s (upstream #25885)",
+    async (nextStatus) => {
+      const { company } = await createCompanyWithOwner(db);
+      const member = await db.insert(companyMemberships).values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: `member-${randomUUID()}`,
+        status: "active",
+        membershipRole: "member",
+      }).returning().then((rows) => rows[0]!);
+      const application = await db.insert(toolApplications).values({
+        companyId: company.id,
+        applicationKey: `app-${randomUUID()}`,
+        name: "Personal mail",
+        type: "mcp",
+        status: "active",
+      }).returning().then((rows) => rows[0]!);
+      const connection = await db.insert(toolConnections).values({
+        companyId: company.id,
+        applicationId: application.id,
+        name: "Mail",
+        uid: `mail-${randomUUID()}`,
+        connectionKind: "managed",
+        ownership: "customer",
+        transport: "mcp_remote",
+        authKind: "oauth",
+        credentialPolicy: "per_user",
+      }).returning().then((rows) => rows[0]!);
+      const definition = await db.insert(userSecretDefinitions).values({
+        companyId: company.id,
+        key: `oauth-${randomUUID()}`,
+        name: "Personal OAuth token",
+      }).returning().then((rows) => rows[0]!);
+      const secret = await db.insert(companySecrets).values({
+        companyId: company.id,
+        scope: "user",
+        ownerUserId: member.principalId,
+        userSecretDefinitionId: definition.id,
+        key: `oauth-${randomUUID()}`,
+        name: `OAuth ${randomUUID()}`,
+      }).returning().then((rows) => rows[0]!);
+      const grant = await db.insert(connectionGrants).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        kind: "user",
+        subjectUserId: member.principalId,
+        credentialSecretRefs: [{ secretId: secret.id, configPath: "oauth.access_token" }],
+      }).returning().then((rows) => rows[0]!);
+      // A self-declaration on the connection being swept must not keep the secret alive.
+      await db.insert(userSecretDeclarations).values({
+        companyId: company.id,
+        userSecretDefinitionId: definition.id,
+        targetType: "tool_connection",
+        targetId: connection.id,
+        configPath: "oauth.access_token",
+        envKey: "OAUTH_TOKEN",
+      });
+
+      await accessService(db).updateMember(company.id, member.id, { status: nextStatus });
+
+      expect(await db.select().from(companySecrets).where(eq(companySecrets.id, secret.id))).toHaveLength(0);
+      expect(await db.select().from(connectionGrants).where(eq(connectionGrants.id, grant.id)))
+        .toEqual([expect.objectContaining({ status: "revoked", credentialSecretRefs: [] })]);
+    },
+  );
+
   it("preserves unrelated user-scoped secrets when membership is suspended", async () => {
     const { company } = await createCompanyWithOwner(db);
     const member = await db.insert(companyMemberships).values({
