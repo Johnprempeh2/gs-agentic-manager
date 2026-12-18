@@ -61,9 +61,47 @@ struct VoiceCallView: View {
         self.avatarPath = avatarPath
     }
 
+    // The body is split into parts so the compiler can type-check it in
+    // reasonable time (Xcode 26 gave up on it as one expression).
     var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(GS.background.ignoresSafeArea())
+            .task { await engine.start() }
+            // A soft tap when the call connects and when it ends.
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.startedAt) { (old: Date?, new: Date?) -> Bool in
+                old == nil && new != nil
+            }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.phase) { (_: VoiceCallEngine.Phase, new: VoiceCallEngine.Phase) -> Bool in
+                new == .ended
+            }
+            .onChange(of: engine.phase) { (_: VoiceCallEngine.Phase, phase: VoiceCallEngine.Phase) in
+                // The agent hung up: show "Call ended" for a moment, then close.
+                guard phase == .ended else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    dismiss()
+                }
+            }
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+            .onDisappear(perform: leave)
+    }
+
+    private var content: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 24)
+            header
+            if engine.isLive {
+                MicLevelMeter(level: engine.micLevel, muted: engine.muted)
+            }
+            transcript
+            Spacer(minLength: 24)
+            controls
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 18) {
             Avatar(name: name, imagePath: avatarPath, size: 160, live: engine.phase == .speaking)
                 .dynamicTypeSize(.large)
                 .accessibilityHidden(true)
@@ -82,66 +120,50 @@ struct VoiceCallView: View {
                 .foregroundStyle(engine.phase == .failed ? GS.destructive : GS.mutedForeground)
             }
             .accessibilityElement(children: .combine)
-
-            if engine.isLive {
-                MicLevelMeter(level: engine.micLevel, muted: engine.muted)
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                if !engine.heard.isEmpty {
-                    line(label: "You", text: engine.heard)
-                }
-                if !engine.reply.isEmpty {
-                    line(label: name, text: engine.reply)
-                }
-                if let error = engine.error, engine.phase != .failed {
-                    Text(error)
-                        .font(GS.font(.footnote))
-                        .foregroundStyle(GS.destructive)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 28)
-            .animation(.snappy, value: engine.reply)
-
-            Spacer(minLength: 24)
-
-            HStack(spacing: 56) {
-                control(
-                    engine.muted ? "Unmute" : "Mute",
-                    symbol: engine.muted ? "mic.slash.fill" : "mic.fill",
-                    fill: engine.muted ? GS.foreground : nil,
-                    ink: engine.muted ? GS.background : GS.foreground
-                ) { engine.toggleMute() }
-                .disabled(!engine.isLive)
-                control("End", symbol: "phone.down.fill", fill: GS.destructive, ink: .white) {
-                    Task {
-                        await engine.hangUp()
-                        dismiss()
-                    }
-                }
-            }
-            .padding(.bottom, 32)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(GS.background.ignoresSafeArea())
-        .task { await engine.start() }
-        // A soft tap when the call connects and when it ends.
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.startedAt) { old, new in old == nil && new != nil }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: engine.phase) { _, new in new == .ended }
-        .onChange(of: engine.phase) { _, phase in
-            // The agent hung up: show "Call ended" for a moment, then close.
-            guard phase == .ended else { return }
-            Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                dismiss()
+    }
+
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !engine.heard.isEmpty {
+                line(label: "You", text: engine.heard)
+            }
+            if !engine.reply.isEmpty {
+                line(label: name, text: engine.reply)
+            }
+            if let error = engine.error, engine.phase != .failed {
+                Text(error)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.destructive)
             }
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-            if engine.isLive { Task { await engine.hangUp() } }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 28)
+        .animation(.snappy, value: engine.reply)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 56) {
+            control(
+                engine.muted ? "Unmute" : "Mute",
+                symbol: engine.muted ? "mic.slash.fill" : "mic.fill",
+                fill: engine.muted ? GS.foreground : nil,
+                ink: engine.muted ? GS.background : GS.foreground
+            ) { engine.toggleMute() }
+            .disabled(!engine.isLive)
+            control("End", symbol: "phone.down.fill", fill: GS.destructive, ink: .white) {
+                Task {
+                    await engine.hangUp()
+                    dismiss()
+                }
+            }
         }
+        .padding(.bottom, 32)
+    }
+
+    private func leave() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if engine.isLive { Task { await engine.hangUp() } }
     }
 
     private var statusLine: String {
