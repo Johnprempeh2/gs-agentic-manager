@@ -14,6 +14,10 @@ enum AppLink: Hashable, Identifiable {
     /// A deliverable (or a task's work product), on the review screen; a
     /// work product that is no deliverable opens `taskId` instead.
     case deliverable(prefix: String?, id: String, taskId: String? = nil)
+    /// One approval's decision card, or "Already decided" when it left the feed.
+    case approval(String)
+    /// The Agents tab's lead picker (the company's default chat agent).
+    case lead
     /// The app's Settings, on one section (`notifications`) or the main screen.
     case settings(String?)
     /// A tab, opened with the app's own `gsam://` link.
@@ -57,6 +61,7 @@ enum AppLink: Hashable, Identifiable {
         case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
         // An agent or one of its runs; its setup pages stay on the web.
         case let ("agents", id?) where parts.count == 2 || parts[2] == "runs": self = .agent(prefix: prefix, id: id)
+        case let ("approvals", id?): self = .approval(id)
         case ("decisions", _), ("approvals", _): self = .tab("decisions")
         case ("inbox", _): self = .tab("inbox")
         case ("messages", _), ("chats", _): self = .tab("messages")
@@ -65,12 +70,11 @@ enum AppLink: Hashable, Identifiable {
         }
     }
 
-    /// `gsam://settings/<section>`. The default lead is a company setting with
-    /// no screen in the app, so it opens the website's settings.
+    /// `gsam://settings/<section>`. The default lead opens the org chart's lead picker.
     private static func settings(_ href: String) -> AppLink? {
         guard let url = URL(string: href), url.scheme == "gsam", url.host() == "settings" else { return nil }
         let section = url.pathComponents.first { $0 != "/" }
-        return section == "lead" || section == "default-lead" ? .web("/instance/settings") : .settings(section)
+        return section == "lead" || section == "default-lead" ? .lead : .settings(section)
     }
 
     /// A link tapped in a message: GSAM paths (relative, or on `server`) and
@@ -115,7 +119,7 @@ enum AppLink: Hashable, Identifiable {
 
     var isScreen: Bool {
         switch self {
-        case .tab, .web, .deliverable, .settings: false
+        case .tab, .web, .deliverable, .settings, .approval: false
         default: true
         }
     }
@@ -138,6 +142,7 @@ struct AppLinkView: View {
         case client(WSLink<WSOrganisation>)
         case pipeline(WSLink<WSPipeline>, dealId: String?)
         case agent(AgentRow)
+        case lead
     }
 
     init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -166,11 +171,26 @@ struct AppLinkView: View {
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+                case .lead: leadPicker
                 }
             }
         }
         .background(GS.background)
         .task { await load() }
+    }
+
+    /// The org chart, whose first row picks the lead; it follows the model as the lead changes.
+    @ViewBuilder private var leadPicker: some View {
+        if case let .loaded(rows) = agents.state {
+            OrgChartView(rows: rows, model: agents, messages: messages, showsCompany: session.companies.count > 1)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .navigationTitle("Lead agent")
+                .navigationDestination(for: AgentRow.self) { row in
+                    AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+                }
+                .task { if case .loading = messages.state { await messages.loadIfStale() } }
+        }
     }
 
     private struct NotFound: Error {}
@@ -212,7 +232,11 @@ struct AppLinkView: View {
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }
                 guard let row = agents.row(id: id) else { throw NotFound() }
                 state = .loaded(.agent(row))
-            case .tab, .web, .deliverable, .settings:
+            case .lead:
+                await agents.load()
+                if case let .failed(message) = agents.state { state = .failed(message: message); return }
+                state = .loaded(.lead)
+            case .tab, .web, .deliverable, .settings, .approval:
                 throw NotFound()
             }
         } catch is CancellationError {
@@ -297,6 +321,10 @@ private struct AppLinkPresenter: ViewModifier {
         Binding(get: { if case .settings? = link { link } else { nil } }, set: { if $0 == nil, case .settings? = link { link = nil } })
     }
 
+    private var approval: Binding<AppLink?> {
+        Binding(get: { if case .approval? = link { link } else { nil } }, set: { if $0 == nil, case .approval? = link { link = nil } })
+    }
+
     private var webPage: Binding<WebPage?> {
         Binding(
             get: { if case let .web(href)? = link { session.client.webURL(for: href).map(WebPage.init) } else { nil } },
@@ -317,6 +345,11 @@ private struct AppLinkPresenter: ViewModifier {
             }
         }
         .sheet(item: webPage) { page in SafariView(url: page.url).ignoresSafeArea() }
+        .sheet(item: approval) { target in
+            if case let .approval(id) = target {
+                ApprovalLinkSheet(approvalId: id, session: session, onSessionEnded: onSessionEnded) { link = $0 }
+            }
+        }
         .sheet(item: settings) { target in
             if case let .settings(section) = target { SettingsLinkSheet(section: section).environment(\.gsamClient, session.client) }
         }

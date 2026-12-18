@@ -12,9 +12,9 @@ import Testing
         GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport)
     }
 
-    func session(_ transport: HTTPTransport, companies: Int = 1) -> Session {
+    func session(_ transport: HTTPTransport, companies: Int = 1, agentsStore: AgentsStore = AgentsStore()) -> Session {
         Session(
-            client: client(transport),
+            client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport, agentsStore: agentsStore),
             account: try! GSAMClient.decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
             companies: (1 ... companies).map { Company(id: "c\($0)", name: "Company \($0)", issuePrefix: "C\($0)") }
         )
@@ -206,17 +206,24 @@ import Testing
     @Test func anotherFilterAlwaysLoads() async {
         fake.on("/agents", json: "[]")
         fake.on("/issues", json: "[]")
-        let model = InboxModel(session: session(fake))
+        // Freshness is wall-clock (20 s); a loaded Mac can take longer than
+        // that between steps. Pin the agents' clock and re-mark the inbox as
+        // just loaded so the test checks the rule, not the machine's speed.
+        let start = Date()
+        let model = InboxModel(session: session(fake, agentsStore: AgentsStore(now: { start })))
+        func count(_ suffix: String) -> Int { fake.sent.filter { $0.url?.path().hasSuffix(suffix) == true }.count }
         await model.loadIfStale()
-        let first = fake.sent.count
+        #expect(count("/agents") == 1)
+        #expect(count("/issues") == 1)
+        model.freshness.mark(model.freshnessKey)
         await model.loadIfStale()
-        #expect(fake.sent.count == first)
+        #expect(fake.sent.count == 2)
         model.filter = model.filter == .unread ? .mine : .unread
         await model.loadIfStale()
         // The issues again; the agents are still fresh in the session's store.
-        let issues = fake.sent.filter { $0.url?.path().hasSuffix("/issues") == true }.count
-        #expect(issues == 2)
-        #expect(fake.sent.count == first * 2 - 1)
+        #expect(count("/issues") == 2)
+        #expect(count("/agents") == 1)
+        #expect(fake.sent.count == 3)
     }
 }
 

@@ -231,7 +231,7 @@ struct ChatLink: Equatable, Identifiable {
         case .task: "checklist"
         case .deliverable: "doc.richtext"
         case .approval: "checkmark.seal"
-        case .settings: target == .settings("notifications") ? "bell.badge" : "gearshape"
+        case .settings: target == .lead ? "star.circle" : target == .settings("notifications") ? "bell.badge" : "gearshape"
         case .project: "folder"
         case .goal: "target"
         }
@@ -239,7 +239,8 @@ struct ChatLink: Equatable, Identifiable {
 }
 
 /// Reads the GSAM links in a message: task ids, links on the signed-in server
-/// (`SameServer`) and `gsam://settings/…`. Anything else stays an ordinary link.
+/// (`SameServer`), `gsam://settings/…` and bare approval paths (`/GRE/approvals/<id>`).
+/// Anything else stays an ordinary link.
 enum ChatLinkCards {
     /// At most this many cards under one message.
     static let limit = 3
@@ -250,11 +251,13 @@ enum ChatLinkCards {
 
     static func cards(in text: String, server: URL?, prefixes: Set<String>) -> [ChatLink] {
         let linked = AppLink.linkifyTaskIds(text, prefixes: prefixes) as NSString
-        let regex = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)\s]+)\)|((?:https?|gsam)://[^\s<>()\[\]]+)"#)
+        // Groups: 1-2 a Markdown link, 3 a URL, 4 a bare approval path (not inside a URL or another path).
+        let regex = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)\s]+)\)|((?:https?|gsam)://[^\s<>()\[\]]+)|(?<![\w/:.-])(/[A-Za-z0-9]{1,12}/approvals/[\w-]+)"#)
         var links: [ChatLink] = []
         for match in regex.matches(in: linked as String, range: NSRange(location: 0, length: linked.length)) {
             let label = match.range(at: 1).location == NSNotFound ? nil : linked.substring(with: match.range(at: 1))
-            let raw = linked.substring(with: match.range(at: label == nil ? 3 : 2))
+            let group = label != nil ? 2 : match.range(at: 3).location != NSNotFound ? 3 : 4
+            let raw = linked.substring(with: match.range(at: group))
             let href = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?'\""))
             guard let link = link(href: href, label: label, server: server), !links.contains(where: { $0.id == link.id }) else { continue }
             links.append(link)
@@ -275,10 +278,6 @@ enum ChatLinkCards {
         default: return nil
         }
         let label = label.flatMap { $0.isEmpty || $0 == href ? nil : $0 }
-        let parts = components.path.split(separator: "/").map(String.init)
-        if let index = parts.firstIndex(of: "approvals"), index + 1 < parts.count {
-            return ChatLink(kind: .approval, title: label ?? "Approval", subtitle: "Approval · decide it here", target: .tab("decisions"))
-        }
         let target = AppLink(href: href, server: server)
         switch target {
         case let .task(_, id):
@@ -289,11 +288,12 @@ enum ChatLinkCards {
             return ChatLink(kind: .project, title: label ?? "Project", subtitle: "Project", target: target)
         case .goal:
             return ChatLink(kind: .goal, title: label ?? "Goal", subtitle: "Goal", target: target)
+        case .approval:
+            return ChatLink(kind: .approval, title: label ?? "Approval", subtitle: "Approval · decide it here", target: target)
+        case .lead:
+            return ChatLink(kind: .settings, title: label ?? "Default lead", subtitle: "Settings · lead agent", target: target)
         case let .settings(section):
             return ChatLink(kind: .settings, title: label ?? settingsTitle(section), subtitle: "Settings", target: target)
-        case .web where components.scheme == "gsam":
-            // The default lead: a company setting the app has no screen for.
-            return ChatLink(kind: .settings, title: label ?? "Default lead", subtitle: "Settings · opens the website's page", target: target)
         default:
             return nil
         }

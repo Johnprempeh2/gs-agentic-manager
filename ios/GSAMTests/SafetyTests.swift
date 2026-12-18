@@ -176,7 +176,8 @@ import Testing
             #expect(DeepLink(url: URL(string: text)!) == expected, "\(text)")
         }
         // An API path in `open` opens a screen, never the request itself.
-        #expect(AppLink(href: "/api/approvals/a/approve", server: Fixtures.baseURL) == .tab("decisions"))
+        #expect(AppLink(href: "/api/approvals/a/approve", server: Fixtures.baseURL) == .approval("a"))
+        #expect(!AppLink.approval("a").isScreen)
     }
 
     // MARK: Low findings, fixed in build 60
