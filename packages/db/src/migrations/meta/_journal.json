@@ -3116,6 +3116,13 @@
       "when": 1797548464237,
       "tag": "0446_daily_brief_last_open",
       "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1797596335876,
+      "tag": "0447_agent_watch_attention",
+      "breakpoints": true
     }
   ]
 }

@@ -151,6 +151,7 @@ import { agentMessageService } from "./services/agent-messages.js";
 import { missionService } from "./services/missions.js";
 import { ensureNightShiftRoutines } from "./services/night-shift-routine.js";
 import { agentWatchService } from "./services/agent-watches.js";
+import { startAttentionWatchListener } from "./services/attention-watch.js";
 import { agentDecisionService } from "./services/agent-decisions.js";
 import { meetingAutopilotService } from "./services/meeting-autopilot.js";
 import { speedToLeadService } from "./services/speed-to-lead.js";
@@ -1451,6 +1452,9 @@ async function startServerWithDatabaseTeardown(
   const executionControlInterval = setInterval(sweepExecutionControl, EXECUTION_RECONCILIATION_INTERVAL_MS);
   executionControlInterval.unref?.();
   sweepExecutionControl();
+  // GRE-9094: attention watches hear company events as they happen. Started
+  // before the release ticker, so a release announced at startup is heard too.
+  startAttentionWatchListener(db as any);
   // Before queued runs resume: a one-click release that restarted this server
   // keeps holding new runs until its outcome is reported.
   startLiveReleaseTicker(db);

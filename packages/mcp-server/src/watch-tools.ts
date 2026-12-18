@@ -12,6 +12,7 @@ const WATCH_DESCRIPTION = [
   "kind 'page': target { url, contains? } for a public web page, such as a flight status page with contains 'Landed', a competitor's pricing page, or a government visa status page. With contains it fires when that text appears; without it, on any change to the visible text.",
   "kind 'task': target { issueId } fires when the task's status changes or someone else comments, as in 'tell me when Mica finishes'.",
   "kind 'deal': target { caseId } fires when a CRM deal changes stage or has new activity.",
+  "kind 'attention': target {} with userId, for keeping a person up to date as things happen instead of on a timer. It is not polled: you are woken when a task goes to review with them or is assigned to them, a card waits on them, a task is blocked naming them, a run fails or a task is stuck, a new email or lead arrives, or a release goes live or waits on them. Events within 5 minutes come in one wake; none from 21:00 to 07:00 UK time unless urgent. One per person; it runs until cancelled.",
   "instructions: what you will do when it fires (it is handed back to you). once: stop after the first change. everyMinutes: 5 to 1440 (pages at least 10). Watches end after 14 days unless expiresAt says otherwise.",
   "Tell the person you have set it, in one line.",
 ].join(" ");
