@@ -48,6 +48,8 @@ enum DeepLink: Equatable, Sendable {
         case "chat":
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .chat($0) } ?? .messages
+        // `gsam://settings/<section>`: AppLink opens the settings screen.
+        case "settings": self = .open(url.absoluteString)
         default: self = .today
         }
     }
