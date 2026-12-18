@@ -101,7 +101,7 @@ jobs:
           mkdir -p screenshots
           for appearance in light dark; do
             xcrun simctl ui "$udid" appearance "$appearance"
-            for screen in signIn messages chat decisions tasks agents blocked empty error; do
+            for screen in signIn messages chat decisions tasks agents team blocked empty error; do
               xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
               xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
               sleep 4
