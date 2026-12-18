@@ -24,9 +24,10 @@ import UIKit
 /// `explain` opens Needs you with the release card explained by the fake summariser.
 /// `feedback` is Today with "Report a problem" open over it, as after a shake.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
+/// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -78,6 +79,9 @@ struct DemoMode {
     nonisolated(unsafe) static var explainDemo = false
     /// Today opens "Report a problem", once.
     nonisolated(unsafe) static var opensFeedback = false
+    /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
+    nonisolated(unsafe) static var opensTriage = false
+    nonisolated(unsafe) static var opensAnswer = false
 
     let screen: Screen
 
@@ -91,7 +95,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         switch screen {
         case .blocked: .tasks
-        case .decisions, .explain: .needsYou
+        case .decisions, .explain, .triage, .answer: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
@@ -106,6 +110,8 @@ struct DemoMode {
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
         Self.opensFeedback = screen == .feedback
+        Self.opensTriage = screen == .triage || screen == .answer
+        Self.opensAnswer = screen == .answer
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -198,6 +204,9 @@ struct DemoTransport: HTTPTransport {
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if screen == .triage || screen == .answer, path.hasSuffix("/interactions") {
+            return (Data(Self.questionSet.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
@@ -239,7 +248,7 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
-            body = screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
+            body = screen == .triage || screen == .answer ? Self.triageDecisions : screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
         } else if path.hasSuffix("/attention") {
             body = screen == .empty ? #"{"totalCount":0,"items":[]}"# : Self.attention
         } else if path.hasSuffix("/blocked-work") {
@@ -287,6 +296,32 @@ struct DemoTransport: HTTPTransport {
         ]}
         """
     }
+
+    /// Mica's open questions as an agent asks them (`ask_user_questions`), first in the deck.
+    private static var triageDecisions: String {
+        """
+        {"count":1,"assignableAgents":[{"id":"ag2","name":"Mica"}],"cards":[
+          {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
+           "title":"Pick the new board header","decision":"Mica has two questions before shipping the redesign.",
+           "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
+           "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
+           "questions":[],"reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"high","activityAt":"\(ago(600))",
+           "actions":[
+             {"id":"open","label":"Answer","description":"Open the question on the task and answer it there.","recommended":false,"disabledReason":null,"type":"link","requests":[],"href":"/GRE/issues/GRE-4101#interaction-int10","input":null},
+             {"id":"cancel_task","label":"Cancel task","description":"Stop the work.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"PATCH","path":"/issues/i10","body":{"status":"cancelled"}}],"href":null,"input":null},
+             {"id":"not_now","label":"Not now","description":"Hide it for a day.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/snooze","body":{}}],"href":null,"input":null}
+           ],"atDesk":null,
+           "items":[{"sourceKind":"issue_thread_interaction","subject":{"id":"int10","metadata":{"kind":"ask_user_questions","issueId":"i10"}},"relatedIssue":{"id":"i10"}}]}
+        ]}
+        """
+    }
+
+    private static let questionSet = """
+    [{"id":"int10","kind":"ask_user_questions","status":"pending","payload":{"questions":[
+      {"id":"q1","prompt":"Which header should Mica ship?","selectionMode":"single","required":true,"allowOther":false,
+       "options":[{"id":"emerald","label":"Emerald","description":"Mica's pick. Reads better in daylight."},{"id":"charcoal","label":"Charcoal"}]},
+      {"id":"q2","prompt":"Anything Mica should change?","selectionMode":"single","options":[]}]}}]
+    """
 
     private static var decisions: String {
         """

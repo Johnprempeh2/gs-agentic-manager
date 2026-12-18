@@ -118,6 +118,15 @@ struct TriageView: View {
         .decisionGate(gate)
         // Leaving Triage or the app sends what is held; it is never dropped.
         .onDisappear { model.flush() }
+        #if DEBUG
+        .task {
+            // After the cover has landed, so the answer sheet can present over it.
+            guard DemoMode.opensAnswer else { return }
+            DemoMode.opensAnswer = false
+            try? await Task.sleep(for: .seconds(1))
+            act(.yes)
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .background(GS.background.ignoresSafeArea())
         .sensoryFeedback(.success, trigger: decided)
