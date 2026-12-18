@@ -217,6 +217,7 @@ import { trackAgentTaskCompleted } from "@greatstone/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
 import { isUniqueViolation } from "../db-errors.js";
 import type { StorageService } from "../storage/types.js";
+import { transcribeCommentVoiceNotes, type TranscribeVoiceNote } from "../services/comment-voice-notes.js";
 import { validate, validateIssueMutationBody } from "../middleware/validate.js";
 import * as serviceIndex from "../services/index.js";
 import {
@@ -4232,9 +4233,14 @@ export function issueRoutes(
       proposalId: string;
       actor: { agentId?: string | null; userId?: string | null };
     }) => Promise<unknown>;
+    /** Writes out a voice note left on a comment (GRE-9045). */
+    transcribeVoiceNote?: TranscribeVoiceNote;
   } = {},
 ) {
   const router = Router();
+  /** Agents cannot listen: a voice note on a comment is written into it, after the reply (GRE-9045). */
+  const writeOutCommentVoiceNotes = (companyId: string, commentId: string) =>
+    transcribeCommentVoiceNotes(db, storage, opts.transcribeVoiceNote, { companyId, commentId });
   const svc = issueService(db);
   const agentTeamsSvc = agentTeamService(db);
   const runRedactions = createRunSecretRedactionRegistry(db);
@@ -16849,6 +16855,7 @@ export function issueRoutes(
             ...(interruptRequested ? { metadata: { version: 1 as const, correction: { targetRunId: correctionTargetRun?.id ?? null }, sections: [{ title: "Correction", rows: [{ type: "key_value" as const, label: "Kind", value: "correction" }] }] } } : {}),
           },
         );
+        if (commentAttachmentIds?.length) void writeOutCommentVoiceNotes(issue.companyId, comment.id);
         if (interruptRequested) {
           if (correctionTargetRun && issue.assigneeAgentId === correctionTargetRun.agentId)
             await markCorrectionWaiting(correctionTargetRun.id, comment.id, issue.companyId);
@@ -20565,6 +20572,7 @@ export function issueRoutes(
         });
         for (const publication of publications) publishActivity(publication);
         await issueReferencesSvc.syncComment(comment.id);
+        if (req.body.attachmentIds?.length) void writeOutCommentVoiceNotes(issue.companyId, comment.id);
         await deliverConversationComments(db, issue, heartbeat.wakeup);
         res.status(201).json(comment);
         return;
@@ -21067,6 +21075,7 @@ export function issueRoutes(
         comment = req.body.attachmentIds?.length
           ? await db.transaction(async (tx) => add(tx as unknown as Db))
           : await add();
+        if (req.body.attachmentIds?.length) void writeOutCommentVoiceNotes(currentIssue.companyId, comment.id);
       }
 
       if (interruptRequested) {
@@ -22025,6 +22034,11 @@ export function issueRoutes(
             source: "run_attachment_upload",
           },
         });
+      }
+
+      // The phone app posts the comment first, then its recording (GRE-9045).
+      if (attachment.issueCommentId && attachment.contentType.startsWith("audio/")) {
+        void writeOutCommentVoiceNotes(companyId, attachment.issueCommentId);
       }
 
       const {

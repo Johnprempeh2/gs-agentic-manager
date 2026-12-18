@@ -726,6 +726,15 @@ export async function createApp(
   const connectionIntentHeartbeat = heartbeatService(db, {
     pluginWorkerManager: workerManager,
   });
+  // Voice notes from a phone chat or on a task comment are written out with
+  // the voice call speech settings, so agents can read what was said.
+  const transcribeVoiceNote = async (audio: Buffer, contentType: string) => {
+    const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
+    const speech = speechClientFor(settings);
+    if (!speech) return null;
+    const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
+    return transcript.text || null;
+  };
   const chatChannels = chatChannelService(db, {
     deferWebhookProcessing: true,
     heartbeat: connectionIntentHeartbeat,
@@ -761,15 +770,7 @@ export async function createApp(
         await boardAuth.revokeBoardApiKey(key.id, { userId, revokedVia: "board_api_key_lifecycle" }).catch(() => undefined);
       }
     },
-    // Voice notes from a phone are written out with the voice call speech
-    // settings, so the agent can read what was said.
-    transcribeVoiceNote: async (audio, contentType) => {
-      const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
-      const speech = speechClientFor(settings);
-      if (!speech) return null;
-      const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
-      return transcript.text || null;
-    },
+    transcribeVoiceNote,
     // A reply to a voice note goes back as one too (John, 11 Dec 2026).
     speakVoiceReply: async (text) => {
       const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
@@ -1183,6 +1184,7 @@ export async function createApp(
     pluginWorkerManager: workerManager,
     approveToolActionRequest: (input) => toolGateway.approveActionRequest(input),
     declineToolActionRequest: (input) => toolGateway.declineActionRequest(input),
+    transcribeVoiceNote,
   }));
   api.use(slackToolRoutes(db, opts.authPublicBaseUrl));
   app.locals.toolGateway = toolGateway;
