@@ -31,6 +31,8 @@ struct ChatView: View {
     @State private var dictation = Dictation()
     /// The chat's width, so a bubble never runs edge to edge.
     @State private var width: CGFloat = 0
+    /// Approvals and questions from this chat's agent, shown in the thread (APP-9).
+    @State private var actions: ChatActionsModel?
 
     var body: some View {
         ScrollView {
@@ -63,6 +65,7 @@ struct ChatView: View {
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
                     let previous = index > 0 ? model.messages[index - 1] : nil
                     let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
+                    decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
                     if ChatTime.startsNewDay(message, after: previous) {
                         Text(ChatTime.dayLabel(for: message.createdAt))
                             .font(GS.font(.caption, .semibold))
@@ -94,6 +97,7 @@ struct ChatView: View {
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
                     actionCards(for: message)
                 }
+                decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
                 ChatPresenceRows(model: model)
             }
             .padding(.horizontal, ChatLayout.sideMargin)
@@ -216,15 +220,40 @@ struct ChatView: View {
             return .handled
         })
         .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded)
+        .chatActions(actions) { link = $0 }
         .task { await model.run() }
+        .task {
+            let cards = ChatActionsModel(session: model.session, conversation: model.conversation, onSessionEnded: model.onSessionEnded)
+            actions = cards
+            await cards.run()
+        }
+        // A new message often comes with a new card.
+        .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
+    }
+
+    /// Approvals and questions raised between two messages, in time order.
+    @ViewBuilder
+    private func decisionCards(after: Date, before: Date) -> some View {
+        if let actions {
+            ForEach(actions.cards(after: after, before: before)) { decision in
+                ChatDecisionCardView(decision: decision, model: actions)
+                    .padding(.top, 16)
+            }
+        }
     }
 
     /// Action cards render here: an approval, decision or link card that
     /// belongs to a message sits right under it, in the thread
-    /// (ChatActionCards.swift, APP-8). Nothing yet.
+    /// (ChatActionCards.swift, APP-9): links to GSAM tasks, deliverables,
+    /// approvals and settings open in the app.
     @ViewBuilder
     private func actionCards(for message: ChatModel.Message) -> some View {
-        EmptyView()
+        ForEach(ChatLinkCards.cards(for: message, server: model.session.client.baseURL, prefixes: model.issuePrefixes)) { chatLink in
+            ChatLinkCardView(link: chatLink) { link = chatLink.target }
+                .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+        }
     }
 
     /// A task's conversation (opened from Tasks), not a chat.
