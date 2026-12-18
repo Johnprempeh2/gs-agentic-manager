@@ -14,8 +14,8 @@ struct ChatPresenceRows: View {
     }
 }
 
-/// Three dots where the reply will appear while someone else writes: no
-/// bubble, as replies have none, just a soft pill at the reply's margin.
+/// Three dots where the reply will appear while someone else writes: a
+/// soft pill at the reply's margin.
 struct TypingBubble: View {
     let names: [String]
     /// In group chats say who; an agent chat has only the agent.
