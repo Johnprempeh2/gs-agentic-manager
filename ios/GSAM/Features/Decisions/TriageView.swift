@@ -35,6 +35,22 @@ enum TriageStep: Equatable {
     }
 }
 
+/// The buttons under a triage card: one way to put it off and, when the card
+/// has one, one that acts. Never two that both only move on (John, GRE-9081).
+struct TriageButtons: Equatable {
+    /// Not now when the card has it, else a bare Skip.
+    let later: String
+    /// What the card's yes does, such as Answer; nil when it has none.
+    let main: String?
+}
+
+extension TriageButtons {
+    init(_ card: DecisionCard?) {
+        later = card?.notNowAction?.label ?? "Skip"
+        main = card?.primaryAction?.label
+    }
+}
+
 /// Triage: one decision at a time, big, with the next one peeking behind.
 /// Swipe right for the yes, left for Not now, or use the buttons at the bottom.
 struct TriageView: View {
@@ -102,13 +118,22 @@ struct TriageView: View {
         .decisionGate(gate)
         // Leaving Triage or the app sends what is held; it is never dropped.
         .onDisappear { model.flush() }
+        #if DEBUG
+        .task {
+            // After the cover has landed, so the answer sheet can present over it.
+            guard DemoMode.opensAnswer else { return }
+            DemoMode.opensAnswer = false
+            try? await Task.sleep(for: .seconds(1))
+            act(.yes)
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.flush() } }
         .background(GS.background.ignoresSafeArea())
         .sensoryFeedback(.success, trigger: decided)
         .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, new in new != nil }
         .sheet(item: $pending) { pending in
             if pending.action.type == "answer" {
-                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client, session: session, onSessionEnded: model.onSessionEnded) {
                     decide(.yes, on: pending.decision, send: nil, value: nil); Task { await model.load() }
                 }
             } else {
@@ -169,38 +194,57 @@ struct TriageView: View {
     private var stack: some View {
         ZStack {
             ForEach(Array(deck[index ..< min(index + 2, deck.count)]).reversed()) { decision in
-                let isTop = decision.id == current?.id
-                TriageCard(decision: decision, showsCompany: session.companies.count > 1)
-                    .overlay { if isTop { dragTint.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) } }
-                    // The next card grows into place as the top one leaves.
-                    .scaleEffect(isTop ? 1 : 0.95 + 0.05 * progress)
-                    .offset(y: isTop ? 0 : 32 * (1 - progress))
-                    .opacity(isTop ? 1 : 0.7 + 0.3 * progress)
-                    .offset(isTop ? offset : .zero)
-                    .rotationEffect(.degrees(isTop && !reduceMotion ? Double(offset.width / 22) : 0))
-                    .simultaneousGesture(drag, including: isTop ? .all : .subviews)
-                    .allowsHitTesting(isTop)
-                    // The swipe as named actions: VoiceOver, Voice Control and Switch Control.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
-                    .accessibilityValue(decision.card.spokenDetail)
-                    .accessibilityInputLabels([decision.card.title])
-                    .accessibilityHint("Swipe up or down for actions")
-                    .accessibilityActions {
-                        if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
-                        if let notNow = decision.card.notNowAction {
-                            Button(notNow.label) { act(.notNow) }
-                            // Not now sends something; Skip only moves on.
-                            Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
-                        }
-                    }
-                    .accessibilityFocused($focusedCard, equals: decision.id)
-                    .accessibilityHidden(!isTop)
-                    .transition(.opacity)
+                deckCard(decision, isTop: decision.id == current?.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: index) { focusedCard = current?.id }
+    }
+
+    // One card in the deck, split from `stack` and into a few steps so the
+    // compiler can type-check it in reasonable time (Xcode 26 gave up on it).
+    private func deckCard(_ decision: CompanyDecision, isTop: Bool) -> some View {
+        // The next card grows into place as the top one leaves.
+        let scale: CGFloat = isTop ? 1 : 0.95 + 0.05 * progress
+        let lift: CGFloat = isTop ? 0 : 32 * (1 - progress)
+        let fade: Double = isTop ? 1 : 0.7 + 0.3 * Double(progress)
+        let tilt: Double = isTop && !reduceMotion ? Double(offset.width / 22) : 0
+        let card = TriageCard(decision: decision, showsCompany: session.companies.count > 1)
+            .overlay { if isTop { dragTint.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) } }
+            .scaleEffect(scale)
+            .offset(y: lift)
+            .opacity(fade)
+            .offset(isTop ? offset : .zero)
+            .rotationEffect(.degrees(tilt))
+            .simultaneousGesture(drag, including: isTop ? .all : .subviews)
+            // A question opens all its answers from a tap anywhere on the card.
+            .onTapGesture { if isTop && decision.card.answersOnTap { act(.yes) } }
+            .allowsHitTesting(isTop)
+        return deckCardAccessibility(card, decision: decision, isTop: isTop)
+    }
+
+    /// The swipe as named actions: VoiceOver, Voice Control and Switch Control.
+    private func deckCardAccessibility(_ card: some View, decision: CompanyDecision, isTop: Bool) -> some View {
+        let answersOnTap: Bool = decision.card.answersOnTap
+        let company: String? = session.companies.count > 1 ? decision.company.name : nil
+        let hint: String = answersOnTap ? "Double tap to answer. Swipe up or down for actions" : "Swipe up or down for actions"
+        return card
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(decision.card.spokenSummary(company: company))
+            .accessibilityValue(decision.card.spokenDetail)
+            .accessibilityInputLabels([decision.card.title])
+            .accessibilityAddTraits(answersOnTap ? .isButton : [])
+            .accessibilityHint(hint)
+            .accessibilityAction { if answersOnTap { act(.yes) } }
+            .accessibilityActions {
+                if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
+                if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
+                // Not now sends something; Skip only moves on, so it is never a visible second button.
+                Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
+            }
+            .accessibilityFocused($focusedCard, equals: decision.id)
+            .accessibilityHidden(!isTop)
+            .transition(.opacity)
     }
 
     /// Emerald or lime towards yes, muted towards Not now, with the word, so
@@ -248,13 +292,12 @@ struct TriageView: View {
 
     private var buttons: some View {
         let card = current?.card
-        let notNowLabel = card?.notNowAction?.label ?? "Skip"
-        let yesLabel = card?.primaryAction?.label ?? "Skip"
+        let labels = TriageButtons(card)
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             Button { act(.notNow) } label: {
-                Label(notNowLabel, systemImage: "clock")
+                Label(labels.later, systemImage: "clock")
                     .font(GS.font(.body, .semibold))
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.center)
@@ -266,20 +309,26 @@ struct TriageView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
-            Button { act(.yes) } label: {
-                Label(yesLabel, systemImage: card?.primaryAction?.type == "review" ? "doc.text.magnifyingglass"
-                      : card?.primaryAction?.input == nil ? "checkmark" : "square.and.pencil")
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 56)
+            if let main = labels.main, let primary = card?.primaryAction {
+                Button { act(.yes) } label: {
+                    Label(main, systemImage: primarySymbol(primary, answersOnTap: card?.answersOnTap == true))
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+                .accessibilityHint(primary.description)
             }
-            .buttonStyle(GSPrimaryButtonStyle())
-            .accessibilityHint(card?.primaryAction?.description ?? "Moves on without sending anything")
         }
         .padding(12)
         .gsGlass(cornerRadius: 28)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+    }
+
+    private func primarySymbol(_ primary: DecisionCardAction, answersOnTap: Bool) -> String {
+        if primary.type == "review" { return "doc.text.magnifyingglass" }
+        return answersOnTap || primary.input != nil ? "square.and.pencil" : "checkmark"
     }
 
     // MARK: Deciding

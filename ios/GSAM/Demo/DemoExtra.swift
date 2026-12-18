@@ -4,23 +4,6 @@ import Foundation
 /// Sample answers for the newer screens, kept apart from DemoMode so each
 /// feature owns its own sample data. Nil means "not mine".
 enum DemoExtra {
-    /// Team live: what the working agents are on.
-    private static var teamTasks: String {
-        func task(_ id: String, _ key: String, _ title: String, _ status: String, _ agent: String, _ ago: TimeInterval) -> String {
-            let run = status == "in_progress" ? "\"run-\(id)\"" : "null"
-            let when = Self.ago(ago)
-            return #"{"id":"\#(id)","companyId":"c1","identifier":"GRE-\#(key)","title":"\#(title)","description":null,"status":"\#(status)","priority":"medium","assigneeAgentId":"\#(agent)","assigneeUserId":null,"executionRunId":\#(run),"updatedAt":"\#(when)","lastActivityAt":"\#(when)","isUnreadForMe":false}"#
-        }
-        return "[" + [
-            task("tl1", "4230", "Draft the Innovation Day deck", "in_progress", "ag2", 120),
-            task("tl2", "4231", "Reconcile December spend", "in_progress", "ag4", 300),
-            task("tl3", "4232", "Fix the sign-in timeout on Android", "in_progress", "ag6", 60),
-            task("tl4", "4233", "Write the launch post for the new dashboard", "in_progress", "ag5", 200),
-            task("tl5", "4210", "Release v2026.12.2 to live", "in_review", "ag1", 1_800),
-            task("tl6", "4150", "Move the backups to the new disk", "blocked", "ag3", 86_400),
-        ].joined(separator: ",") + "]"
-    }
-
     /// The agent profile: Everest leads a team, works two tasks, and had a busy week.
     private static func profile(path: String, query: String) -> String? {
         func task(_ id: String, _ key: String, _ title: String, _ status: String, _ agent: String, completed: Date? = nil, ago seconds: TimeInterval = 600) -> String {
@@ -118,15 +101,15 @@ enum DemoExtra {
         if method == "GET", path.hasSuffix("/search") { return DemoSearch.body(query: query) }
         if DemoMode.profileDemo, method == "GET", let profile = profile(path: path, query: query) { return profile }
         if DemoMode.weekDemo, method == "GET", let week = DemoWeek.body(path: path, query: query) { return week }
-        if DemoMode.teamDemo, path.hasSuffix("/issues"), method == "GET" { return teamTasks }
+        if DemoMode.teamDemo, method == "GET", let team = DemoTeam.body(path: path) { return team }
         // The org chart: a bigger team, one agent whose manager was removed.
-        if DemoMode.opensOrgChart || DemoMode.teamDemo, path.hasSuffix("/agents") {
+        if DemoMode.opensOrgChart, path.hasSuffix("/agents") {
             return #"""
             [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},
              {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
              {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"},
              {"id":"ag4","name":"Summit","title":"Finance","role":"cfo","status":"running","reportsTo":"ag1"},
-             {"id":"ag5","name":"Quill","title":"Writer","role":"general","status":"\#(DemoMode.teamDemo ? "running" : "idle")","reportsTo":"ag2"},
+             {"id":"ag5","name":"Quill","title":"Writer","role":"general","status":"idle","reportsTo":"ag2"},
              {"id":"ag6","name":"Flint","title":"Engineer","role":"engineer","status":"running","reportsTo":"ag3"},
              {"id":"ag7","name":"Harbor","title":"Support","role":"general","status":"paused","reportsTo":"ag3"},
              {"id":"ag8","name":"Sable","title":"Researcher","role":"researcher","status":"idle","reportsTo":"ag9"},

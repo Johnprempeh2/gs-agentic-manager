@@ -29,6 +29,7 @@ struct GSAMApp: App {
                     DemoMode.shareSheet
                 } else {
                     RootView(store: store, startTab: startTab)
+                        .modifier(DemoQuestions.Presenter(store: store))
                         .overlay {
                             if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
                         }
@@ -103,6 +104,8 @@ struct RootView: View {
             }
         }
         .gsMotionState()
+        // Shake (or Settings) for "Report a problem"; only while signed in.
+        .reportsProblems(store: store)
         .task { await store.restore() }
         // gsam://decisions, gsam://agent/<id>, gsam://briefing… from widgets, controls and Shortcuts.
         .onOpenURL { NotificationRouter.shared.pendingLink = DeepLink(url: $0) }

@@ -6,8 +6,8 @@ import Testing
 @Suite struct TeamLiveTests {
     let company = Company(id: "c1", name: "G", issuePrefix: "GRE")
 
-    func agent(_ id: String, _ reportsTo: String?, status: String = "idle", role: String? = nil) -> Agent {
-        Agent(id: id, name: id.capitalized, title: nil, role: role, status: status, reportsTo: reportsTo)
+    func agent(_ id: String, _ reportsTo: String?, status: String = "idle", role: String? = nil, title: String? = nil) -> Agent {
+        Agent(id: id, name: id.capitalized, title: title, role: role, status: status, reportsTo: reportsTo)
     }
 
     func task(_ id: String, _ title: String, _ status: String, minutesAgo: Double) throws -> TaskItem {
@@ -37,22 +37,63 @@ import Testing
         return agents
     }
 
-    func checkLayout(_ members: [Agent]) {
+    /// Greatstone as it is: most agents report straight to the lead, a few
+    /// lead small teams, two have no manager.
+    func greatstone() -> [Agent] {
+        let team: [(String, String, String, String?)] = [
+            ("everest", "Lead agent", "ceo", nil), ("mica", "UI Engineer", "engineer", "everest"),
+            ("ridge", "Reliability Engineer", "engineer", "everest"), ("summit", "QA / Verification Engineer", "qa", "everest"),
+            ("keystone", "Release Manager", "engineer", "everest"), ("flint", "Release Verifier", "qa", "keystone"),
+            ("mason", "Product Engineer", "engineer", "everest"), ("quartz", "iOS Engineer", "engineer", "everest"),
+            ("lintel", "Website Engineer", "engineer", "everest"), ("facet", "UI Engineer (Codex)", "engineer", "everest"),
+            ("bedrock", "Instance Engineer", "engineer", "everest"), ("trestle", "Mobility Platform Architect", "engineer", "everest"),
+            ("beacon", "Lead: Beta and Upstream", "pm", "everest"), ("delta", "Upstream Integrator", "engineer", "beacon"),
+            ("touchstone", "Method Assurance Reviewer", "qa", "everest"), ("cornerstone", "Engagement Lead", "pm", "everest"),
+            ("assay", "Evidence Analyst", "researcher", "cornerstone"), ("quarry", "Discovery Analyst", "researcher", "cornerstone"),
+            ("chisel", "Demo Builder", "designer", "cornerstone"), ("whetstone", "Deal Challenger", "general", "everest"),
+            ("tally", "Concession and Commercial Analyst", "researcher", "everest"),
+            ("mikey", "Marketing Lead and Design Reviewer", "general", "everest"), ("slate", "Content Producer", "general", "mikey"),
+            ("prism", "Visual Storyteller", "designer", "mikey"), ("lodestone", "Intelligence Analyst", "researcher", "everest"),
+            ("bastion", "Ghana Regulation and Risk Analyst", "researcher", "everest"), ("scout", "Market Intelligence Analyst", "researcher", "everest"),
+            ("meter", "Cost Controller", "general", "everest"), ("hermes", "On-demand agent", "general", nil),
+            ("coach", "Reflection Coach", "general", nil),
+        ]
+        return team.map { agent($0.0, $0.3, role: $0.2, title: $0.1) }
+    }
+
+    @discardableResult
+    func checkLayout(_ members: [Agent], lead: String = "a0", seed: UInt64 = 0) -> TeamLive.Layout {
         let bounds = CGSize(width: 390, height: 700)
         let spacing: CGFloat = 104, margin: CGFloat = 76
-        let layout = TeamLive.layout(members, leadId: "a0", in: bounds, spacing: spacing, margin: margin)
+        let layout = TeamLive.layout(members, leadId: lead, in: bounds, spacing: spacing, margin: margin, seed: seed)
         #expect(layout.points.count == members.count, "everyone placed, orphans too")
         #expect(layout.size.width >= bounds.width && layout.size.height >= bounds.height)
         for point in layout.points.values {
             #expect(point.x >= margin - 0.5 && point.x <= layout.size.width - margin + 0.5)
             #expect(point.y >= margin - 0.5 && point.y <= layout.size.height - margin + 0.5)
         }
+        // No two agents closer than the spacing, and no two names overlap:
+        // each agent's box (gem, name and task) is its own.
+        let box = TeamLive.footprint(spacing: spacing)
         let points = Array(layout.points.values)
         for i in points.indices {
             for j in points.indices where j > i {
-                #expect(hypot(points[i].x - points[j].x, points[i].y - points[j].y) >= spacing - 0.5)
+                let a = points[i], b = points[j]
+                #expect(hypot(a.x - b.x, a.y - b.y) >= spacing - 0.5)
+                #expect(abs(a.x - b.x) >= box.width - 0.5 || abs(a.y - b.y) >= box.height - 0.5)
             }
         }
+        // Crew names clear every agent and each other.
+        let label = TeamLive.labelSize(spacing: spacing)
+        for cluster in layout.clusters {
+            for point in points {
+                #expect(abs(cluster.label.x - point.x) >= (label.width + box.width) / 2 - 0.5 || abs(cluster.label.y - point.y) >= (label.height + box.height) / 2 - 0.5)
+            }
+            for other in layout.clusters where other.crew != cluster.crew {
+                #expect(abs(cluster.label.x - other.label.x) >= label.width - 0.5 || abs(cluster.label.y - other.label.y) >= label.height - 0.5)
+            }
+        }
+        return layout
     }
 
     @Test func layoutFitsOneFiveAndThirtyWithRoomBetween() {
@@ -64,18 +105,91 @@ import Testing
         #expect(layout.points["a0"] == layout.center)
     }
 
+    @Test func greatstoneSpreadsIntoCrewsNotOneRing() {
+        let members = greatstone()
+        #expect(members.count == 30)
+        let layout = checkLayout(members, lead: "everest")
+        #expect(layout.clusters.count > 1)
+        // Everyone but the lead is in exactly one crew.
+        let crewed = layout.clusters.flatMap(\.members)
+        #expect(crewed.count == members.count - 1 && Set(crewed) == Set(members.map(\.id)).subtracting(["everest"]))
+        // Not one ring: distances from the lead vary.
+        let distances = layout.points.filter { $0.key != "everest" }.values.map { hypot($0.x - layout.center.x, $0.y - layout.center.y) }
+        #expect((distances.max() ?? 0) - (distances.min() ?? 0) > 104)
+
+        func crew(_ id: String) -> TeamLive.Crew? { layout.clusters.first { $0.members.contains(id) }?.crew }
+        #expect(crew("quartz") == .build && crew("mason") == .build)
+        #expect(crew("keystone") == .review && crew("summit") == .review)
+        // Reports join their manager's crew.
+        #expect(crew("flint") == .review)
+        #expect(crew("cornerstone") == .client && crew("assay") == .client && crew("chisel") == .client)
+        #expect(crew("mikey") == .marketing && crew("prism") == .marketing)
+        #expect(crew("bastion") == .research && crew("delta") == .build)
+        // No manager: still in a crew, by its own work.
+        #expect(crew("hermes") == .operations && crew("coach") == .operations)
+    }
+
+    @Test func sameSeedSameMap() {
+        let members = greatstone()
+        let bounds = CGSize(width: 390, height: 700)
+        let a = TeamLive.layout(members, leadId: "everest", in: bounds, spacing: 104, margin: 76, seed: 7)
+        let b = TeamLive.layout(members, leadId: "everest", in: bounds, spacing: 104, margin: 76, seed: 7)
+        #expect(a == b)
+        // Order from the server does not move anyone.
+        #expect(TeamLive.layout(Array(members.reversed()), leadId: "everest", in: bounds, spacing: 104, margin: 76, seed: 7).points == a.points)
+        #expect(TeamLive.layout(members, leadId: "everest", in: bounds, spacing: 104, margin: 76, seed: 8).points != a.points)
+        checkLayout(members, lead: "everest", seed: 8)
+    }
+
     @Test func layoutPlacesOrphansAndTeamsWithNoLead() {
         let members = [agent("a0", nil), agent("a1", "a0"), agent("lost", "gone"), agent("loop1", "loop2"), agent("loop2", "loop1")]
-        let layout = TeamLive.layout(members, leadId: "a0", in: CGSize(width: 390, height: 700), spacing: 104, margin: 76)
+        let layout = checkLayout(members)
         #expect(Set(layout.points.keys) == Set(members.map(\.id)))
-        // Orphans start on the first ring; the loop's second member sits one further out.
-        #expect(layout.rings.count == 2)
-        let lost = layout.points["lost"]!
-        #expect(hypot(lost.x - layout.center.x, lost.y - layout.center.y) >= layout.rings[0] - 0.5)
+        #expect(layout.points["a0"] == layout.center)
 
         let noLead = TeamLive.layout([agent("x", nil), agent("y", nil)], leadId: nil, in: CGSize(width: 390, height: 700), spacing: 104, margin: 76)
         #expect(noLead.points.count == 2)
         #expect(TeamLive.layout([Agent](), leadId: nil, in: CGSize(width: 390, height: 700), spacing: 104, margin: 76).points.isEmpty)
+    }
+
+    func chat(_ id: String, _ kind: Conversation.Kind, _ members: [String]) -> Conversation {
+        Conversation(
+            id: "chat:\(id)", kind: kind, company: company, name: id, agentId: nil, issueId: id,
+            lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false,
+            names: Dictionary(uniqueKeysWithValues: members.map { ($0, $0.capitalized) })
+        )
+    }
+
+    @Test func linksOnlyBetweenAgentsWithARealRelation() {
+        let members = greatstone()
+        let chats = [
+            // A working room: Keystone already manages Flint, so they keep the one manager line.
+            chat("release", .group, ["u1", "keystone", "flint", "quartz"]),
+            // Too big to mean working together.
+            chat("everyone", .group, members.map(\.id)),
+            // Not group chats, or only one agent.
+            chat("dm", .direct, ["u1", "u2"]),
+            chat("solo", .group, ["u1", "mica"]),
+            // An agent who left the team.
+            chat("old", .group, ["mica", "gone"]),
+        ]
+        let links = TeamLive.links(members, chats: chats)
+        let managers = Set(links.filter { $0.kind == .manager }.map { "\($0.from)>\($0.to)" })
+        let expected = Set(members.compactMap { member in member.reportsTo.map { "\($0)>\(member.id)" } })
+        #expect(managers == expected)
+        let together = Set(links.filter { $0.kind == .together }.map { [$0.from, $0.to].sorted() })
+        #expect(together == [["flint", "quartz"], ["keystone", "quartz"]])
+        // One line per pair.
+        #expect(Set(links.map { [$0.from, $0.to].sorted() }).count == links.count)
+    }
+
+    @Test func partnersInTheLabel() {
+        let rows = [row(agent("everest", nil), lead: true), row(agent("keystone", "everest")), row(agent("flint", "keystone")), row(agent("quartz", "everest"))]
+        let links = TeamLive.links(rows.map(\.agent), chats: [chat("release", .group, ["keystone", "flint", "quartz"])])
+        let labels = Dictionary(uniqueKeysWithValues: TeamLive.nodes(rows, waiting: [], links: links).map { ($0.id, $0.accessibilityLabel) })
+        #expect(labels["quartz"] == "Quartz, idle, reports to Everest, works with Flint and Keystone")
+        #expect(labels["flint"] == "Flint, idle, reports to Keystone, works with Quartz")
+        #expect(labels["everest"] == "Everest, lead, idle")
     }
 
     @Test func perAgentStateAndCurrentTask() throws {

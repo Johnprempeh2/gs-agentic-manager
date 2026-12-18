@@ -33,7 +33,10 @@ concurrency:
 jobs:
   test:
     name: Build and test (iPhone simulator)
-    runs-on: macos-15
+    # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
+    # (for example AVAudioSession .allowBluetoothHFP). macos-15 has Xcode 16.
+    runs-on: macos-26
+    # Longer than the iPhone branch: three more simulators boot for screenshots.
     timeout-minutes: 50
     defaults:
       run:
@@ -76,6 +79,10 @@ jobs:
           echo "list=iphone-se:$se iphone-pro-max:$promax ipad-pro-13:$ipad" >> "$GITHUB_OUTPUT"
 
       - name: Build and run unit tests
+        env:
+          # xcodebuild passes TEST_RUNNER_* to the tests without the prefix.
+          # The CI simulator has no Apple Intelligence model assets.
+          TEST_RUNNER_GSAM_NO_REAL_MODEL: "1"
         run: |
           mkdir -p build
           set +e
@@ -119,7 +126,7 @@ jobs:
           mkdir -p screenshots
           for appearance in light dark; do
             xcrun simctl ui "$udid" appearance "$appearance"
-            for screen in signIn messages chat decisions tasks agents blocked empty error; do
+            for screen in signIn messages chat decisions triage answer tasks agents team blocked empty error; do
               xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
               xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
               sleep 4

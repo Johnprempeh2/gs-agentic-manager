@@ -56,6 +56,18 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 67, symbol: "person.3.sequence", title: "See your team in crews",
+              detail: "Team live groups agents by the work they do, with names you can read.", link: nil),
+        Entry(build: 67, symbol: "hand.tap", title: "Tap a question to answer it",
+              detail: "In Triage, a question card opens its answers in one tap.", link: .link(.decisions)),
+        Entry(build: 66, symbol: "checklist", title: "Answer questions more easily",
+              detail: "Clear choices, Everest's pick marked, and the reasons laid out step by step.", link: .link(.decisions)),
+        Entry(build: 65, symbol: "exclamationmark.bubble", title: "Report a problem with a shake",
+              detail: "Shake your device to send Everest a note and a screenshot. Turn it off in Settings.", link: .settings),
+        Entry(build: 64, symbol: "waveform.path.ecg.rectangle", title: "Watch every run live",
+              detail: "See each step, tool and message as an agent works, on any runtime.", link: nil),
+        Entry(build: 62, symbol: "accessibility", title: "Better with VoiceOver",
+              detail: "Cards read in one sentence, and every swipe has a named action.", link: nil),
         Entry(build: 60, symbol: "sparkles", title: "See what's new after each update",
               detail: "A short list, once per update. Find it any time in Settings.", link: .settings),
         Entry(build: 59, symbol: "faceid", title: "Big decisions always need Face ID",

@@ -142,7 +142,7 @@ struct TodayView: View {
             }
             .sheet(item: $pending) { pending in
                 if pending.action.type == "answer" {
-                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client, session: session, onSessionEnded: onSessionEnded) {
                     decided += 1; Task { await decisions.load() }
                 }
             } else {

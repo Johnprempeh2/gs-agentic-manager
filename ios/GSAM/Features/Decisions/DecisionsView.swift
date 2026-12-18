@@ -57,6 +57,7 @@ struct DecisionsView: View {
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
                 #if DEBUG
                 if DemoMode.explainDemo { expandedId = model.phoneCards.first?.id }
+                if DemoMode.opensTriage { DemoMode.opensTriage = false; showsTriage = true }
                 #endif
                 openNotifiedCard()
             }
@@ -65,7 +66,7 @@ struct DecisionsView: View {
             }
         .sheet(item: $pending) { pending in
             if pending.action.type == "answer" {
-                QuestionAnswerSheet(decision: pending.decision, client: session.client) {
+                QuestionAnswerSheet(decision: pending.decision, client: session.client, session: session, onSessionEnded: model.onSessionEnded) {
                     decidedCount += 1; Task { await model.load() }
                 }
             } else {
