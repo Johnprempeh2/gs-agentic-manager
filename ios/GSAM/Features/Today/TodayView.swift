@@ -73,7 +73,10 @@ struct TodayView: View {
                     .padding(.bottom, 6)
             }
             .background { AuroraBackground() }
-            .refreshable { await loadAll(force: true) }
+            .refreshable {
+                session.client.agentsStore.clear()
+                await loadAll(force: true)
+            }
             .navigationTitle("Today")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -682,7 +685,7 @@ struct PulseTile: View {
                     Image(systemName: symbol)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
-                        .symbolEffect(.pulse, isActive: live)
+                        .livePulse(live)
                     Spacer()
                     if live {
                         Circle().fill(GS.live).frame(width: 7, height: 7)

@@ -493,8 +493,8 @@ private struct WorkingIndicator: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            TimelineView(.animation(minimumInterval: 1 / 15, paused: reduceMotion)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
+            MotionTimeline(fps: 15) { date in
+                let t = date.timeIntervalSinceReferenceDate
                 HStack(spacing: 4) {
                     ForEach(0 ..< 3) { index in
                         Circle()

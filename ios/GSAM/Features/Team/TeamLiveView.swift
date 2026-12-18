@@ -294,7 +294,7 @@ private struct TeamLiveStar: View {
     let isLead: Bool
     let isSelected: Bool
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
 
     private var size: CGFloat { isLead ? 64 : 50 }
 
@@ -344,14 +344,15 @@ private struct TeamLiveStar: View {
         .accessibilityHint("Shows the agent's card")
     }
 
-    /// A soft emerald halo that breathes; still under Reduce Motion.
+    /// A soft emerald halo that breathes; still under Reduce Motion, in Low
+    /// Power Mode and in the background.
     @ViewBuilder
     private var glow: some View {
         let halo = Circle()
             .fill(RadialGradient(colors: [TeamLiveColors.emerald.opacity(0.7), TeamLiveColors.emerald.opacity(0.18), TeamLiveColors.emerald.opacity(0)], center: .center, startRadius: size * 0.35, endRadius: size * 1.15))
             .frame(width: size * 2.3, height: size * 2.3)
             .allowsHitTesting(false)
-        if reduceMotion {
+        if !motion.allows(visible: true) {
             halo
         } else {
             halo.phaseAnimator([false, true]) { content, up in

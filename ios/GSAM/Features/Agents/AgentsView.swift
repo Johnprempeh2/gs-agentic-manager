@@ -94,7 +94,10 @@ struct AgentsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
+        .refreshable {
+            session.client.agentsStore.clear()
+            await model.load()
+        }
         .fullScreenCover(isPresented: $showsTeamLive) {
             TeamLiveView(agents: model, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
         }

@@ -256,24 +256,28 @@ struct Avatar: View {
 }
 
 /// A slow comet of light around an agent that is working. Still (a plain
-/// ring) when Reduce Motion is on.
+/// ring) when Reduce Motion is on. Every ring turns on `RingClock`.
 private struct LiveRing: View {
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
+    @State private var visible = false
+    private let clock = RingClock.shared
 
     var body: some View {
         let width = max(1.5, size * 0.05)
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
-            let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            Circle()
-                .strokeBorder(
-                    AngularGradient(colors: [GS.live.opacity(0), GS.live.opacity(0.5), GS.live], center: .center),
-                    lineWidth: width
-                )
-                .rotationEffect(.degrees(turn * 360))
-        }
-        .padding(-width - 1)
-        .accessibilityHidden(true)
+        let moving = motion.allows(visible: visible)
+        Circle()
+            .strokeBorder(
+                AngularGradient(colors: [GS.live.opacity(0), GS.live.opacity(0.5), GS.live], center: .center),
+                lineWidth: width
+            )
+            .rotationEffect(.degrees(reduceMotion ? 0 : clock.turn * 360))
+            .padding(-width - 1)
+            .accessibilityHidden(true)
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+            .ridesRingClock(moving)
     }
 }
 
@@ -294,13 +298,38 @@ struct CountBadge: View {
 }
 
 /// Gems are the same for every agent with the same look: keep each once.
+/// Bounded (200 images or about 40 MB, decoded), and emptied on a memory
+/// warning; whatever goes is loaded again when next shown.
 actor AvatarCache {
     static let shared = AvatarCache()
-    private var images: [String: UIImage] = [:]
+    nonisolated let images = NSCache<NSString, UIImage>()
+    private nonisolated(unsafe) var warning: NSObjectProtocol?
+
+    init(countLimit: Int = 200, costLimit: Int = 40 * 1024 * 1024) {
+        images.countLimit = countLimit
+        images.totalCostLimit = costLimit
+        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [images] _ in
+            images.removeAllObjects()
+        }
+    }
+
+    deinit {
+        if let warning { NotificationCenter.default.removeObserver(warning) }
+    }
+
+    /// The decoded size in bytes, the cache's cost.
+    nonisolated static func cost(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return Int(image.size.width * image.size.height * image.scale * image.scale * 4) }
+        return cg.bytesPerRow * cg.height
+    }
+
+    func keep(_ image: UIImage, for path: String) {
+        images.setObject(image, forKey: path as NSString, cost: Self.cost(image))
+    }
 
     /// `maxSide` shrinks big pictures (deliverable files) before keeping them.
     func image(path: String, client: GSAMClient, maxSide: CGFloat? = nil) async -> UIImage? {
-        if let cached = images[path] { return cached }
+        if let cached = images.object(forKey: path as NSString) { return cached }
         guard let data = try? await client.imageData(path: path), var image = UIImage(data: data) else { return nil }
         if let maxSide, max(image.size.width, image.size.height) > maxSide {
             let scale = maxSide / max(image.size.width, image.size.height)
@@ -309,7 +338,7 @@ actor AvatarCache {
             // Decoded here, not on the main thread at first draw.
             image = await image.byPreparingForDisplay() ?? image
         }
-        images[path] = image
+        keep(image, for: path)
         return image
     }
 }

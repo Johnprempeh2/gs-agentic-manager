@@ -42,7 +42,9 @@ import Testing
         #expect(try await first.value.map(\.id) == ["ag1"])
         #expect(try await second.value.map(\.id) == ["ag1"])
         #expect(gate.count == 1)
-        // Once answered, the next GET asks again: nothing is kept.
+        // Once answered, the next GET asks again: nothing is kept in flight.
+        // (Agents themselves are kept for the window: `BatteryTests`.)
+        client.agentsStore.clear()
         _ = try await client.agents(companyId: "c1")
         #expect(gate.count == 2)
     }
@@ -211,7 +213,10 @@ import Testing
         #expect(fake.sent.count == first)
         model.filter = model.filter == .unread ? .mine : .unread
         await model.loadIfStale()
-        #expect(fake.sent.count == first * 2)
+        // The issues again; the agents are still fresh in the session's store.
+        let issues = fake.sent.filter { $0.url?.path().hasSuffix("/issues") == true }.count
+        #expect(issues == 2)
+        #expect(fake.sent.count == first * 2 - 1)
     }
 }
 

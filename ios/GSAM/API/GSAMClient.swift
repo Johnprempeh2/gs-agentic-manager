@@ -108,8 +108,37 @@ final class InFlightGETs: @unchecked Sendable {
     }
 }
 
-/// Talks to the GSAM API. Holds no state except the address, the token and
-/// the GETs on their way.
+/// Each company's agents, kept for `Freshness.window`. Today, Agents,
+/// Messages, Inbox and Tasks all list them; once a window is enough. Any
+/// write through the client drops them all, and so does pull to refresh.
+final class AgentsStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saved: [String: (agents: [Agent], at: Date)] = [:]
+    private let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { .now }) {
+        self.now = now
+    }
+
+    func fresh(_ companyId: String) -> [Agent]? {
+        lock.withLock {
+            guard let entry = saved[companyId], now().timeIntervalSince(entry.at) < Freshness.window else { return nil }
+            return entry.agents
+        }
+    }
+
+    func keep(_ agents: [Agent], for companyId: String) {
+        let at = now()
+        lock.withLock { saved[companyId] = (agents, at) }
+    }
+
+    func clear() {
+        lock.withLock { saved.removeAll() }
+    }
+}
+
+/// Talks to the GSAM API. Holds no state except the address, the token,
+/// the GETs on their way and the session's agents.
 struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
@@ -117,12 +146,14 @@ struct GSAMClient: Sendable {
     /// Saved list answers for when the server cannot be reached; nil saves nothing.
     let cache: ResponseCache?
     let inFlight = InFlightGETs()
+    let agentsStore: AgentsStore
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore()) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
         self.cache = cache
+        self.agentsStore = agentsStore
     }
 
     func withToken(_ token: String) -> GSAMClient {
@@ -178,7 +209,10 @@ struct GSAMClient: Sendable {
     // MARK: Messages
 
     func agents(companyId: String) async throws -> [Agent] {
-        try await send("GET", "/api/companies/\(companyId)/agents")
+        if let fresh = agentsStore.fresh(companyId) { return fresh }
+        let agents: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents")
+        agentsStore.keep(agents, for: companyId)
+        return agents
     }
 
     /// The reader's agent chats, with the newest message and unread count.
@@ -337,6 +371,9 @@ struct GSAMClient: Sendable {
         contentType: String = "application/json"
     ) async throws -> Response {
         let request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        // A write may change an agent (pause, rename, a new lead): ask afresh.
+        if method != "GET" { agentsStore.clear() }
+        defer { if method != "GET" { agentsStore.clear() } }
         let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
         let data: Data
         let response: URLResponse

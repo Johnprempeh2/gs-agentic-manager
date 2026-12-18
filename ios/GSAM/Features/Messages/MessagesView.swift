@@ -247,13 +247,13 @@ struct ConversationRow: View {
 
 /// "Working…" under a chat whose agent is busy right now.
 private struct WorkingCaption: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
 
     var body: some View {
         HStack(spacing: 3) {
             Text("Working")
             Image(systemName: "ellipsis")
-                .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
+                .symbolEffect(.variableColor.iterative, isActive: motion.allows(visible: true))
                 .foregroundStyle(GS.live)
         }
         .accessibilityElement(children: .ignore)

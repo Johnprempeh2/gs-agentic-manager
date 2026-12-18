@@ -15,6 +15,7 @@ struct AgentDetailView: View {
     @State private var callStatus: VoiceCallStatus?
     @State private var calling = false
     @State private var watching = false
+    @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(row: AgentRow, model: AgentsModel, messages: ConversationsModel, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -58,6 +59,7 @@ struct AgentDetailView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar { pauseButton(row) }
         .refreshable {
+            model.session.client.agentsStore.clear()
             await model.load()
             await profile.load(current)
         }
@@ -239,7 +241,7 @@ struct AgentDetailView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "dot.radiowaves.left.and.right")
                             .font(.subheadline.weight(.bold))
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: motion.allows(visible: true))
                             .foregroundStyle(GS.live)
                             .accessibilityHidden(true)
                         Text("Watch it work")
