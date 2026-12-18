@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 66, symbol: "checklist", title: "Answer questions more easily",
+              detail: "Clear choices, Everest's pick marked, and the reasons laid out step by step.", link: .link(.decisions)),
         Entry(build: 65, symbol: "exclamationmark.bubble", title: "Report a problem with a shake",
               detail: "Shake your device to send Everest a note and a screenshot. Turn it off in Settings.", link: .settings),
         Entry(build: 64, symbol: "waveform.path.ecg.rectangle", title: "Watch every run live",

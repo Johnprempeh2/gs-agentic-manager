@@ -29,6 +29,7 @@ struct GSAMApp: App {
                     DemoMode.shareSheet
                 } else {
                     RootView(store: store, startTab: startTab)
+                        .modifier(DemoQuestions.Presenter(store: store))
                         .overlay {
                             if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
                         }

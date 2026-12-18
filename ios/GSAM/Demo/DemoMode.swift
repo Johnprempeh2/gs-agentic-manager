@@ -195,6 +195,7 @@ struct DemoTransport: HTTPTransport {
         if screen == .catchup, let data = DemoCatchUp.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let data = DemoQuestions.response(path: path, method: request.httpMethod ?? "GET") { return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }

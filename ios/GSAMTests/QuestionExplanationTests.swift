@@ -1,0 +1,67 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+/// The agent's numbered explanation, read into labelled points (TestFlight ticket, 18 Dec 2026).
+@Suite struct QuestionExplanationTests {
+    static let ticket = "1. Problem now: ideas are spread across four places. 2. Change: one register in GSAM. 3. Cost and risk: about two hours; low risk. 4. Yes: one list. 5. My recommendation: yes."
+
+    static func question(help: String?, options: [AgentQuestionSet.Question.Option]) -> AgentQuestionSet.Question {
+        AgentQuestionSet.Question(id: "q1", prompt: "Set up the register?", helpText: help, selectionMode: "single", options: options)
+    }
+
+    static let options: [AgentQuestionSet.Question.Option] = [
+        .init(id: "yes", label: "Yes, set up the register"),
+        .init(id: "no", label: "No, keep things as they are"),
+        .init(id: "later", label: "Not yet"),
+        .init(id: "decide", label: "You decide, Everest (Everest takes its recommendation)"),
+    ]
+
+    @Test func labelledItemsBecomeLabelledPoints() {
+        let points = QuestionExplanation.points(Self.ticket)
+        #expect(points.map(\.label) == ["Problem now", "Change", "Cost and risk", "Yes", "My recommendation"])
+        #expect(points[0].text == "Ideas are spread across four places.")
+        #expect(points[2].text == "About two hours; low risk.")
+        #expect(QuestionExplanation.symbol(for: "Problem now") == "exclamationmark.triangle")
+        #expect(QuestionExplanation.symbol(for: "My recommendation") == "hand.thumbsup")
+    }
+
+    @Test func itemsOnTheirOwnLinesWithALeadIn() {
+        let points = QuestionExplanation.points("Two things to weigh.\n1) It is quicker.\n2) It costs less, about 5. a month.")
+        #expect(points == [
+            ExplanationPoint(text: "Two things to weigh."),
+            ExplanationPoint(text: "It is quicker."),
+            ExplanationPoint(text: "It costs less, about 5. a month."),
+        ])
+    }
+
+    @Test func unlabelledProseStaysParagraphs() {
+        #expect(QuestionExplanation.points("We ship on Friday. Version 2. is ready.") == [ExplanationPoint(text: "We ship on Friday. Version 2. is ready.")])
+        #expect(QuestionExplanation.points("First paragraph.\n\nSecond one.").map(\.text) == ["First paragraph.", "Second one."])
+        // A long sentence with a colon is not a label.
+        #expect(QuestionExplanation.points("The plan we agreed last week with the client: ship it.").first?.label == nil)
+    }
+
+    @Test func emptyInputHasNoPoints() {
+        #expect(QuestionExplanation.points(nil).isEmpty)
+        #expect(QuestionExplanation.points("  \n ").isEmpty)
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: nil, options: Self.options)) == nil)
+    }
+
+    @Test func spotsTheRecommendedOption() {
+        #expect(QuestionExplanation.recommendation(QuestionExplanation.points(Self.ticket)) == "Yes")
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: Self.ticket, options: Self.options)) == "yes")
+        // Unnumbered prose and a multi-word pick.
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: "Hard call.\nRecommended: you decide, Everest.", options: Self.options)) == "decide")
+        // "no" is not "Not yet".
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: "My recommendation: no.", options: Self.options)) == "no")
+        // A pick that matches nothing, or two options alike, marks nothing.
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: "My recommendation: wait", options: Self.options)) == nil)
+        let twins: [AgentQuestionSet.Question.Option] = [.init(id: "a", label: "Yes, now"), .init(id: "b", label: "Yes, later")]
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: "My recommendation: yes", options: twins)) == nil)
+        // The server's flag wins over the prose.
+        var flagged = Self.options
+        flagged[2].recommended = true
+        #expect(QuestionExplanation.recommendedOptionId(Self.question(help: Self.ticket, options: flagged)) == "later")
+    }
+}
