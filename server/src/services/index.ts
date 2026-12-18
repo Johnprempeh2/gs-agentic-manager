@@ -130,6 +130,7 @@ export { dashboardService } from "./dashboard.js";
 export { sidebarBadgeService } from "./sidebar-badges.js";
 export { sidebarPreferenceService } from "./sidebar-preferences.js";
 export { resourceMembershipService, type ResourceMembershipPolicyHook } from "./resource-memberships.js";
+export { chatPinService } from "./chat-pins.js";
 export { inboxDismissalService } from "./inbox-dismissals.js";
 export { issueFollowService } from "./issue-follows.js";
 export { projectFocusService } from "./project-focus.js";
