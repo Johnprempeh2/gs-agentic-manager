@@ -7,6 +7,7 @@ import type {
   IssueReadReceiptsResponse,
   IssueTypingResponse,
   RecentlyOpenedIssue,
+  ProjectFocus,
 } from "@greatstone/shared";
 import type { OpenChildSummary } from "../lib/open-children-warning";
 import type {
@@ -277,6 +278,9 @@ export const issuesApi = {
   listRecentlyOpened: (companyId: string) =>
     api.get<RecentlyOpenedIssue[]>(`/companies/${companyId}/recent-issues`),
   recordOpened: (id: string) => api.post<void>(`/issues/${id}/recent-view`, {}),
+  /** A project's Focus view for the signed-in user: recent chats, pins and work waiting on them. */
+  getProjectFocus: (companyId: string, projectId: string) =>
+    api.get<ProjectFocus>(`/companies/${companyId}/projects/${projectId}/focus`),
   /** "Not finished": clears the hourly check's looks-finished flag. */
   dismissLooksFinished: (id: string) =>
     api.post<Issue>(`/issues/${id}/looks-finished/dismiss`, {}),

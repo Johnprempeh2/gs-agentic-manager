@@ -937,6 +937,7 @@ export const queryKeys = {
   /** Project tree: key tasks, their open work and the unsorted work. */
   projectTree: (projectId: string, finished: boolean) => ["project-tree", projectId, finished] as const,
   recentIssues: (companyId: string) => ["recent-issues", companyId] as const,
+  projectFocus: (companyId: string, projectId: string) => ["project-focus", companyId, projectId] as const,
   inboxDismissals: (companyId: string) =>
     ["inbox-dismissals", companyId] as const,
   activity: (companyId: string) => ["activity", companyId] as const,

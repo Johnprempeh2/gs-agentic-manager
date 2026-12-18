@@ -9906,6 +9906,15 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/projects/{projectId}/focus",
+  tags: ["projects"],
+  summary: "The current user's Focus view of a project: recent chats, pinned tasks and work waiting on them",
+  request: { params: z.object({ companyId: z.string(), projectId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
   method: "post",
   path: "/api/issues/{id}/recent-view",
   tags: ["issues"],

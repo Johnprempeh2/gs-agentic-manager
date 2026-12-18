@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { TaskRunStatesContext, useTaskRunStates } from "../hooks/useTaskRunStates";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IssueTreeNode, ProjectTree as ProjectTreeData } from "@greatstone/shared";
-import { List, Maximize2, Sparkles } from "lucide-react";
+import { List, Maximize2, Sparkles, UserRound } from "lucide-react";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { Button } from "@/components/ui/button";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
@@ -104,10 +104,10 @@ export function ProjectTreeView({ projectRef, embedded = false }: { projectRef: 
     if (embedded) return;
     setBreadcrumbs([
       { label: "Projects", href: "/projects" },
-      { label: project?.name ?? "Project", href: listHref },
+      { label: project?.name ?? "Project", href: `/projects/${ref}` },
       { label: "Tree" },
     ]);
-  }, [embedded, setBreadcrumbs, project?.name, listHref]);
+  }, [embedded, setBreadcrumbs, project?.name, ref]);
 
   const tidy = useMutation({
     mutationFn: () => projectsApi.tidy(project!.id),
@@ -223,6 +223,14 @@ export function ProjectTreeView({ projectRef, embedded = false }: { projectRef: 
           Task list
         </Link>
       </Button>
+      {embedded ? null : (
+        <Button asChild variant="outline" size="sm">
+          <Link to={`/projects/${ref}/my-work`} data-my-work-link="">
+            <UserRound />
+            My work
+          </Link>
+        </Button>
+      )}
     </>
   );
 
