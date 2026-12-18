@@ -14,6 +14,8 @@ import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
 import { findIssueInCachedLists } from "../lib/issueDetailCache";
 import { parseIssueReferenceFromHref, remarkLinkIssueReferences } from "../lib/issue-reference";
+import { taskReferenceLabel } from "../lib/task-reference-label";
+import { useTaskReferenceStyle } from "./task-reference-style";
 import { remarkLinkCaseReferences } from "../lib/case-reference";
 
 const CASE_HREF_RE = /^\/cases\/([A-Z][A-Z0-9]*-C\d+)$/i;
@@ -163,6 +165,13 @@ function CachedMarkdownIssueLink({ issuePathId, children }: MarkdownIssueLinkPro
   return <MarkdownIssueLinkView issuePathId={issuePathId} issue={data}>{children}</MarkdownIssueLinkView>;
 }
 
+/** The link's own text when it is plain (a bare "GRE-1234"), else null. */
+function plainLinkText(children: ReactNode): string | null {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children) && children.every((child) => typeof child === "string")) return children.join("");
+  return null;
+}
+
 function MarkdownIssueLinkView({
   issuePathId,
   issue: data,
@@ -172,6 +181,33 @@ function MarkdownIssueLinkView({
   const title = data?.title ?? identifier;
   const status = data?.status;
   const issueLabel = title !== identifier ? `Issue ${identifier}: ${title}` : `Issue ${identifier}`;
+  // In Messages a bare task number reads as the task's heading, number small
+  // beside it; a chat with an agent reads as the agent (GRE-9168). A link
+  // someone wrote their own words for keeps those words.
+  const style = useTaskReferenceStyle();
+  const bare = plainLinkText(children)?.trim().toUpperCase() === identifier.toUpperCase();
+  const label = style === "title" && bare && data ? taskReferenceLabel(data) : null;
+
+  if (label) {
+    return (
+      <Link
+        to={`/issues/${identifier}`}
+        data-mention-kind="issue"
+        data-task-reference={label.kind}
+        className={cn("paperclip-markdown-issue-ref paperclip-markdown-task-title", "font-normal underline")}
+        title={`${identifier}: ${title}`}
+        aria-label={issueLabel}
+      >
+        {status && label.kind === "task" ? (
+          <StatusIcon status={status} size="md" className="relative -top-px mr-1 inline-block h-4 w-4 shrink-0 align-middle" />
+        ) : null}
+        <span className="min-w-0 truncate">{label.primary}</span>
+        {label.secondary ? (
+          <span className="shrink-0 font-mono text-(length:--text-micro) text-muted-foreground no-underline">{label.secondary}</span>
+        ) : null}
+      </Link>
+    );
+  }
 
   return (
     <Link

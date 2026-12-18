@@ -42,6 +42,7 @@ import { useIsPhone } from "./hooks/useIsPhone";
 import { cloudStackCreateUrl } from "./lib/cloudLinks";
 import { navigateTopLevel } from "@/lib/browserNavigation";
 import { TaskDefaultView } from "./pages/TaskDefaultView";
+import { TaskReferenceStyleProvider } from "./components/task-reference-style";
 
 // Sign-in, invitation and client pages, and the Agents page (with its org chart
 // and spreadsheet export), are each their own download: a cold task or board
@@ -348,9 +349,10 @@ function boardRoutes() {
       <Route path="issues/backlog" element={<Navigate to="/issues" replace />} />
       <Route path="issues/done" element={<Navigate to="/issues" replace />} />
       <Route path="issues/recent" element={<Navigate to="/issues" replace />} />
-      <Route path="chats/:agentRef" element={<AgentChat />} />
+      {/* In Messages a task reference reads as its heading, not its number (GRE-9168). */}
+      <Route path="chats/:agentRef" element={<TaskReferenceStyleProvider style="title"><AgentChat /></TaskReferenceStyleProvider>} />
       <Route path="messages" element={<Messages />} />
-      <Route path="messages/:chatId" element={<TeamChat />} />
+      <Route path="messages/:chatId" element={<TaskReferenceStyleProvider style="title"><TeamChat /></TaskReferenceStyleProvider>} />
       <Route path="issues/new" element={<NewTaskRoute />} />
       <Route path="issues/:issueId" element={<TaskDefaultView task={<IssueDetail />} loadTask={loadIssueDetailPage} taskLoaded={isIssueDetailPageLoaded} />} />
       <Route path="issues/:issueId/tree" element={<TaskTree />} />
