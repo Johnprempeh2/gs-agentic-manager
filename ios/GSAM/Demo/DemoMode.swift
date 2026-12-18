@@ -26,9 +26,10 @@ import UIKit
 /// `feedback` is Today with "Report a problem" open over it, as after a shake.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
+/// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, chatactions
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -192,6 +193,12 @@ struct DemoTransport: HTTPTransport {
         let body: String
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if path.hasPrefix("/api/assets/") {
+            return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasPrefix("/api/attachments/img") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
