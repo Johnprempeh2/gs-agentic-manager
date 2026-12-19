@@ -1,47 +1,49 @@
 import SwiftUI
 
-/// Inbox: every task John is part of, newest first, grouped by day. Swipe
-/// right to mark read or unread, left to archive (with Undo).
-struct InboxView: View {
+/// Where Tasks opens: the task list, or Updates (what was Inbox).
+enum TasksSection: String, CaseIterable, Identifiable, Sendable {
+    case tasks, updates
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .tasks: "My tasks"
+        case .updates: "Updates"
+        }
+    }
+}
+
+/// Updates, inside Tasks (it was the Inbox tab): every task John is part of,
+/// newest first, grouped by day. Swipe right to mark read or unread, left to
+/// archive (with Undo). Rows open through the host's `TaskRow` destination.
+struct InboxList: View {
     @Bindable var model: InboxModel
-    let tasks: TasksModel
     let session: Session
-    let onSessionEnded: @MainActor () -> Void
     @State private var archived = 0
     @State private var undoTask: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            content
-                .background(GS.background)
-                .navigationTitle("Inbox")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if model.unreadCount > 0 {
-                            Button {
-                                Task { await model.markAllRead() }
-                            } label: {
-                                Label("Mark all read", systemImage: "checkmark.circle")
-                            }
+        content
+            .background(GS.background)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if model.unreadCount > 0 {
+                        Button {
+                            Task { await model.markAllRead() }
+                        } label: {
+                            Label("Mark all read", systemImage: "checkmark.circle")
                         }
                     }
                 }
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                        .task { if row.task.isUnreadForMe == true { await model.setRead(true, row) } }
-                }
-                .overlay(alignment: .bottom) { undoBar }
-                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
-                .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(model.actionError ?? "")
-                }
-        }
-        .task(id: model.filter) { await model.loadIfStale() }
-        .sensoryFeedback(.impact(weight: .light), trigger: archived)
+            }
+            .overlay(alignment: .bottom) { undoBar }
+            .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
+            .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.actionError ?? "")
+            }
+            .task(id: model.filter) { await model.loadIfStale() }
+            .sensoryFeedback(.impact(weight: .light), trigger: archived)
     }
 
     private var content: some View {
@@ -66,6 +68,10 @@ struct InboxView: View {
                         NavigationLink(value: row) {
                             InboxRow(row: row, showsCompany: session.companies.count > 1)
                         }
+                        // Opening it reads it, as the Inbox did.
+                        .simultaneousGesture(TapGesture().onEnded {
+                            if row.task.isUnreadForMe == true { Task { await model.setRead(true, row) } }
+                        })
                         .gsHidesDisclosure()
                         .listRowSeparator(.hidden)
                         .listRowBackground(GS.background)
@@ -155,14 +161,14 @@ struct InboxView: View {
         case .loading:
             ProgressView()
         case let .failed(message):
-            GSEmptyState(title: "Could not load your inbox", symbol: "wifi.exclamationmark", message: message) {
+            GSEmptyState(title: "Could not load updates", symbol: "wifi.exclamationmark", message: message) {
                 Button("Try again") { Task { await model.load() } }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
             if model.sections.isEmpty {
                 GSEmptyState(
-                    title: model.filter == .unread ? "All caught up" : "Inbox zero",
+                    title: model.filter == .unread ? "All caught up" : "No updates",
                     symbol: model.filter == .unread ? "checkmark.seal" : "tray",
                     message: model.filter == .unread
                         ? "Nothing new since you last looked."

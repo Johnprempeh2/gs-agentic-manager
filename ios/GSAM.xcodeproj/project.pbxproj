@@ -537,7 +537,8 @@
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows your next meetings on Today so your lead agent can prepare you for them. Nothing leaves your phone unless you ask.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
+				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
@@ -572,7 +573,8 @@
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows your next meetings on Today so your lead agent can prepare you for them. Nothing leaves your phone unless you ask.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
+				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
