@@ -1,0 +1,34 @@
+#if DEBUG
+import Foundation
+
+/// Messages' pins and people (APP-19): Everest pinned as the lead, Ops room
+/// pinned by the reader, and the team for New message.
+enum DemoChats {
+    static func body(path: String, method: String, empty: Bool) -> String? {
+        if path.hasSuffix("/resource-memberships/me") { return #"{"starredAgentIds":[]}"# }
+        if path == "/api/sidebar-preferences/me/layout" {
+            return method == "GET" && !empty ? #"{"layout":{"pinnedChats":["chat:tc1"]}}"# : #"{"layout":{}}"#
+        }
+        if path.hasSuffix("/user-directory") { return empty ? #"{"users":[]}"# : people }
+        if path.hasSuffix("/team-chats/direct"), method == "POST" { return direct }
+        return nil
+    }
+
+    private static let people = """
+    {"users":[
+     {"principalId":"u1","status":"active","membershipRole":"owner","user":{"id":"u1","name":"John","email":"john@example.com","image":null}},
+     {"principalId":"u2","status":"active","membershipRole":"member","user":{"id":"u2","name":"Ben Carter","email":"ben@example.com","image":null}},
+     {"principalId":"u3","status":"active","membershipRole":"member","user":{"id":"u3","name":"Ama Mensah","email":"ama@example.com","image":null}},
+     {"principalId":"u4","status":"active","membershipRole":"member","user":{"id":"u4","name":null,"email":"priya@example.com","image":null}},
+     {"principalId":"u5","status":"suspended","membershipRole":null,"user":{"id":"u5","name":"Old board","email":null,"image":null}}
+    ]}
+    """
+
+    private static var direct: String {
+        """
+        {"id":"tc2","identifier":"GRE-9002","kind":"direct","title":"Direct message","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"}],
+         "lastMessageAt":"\(DemoExtra.ago(172_800))","lastMessagePreview":"Thanks, I will look at the deck tomorrow.","lastMessageFromMe":false,"unreadCount":0,"muted":true}
+        """
+    }
+}
+#endif
