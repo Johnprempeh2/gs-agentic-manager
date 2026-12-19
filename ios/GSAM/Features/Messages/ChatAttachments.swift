@@ -36,16 +36,6 @@ struct ChatUpload: Equatable, Identifiable, Sendable {
 
 // ChatPhoto (JPEG, 2048 px) lives in GSAMShare/ShareCore.swift, shared with the share extension.
 
-extension ChatAttachment {
-    var isImage: Bool {
-        if contentType.lowercased().hasPrefix("image/") { return true }
-        let name = originalFilename?.lowercased() ?? ""
-        return [".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp"].contains { name.hasSuffix($0) }
-    }
-
-    var displayName: String { originalFilename ?? "Attachment" }
-}
-
 // MARK: Composer
 
 /// The composer's paperclip: a photo, the camera, or a file, added to `model.pending`.
@@ -175,97 +165,17 @@ struct PendingAttachmentsRow: View {
 
 // MARK: In a message
 
-/// A message's photos as thumbnails and its other files as chips; a tap
-/// opens one in Quick Look.
+/// A message's files: pictures first, filling the bubble, then the rest as
+/// cards (`FilePreviewCard`); a tap opens one.
 struct MessageAttachments: View {
     let files: [ChatAttachment]
     let fromMe: Bool
-    @Environment(\.gsamClient) private var client
-    @State private var preview: URL?
-    @State private var opening: String?
-    @State private var failed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(files.filter(\.isImage)) { file in
-                Button { open(file) } label: { AttachmentThumbnail(attachment: file, fullWidth: !fromMe) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Photo, \(file.displayName)")
-                    .accessibilityHint("Opens it")
+            ForEach(files.filter(\.isImage) + files.filter { !$0.isImage }) { file in
+                FilePreviewCard(file: file, fromMe: fromMe, fullWidth: !fromMe)
             }
-            ForEach(files.filter { !$0.isImage }) { file in
-                Button { open(file) } label: { chip(file) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens it")
-            }
-        }
-        .quickLookPreview($preview)
-        .sensoryFeedback(.warning, trigger: failed) { _, new in new }
-        .alert("Could not open it", isPresented: $failed) { Button("OK", role: .cancel) {} }
-    }
-
-    private func chip(_ file: ChatAttachment) -> some View {
-        HStack(spacing: 8) {
-            if opening == file.id {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: "doc.fill")
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(file.displayName).font(GS.font(.subheadline, .semibold)).lineLimit(1)
-                if let size = file.byteSize {
-                    Text(size.formatted(.byteCount(style: .file))).font(GS.font(.caption2)).opacity(0.75)
-                }
-            }
-        }
-        .foregroundStyle(fromMe ? GS.bubbleOutText : GS.foreground)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill((fromMe ? GS.bubbleOutText : GS.foreground).opacity(0.1)))
-    }
-
-    /// Fetches the file with the sign-in and shows it in Quick Look.
-    private func open(_ file: ChatAttachment) {
-        guard let client, opening == nil else { return }
-        opening = file.id
-        Task {
-            defer { opening = nil }
-            do {
-                let data = try await client.imageData(path: file.contentPath)
-                let folder = PreviewFiles.folder.appending(path: "chat-files").appending(path: file.id.replacingOccurrences(of: "/", with: "-"))
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let url = folder.appending(path: file.displayName.replacingOccurrences(of: "/", with: "-"))
-                try data.write(to: url)
-                preview = url
-            } catch {
-                failed = true
-            }
-        }
-    }
-}
-
-private struct AttachmentThumbnail: View {
-    let attachment: ChatAttachment
-    /// In a reply a photo takes the reply's width, as in the AI chat apps.
-    var fullWidth = false
-    @Environment(\.gsamClient) private var client
-    @State private var image: UIImage?
-
-    var body: some View {
-        Rectangle().fill(GS.muted)
-            .aspectRatio(4 / 3, contentMode: .fit)
-            .frame(maxWidth: fullWidth ? 520 : 220)
-            .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    ProgressView()
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .task(id: attachment.id) {
-            guard image == nil, let client, let data = try? await client.imageData(path: attachment.contentPath) else { return }
-            image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 1_200, height: 900))
         }
     }
 }

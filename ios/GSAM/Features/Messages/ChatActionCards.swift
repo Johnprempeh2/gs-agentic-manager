@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A decision in the chat thread: the Decisions card itself (with its
-/// spoken summary and named actions), any picture it carries above it, and,
+/// spoken summary, named actions and attachments) and,
 /// once decided here, its one-line receipt.
 struct ChatDecisionCardView: View {
     let decision: CompanyDecision
@@ -16,10 +16,7 @@ struct ChatDecisionCardView: View {
                     .gsTransition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    let previews = decision.card.previewAttachments
-                    if !previews.isEmpty {
-                        MessageAttachments(files: previews, fromMe: false)
-                    }
+                    // The card shows its own pictures and files.
                     DecisionCardView(
                         decision: decision,
                         isWorking: model.decisions.working.contains(decision.id),

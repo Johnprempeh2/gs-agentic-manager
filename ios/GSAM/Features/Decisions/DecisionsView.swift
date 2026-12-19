@@ -313,6 +313,12 @@ struct DecisionCardView: View {
                 }
             }
 
+            // What the agent attached: screenshots, documents, pages (APP-21).
+            let files = card.previewAttachments
+            if !files.isEmpty {
+                MessageAttachments(files: files, fromMe: false)
+            }
+
             if isExpanded {
                 details
             } else if showsDetailsButton {
