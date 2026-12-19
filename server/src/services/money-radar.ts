@@ -70,7 +70,8 @@ export interface MoneyRadar {
   findings: MoneyRadarFinding[];
   /** Sum of known values per currency, so the headline can say "£42k at stake". */
   atStake: Array<{ currency: string; value: number }>;
-  counts: Record<MoneyRadarKind, number>;
+  /** Per kind, plus `lead_unqualified`: £0 web-form leads nobody has qualified, counted but not listed. */
+  counts: Record<MoneyRadarKind | "lead_unqualified", number>;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -136,14 +137,28 @@ function ndaIsImportDefault(row: MoneyRadarCase) {
  * year of that and it is dormant: old web-form spam and long-dead leads, not
  * money going cold (GRE-8926).
  */
-function importIsDormant(row: MoneyRadarCase, now: Date) {
-  if (!isPipedriveImport(row)) return false;
+function importLastActivity(row: MoneyRadarCase): Date | null {
+  if (!isPipedriveImport(row)) return null;
   const dates = [row.crmLastActivityAt ?? null, dayOnly(row.fields.pipedriveUpdatedOn), dayOnly(row.fields.addedOn)]
     .filter((date): date is Date => date !== null)
     .map((date) => date.getTime());
   // No real date at all: keep the current rules rather than guess.
-  if (dates.length === 0) return false;
-  return now.getTime() - Math.max(...dates) > MONEY_RADAR_THRESHOLDS.importDormantDays * DAY_MS;
+  if (dates.length === 0) return null;
+  return new Date(Math.max(...dates));
+}
+
+/**
+ * Pipedrive's "Auto Generated Leads" pipeline holds raw web forms (trial
+ * downloads, contact-form spam) that nobody has qualified yet. While one sits
+ * there at £0 with no human owner it is not a deal, so it cannot go quiet
+ * (GRE-9211). It is counted, not listed.
+ */
+function isUnqualifiedLead(row: MoneyRadarCase, value: number | null) {
+  if (!isPipedriveImport(row) || (value !== null && value !== 0)) return false;
+  const owner = text(row.fields.dealOwner);
+  if (owner !== null && owner.toLowerCase() !== "admin") return false;
+  const qualifying = [row.stageName, text(row.fields.pipedriveStage) ?? ""].some((stage) => stage.toLowerCase().includes("leads to qualify"));
+  return qualifying || row.pipelineName.trim().toLowerCase() === "auto generated leads";
 }
 
 const KIND_WEIGHT: Record<MoneyRadarKind, number> = {
@@ -184,10 +199,13 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
       score: scoreOf("client_gone_quiet", null, quietDays),
     });
   }
+  let leadUnqualified = 0;
   for (const row of rows) {
     if (row.stageKind === "done" || row.stageKind === "cancelled") continue;
     if (dealIsClosed(row.fields)) continue;
-    const quietMs = now.getTime() - row.lastActivityAt.getTime();
+    // An imported case is quiet since its last real activity, not the import day (GRE-9211).
+    const realLastActivity = row.pipelineKey === WEBSITE_ENQUIRIES_PIPELINE_KEY ? null : importLastActivity(row);
+    const quietMs = now.getTime() - (realLastActivity ?? row.lastActivityAt).getTime();
     const quietDays = Math.max(0, Math.floor(quietMs / DAY_MS));
     const value = num(row.fields.dealValue) ?? num(row.fields.value) ?? num(row.fields.amount);
     const currency = text(row.fields.dealCurrency) ?? text(row.fields.currency);
@@ -219,7 +237,7 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
       continue;
     }
 
-    const dormant = importIsDormant(row, now);
+    const dormant = realLastActivity !== null && quietMs > MONEY_RADAR_THRESHOLDS.importDormantDays * DAY_MS;
     const closeBy = dayOnly(row.fields.expectedCloseDate);
     if (closeBy && closeBy.getTime() < now.getTime()) {
       if (dormant) continue;
@@ -255,6 +273,10 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
     const nextStep = dayOnly(row.fields.nextActivityDate);
     const nextStepPlanned = nextStep !== null && nextStep.getTime() >= now.getTime();
     if (quietDays >= MONEY_RADAR_THRESHOLDS.dealQuietDays && !nextStepPlanned && !dormant) {
+      if (isUnqualifiedLead(row, value)) {
+        leadUnqualified += 1;
+        continue;
+      }
       add(
         "deal_gone_quiet",
         `Nothing has happened for ${quietDays} days.`,
@@ -278,7 +300,8 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
     engagement_pack_waiting: 0,
     nda_waiting: 0,
     client_gone_quiet: 0,
-  } as Record<MoneyRadarKind, number>;
+    lead_unqualified: leadUnqualified,
+  } as MoneyRadar["counts"];
   for (const finding of findings) counts[finding.kind] += 1;
   return {
     generatedAt: now.toISOString(),
