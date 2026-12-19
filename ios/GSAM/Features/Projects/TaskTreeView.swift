@@ -70,6 +70,9 @@ struct TaskTreeView: View {
     @State private var outline: Bool
     @State private var focus: TaskMapFocus?
     @State private var opened: TaskRow?
+    /// The summary folded to one line; kept for the session.
+    @State private var collapsed = TaskMapSummary.collapsedThisSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let pins = TaskPins.shared
 
     init(source: TaskMapSource, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -119,7 +122,7 @@ struct TaskTreeView: View {
         let path = map.criticalPath
         let hold = map.holdUp
         TaskMapSummary(title: source.title, map: map, hold: hold, agentNames: model.agentNames, me: session.account.userId,
-                       showFinished: $showFinished) { id in
+                       showFinished: $showFinished, collapsed: collapsed, onCollapse: setCollapsed) { id in
             if let hold, hold.isOutside, id == hold.holderId { opened = model.row(id) ?? outsideRow(map, id) }
             else if outline { opened = model.row(id) }
             else { focus = TaskMapFocus(id: id) }
@@ -133,10 +136,16 @@ struct TaskTreeView: View {
                 .gsTransition(.opacity)
         } else {
             TaskMapCanvas(map: map, children: visible.children, hidden: visible.hidden, path: path, agents: model.agents,
-                          companyId: source.company.id, pins: pins, focus: focus) { opened = model.row($0) }
+                          companyId: source.company.id, pins: pins, focus: focus, onInteract: { if !collapsed { setCollapsed(true) } }) { opened = model.row($0) }
                 .gsTransition(.opacity)
                 .sensoryFeedback(.selection, trigger: focus)
         }
+    }
+
+    /// Folds or unfolds the summary; no animation under Reduce Motion.
+    private func setCollapsed(_ value: Bool) {
+        TaskMapSummary.collapsedThisSession = value
+        if reduceMotion { collapsed = value } else { withAnimation(.snappy) { collapsed = value } }
     }
 
     private func outsideRow(_ map: TaskMap, _ id: String) -> TaskRow? {
@@ -162,15 +171,85 @@ private struct TaskMapSummary: View {
     let agentNames: [String: String]
     let me: String
     @Binding var showFinished: Bool
+    let collapsed: Bool
+    let onCollapse: (Bool) -> Void
     let onJump: (String) -> Void
 
+    /// Folded or not, for as long as the app runs.
+    nonisolated(unsafe) static var collapsedThisSession = false
+
     var body: some View {
+        if collapsed { line } else { full }
+    }
+
+    /// "7 of 17 done · 3 blocked", a thin bar and a chevron. The line
+    /// unfolds the summary; the red count jumps to what holds it up.
+    private var line: some View {
+        let progress = map.progress
+        return HStack(spacing: 10) {
+            Button { onCollapse(false) } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("\(progress.done) of \(progress.total) done")
+                            .font(GS.font(.subheadline, .bold))
+                            .foregroundStyle(GS.foreground)
+                        ProjectProgressBar(fraction: progress.total == 0 ? nil : Double(progress.done) / Double(progress.total))
+                            .frame(maxWidth: 160)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(progress.done) of \(progress.total) done")
+            .accessibilityHint("Shows the summary")
+            if progress.blocked > 0, let hold {
+                Button { onJump(hold.holderId) } label: {
+                    Label("\(progress.blocked) blocked", systemImage: "hand.raised.fill")
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.status("blocked"))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(GS.status("blocked").opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows what is holding this up")
+            }
+            Button { onCollapse(false) } label: {
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show the summary")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
+        .gsTransition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var full: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(GS.font(.headline, .bold))
-                .foregroundStyle(GS.foreground)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(GS.font(.headline, .bold))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button { onCollapse(true) } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fold the summary")
+            }
             TaskProgressSummary(progress: map.progress)
             if let hold { holdCard(hold) }
             Toggle(isOn: $showFinished.animation(.snappy)) {
@@ -182,6 +261,7 @@ private struct TaskMapSummary: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
+        .gsTransition(.opacity)
     }
 
     private func holdCard(_ hold: TaskMap.HoldUp) -> some View {
@@ -248,6 +328,8 @@ private struct TaskMapCanvas: View {
     let companyId: String
     let pins: TaskPins
     let focus: TaskMapFocus?
+    /// The person panned or zoomed.
+    let onInteract: () -> Void
     let onOpen: (String) -> Void
 
     @State private var zoom: CGFloat = 1
@@ -299,14 +381,17 @@ private struct TaskMapCanvas: View {
             .gesture(
                 MagnifyGesture()
                     .updating($pinch) { value, state, _ in state = value.magnification }
+                    .onChanged { _ in onInteract() }
                     .onEnded { value in zoom = min(max(zoom * value.magnification, 1), maxZoom(fit)) }
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
                     .updating($drag) { value, state, _ in state = value.translation }
+                    .onChanged { _ in onInteract() }
                     .onEnded { value in pan.width += value.translation.width; pan.height += value.translation.height }
             )
             .onTapGesture(count: 2) {
+                onInteract()
                 move { if zoom > 1.05 { zoom = 1; pan = .zero } else { zoom = min(1 / fit, maxZoom(fit)); pan = .zero } }
             }
             .overlay(alignment: .bottomTrailing) { controls(fit: fit) }
@@ -330,6 +415,8 @@ private struct TaskMapCanvas: View {
             try? await Task.sleep(for: .seconds(1))
             show(layout.frames[id]!, in: layout, fit: fitScale(viewport, layout), scale: 1)
             highlighted = id
+            // The screenshot shows the folded summary, as after a pan, unless asked to keep it open.
+            if !UserDefaults.standard.bool(forKey: "GSAMMapExpanded") { onInteract() }
         }
         #endif
     }
@@ -440,7 +527,7 @@ private struct TaskMapCanvas: View {
     }
 
     private func zoomButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button { move(action) } label: {
+        Button { onInteract(); move(action) } label: {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(GS.foreground)
