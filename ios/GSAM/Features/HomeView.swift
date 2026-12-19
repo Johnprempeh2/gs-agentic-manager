@@ -68,6 +68,9 @@ struct HomeView: View {
     @State private var inbox: InboxModel
     /// A GSAM screen asked for from outside (a notification, a widget).
     @State private var link: AppLink?
+    /// Tabs opened so far. The others stay empty until first opened, so
+    /// launch builds only the tab on screen, not Calendar and Projects too.
+    @State private var opened: Set<Tab> = []
     @Environment(\.scenePhase) private var phase
 
     init(store: SessionStore, session: Session, tab: Tab = .today) {
@@ -98,7 +101,7 @@ struct HomeView: View {
             // five destinations, in order, with the same badges.
             ForEach(Tab.allCases) { tab in
                 SwiftUI.Tab(value: tab) {
-                    screen(tab)
+                    if opened.contains(tab) || tab == self.tab { screen(tab) } else { Color.clear }
                 } label: {
                     Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none)
                 }
@@ -112,6 +115,7 @@ struct HomeView: View {
         .tint(GS.primary)
         .gsMinimizesTabBar()
         .sensoryFeedback(.selection, trigger: tab)
+        .onChange(of: tab, initial: true) { opened.insert(tab) }
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }

@@ -575,7 +575,9 @@ struct TaskCard: View {
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
 
-            HStack(spacing: 8) {
+            // Side by side normally; stacked at the accessibility text sizes,
+            // where the two menus no longer fit on one line.
+            GSAdaptiveStack(spacing: 8) {
                 Menu {
                     Picker("Status", selection: Binding(get: { row.task.status }, set: { onStatus($0) })) {
                         ForEach(TaskItem.statusOrder, id: \.self) { status in
@@ -628,7 +630,7 @@ struct TaskCard: View {
                 .accessibilityHint("Jumps to the task's deliverables")
             }
 
-            HStack(spacing: 8) {
+            GSAdaptiveStack(spacing: 8) {
                 Menu {
                     Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
                         if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
