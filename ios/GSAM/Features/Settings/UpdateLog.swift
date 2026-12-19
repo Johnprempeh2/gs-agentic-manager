@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 86...86, date: "2026-12-19", headline: "Fixes the app sticking on \u{201C}Signing in\u{201D}",
+              changes: [
+                  "Since build 79 the app could stay on \u{201C}Signing in\u{201D} at launch. It now opens straight to Today.",
+                  "Calendar and Projects load the first time you open them, so launch is lighter.",
+              ], tags: [.today], tryIt: nil),
         Build(builds: 85...85, date: "2026-12-19", headline: "Task details fit large text",
               changes: [
                   "On a task, the status, priority and owner now stack neatly at the largest text sizes instead of squeezing together.",
