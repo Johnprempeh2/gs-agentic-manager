@@ -1,0 +1,135 @@
+# Sends a signed build of the GSAM iPhone app (ios/) to TestFlight.
+#
+# Run it from the Actions tab ("iOS TestFlight" > Run workflow), or push a
+# tag named ios-v<version>, e.g. ios-v0.1.0.
+#
+# Signing is Xcode's automatic, cloud-managed signing driven by an
+# App Store Connect API key, so no certificate or provisioning profile is
+# kept in git or in secrets. The repository needs four secrets
+# (ios/README.md, "TestFlight", says how to get each one):
+#
+#   APPLE_TEAM_ID                 10-character Team ID from developer.apple.com
+#   APP_STORE_CONNECT_KEY_ID      the API key's Key ID
+#   APP_STORE_CONNECT_ISSUER_ID   the Issuer ID on the same page
+#   APP_STORE_CONNECT_API_KEY     the whole text of the AuthKey_XXXX.p8 file
+#
+# The build number is this workflow's run number, so every upload is unique
+# and always goes up. The version shown in TestFlight is MARKETING_VERSION
+# in the Xcode project.
+
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "ios-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Archive and upload to TestFlight
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the signing secrets are set
+        run: |
+          missing=""
+          [ -n "$APPLE_TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
+          [ -n "$ASC_KEY_ID" ] || missing="$missing APP_STORE_CONNECT_KEY_ID"
+          [ -n "$ASC_ISSUER_ID" ] || missing="$missing APP_STORE_CONNECT_ISSUER_ID"
+          [ -n "$ASC_API_KEY" ] || missing="$missing APP_STORE_CONNECT_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. See ios/README.md, section TestFlight."
+            exit 1
+          fi
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Write the API key and export options
+        run: |
+          key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_API_KEY" > "$key"
+          chmod 600 "$key"
+          echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+          sed "s/TEAM_ID_PLACEHOLDER/${APPLE_TEAM_ID}/" Config/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
+
+      - name: Archive (Release, signed)
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild archive \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/GSAM.xcarchive \
+            -derivedDataPath build/DerivedData \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            > build/archive.log 2>&1
+          status=$?
+          grep -E "error:|warning:|\*\* " build/archive.log | tail -200
+          exit $status
+
+      - name: Upload to App Store Connect
+        run: |
+          set +e
+          xcodebuild -exportArchive \
+            -archivePath build/GSAM.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath build/export \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            > build/export.log 2>&1
+          status=$?
+          tail -100 build/export.log
+          exit $status
+
+      - name: Summary
+        if: success()
+        run: |
+          version=$(xcodebuild -project GSAM.xcodeproj -target GSAM -configuration Release -showBuildSettings 2>/dev/null | awk '/ MARKETING_VERSION /{print $3}')
+          {
+            echo "### GSAM ${version} (${BUILD_NUMBER}) sent to TestFlight"
+            echo ""
+            echo "App Store Connect processes it in 5 to 30 minutes, then it shows in the TestFlight app on John's iPhone."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-testflight-logs
+          path: |
+            ios/build/archive.log
+            ios/build/export.log
+          if-no-files-found: ignore

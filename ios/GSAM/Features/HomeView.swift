@@ -1,57 +1,229 @@
+import CoreSpotlight
 import SwiftUI
 
 struct HomeView: View {
-    enum Tab: String {
-        case needsYou, blocked
+    /// The tab bar, in order. The one place the tabs are defined (the iPad
+    /// sidebar reads the same list). Tasks (with Updates, once the Inbox tab)
+    /// lives in Projects › My tasks.
+    enum Tab: String, CaseIterable, Identifiable {
+        case today, messages, needsYou, calendar, projects
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .today: "Today"
+            case .messages: "Messages"
+            case .needsYou: "Desk"
+            case .calendar: "Calendar"
+            case .projects: "Projects"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .today: "sun.horizon"
+            case .messages: "bubble.left.and.bubble.right"
+            case .needsYou: "tray.full"
+            case .calendar: "calendar"
+            case .projects: "folder"
+            }
+        }
+    }
+
+    /// Where a link lands: a tab and, in Projects, a segment (and Tasks' segment).
+    struct Route: Equatable {
+        var tab: Tab
+        var projects: ProjectsHome.Segment? = nil
+        var tasks: TasksSection? = nil
+    }
+
+    /// `tasks` and `new-task` open Projects › My tasks; `inbox` opens its
+    /// Updates segment; `projects` and project pages open Projects.
+    static func route(_ link: DeepLink, from current: Tab) -> Route {
+        switch link {
+        case .tasks, .newTask: Route(tab: .projects, projects: .myTasks, tasks: .tasks)
+        case .inbox: Route(tab: .projects, projects: .myTasks, tasks: .updates)
+        case .projects, .project: Route(tab: .projects, projects: .projects)
+        case .decisions, .decision: Route(tab: .needsYou)
+        case .messages, .agent, .chat: Route(tab: .messages)
+        case .today, .briefing, .week: Route(tab: .today)
+        case .calendar: Route(tab: .calendar)
+        case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
+        }
     }
 
     let store: SessionStore
     let session: Session
     @State var tab: Tab = .needsYou
-    @State private var needsYou: CompanyListModel<AttentionItem>
-    @State private var blocked: CompanyListModel<BlockedWorkItem>
+    @State private var projectsSegment: ProjectsHome.Segment = .projects
+    /// Tasks' segment, and a counter that reopens Tasks on it.
+    @State private var tasksSection: TasksSection = .tasks
+    @State private var tasksToken = 0
+    @State private var decisions: DecisionsModel
+    @State private var tasks: TasksModel
+    @State private var agents: AgentsModel
+    @State private var messages: ConversationsModel
+    @State private var blocked: BlockedModel
+    @State private var inbox: InboxModel
+    /// A GSAM screen asked for from outside (a notification, a widget).
+    @State private var link: AppLink?
+    /// Tabs opened so far. The others stay empty until first opened, so
+    /// launch builds only the tab on screen, not Calendar and Projects too.
+    @State private var opened: Set<Tab> = []
+    @Environment(\.scenePhase) private var phase
 
-    init(store: SessionStore, session: Session, tab: Tab = .needsYou) {
+    init(store: SessionStore, session: Session, tab: Tab = .today) {
         self.store = store
         self.session = session
         _tab = State(initialValue: tab)
-        _needsYou = State(initialValue: .needsYou(session: session, onSessionEnded: { store.sessionEnded() }))
-        _blocked = State(initialValue: .blocked(session: session, onSessionEnded: { store.sessionEnded() }))
+        _decisions = State(initialValue: DecisionsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        let tasks = TasksModel(session: session, onSessionEnded: { store.sessionEnded() })
+        #if DEBUG
+        if DemoMode.opensBlocked { tasks.filter = .blocked }
+        #endif
+        _tasks = State(initialValue: tasks)
+        _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _inbox = State(initialValue: InboxModel(session: session, onSessionEnded: { store.sessionEnded() }))
+        _blocked = State(initialValue: BlockedModel(session: session, onSessionEnded: { store.sessionEnded() }))
+    }
+
+    /// The Tasks button's badge: unread updates, and blocked tasks waiting on John.
+    private var tasksNeedingYou: Int {
+        inbox.unreadCount + blocked.items.filter { $0.item.owner.type == .board }.count
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = LaunchProbe.homeBody()
+        #endif
         TabView(selection: $tab) {
-            NavigationStack {
-                CompanyList(
-                    model: needsYou,
-                    emptyTitle: "Nothing needs you",
-                    emptySymbol: "checkmark.circle",
-                    emptyMessage: "No approvals or decisions are waiting for you."
-                ) { company, item in
-                    AttentionRow(item: item, url: session.client.webURL(for: item.subject.href))
+            ForEach(Tab.allCases) { tab in
+                Group {
+                    if opened.contains(tab) || tab == self.tab { screen(tab) } else { Color.clear }
                 }
-                .navigationTitle("Needs you")
-                .toolbar { accountMenu }
+                    .tabItem { Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none) }
+                    .badge(badge(tab))
+                    .tag(tab)
             }
-            .tabItem { Label("Needs you", systemImage: "tray.full") }
-            .badge(needsYou.totalCount)
-            .tag(Tab.needsYou)
+        }
+        .tint(GS.primary)
+        .gsMinimizesTabBar()
+        .sensoryFeedback(.selection, trigger: tab)
+        .onChange(of: tab, initial: true) { opened.insert(tab) }
+        .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
+        .onChange(of: decisions.count) { WidgetBridge.refresh() }
+        .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
+        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
+        .task { await Spotlight.indexProjects(session) }
+        // A link or quick action, including one that came in while signing in (RootView takes the URLs).
+        // Held while locked, and opened after Unlock.
+        .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }
+        .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
+        // A GSAM result tapped in iPhone search: its id is the same link.
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
+        }
+        .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
+        // Back from the background: what was decided or said elsewhere shows at once.
+        .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
+        // While open, the counts that matter stay current.
+        .task(id: phase) {
+            while phase == .active {
+                try? await Task.sleep(for: .seconds(60))
+                if Task.isCancelled { break }
+                await refresh(full: false)
+            }
+        }
+        .environment(\.gsamClient, session.client)
+        .environment(\.account, AccountInfo(
+            name: session.account.user?.name ?? session.account.user?.email,
+            email: session.account.user?.email,
+            host: session.client.baseURL.host(),
+            webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
+            signOut: { Task { await store.signOut() } }
+        ))
+    }
 
+    private func openPendingLink() {
+        if let link = NotificationRouter.shared.takeLink(locked: AppLock.shared.isLocked) { open(link) }
+    }
+
+    @ViewBuilder
+    private func screen(_ tab: Tab) -> some View {
+        switch tab {
+        case .today:
+            TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
+                      session: session, onSessionEnded: { store.sessionEnded() }, go: { self.tab = $0 },
+                      tasksBadge: tasksNeedingYou, openTasks: { apply(Route(tab: .projects, projects: .myTasks, tasks: $0)) })
+        case .messages:
+            MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
+        case .needsYou:
             NavigationStack {
-                CompanyList(
-                    model: blocked,
-                    emptyTitle: "Nothing is blocked",
-                    emptySymbol: "checkmark.seal",
-                    emptyMessage: "No task is waiting on someone else."
-                ) { company, item in
-                    BlockedRow(item: item, url: session.client.webURL(for: issuePath(company: company, issue: item.issue)))
-                }
-                .navigationTitle("Blocked")
-                .toolbar { accountMenu }
+                DecisionsView(model: decisions, session: session, tasks: tasks)
             }
-            .tabItem { Label("Blocked", systemImage: "hand.raised") }
-            .badge(blocked.totalCount)
-            .tag(Tab.blocked)
+        case .calendar:
+            CalendarTab(session: session, agents: agents)
+        case .projects:
+            ProjectsHome(segment: $projectsSegment, tasksSection: tasksSection, tasksToken: tasksToken,
+                         tasks: tasks, inbox: inbox, session: session, onSessionEnded: { store.sessionEnded() })
+        }
+    }
+
+    private func badge(_ tab: Tab) -> Int {
+        switch tab {
+        case .messages: messages.unreadCount
+        case .needsYou: decisions.count
+        case .projects: tasksNeedingYou
+        case .today, .calendar: 0
+        }
+    }
+
+    /// Reloads quietly (no spinners): decisions, inbox and messages every
+    /// time; the rest when the app comes back.
+    private func refresh(full: Bool = true) async {
+        async let d: Void = decisions.load()
+        async let i: Void = inbox.load()
+        async let m: Void = messages.load()
+        if full {
+            async let a: Void = agents.load()
+            async let b: Void = blocked.load()
+            _ = await (a, b)
+        }
+        _ = await (d, i, m)
+    }
+
+    private func open(_ deepLink: DeepLink) {
+        apply(Self.route(deepLink, from: tab))
+        switch deepLink {
+        case .briefing:
+            BriefingPlayer.shared.start(client: session.client)
+        case .week:
+            WeekRecapLauncher.shared.isPresented = true
+        case .newTask:
+            tasks.opensNewTask = true
+        case let .decision(id):
+            NotificationRouter.shared.openCardId = id
+        case let .project(id):
+            NotificationRouter.shared.openProjectId = id
+        case let .agent(id):
+            messages.pendingAgentId = id
+        case let .chat(issueId):
+            messages.pendingAgentId = "chat:\(issueId)"
+        case let .open(href):
+            link = AppLink(href: href, server: session.client.baseURL)
+        case .decisions, .inbox, .messages, .tasks, .today, .calendar, .projects:
+            break
+        }
+    }
+
+    private func apply(_ route: Route) {
+        tab = route.tab
+        if let segment = route.projects { projectsSegment = segment }
+        if let section = route.tasks {
+            tasksSection = section
+            tasksToken += 1
         }
     }
 
@@ -60,21 +232,6 @@ struct HomeView: View {
         return "/\(prefix)/issues/\(identifier)"
     }
 
-    private var accountMenu: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                if let name = session.account.user?.name ?? session.account.user?.email {
-                    Text("Signed in as \(name)")
-                }
-                Text(session.client.baseURL.host() ?? "")
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    Task { await store.signOut() }
-                }
-            } label: {
-                Label("Account", systemImage: "person.crop.circle")
-            }
-        }
-    }
 }
 
 struct AttentionRow: View {
@@ -97,11 +254,11 @@ struct AttentionRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Text(item.subject.title ?? item.whyNow)
-                    .font(.body)
+                    .font(GS.font(.body, .semibold))
                     .foregroundStyle(Color.primary)
                 if item.subject.title != nil {
                     Text(item.whyNow)
-                        .font(.subheadline)
+                        .font(GS.font(.subheadline))
                         .foregroundStyle(Color.secondary)
                         .lineLimit(3)
                 }
@@ -124,7 +281,7 @@ struct BlockedRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Text(item.issue.title)
-                    .font(.body)
+                    .font(GS.font(.body, .semibold))
                     .foregroundStyle(Color.primary)
                 HStack(spacing: 4) {
                     Image(systemName: ownerSymbol)
@@ -135,7 +292,7 @@ struct BlockedRow: View {
                         Text("blocked \(since, format: .relative(presentation: .named))")
                     }
                 }
-                .font(.subheadline)
+                .font(GS.font(.subheadline))
                 .foregroundStyle(Color.secondary)
             }
             .padding(.vertical, 2)
@@ -185,7 +342,7 @@ struct SeverityBadge: View {
     var body: some View {
         // Words and a symbol, not colour alone.
         Label(text, systemImage: symbol)
-            .font(.caption.weight(.semibold))
+            .font(GS.font(.caption, .semibold))
             .foregroundStyle(color)
             .labelStyle(.titleAndIcon)
             .accessibilityLabel("\(text) priority")
@@ -211,10 +368,9 @@ struct SeverityBadge: View {
 
     private var color: Color {
         switch severity {
-        case .critical: .red
-        case .high: .orange
-        case .medium: .blue
-        case .low: .secondary
+        case .critical, .high: GS.destructive
+        case .medium: GS.primary
+        case .low: GS.mutedForeground
         }
     }
 }

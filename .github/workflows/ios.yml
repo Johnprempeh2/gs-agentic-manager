@@ -6,8 +6,8 @@
 # app's demo mode (sample data, no server) for the pull request.
 #
 # Runs only when ios/ or this file changes, so it never slows Fork CI.
-# No secrets and a read-only token. Signing and TestFlight come later, on
-# their own task, once John holds the Apple Developer account.
+# No secrets and a read-only token. Signed TestFlight builds are made by
+# ios-testflight.yml.
 
 name: iOS
 
@@ -31,9 +31,17 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # GSAM iPhone ticket #1: one job took ~21 min (tests 9, Release build 4,
+  # screenshots 7), and GitHub's macOS arm64 pool is short of machines, so
+  # runs also queued for a long time. Pull requests now need ONE Mac and run
+  # only the tests. The Release build and screenshots run on main and when
+  # started by hand (Actions > iOS > Run workflow); every TestFlight upload
+  # also makes a full Release archive first.
   test:
     name: Build and test (iPhone simulator)
-    runs-on: macos-15
+    # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
+    # (for example AVAudioSession .allowBluetoothHFP). macos-15 has Xcode 16.
+    runs-on: macos-26
     timeout-minutes: 30
     defaults:
       run:
@@ -58,6 +66,10 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
       - name: Build and run unit tests
+        env:
+          # xcodebuild passes TEST_RUNNER_* to the tests without the prefix.
+          # The CI simulator has no Apple Intelligence model assets.
+          TEST_RUNNER_GSAM_NO_REAL_MODEL: "1"
         run: |
           mkdir -p build
           set +e
@@ -72,35 +84,6 @@ jobs:
           grep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300
           exit $status
 
-      - name: Screenshots (light and dark)
-        run: |
-          set -euo pipefail
-          udid="${{ steps.sim.outputs.udid }}"
-          app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
-          xcrun simctl boot "$udid" 2>/dev/null || true
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-          xcrun simctl install "$udid" "$app"
-          mkdir -p screenshots
-          for appearance in light dark; do
-            xcrun simctl ui "$udid" appearance "$appearance"
-            for screen in signIn needsYou blocked empty error; do
-              xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
-              xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen"
-              sleep 4
-              xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
-            done
-          done
-          ls -l screenshots
-
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-screenshots
-          path: ios/screenshots
-          if-no-files-found: ignore
-
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v4
@@ -109,4 +92,108 @@ jobs:
           path: |
             ios/build/TestResults.xcresult
             ios/build/xcodebuild.log
+          if-no-files-found: ignore
+
+  release:
+    name: Release build for a device (unsigned)
+    if: github.event_name != 'pull_request'
+    # Catches what only a TestFlight build would hit: the app icon,
+    # the merged Info.plist and whole-module Release compilation.
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release build
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild build \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/release \
+            CODE_SIGNING_ALLOWED=NO \
+            > build/release.log 2>&1
+          status=$?
+          grep -E "error:|warning:|\*\* " build/release.log | tail -200
+          exit $status
+
+  screenshots:
+    name: Screenshots (light and dark)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick two iPhone simulators
+        id: sim
+        run: |
+          ids=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+"))] | map(.udid) | .[-2:] | join(" ")')
+          set -- $ids
+          if [ $# -lt 1 ]; then
+            echo "No iPhone simulator found" >&2
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "light=$1" >> "$GITHUB_OUTPUT"
+          echo "dark=${2:-$1}" >> "$GITHUB_OUTPUT"
+
+      - name: Build for the simulator
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild build \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -destination "id=${{ steps.sim.outputs.light }}" \
+            -derivedDataPath build \
+            > build/screens.log 2>&1
+          status=$?
+          grep -E "error:|\*\* " build/screens.log | tail -100
+          exit $status
+
+      - name: Take screenshots
+        run: |
+          set -euo pipefail
+          app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
+          mkdir -p screenshots
+          shoot() {
+            udid=$1; appearance=$2
+            xcrun simctl boot "$udid" 2>/dev/null || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl ui "$udid" appearance "$appearance"
+            for screen in signIn messages chat decisions triage answer tasks agents team blocked empty error; do
+              xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
+              sleep 4
+              xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
+            done
+          }
+          light="${{ steps.sim.outputs.light }}"; dark="${{ steps.sim.outputs.dark }}"
+          if [ "$light" = "$dark" ]; then
+            shoot "$light" light; shoot "$dark" dark
+          else
+            shoot "$light" light & a=$!
+            shoot "$dark" dark & b=$!
+            wait $a; wait $b
+          fi
+          ls -l screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots
+          path: ios/screenshots
           if-no-files-found: ignore

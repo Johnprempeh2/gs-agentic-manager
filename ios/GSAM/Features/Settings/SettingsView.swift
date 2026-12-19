@@ -1,0 +1,686 @@
+import SwiftUI
+import UserNotifications
+
+enum AppearanceChoice: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "gsam.appearance"
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+/// What every settings page needs: the client, the company and what the
+/// signed-in person may change there.
+struct SettingsContext {
+    var client: GSAMClient?
+    var company: Company?
+    var access: SettingsAccess = .none
+
+    var companyId: String? { company?.id }
+    var canManage: Bool { companyId.map(access.canManageCompany) ?? false }
+    var canWrite: Bool { companyId.map(access.canWrite) ?? false }
+
+    /// A website page for this company on the signed-in server.
+    func webURL(_ item: SettingsItem) -> URL? {
+        item.webPath(prefix: company?.issuePrefix).flatMap { client?.settingsWebURL($0) }
+    }
+
+    func webURL(path: String) -> URL? {
+        let resolved = path.replacingOccurrences(of: "{p}", with: company?.issuePrefix ?? "")
+        return client?.settingsWebURL(resolved)
+    }
+}
+
+/// Settings: everything the website lets this person change, grouped like
+/// iOS Settings and searchable. Simple settings edit here; complex or risky
+/// ones open the exact website page, marked "Opens on the web".
+struct SettingsView: View {
+    @Environment(\.account) private var account
+    @Environment(\.gsamClient) private var client
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
+    @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
+    @AppStorage(MeetingsModel.showKey) private var showsMeetings = true
+    @State private var path: [SettingsRoute] = []
+    @State private var query = ""
+    @State private var companies: [Company] = []
+    @State private var companyId: String?
+    @State private var access = SettingsAccess.none
+    @State private var hidden: Set<String> = []
+    @State private var alerts: UNAuthorizationStatus = .notDetermined
+    @State private var checking = false
+    @State private var checkResult: String?
+    @State private var webPage: WebPage?
+    @State private var confirmingSignOut = false
+    @State private var showsTour = false
+    /// Pages to open once the company is known (a `gsam://settings/…` link).
+    private let startPath: [SettingsRoute]
+
+    init(startPath: [SettingsRoute] = []) {
+        self.startPath = startPath
+    }
+
+    /// The pages a settings link's section opens.
+    static func path(forSection section: String?) -> [SettingsRoute] {
+        switch section {
+        case FirstRun.addConnectorSection: [.connectors, .connectorCatalog]
+        case "connectors": [.connectors]
+        default: []
+        }
+    }
+
+    private var context: SettingsContext {
+        SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access)
+    }
+
+    private var items: [SettingsItem] {
+        SettingsCatalog.visible(access: access, companyId: companyId, hidden: hidden)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SettingsScroll {
+                header
+
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    groupedSections
+                } else {
+                    searchResults
+                }
+
+                SettingsSection {
+                    Button(role: .destructive) { confirmingSignOut = true } label: {
+                        Text("Sign out").font(GS.font(.body, .semibold)).frame(maxWidth: .infinity)
+                    }
+                        .confirmationDialog("Sign out of GSAM on this device?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                            Button("Sign out", role: .destructive) {
+                                dismiss()
+                                account.signOut()
+                            }
+                        }
+                } footer: {
+                    Text("GSAM \(Self.version) · by Greatstone")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 12)
+                }
+            }
+            .font(GS.font(.body))
+            .tint(GS.primary)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .navigationDestination(for: SettingsRoute.self) { route in
+                destination(route)
+            }
+            .fullScreenCover(isPresented: $showsTour) {
+                TourView { showsTour = false }
+            }
+            .sheet(item: $webPage) { page in
+                SafariView(url: page.url).ignoresSafeArea()
+            }
+            .task { await load() }
+        }
+        .environment(\.openSettingsWeb) { url in webPage = WebPage(url: url) }
+        .environment(\.openInApp) { link in
+            dismiss()
+            NotificationRouter.shared.pendingLink = link
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                GreatstoneMark(height: 26)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("GREATSTONE")
+                        .font(GS.font(.caption2, .bold))
+                        .tracking(2.4)
+                        .foregroundStyle(GS.primary)
+                        // A wordmark: it shrinks rather than break mid-word (VoiceOver reads the label below).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    Text("Agentic Manager")
+                        .font(GS.font(.caption, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                Spacer()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Greatstone Agentic Manager")
+
+            SettingsLink(value: SettingsRoute.profile) {
+                GSAdaptiveStack(spacing: 14) {
+                    Avatar(name: access.user?.name ?? account.name ?? "?", size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(access.user?.name ?? account.name ?? "Signed in")
+                            .font(GS.font(.headline, .bold))
+                            .foregroundStyle(GS.foreground)
+                        if let email = access.user?.email ?? account.email {
+                            Text(email).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                        }
+                        if let host = account.host {
+                            Label(host, systemImage: "lock.shield")
+                                .font(GS.font(.caption))
+                                .foregroundStyle(GS.mutedForeground)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens your profile")
+
+            if let company = context.company {
+                GSAdaptiveStack {
+                    Label(company.name, systemImage: "building.2")
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                    Spacer()
+                    if let role = access.role(in: company.id) ?? (access.instanceAdmin ? "operator" : nil) {
+                        Text(access.instanceAdmin && role != "owner" ? "Instance admin" : role.capitalized)
+                            .font(GS.font(.caption, .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(GS.limeWash, in: Capsule())
+                            .foregroundStyle(GS.foreground)
+                    }
+                    if companies.count > 1 {
+                        Menu {
+                            Picker("Company", selection: $companyId) {
+                                ForEach(companies) { Text($0.name).tag(Optional($0.id)) }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.up.chevron.down")
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Switch company")
+                        .accessibilityInputLabels(["Switch company", "Company"])
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .gsGlass(cornerRadius: 26, tint: GS.primary.opacity(0.10))
+    }
+
+    // MARK: Groups
+
+    @ViewBuilder
+    private var groupedSections: some View {
+        ForEach(SettingsItem.Group.allCases, id: \.self) { group in
+            let rows = items.filter { $0.group == group }
+            if !rows.isEmpty {
+                SettingsSection {
+                    if group == .you { youRows(rows) } else { ForEach(rows) { row($0) } }
+                } header: {
+                    Text(group.rawValue)
+                } footer: {
+                    footer(for: group)
+                }
+            }
+        }
+    }
+
+    /// You: the quick switches stay right here, as before.
+    @ViewBuilder
+    private func youRows(_ rows: [SettingsItem]) -> some View {
+        ForEach(rows.filter { ["profile", "notifications"].contains($0.id) }) { row($0) }
+        alertsRow
+        HStack {
+            SettingsLabel(title: "Appearance", symbol: "circle.lefthalf.filled")
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .labelsHidden()
+            .sensoryFeedback(.selection, trigger: appearance)
+        }
+        Toggle(isOn: $showsMeetings) {
+            SettingsLabel(title: "Show meetings on Today", symbol: "calendar")
+        }
+        Toggle(isOn: $shakeToReport) {
+            SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
+        }
+        ForEach(rows.filter { ["report", "tour"].contains($0.id) }) { row($0) }
+        WhatsNewSettingsRow { dismiss() }
+    }
+
+    @ViewBuilder
+    private var alertsRow: some View {
+        switch alerts {
+        case .authorized, .provisional, .ephemeral:
+            Button {
+                Task {
+                    checking = true
+                    let count = await DecisionAlerts.check()
+                    checking = false
+                    checkResult = count == 0 ? "Nothing new" : "\(count) new"
+                }
+            } label: {
+                HStack {
+                    SettingsLabel(title: "Check for decisions now", symbol: "bell.badge.fill",
+                                  subtitle: RemotePush.serverDelivers ? "Alerts are instant" : "Alerts are checked in the background")
+                    Spacer()
+                    if checking { ProgressView() } else if let checkResult { Text(checkResult).foregroundStyle(GS.mutedForeground) }
+                }
+            }
+            .foregroundStyle(GS.foreground)
+        case .denied:
+            Button {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                SettingsLabel(title: "Alerts are off in iOS Settings", symbol: "bell.slash", subtitle: "Open iOS Settings")
+            }
+            .foregroundStyle(GS.foreground)
+        default:
+            Button {
+                Task {
+                    _ = await DecisionAlerts.requestPermission()
+                    await RemotePush.start()
+                    alerts = await DecisionAlerts.permission()
+                    await DecisionAlerts.check()
+                }
+            } label: {
+                SettingsLabel(title: "Turn on decision alerts", symbol: "bell.badge")
+            }
+            .foregroundStyle(GS.foreground)
+        }
+    }
+
+    @ViewBuilder
+    private func footer(for group: SettingsItem.Group) -> some View {
+        switch group {
+        case .you: Text("Report a problem sends your lead a task with a screenshot and the app's details.")
+        case .connectors: Text("Keys go straight to your GSAM server. They are never saved on this device.")
+        case .server: Text("Settings for the whole GSAM server. Only its operators see these.")
+        default: EmptyView()
+        }
+    }
+
+    // MARK: Search
+
+    @ViewBuilder
+    private var searchResults: some View {
+        let found = SettingsCatalog.search(query, in: items)
+        if found.isEmpty {
+            SettingsSection {
+                Text("No settings match \u{201C}\(query)\u{201D}.")
+                    .foregroundStyle(GS.mutedForeground)
+            }
+        } else {
+            ForEach(SettingsItem.Group.allCases, id: \.self) { group in
+                let rows = found.filter { $0.group == group }
+                if !rows.isEmpty {
+                    SettingsSection(group.rawValue) { ForEach(rows) { row($0) } }
+                }
+            }
+        }
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder
+    private func row(_ item: SettingsItem) -> some View {
+        switch item.destination {
+        case let .page(route):
+            SettingsLink(value: route) {
+                SettingsLabel(title: item.title, symbol: item.symbol, subtitle: item.subtitle)
+            }
+        case .web:
+            if let url = context.webURL(item) {
+                Button {
+                    webPage = WebPage(url: url)
+                } label: {
+                    SettingsLabel(title: item.title, symbol: item.symbol, subtitle: item.subtitle, opensOnWeb: true)
+                }
+                .foregroundStyle(GS.foreground)
+            }
+        case let .action(action):
+            Button {
+                perform(action)
+            } label: {
+                SettingsLabel(title: item.title, symbol: item.symbol, subtitle: item.subtitle, opensOnWeb: action == .openWebsite)
+            }
+            .foregroundStyle(GS.foreground)
+        }
+    }
+
+    private func perform(_ action: SettingsAction) {
+        switch action {
+        case .reportProblem: ReportProblem.shared.open()
+        case .tour: showsTour = true
+        case .defaultLead:
+            dismiss()
+            NotificationRouter.shared.pendingLink = .open("gsam://settings/lead")
+        case .openWebsite:
+            if let url = account.webURL { webPage = WebPage(url: url) }
+        }
+    }
+
+    // MARK: Pages
+
+    @ViewBuilder
+    private func destination(_ route: SettingsRoute) -> some View {
+        switch route {
+        case .profile: ProfileSettingsView(context: context)
+        case .notifications: NotificationSettingsView()
+        case .appearance: AppearanceSettingsView()
+        case .problems: ProblemsSettingsView()
+        case .whatsNew: WhatsNewList { dismiss() }
+        case .company: CompanySettingsView(context: context)
+        case .agents: AgentsSettingsView(context: context)
+        case .budgets: BudgetsSettingsView(context: context)
+        case .security: SecuritySettingsView(context: context)
+        case .about: AboutSettingsView(context: context, webPage: $webPage)
+        case .updateLog: UpdateLogView { dismiss() }
+        case .connectors: connectorsPage
+        case .connectorCatalog: catalogPage
+        case let .connector(connector):
+            if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client), context: context) }
+        }
+    }
+
+    @ViewBuilder
+    private var connectorsPage: some View {
+        if let client, let companyId {
+            ConnectorsView(model: ConnectorsModel(client: client, companyId: companyId), context: context)
+        } else {
+            ProgressView()
+        }
+    }
+
+    @ViewBuilder
+    private var catalogPage: some View {
+        if let client, let companyId {
+            ConnectorCatalogView(client: client, companyId: companyId, context: context)
+        } else {
+            ProgressView()
+        }
+    }
+
+    // MARK: Loading
+
+    private func load() async {
+        alerts = await DecisionAlerts.permission()
+        guard let client else { return }
+        async let companies = try? client.companies()
+        async let access = try? client.settingsAccess()
+        async let hidden = client.hiddenSettings()
+        self.companies = await companies ?? []
+        self.access = await access ?? .none
+        self.hidden = await hidden
+        if companyId == nil { companyId = self.companies.first?.id }
+        if !startPath.isEmpty, path.isEmpty { path = startPath }
+        #if DEBUG
+        if let page = DemoMode.settingsPage {
+            DemoMode.settingsPage = nil
+            path = page
+        }
+        #endif
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+}
+
+// MARK: - Shared pieces
+
+/// The settings row label: an emerald tile, the title, an optional line and,
+/// for website pages, a small "Opens on the web" hint.
+struct SettingsLabel: View {
+    let title: String
+    let symbol: String
+    var subtitle: String? = nil
+    var opensOnWeb = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(GS.foreground)
+                if let subtitle {
+                    Text(subtitle).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                }
+                if opensOnWeb {
+                    Label("Opens on the web", systemImage: "arrow.up.forward.app")
+                        .font(GS.font(.caption2, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            Spacer(minLength: 0)
+            if opensOnWeb {
+                Image(systemName: "arrow.up.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(opensOnWeb ? "Opens on the web" : "")
+    }
+}
+
+/// An iOS Settings style tile in the brand colours.
+struct SettingsIcon: View {
+    let symbol: String
+    var size: CGFloat = 30
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .dynamicTypeSize(.large)
+            .foregroundStyle(GS.primaryForeground)
+            .frame(width: size, height: size)
+            .background(
+                LinearGradient(colors: [GS.primary, GS.primary.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct OpenSettingsWebKey: EnvironmentKey {
+    static let defaultValue: @MainActor (URL) -> Void = { _ in }
+}
+
+private struct OpenInAppKey: EnvironmentKey {
+    static let defaultValue: @MainActor (DeepLink) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// Opens a website page in the in-app Safari sheet over Settings.
+    var openSettingsWeb: @MainActor (URL) -> Void {
+        get { self[OpenSettingsWebKey.self] }
+        set { self[OpenSettingsWebKey.self] = newValue }
+    }
+
+    /// Closes Settings and opens an app screen.
+    var openInApp: @MainActor (DeepLink) -> Void {
+        get { self[OpenInAppKey.self] }
+        set { self[OpenInAppKey.self] = newValue }
+    }
+}
+
+/// A row that opens one website page, with the hint.
+struct WebSettingsRow: View {
+    let title: String
+    let symbol: String
+    let url: URL?
+    var subtitle: String? = nil
+    @Environment(\.openSettingsWeb) private var openWeb
+
+    var body: some View {
+        if let url {
+            Button { openWeb(url) } label: {
+                SettingsLabel(title: title, symbol: symbol, subtitle: subtitle, opensOnWeb: true)
+            }
+            .foregroundStyle(GS.foreground)
+        }
+    }
+}
+
+extension View {
+    /// The settings page look: Montserrat on the brand background.
+    func settingsPage(_ title: String) -> some View {
+        font(GS.font(.body))
+            .tint(GS.primary)
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Greatstone containers (no plain grouped lists)
+
+/// A settings page: a scroll of glass cards over the emerald and lime aurora.
+struct SettingsScroll<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) { content }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background { AuroraBackground().ignoresSafeArea() }
+    }
+}
+
+/// One group of rows on a glass card, with a Montserrat header and footer.
+/// Rows are padded and divided here; an empty group draws nothing.
+struct SettingsSection<Content: View, Header: View, Footer: View>: View {
+    let content: Content
+    let header: Header
+    let footer: Footer
+
+    init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header, @ViewBuilder footer: () -> Footer) {
+        self.content = content()
+        self.header = header()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        Group(subviews: content) { rows in
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    header
+                        .font(GS.font(.footnote, .semibold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .padding(.horizontal, 8)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 0) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            rows[index]
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                            if index < rows.count - 1 {
+                                Divider().overlay(GS.border).padding(.leading, 58)
+                            }
+                        }
+                    }
+                    .gsGlass(cornerRadius: 22)
+                    footer
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                        .padding(.horizontal, 8)
+                }
+            }
+        }
+    }
+}
+
+extension SettingsSection where Header == EmptyView, Footer == EmptyView {
+    init(@ViewBuilder content: () -> Content) {
+        self.init(content: content, header: { EmptyView() }, footer: { EmptyView() })
+    }
+}
+
+extension SettingsSection where Footer == EmptyView {
+    init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header) {
+        self.init(content: content, header: header, footer: { EmptyView() })
+    }
+}
+
+extension SettingsSection where Header == EmptyView {
+    init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.init(content: content, header: { EmptyView() }, footer: footer)
+    }
+}
+
+extension SettingsSection where Header == Text, Footer == EmptyView {
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.init(content: content, header: { Text(title) }, footer: { EmptyView() })
+    }
+}
+
+/// A row that opens a settings page, with the chevron.
+struct SettingsLink<Label: View>: View {
+    let value: SettingsRoute
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        NavigationLink(value: value) { SettingsChevron { label } }
+            .buttonStyle(.plain)
+    }
+}
+
+/// The label of a row that opens a page: the label, then the chevron. For a
+/// `NavigationLink` outside Settings' own routes, with `.buttonStyle(.plain)`.
+struct SettingsChevron<Label: View>: View {
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        HStack(spacing: 8) {
+            label
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(GS.mutedForeground)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// A choice on a settings card as a Form shows it: the title left, the menu
+/// with the current value right. (A bare Picker off a Form hides its title.)
+struct SettingsPicker<Value: Hashable, Options: View>: View {
+    let title: String
+    @Binding var selection: Value
+    @ViewBuilder var options: Options
+
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder options: () -> Options) {
+        self.title = title
+        _selection = selection
+        self.options = options()
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            Picker(title, selection: $selection) { options }
+                .labelsHidden()
+                .pickerStyle(.menu)
+        }
+    }
+}

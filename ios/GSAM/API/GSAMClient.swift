@@ -3,11 +3,42 @@ import Foundation
 /// Sends one HTTP request. `URLSession` is the real one; tests pass a fake.
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse)
+    /// The answer's lines as they arrive (a voice call's answer stream).
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse)
+}
+
+extension HTTPTransport {
+    /// Fakes and the demo answer all at once: their lines arrive together.
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {
+        let (data, response) = try await send(request)
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        return (AsyncThrowingStream { continuation in
+            lines.forEach { continuation.yield($0) }
+            continuation.finish()
+        }, response)
+    }
 }
 
 extension URLSession: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         try await data(for: request)
+    }
+
+    func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {
+        let (bytes, response) = try await bytes(for: request)
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            // Cancelling the reader cancels the request, so the server stops the answer.
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (stream, response)
     }
 }
 
@@ -24,7 +55,7 @@ enum GSAMError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .cannotReach:
-            "Cannot reach GSAM. Check the server address and that Tailscale is on."
+            "Cannot reach GSAM. Check you're connected (and Tailscale is on, if your company uses it), then try again."
         case .signedOut:
             "Your GSAM sign-in has ended. Sign in again."
         case .forbidden:
@@ -37,20 +68,98 @@ enum GSAMError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Talks to the GSAM API. Holds no state except the address and the token.
+/// GETs on their way, by URL. A second identical GET sent while the first is
+/// out waits for the same answer instead of asking again (Today, Messages
+/// and Inbox all ask for a company's agents at once). Never other methods.
+final class InFlightGETs: @unchecked Sendable {
+    private typealias Answer = Task<(Data, URLResponse), Error>
+    private let lock = NSLock()
+    private var answers: [String: (task: Answer, waiters: Int)] = [:]
+
+    func send(_ request: URLRequest, via transport: HTTPTransport) async throws -> (Data, URLResponse) {
+        guard request.httpMethod == "GET", let key = request.url?.absoluteString else {
+            return try await transport.send(request)
+        }
+        let task: Answer = lock.withLock {
+            if let shared = answers[key] {
+                answers[key]?.waiters += 1
+                return shared.task
+            }
+            let task = Task { try await transport.send(request) }
+            answers[key] = (task, 1)
+            return task
+        }
+        defer { lock.withLock { if answers[key]?.task == task { answers[key] = nil } } }
+        // The request stops only when everyone waiting for it has gone.
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            lock.withLock {
+                guard answers[key]?.task == task else { return }
+                answers[key]?.waiters -= 1
+                if answers[key]?.waiters == 0 { answers[key] = nil; task.cancel() }
+            }
+        }
+    }
+
+    /// How many callers wait for this URL's answer (tests).
+    func waiters(_ url: URL) -> Int {
+        lock.withLock { answers[url.absoluteString]?.waiters ?? 0 }
+    }
+}
+
+/// Each company's agents, kept for `Freshness.window`. Today, Agents,
+/// Messages, Inbox and Tasks all list them; once a window is enough. Any
+/// write through the client drops them all, and so does pull to refresh.
+final class AgentsStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saved: [String: (agents: [Agent], at: Date)] = [:]
+    private let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { .now }) {
+        self.now = now
+    }
+
+    func fresh(_ companyId: String) -> [Agent]? {
+        lock.withLock {
+            guard let entry = saved[companyId], now().timeIntervalSince(entry.at) < Freshness.window else { return nil }
+            return entry.agents
+        }
+    }
+
+    func keep(_ agents: [Agent], for companyId: String) {
+        let at = now()
+        lock.withLock { saved[companyId] = (agents, at) }
+    }
+
+    func clear() {
+        lock.withLock { saved.removeAll() }
+    }
+}
+
+/// Talks to the GSAM API. Holds no state except the address, the token,
+/// the GETs on their way and the session's agents.
 struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
     let transport: HTTPTransport
+    /// Saved list answers for when the server cannot be reached; nil saves nothing.
+    let cache: ResponseCache?
+    let inFlight = InFlightGETs()
+    let agentsStore: AgentsStore
+    /// Task titles for chats and link cards that name a task.
+    let taskTitles = TaskTitles()
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore()) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
+        self.cache = cache
+        self.agentsStore = agentsStore
     }
 
     func withToken(_ token: String) -> GSAMClient {
-        GSAMClient(baseURL: baseURL, token: token, transport: transport)
+        GSAMClient(baseURL: baseURL, token: token, transport: transport, cache: cache)
     }
 
     // MARK: Sign-in (the same challenge flow the gsam CLI uses)
@@ -88,7 +197,9 @@ struct GSAMClient: Sendable {
     // MARK: Reads
 
     func companies() async throws -> [Company] {
-        try await send("GET", "/api/companies", query: ["scope": "accessible"])
+        let companies: [Company] = try await send("GET", "/api/companies", query: ["scope": "accessible"])
+        taskTitles.know(companies)
+        return companies
     }
 
     func attention(companyId: String) async throws -> AttentionFeed {
@@ -97,6 +208,92 @@ struct GSAMClient: Sendable {
 
     func blockedWork(companyId: String) async throws -> BlockedWorkOverview {
         try await send("GET", "/api/companies/\(companyId)/blocked-work")
+    }
+
+    // MARK: Messages
+
+    func agents(companyId: String) async throws -> [Agent] {
+        if let fresh = agentsStore.fresh(companyId) { return fresh }
+        let agents: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents")
+        agentsStore.keep(agents, for: companyId)
+        return agents
+    }
+
+    /// The reader's agent chats, with the newest message and unread count.
+    func agentChats(companyId: String) async throws -> [AgentChatSummary] {
+        try await send("GET", "/api/companies/\(companyId)/chats")
+    }
+
+    func teamChats(companyId: String) async throws -> [TeamChatSummary] {
+        try await send("GET", "/api/companies/\(companyId)/team-chats")
+    }
+
+    /// The chat with one agent, made on first use. Answers with the chat's task.
+    func openAgentChat(companyId: String, agentId: String) async throws -> ChatIssue {
+        try await send("POST", "/api/companies/\(companyId)/chats/\(agentId)")
+    }
+
+    /// Messages in a chat. With `after`, only newer ones, oldest first;
+    /// without, the newest `limit`, newest first.
+    /// The newest `limit` comments, newest first; with `after`, the ones after
+    /// it, oldest first; with `before`, the `limit` before it, newest first.
+    func comments(issueId: String, after: String? = nil, before: String? = nil, limit: Int = 50) async throws -> [ChatComment] {
+        var query = ["limit": String(limit)]
+        if let after {
+            query["after"] = after
+            query["order"] = "asc"
+        } else if let before {
+            // The server's cursor reads "after" in its own (newest first) order.
+            query["after"] = before
+            query["order"] = "desc"
+        }
+        return try await send("GET", "/api/issues/\(issueId)/comments", query: query)
+    }
+
+    /// Sends a message. `clientRequestId` makes a repeated press post once.
+    func postComment(issueId: String, body: String, clientRequestId: String) async throws -> ChatComment {
+        try await send("POST", "/api/issues/\(issueId)/comments", body: [
+            "body": body,
+            "clientRequestId": clientRequestId,
+        ])
+    }
+
+    func markRead(issueId: String) async throws {
+        let _: Ignored = try await send("POST", "/api/issues/\(issueId)/read")
+    }
+
+    /// Image bytes from a GSAM path, such as an agent's gem.
+    func imageData(path: String) async throws -> Data {
+        guard let url = SameServer.url(path, server: baseURL) else { throw GSAMError.cannotReach }
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await inFlight.send(request, via: transport)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GSAMError.unreadableResponse }
+        return data
+    }
+
+    // MARK: Decisions
+
+    /// Every card that needs the board, one per task (the website's Decisions).
+    func decisionsFeed(companyId: String) async throws -> DecisionsFeed {
+        try await send("GET", "/api/companies/\(companyId)/decisions-feed")
+    }
+
+    /// An approval's state (`pending`, `approved`, …), for a link to one no longer on the feed.
+    func approval(id: String) async throws -> ApprovalState {
+        try await send("GET", "/api/approvals/\(id)")
+    }
+
+    /// The tasks an approval is linked to.
+    func approvalTasks(id: String) async throws -> [ApprovalState.LinkedTask] {
+        try await send("GET", "/api/approvals/\(id)/issues")
+    }
+
+    /// Sends one request a card action names, with the body the server gave.
+    func perform(_ request: DecisionCardRequest, body: [String: JSONValue]) async throws {
+        let path = request.path.hasPrefix("/api/") ? request.path : "/api" + request.path
+        let data = try JSONEncoder().encode(body)
+        let _: Ignored = try await send(request.method, path, rawBody: data)
     }
 
     // MARK: Writes
@@ -108,6 +305,75 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/companies/\(companyId)/issues", body: ["title": title])
     }
 
+    // MARK: Agents
+
+    /// Stops an agent: its running work is cancelled and it takes no new work.
+    func pauseAgent(id: String) async throws -> Agent {
+        try await send("POST", "/api/agents/\(id)/pause")
+    }
+
+    func resumeAgent(id: String) async throws -> Agent {
+        try await send("POST", "/api/agents/\(id)/resume")
+    }
+
+    /// Who new chats open with. Servers without the setting answer 404.
+    func defaultChatAgent(companyId: String) async throws {
+        let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
+    }
+
+    /// Makes an agent the company's lead (its default chat agent).
+    func setDefaultChatAgent(companyId: String, agentId: String) async throws {
+        let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+    }
+
+    // MARK: Tasks
+
+    /// One page of a company's tasks, most recently updated first (the
+    /// website's Tasks list, compact rows).
+    func tasks(companyId: String, statuses: [String], mine: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
+        var query = [
+            "view": "compact",
+            "status": statuses.joined(separator: ","),
+            "sortField": "updated",
+            "sortDir": "desc",
+            "limit": String(limit),
+        ]
+        if mine { query["assigneeUserId"] = "me" }
+        let tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        taskTitles.keep(tasks)
+        return tasks
+    }
+
+    func task(id: String) async throws -> TaskItem {
+        let task: TaskItem = try await send("GET", "/api/issues/\(id)")
+        taskTitles.keep([task])
+        return task
+    }
+
+    func setTaskStatus(id: String, status: String) async throws {
+        let _: Ignored = try await send("PATCH", "/api/issues/\(id)", body: ["status": status])
+    }
+
+    /// Changes other fields of a task (priority, assignee); nulls clear a field.
+    func updateTask(id: String, fields: [String: JSONValue]) async throws {
+        let _: Ignored = try await send("PATCH", "/api/issues/\(id)", rawBody: try JSONEncoder().encode(fields))
+    }
+
+    /// A new task, optionally handed straight to an agent and filed in a project.
+    /// With `idempotencyKey`, a repeat answers with the task the first one made.
+    func createTask(
+        companyId: String, title: String, description: String?, assigneeAgentId: String?,
+        priority: String? = nil, projectId: String? = nil, idempotencyKey: String? = nil
+    ) async throws -> CreatedIssue {
+        var body = ["title": title]
+        if let description, !description.isEmpty { body["description"] = description }
+        if let assigneeAgentId { body["assigneeAgentId"] = assigneeAgentId }
+        body["priority"] = priority
+        body["projectId"] = projectId
+        body["idempotencyKey"] = idempotencyKey
+        return try await send("POST", "/api/companies/\(companyId)/issues", body: body)
+    }
+
     /// A link to open a GSAM page (an `href` from the API) in the browser.
     func webURL(for href: String?) -> URL? {
         guard let href else { return nil }
@@ -116,18 +382,84 @@ struct GSAMClient: Sendable {
 
     // MARK: Transport
 
-    private struct Ignored: Decodable {}
+    struct Ignored: Decodable {}
 
     private struct ErrorBody: Decodable {
         let error: String?
+        var code: String? = nil
     }
 
-    private func send<Response: Decodable>(
+    func send<Response: Decodable>(
         _ method: String,
         _ path: String,
         query: [String: String] = [:],
-        body: [String: String]? = nil
+        body: [String: String]? = nil,
+        rawBody: Data? = nil,
+        contentType: String = "application/json"
     ) async throws -> Response {
+        let request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        // A write may change an agent (pause, rename, a new lead): ask afresh.
+        if method != "GET" { agentsStore.clear() }
+        defer { if method != "GET" { agentsStore.clear() } }
+        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await inFlight.send(request, via: transport)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // No answer at all (not a 401/403/404): show the last good one, if saved.
+            if let url = request.url, let saved = cache?.answer(for: url),
+               let value = try? Self.decode(Response.self, from: saved.data) {
+                await OfflineStatus.shared.servedSaved(from: saved.savedAt)
+                return value
+            }
+            throw GSAMError.cannotReach
+        }
+        guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
+        if self.cache != nil { await OfflineStatus.shared.reachedServer() }
+        try Self.check(http, data: data)
+        let value = try Self.decode(Response.self, from: data)
+        if let url = request.url { cache?.store(data, for: url) }
+        return value
+    }
+
+    private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
+        do {
+            return try decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
+        } catch {
+            throw GSAMError.unreadableResponse
+        }
+    }
+
+    /// Throws the app's error for a status other than 2xx.
+    static func check(_ http: HTTPURLResponse, data: Data) throws {
+        switch http.statusCode {
+        case 200 ..< 300:
+            return
+        case 401:
+            throw GSAMError.signedOut
+        case 403:
+            // A live release asks for the password in a browser: say so, not "cannot see this".
+            if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), body.code == "reauth_required" {
+                throw GSAMError.server(status: 403, message: body.error)
+            }
+            throw GSAMError.forbidden
+        default:
+            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
+            throw GSAMError.server(status: http.statusCode, message: message)
+        }
+    }
+
+    func makeRequest(
+        _ method: String,
+        _ path: String,
+        query: [String: String] = [:],
+        body: [String: String]? = nil,
+        rawBody: Data? = nil,
+        contentType: String = "application/json"
+    ) throws -> URLRequest {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw GSAMError.cannotReach
         }
@@ -143,40 +475,17 @@ struct GSAMClient: Sendable {
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
+        if let rawBody {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            request.httpBody = rawBody
+        } else if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         } else if method == "POST" {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data("{}".utf8)
         }
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await transport.send(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GSAMError.cannotReach
-        }
-        guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
-
-        switch http.statusCode {
-        case 200 ..< 300:
-            do {
-                return try Self.decoder.decode(Response.self, from: data.isEmpty ? Data("{}".utf8) : data)
-            } catch {
-                throw GSAMError.unreadableResponse
-            }
-        case 401:
-            throw GSAMError.signedOut
-        case 403:
-            throw GSAMError.forbidden
-        default:
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
-            throw GSAMError.server(status: http.statusCode, message: message)
-        }
+        return request
     }
 
     static let decoder: JSONDecoder = {
@@ -192,13 +501,19 @@ struct GSAMClient: Sendable {
 }
 
 /// GSAM sends dates as ISO 8601, usually with milliseconds.
+/// One formatter of each kind for the app: making one per date was most of
+/// the time spent decoding a long task list. ISO8601DateFormatter is thread-safe.
 enum ISO8601 {
-    static func parse(_ text: String) -> Date? {
+    private nonisolated(unsafe) static let withMilliseconds: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: text) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: text)
+        return formatter
+    }()
+
+    private nonisolated(unsafe) static let plain = ISO8601DateFormatter()
+
+    static func parse(_ text: String) -> Date? {
+        withMilliseconds.date(from: text) ?? plain.date(from: text)
     }
 }
 

@@ -1,0 +1,440 @@
+import Foundation
+
+/// The complete history of the iPhone app, one entry per TestFlight build,
+/// newest first. "What's new" shows the highlights after an update; this is
+/// everything. Written from the "iOS: build N" commits and PR 1515's changelog.
+enum UpdateLog {
+    enum Tag: String, CaseIterable, Identifiable, Sendable {
+        case today = "Today"
+        case chat = "Chat"
+        case decisions = "Decisions"
+        case tasks = "Tasks"
+        case team = "Team"
+        case voice = "Voice"
+        case alerts = "Alerts"
+        case widgets = "Widgets"
+        case siri = "Siri"
+        case workspace = "Workspace"
+        case settings = "Settings"
+        case security = "Security"
+        case accessibility = "Accessibility"
+        case speed = "Speed"
+        case fixes = "Fixes"
+
+        var id: String { rawValue }
+    }
+
+    struct Build: Identifiable, Equatable, Sendable {
+        /// One build, or a run of early ones told together.
+        let builds: ClosedRange<Int>
+        /// The day it went to TestFlight (yyyy-MM-dd).
+        let date: String
+        let headline: String
+        let changes: [String]
+        let tags: [Tag]
+        var tryIt: DeepLink? = nil
+
+        var id: Int { builds.upperBound }
+
+        var label: String {
+            builds.count == 1 ? "Build \(builds.lowerBound)" : "Builds \(builds.lowerBound)–\(builds.upperBound)"
+        }
+
+        var day: Date? {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            return formatter.date(from: date)
+        }
+
+        func contains(_ build: Int) -> Bool { builds.contains(build) }
+
+        func matches(_ query: String) -> Bool {
+            let text = ([label, headline] + changes + tags.map(\.rawValue)).joined(separator: " ").lowercased()
+            return query.lowercased().split(separator: " ").allSatisfy { text.contains($0) }
+        }
+    }
+
+    /// Newest first, filtered by every word of `query` and by `tag`.
+    static func filtered(_ query: String, tag: Tag?, in builds: [Build] = all) -> [Build] {
+        builds.filter { (tag == nil || $0.tags.contains(tag!)) && $0.matches(query.trimmingCharacters(in: .whitespaces)) }
+    }
+
+    static let all: [Build] = [
+        Build(builds: 90...90, date: "2026-12-19", headline: "Focus sessions and your Desk",
+              changes: [
+                  "A project opens on its focus sessions: a back-and-forth with your lead about one thing you want done.",
+                  "Start one from \u{201C}What do you want to get done?\u{201D}. Each session keeps its own deliverables, and you can bring other tasks into it.",
+                  "Work the agents do in the background is folded away on the project page until you open it.",
+                  "Decisions is now Desk. Each decision shows its project, and you can filter by project, pinned ones first.",
+                  "Desk has a Deliverables view with everything your agents have made, by project.",
+              ], tags: [.tasks, .decisions], tryIt: .projects),
+        Build(builds: 89...89, date: "2026-12-19", headline: "Find in a chat",
+              changes: [
+                  "Tap the magnifying glass in any chat to search it. Matches are highlighted, with arrows to step through them.",
+                  "It finds words in replies, links and file names, and opens long replies that hold a match.",
+                  "Search older messages looks back through up to 500 messages.",
+              ], tags: [.chat], tryIt: .messages),
+        Build(builds: 88...88, date: "2026-12-19", headline: "Steadier and lighter",
+              changes: [
+                  "Checking for new decisions no longer rewrites the app's settings every minute, which caused needless redraws.",
+                  "Opening Ask with a message ready no longer tells the agent you're typing until you do.",
+                  "Chats set up voice dictation only when you first use it.",
+                  "New checks guard against the app sticking on \u{201C}Signing in\u{201D} again.",
+              ], tags: [.today, .chat], tryIt: nil),
+        Build(builds: 87...87, date: "2026-12-19", headline: "See why a reply is slow",
+              changes: [
+                  "When an agent hasn't answered yet, the chat says whether your message is waiting for a free slot, starting, or what the agent is doing now.",
+                  "Your agents share a limit on how many can work at once; the info button explains it.",
+                  "After two minutes of waiting you can ask your lead instead, with your message ready to send.",
+              ], tags: [.chat], tryIt: .messages),
+        Build(builds: 86...86, date: "2026-12-19", headline: "Fixes the app sticking on \u{201C}Signing in\u{201D}",
+              changes: [
+                  "Since build 79 the app could stay on \u{201C}Signing in\u{201D} at launch. It now opens straight to Today.",
+                  "Calendar and Projects load the first time you open them, so launch is lighter.",
+              ], tags: [.today], tryIt: nil),
+        Build(builds: 85...85, date: "2026-12-19", headline: "Task details fit large text",
+              changes: [
+                  "On a task, the status, priority and owner now stack neatly at the largest text sizes instead of squeezing together.",
+              ], tags: [.accessibility, .tasks], tryIt: nil),
+        Build(builds: 84...84, date: "2026-12-19", headline: "Accessibility on the new screens",
+              changes: [
+                  "Projects, the task map, Calendar, Settings and connectors fit the largest text sizes without cutting words off.",
+                  "With large text, the task map opens as an outline you can read.",
+                  "VoiceOver reads progress, task cards and calendar events in full, and you can move between days, weeks and months without swiping.",
+                  "Status labels, blocked counts and the widget's blocker line have stronger contrast.",
+              ], tags: [.accessibility], tryIt: nil),
+        Build(builds: 83...83, date: "2026-12-19", headline: "Getting started for new companies",
+              changes: [
+                  "A new company sees a Get started card on Today: choose a lead agent, connect an app, start a project and turn on decision alerts.",
+                  "Each step ticks itself off once it is done, and the card can be dismissed.",
+                  "Empty Projects, Messages and Decisions screens now say what to do next, with one clear button.",
+              ], tags: [.today, .workspace], tryIt: .today),
+        Build(builds: 82...82, date: "2026-12-19", headline: "A Projects widget",
+              changes: [
+                  "Add the Projects widget to see your pinned projects with progress rings and how many tasks are done.",
+                  "Each project shows what is holding it up, in red when it is waiting on you.",
+                  "Lock Screen widgets show progress for your top project, with names hidden while the phone is locked.",
+                  "Tap a project to open it, or tap the blocker to open that task.",
+              ], tags: [.widgets, .tasks], tryIt: .projects),
+        Build(builds: 81...81, date: "2026-12-19", headline: "An optional app lock",
+              changes: [
+                  "Lock GSAM with Face ID, Touch ID or your passcode from Settings, Sign-in and devices. It is off until you turn it on.",
+                  "Choose how long the app can be away before it asks again: immediately, or after 1, 5 or 15 minutes.",
+                  "The app switcher shows a Greatstone cover instead of your screen.",
+                  "A link opened while the app is locked waits until you unlock.",
+              ], tags: [.security, .settings], tryIt: nil),
+        Build(builds: 80...80, date: "2026-12-19", headline: "Greatstone style on every sheet",
+              changes: [
+                  "New task, the new project, goal, client and deal sheets, and Edit task use the same glass cards as Settings.",
+                  "Report a problem, Notifications, the Calendars sheet, New message, the deal page and sign-in match too.",
+                  "Long project and goal names in Edit task wrap instead of being cut off.",
+              ], tags: [.settings, .tasks], tryIt: nil),
+        Build(builds: 79...79, date: "2026-12-19", headline: "Projects, Calendar, files and a full Settings",
+              changes: [
+                  "The bottom bar is now Today, Messages, Decisions, Calendar and Projects.",
+                  "Projects shows each project's health, progress and next deliverable. My tasks and Updates (the old Inbox) live there too.",
+                  "A project's page lists what's coming up, pinned tasks and tasks by status, and opens a task map that traces what holds it up.",
+                  "Calendar shows every calendar on your phone with your agents' due dates and routines, by day, week, month or list.",
+                  "Each task shows its deliverables and can be edited: title, status, owner, dates, labels and more.",
+                  "Screenshots, PDFs, documents and web pages show in chats and decision cards. Web pages open safely with scripts off.",
+                  "Report a problem asks what kind of problem it is and sends it to the right agent.",
+                  "Settings now covers your company, connectors, budgets and security, with this update log.",
+                  "Team live is now called Team view.",
+              ], tags: [.tasks, .today, .chat, .settings], tryIt: .projects),
+        Build(builds: 78...78, date: "2026-12-19", headline: "Pin your favourite chats and message people",
+              changes: [
+                  "Your lead's chat is pinned at the top.",
+                  "Pin or unpin any chat with a swipe, a long press or VoiceOver, up to five.",
+                  "Pins match the website's stars and sidebar.",
+                  "Start a chat with a person, or make a new group, from New message.",
+              ], tags: [.chat], tryIt: .messages),
+        Build(builds: 77...77, date: "2026-12-19", headline: "Compact chat bubbles and one list to answer",
+              changes: [
+                  "Agent replies sit in compact bubbles with the time inside.",
+                  "Long replies fold away until you tap Read more.",
+                  "Copy and Share move to a long press.",
+                  "Answer opens a checklist of everything an agent needs, to tick off one by one.",
+                  "Chats and task cards show names and titles, not task IDs.",
+              ], tags: [.chat, .decisions], tryIt: .decisions),
+        Build(builds: 76...76, date: "2026-12-18", headline: "Team live reads well with big teams",
+              changes: [
+                  "Each crew shows as a badge with who is working and who needs you.",
+                  "Tap a crew to glide in to it.",
+                  "Disabled buttons stay readable.",
+              ], tags: [.team, .accessibility]),
+        Build(builds: 75...75, date: "2026-12-18", headline: "A visual check of every screen",
+              changes: [
+                  "Crew names sit next to their own agents.",
+                  "Approve and Not now stack at large text on Today.",
+                  "What's new no longer scrolls under its button.",
+              ], tags: [.team, .fixes, .accessibility]),
+        Build(builds: 74...74, date: "2026-12-18", headline: "Approval links open their card",
+              changes: [
+                  "An approval link in a chat opens its card, or shows it was already decided.",
+                  "A link to the default lead opens the lead picker in the app.",
+              ], tags: [.chat, .decisions], tryIt: .messages),
+        Build(builds: 73...73, date: "2026-12-18", headline: "Voice calls keep flowing",
+              changes: [
+                  "Calls adapt to the noise in the room while you talk.",
+                  "Talking over the agent stops only the current answer.",
+                  "Earlier questions still get answered.",
+              ], tags: [.voice, .fixes]),
+        Build(builds: 72...72, date: "2026-12-18", headline: "Approve right in the chat",
+              changes: [
+                  "Agent replies read like a page, with headings, lists, tables and code you can copy.",
+                  "Approvals and questions appear in the chat with Approve, Not now and Answer.",
+                  "Links to tasks, deliverables and settings appear as cards that open in the app.",
+                  "The chat header shows the task the agent is working on.",
+                  "Dictation keeps every word across pauses.",
+              ], tags: [.chat, .decisions, .voice], tryIt: .messages),
+        Build(builds: 71...71, date: "2026-12-18", headline: "A tidier chat",
+              changes: [
+                  "Roomier bubbles, links that wrap and a quieter Seen line.",
+                  "The message box grows to five lines, with one big mic or send button.",
+              ], tags: [.chat], tryIt: .messages),
+        Build(builds: 70...70, date: "2026-12-18", headline: "Team live fills a tall screen",
+              changes: ["The team map uses most of the screen's height."], tags: [.team]),
+        Build(builds: 69...69, date: "2026-12-18", headline: "Team live grouped into crews",
+              changes: [
+                  "Agents sit next to their manager or partner.",
+                  "Lines between crews show only when you select one end.",
+                  "Each crew has its own name and soft colour.",
+              ], tags: [.team]),
+        Build(builds: 68...68, date: "2026-12-18", headline: "Team live opens already fitted",
+              changes: ["The map no longer zooms out when it opens."], tags: [.team, .fixes]),
+        Build(builds: 67...67, date: "2026-12-18", headline: "Crews in Team live and tap to answer",
+              changes: [
+                  "Team live groups agents by the work they do, with readable names.",
+                  "In One at a time, a question card opens its answers in one tap.",
+                  "The question's task opens from Needs you and One at a time.",
+              ], tags: [.team, .decisions], tryIt: .decisions),
+        Build(builds: 66...66, date: "2026-12-18", headline: "A clearer way to answer questions",
+              changes: [
+                  "Choices show as cards, with the agent's recommendation marked.",
+                  "Say it in your own words if no choice fits.",
+                  "The agent's reasons are laid out step by step.",
+              ], tags: [.decisions], tryIt: .decisions),
+        Build(builds: 65...65, date: "2026-12-18", headline: "Report a problem with a shake",
+              changes: [
+                  "Shake your device, or use Settings, to send your lead a note with a screenshot.",
+                  "Turn shake to report off in Settings.",
+              ], tags: [.settings]),
+        Build(builds: 64...64, date: "2026-12-18", headline: "Watch every run live",
+              changes: ["See each step, tool and message as an agent works, on any runtime."], tags: [.team]),
+        Build(builds: 63...63, date: "2026-12-18", headline: "Calmer with Reduce Motion",
+              changes: [
+                  "Slide-ins fade instead when Reduce Motion is on.",
+                  "VoiceOver moves to each new question.",
+              ], tags: [.accessibility]),
+        Build(builds: 62...62, date: "2026-12-18", headline: "Better with VoiceOver",
+              changes: [
+                  "Decision cards read as one sentence.",
+                  "Every swipe has a named action, and every bubble names its sender.",
+              ], tags: [.accessibility, .decisions]),
+        Build(builds: 61...61, date: "2026-12-18", headline: "A clean start after reinstalling",
+              changes: ["Reinstalling the app forgets any old sign-in left on the device."], tags: [.security, .fixes]),
+        Build(builds: 60...60, date: "2026-12-18", headline: "See what's new after each update",
+              changes: [
+                  "A short list of new things shows once after each update.",
+                  "Find it any time in Settings.",
+              ], tags: [.settings, .security]),
+        Build(builds: 59...59, date: "2026-12-18", headline: "Big decisions always need Face ID",
+              changes: [
+                  "Siri hands high-stakes decisions back to the app.",
+                  "Changes from Siri and widgets need your device unlocked.",
+                  "Your sign-in only ever goes to your GSAM server.",
+              ], tags: [.security, .siri, .decisions], tryIt: .decisions),
+        Build(builds: 58...58, date: "2026-12-18", headline: "Easier on your battery",
+              changes: ["Animations pause when hidden, in Low Power Mode and with Reduce Motion."], tags: [.speed]),
+        Build(builds: 57...57, date: "2026-12-18", headline: "Faster everywhere",
+              changes: ["The app asks the server far less often, so tabs open faster."], tags: [.speed]),
+        Build(builds: 56...56, date: "2026-12-18", headline: "Watch an agent work",
+              changes: [
+                  "Follow an agent's run live from its profile or Team live.",
+                  "Message it or stop it from the same screen.",
+              ], tags: [.team]),
+        Build(builds: 55...55, date: "2026-12-18", headline: "Polish from a full review",
+              changes: [
+                  "Buttons and tiles stack at large text.",
+                  "Today no longer says All quiet when you are offline.",
+                  "Plainer names, such as One at a time.",
+              ], tags: [.fixes, .accessibility]),
+        Build(builds: 54...54, date: "2026-12-18", headline: "Morning briefing alerts and Ask about this",
+              changes: [
+                  "Optional weekday alerts for your briefing and an evening wrap-up.",
+                  "Long-press a task, project or decision, then choose Ask to ask your lead about it.",
+              ], tags: [.alerts, .chat, .settings], tryIt: .tasks),
+        Build(builds: 53...53, date: "2026-12-17", headline: "Smart replies and Explain",
+              changes: [
+                  "Three suggested replies fitted to the agent's last message.",
+                  "Tap Explain on a decision to see what you are asked and what to watch out for.",
+              ], tags: [.chat, .decisions], tryIt: .agent(DeepLink.lead)),
+        Build(builds: 52...52, date: "2026-12-17", headline: "Catch up on long chats",
+              changes: ["Apple Intelligence sums up a chat on your device. Nothing leaves it."], tags: [.chat], tryIt: .messages),
+        Build(builds: 51...51, date: "2026-12-17", headline: "See your next meetings",
+              changes: [
+                  "Your next meetings on Today, with one-tap Join.",
+                  "Ask your lead to prep you for a meeting.",
+              ], tags: [.today], tryIt: .today),
+        Build(builds: 50...50, date: "2026-12-17", headline: "Plan on a timeline",
+              changes: [
+                  "See which projects and goals are on track, at risk or late.",
+                  "Review cards open the review screen everywhere.",
+              ], tags: [.workspace, .decisions]),
+        Build(builds: 49...49, date: "2026-12-17", headline: "Review work and drag tasks",
+              changes: [
+                  "Read a deliverable full screen, then approve it or ask for changes.",
+                  "Drag tasks between columns on a board, with Undo.",
+              ], tags: [.decisions, .tasks], tryIt: .tasks),
+        Build(builds: 48...48, date: "2026-12-17", headline: "Ask your lead from Siri",
+              changes: [
+                  "Say \"Ask my lead in GSAM\" and hear the reply.",
+                  "Dark and tinted app icons.",
+              ], tags: [.siri, .voice]),
+        Build(builds: 47...47, date: "2026-12-17", headline: "Widgets update in the background",
+              changes: ["Widgets, the badge and the Live Activity refresh about every 15 minutes."], tags: [.widgets]),
+        Build(builds: 46...46, date: "2026-12-17", headline: "See who is working from the Lock Screen",
+              changes: ["Up to three working agents in the Live Activity, with live timers."], tags: [.widgets, .team]),
+        Build(builds: 45...45, date: "2026-12-17", headline: "Send with no signal",
+              changes: [
+                  "Messages wait on your device and send when you are back online.",
+                  "Tap the mic to dictate in any chat.",
+              ], tags: [.chat, .voice], tryIt: .messages),
+        Build(builds: 44...44, date: "2026-12-17", headline: "See who wrote from the alert",
+              changes: ["Message alerts show the agent's face and group by chat."], tags: [.alerts, .chat]),
+        Build(builds: 43...43, date: "2026-12-17", headline: "Voice calls fixed",
+              changes: ["Calls are no longer silent, and a meter shows your mic is live."], tags: [.voice, .fixes]),
+        Build(builds: 42...42, date: "2026-12-17", headline: "Face ID for big yeses and speak to your lead",
+              changes: [
+                  "High and critical approvals ask for Face ID first.",
+                  "Hold the Ask bar on Today and talk.",
+              ], tags: [.security, .decisions, .voice], tryIt: .decisions),
+        Build(builds: 41...41, date: "2026-12-17", headline: "Search everything and play your week",
+              changes: [
+                  "Find tasks, agents, chats and clients from Today.",
+                  "Play a recap of your week and share it as an image.",
+              ], tags: [.today], tryIt: .week),
+        Build(builds: 40...40, date: "2026-12-17", headline: "Send to GSAM and agent profiles",
+              changes: [
+                  "Share links, text, photos and files with an agent from any app.",
+                  "Open an agent's profile to see its budget, its week and recent runs.",
+              ], tags: [.team, .chat]),
+        Build(builds: 39...39, date: "2026-12-17", headline: "Lock Screen widgets and quick actions",
+              changes: [
+                  "Lock Screen widgets for decisions and your lead.",
+                  "Home Screen quick actions, and Play briefing in Control Center.",
+              ], tags: [.widgets]),
+        Build(builds: 38...38, date: "2026-12-17", headline: "Reply from the notification",
+              changes: [
+                  "Long-press an agent's message alert to reply.",
+                  "Tapping a decision alert opens that card.",
+                  "Colours and tap targets meet accessibility guidelines.",
+              ], tags: [.alerts, .chat, .accessibility]),
+        Build(builds: 37...37, date: "2026-12-17", headline: "Your briefing, Team live and a tour",
+              changes: [
+                  "Hear a one-minute briefing of your day in your lead's voice.",
+                  "Team live: a live map of who is working and who needs you.",
+                  "Answer from the Needs you widget, and find agents and tasks in Spotlight.",
+                  "A first-run tour.",
+              ], tags: [.today, .team, .widgets, .voice], tryIt: .briefing),
+        Build(builds: 36...36, date: "2026-12-17", headline: "Answer questions and work offline",
+              changes: [
+                  "Question cards open the agent's questions one at a time.",
+                  "See typing and Seen in chats.",
+                  "The last loaded screens open offline.",
+                  "Create tasks, projects, goals, clients and deals, and attach photos and files.",
+              ], tags: [.decisions, .chat, .workspace]),
+        Build(builds: 35...35, date: "2026-12-16", headline: "Org chart, voice notes and calls",
+              changes: [
+                  "See the org chart and pick your lead agent.",
+                  "Play and record voice notes, and call an agent from the chat.",
+              ], tags: [.team, .voice, .chat]),
+        Build(builds: 34...34, date: "2026-12-16", headline: "Your day on Today",
+              changes: [
+                  "Where you left off, what is due and what finished overnight.",
+                  "Siri: \"Tell an agent in GSAM\".",
+              ], tags: [.today, .siri], tryIt: .today),
+        Build(builds: 33...33, date: "2026-12-16", headline: "Task actions and Undo",
+              changes: [
+                  "Assign, set priority and nudge from a task.",
+                  "Links in messages open in the app.",
+                  "Undo a decision for five seconds.",
+              ], tags: [.tasks, .decisions, .chat], tryIt: .tasks),
+        Build(builds: 32...32, date: "2026-12-16", headline: "Deals in the app",
+              changes: ["Open a deal to see every field, move its stage and read its history."], tags: [.workspace]),
+        Build(builds: 31...31, date: "2026-12-16", headline: "More widgets and in-app links",
+              changes: [
+                  "Agent, Approvals, Today and Team widgets, and an Ask control.",
+                  "GSAM links open screens in the app instead of the website.",
+                  "Notification preferences, quiet hours and pause in Settings.",
+              ], tags: [.widgets, .settings, .alerts]),
+        Build(builds: 30...30, date: "2026-12-16", headline: "Instant alerts",
+              changes: ["Alerts arrive the moment something needs you, through Apple push."], tags: [.alerts]),
+        Build(builds: 29...29, date: "2026-12-16", headline: "One-tap replies",
+              changes: ["Reply chips in agent chats: Go ahead, Why?, Make it shorter and more."], tags: [.chat], tryIt: .messages),
+        Build(builds: 28...28, date: "2026-12-16", headline: "Fixes from a third review",
+              changes: [
+                  "Titles scale with text size.",
+                  "New task keeps what you typed if sending fails.",
+              ], tags: [.fixes, .accessibility]),
+        Build(builds: 27...27, date: "2026-12-16", headline: "Workspace polish",
+              changes: ["Clearer deal cards, goal reasons and project progress."], tags: [.workspace]),
+        Build(builds: 26...26, date: "2026-12-16", headline: "Ask your lead from anywhere",
+              changes: ["An Ask bar opens your lead's chat in a half sheet."], tags: [.chat, .today], tryIt: .agent(DeepLink.lead)),
+        Build(builds: 25...25, date: "2026-12-16", headline: "Fixes from a second review",
+              changes: [
+                  "Undo in One at a time.",
+                  "Alert buttons say what they do.",
+              ], tags: [.fixes, .decisions]),
+        Build(builds: 24...24, date: "2026-12-16", headline: "Live Activity",
+              changes: ["See agents at work on the Lock Screen and in the Dynamic Island."], tags: [.widgets, .team]),
+        Build(builds: 23...23, date: "2026-12-16", headline: "Decide one at a time",
+              changes: [
+                  "Swipe through decisions one at a time.",
+                  "Swipe a card to decide.",
+              ], tags: [.decisions, .accessibility], tryIt: .decisions),
+        Build(builds: 22...22, date: "2026-12-16", headline: "Widgets",
+              changes: ["Home Screen and Lock Screen widgets, with one-tap Approve."], tags: [.widgets]),
+        Build(builds: 21...21, date: "2026-12-16", headline: "Siri",
+              changes: ["Say \"Brief me in GSAM\" or \"Approve the top decision in GSAM\"."], tags: [.siri, .voice]),
+        Build(builds: 20...20, date: "2026-12-16", headline: "Fixes from a first review",
+              changes: [
+                  "The Blocked tile opens what it counts.",
+                  "Today fits at large text sizes.",
+              ], tags: [.fixes, .today]),
+        Build(builds: 19...19, date: "2026-12-16", headline: "Your workspace",
+              changes: ["Clients, pipelines, projects, goals and deliverables from Today."], tags: [.workspace]),
+        Build(builds: 18...18, date: "2026-12-16", headline: "Decision alerts and Settings",
+              changes: [
+                  "An alert for each new decision, with an Approve button.",
+                  "Settings from the Greatstone mark: account, alerts and theme.",
+              ], tags: [.alerts, .settings]),
+        Build(builds: 17...17, date: "2026-12-16", headline: "Today and Inbox",
+              changes: [
+                  "Today: your brief, what to decide next, your team and spend.",
+                  "Inbox: the tasks you are part of, grouped by day.",
+                  "Liquid Glass on iOS 26.",
+              ], tags: [.today, .tasks], tryIt: .today),
+        Build(builds: 14...16, date: "2026-12-16", headline: "A design pass to match the website",
+              changes: [
+                  "Blocked tasks became a Tasks filter.",
+                  "Swipe to finish a task or mark a chat read.",
+                  "Lime chat bubbles and a floating message box.",
+              ], tags: [.tasks, .chat]),
+        Build(builds: 9...13, date: "2026-12-15", headline: "Decisions, Tasks and Agents",
+              changes: [
+                  "Approve, reject and answer decisions.",
+                  "Tasks: filter, search, open a task and make a new one.",
+                  "Agents: see your team's work, message, pause and resume.",
+                  "The account button on every tab.",
+              ], tags: [.decisions, .tasks, .team]),
+        Build(builds: 1...8, date: "2026-12-15", headline: "The first TestFlight builds",
+              changes: [
+                  "Sign in to your GSAM server.",
+                  "See what needs you and what is blocked.",
+                  "Chat with your agents in Messages.",
+                  "The Greatstone look: Montserrat, agents' gems and the stone mark.",
+              ], tags: [.chat, .decisions], tryIt: .messages),
+    ]
+}

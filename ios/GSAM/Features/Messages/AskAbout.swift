@@ -1,0 +1,131 @@
+import SwiftUI
+
+/// "Ask <lead> about this": a context-menu item on tasks, deliverables,
+/// projects, goals and decisions. It opens the lead's chat (AskLeadSheet)
+/// with a reference to the item in the composer, keyboard up; nothing is sent.
+enum AskAbout {
+    enum Kind: String { case task, deliverable, project, goal, decision }
+
+    /// `About GRE-4231 "Draft the January client newsletter": ` for a task
+    /// with an id; `About the project "Website": ` and the like otherwise.
+    static func reference(_ kind: Kind, title: String, id: String? = nil) -> String {
+        let quoted = "\"\(title)\""
+        return switch (kind, id) {
+        case let (.task, id?): "About \(id) \(quoted): "
+        case let (_, id?): "About the \(kind.rawValue) \(quoted) (\(id)): "
+        default: "About the \(kind.rawValue) \(quoted): "
+        }
+    }
+
+    static func task(_ row: TaskRow) -> Item {
+        Item(companyId: row.company.id, draft: reference(.task, title: row.task.title, id: row.task.identifier))
+    }
+
+    static func deliverable(_ link: WSLink<WSDeliverable>) -> Item {
+        Item(companyId: link.company.id, draft: reference(.deliverable, title: link.item.title, id: link.item.issue?.identifier))
+    }
+
+    static func project(_ link: WSLink<WSProject>) -> Item {
+        Item(companyId: link.company.id, draft: reference(.project, title: link.item.name))
+    }
+
+    static func goal(_ link: WSLink<WSGoal>) -> Item {
+        Item(companyId: link.company.id, draft: reference(.goal, title: link.item.title))
+    }
+
+    static func decision(_ decision: CompanyDecision) -> Item {
+        Item(companyId: decision.company.id, draft: reference(.decision, title: decision.card.title, id: decision.card.task?.identifier))
+    }
+
+    struct Item: Equatable { let companyId: String; let draft: String }
+}
+
+/// Holds the lead's chats and the sheet; set once above Home.
+@MainActor
+@Observable
+final class AskAboutPresenter {
+    struct Request: Identifiable {
+        let id = UUID()
+        let conversation: Conversation
+        let draft: String
+    }
+
+    let messages: ConversationsModel
+    var request: Request?
+
+    init(messages: ConversationsModel) { self.messages = messages }
+
+    /// The lead of the item's company, else the first company's.
+    func lead(companyId: String) -> (Agent, Company)? {
+        let groups = messages.agents.filter { $0.company.id == companyId } + messages.agents.filter { $0.company.id != companyId }
+        for group in groups {
+            if let lead = group.agents.lead(preferring: group.company.defaultChatAgentId) { return (lead, group.company) }
+        }
+        return nil
+    }
+
+    /// The chat's company lead, for "Ask <lead> instead"; nil in the lead's own chat.
+    func leadOffer(for conversation: Conversation) -> Agent? {
+        guard let (lead, company) = lead(companyId: conversation.company.id),
+              company.id == conversation.company.id, lead.id != conversation.agentId else { return nil }
+        return lead
+    }
+
+    /// Opens the lead's chat with John's waiting message in the composer; nothing is sent.
+    func askLeadInstead(_ body: String, from conversation: Conversation) {
+        guard leadOffer(for: conversation) != nil else { return }
+        ask(AskAbout.Item(companyId: conversation.company.id, draft: body))
+    }
+
+    func ask(_ item: AskAbout.Item) {
+        guard let (agent, company) = lead(companyId: item.companyId) else { return }
+        request = Request(conversation: messages.conversation(for: agent, in: company), draft: item.draft)
+    }
+}
+
+/// The context-menu button; hidden until the lead is known.
+struct AskAboutButton: View {
+    let item: AskAbout.Item
+    @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
+
+    init(_ item: AskAbout.Item) { self.item = item }
+
+    var body: some View {
+        if let presenter, let (agent, _) = presenter.lead(companyId: item.companyId) {
+            Button("Ask \(agent.name) about this", systemImage: "sparkles") { presenter.ask(item) }
+        }
+    }
+}
+
+private struct AskAboutHost: ViewModifier {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var presenter: AskAboutPresenter
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _presenter = State(initialValue: AskAboutPresenter(messages: ConversationsModel(session: session, onSessionEnded: onSessionEnded)))
+    }
+
+    func body(content: Content) -> some View {
+        @Bindable var presenter = presenter
+        content
+            .environment(presenter)
+            // ponytail: its own chats load (one more Messages load at start); share HomeView's model if that ever shows.
+            .task { await presenter.messages.load() }
+            // ponytail: shown from the root, so a row inside another sheet cannot open it; host it per sheet if needed.
+            .sheet(item: $presenter.request) { request in
+                AskLeadSheet(conversation: request.conversation, session: session, onSessionEnded: onSessionEnded,
+                             draft: request.draft, focused: true)
+                    .environment(\.gsamClient, session.client)
+            }
+    }
+}
+
+extension View {
+    /// Lets rows below offer "Ask <lead> about this".
+    func askAboutHost(session: Session, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        modifier(AskAboutHost(session: session, onSessionEnded: onSessionEnded))
+    }
+}

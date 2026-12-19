@@ -23,8 +23,8 @@ struct CLIAuthChallengeStatus: Decodable, Equatable, Sendable {
     let status: Status
 }
 
-struct Account: Decodable, Equatable, Sendable {
-    struct User: Decodable, Equatable, Sendable {
+struct Account: Codable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         let id: String
         let name: String?
         let email: String?
@@ -39,6 +39,9 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
     let issuePrefix: String?
+    /// The agent new chats, Ask, the widget and Siri go to; nil means the
+    /// team's lead. Older servers leave it out.
+    var defaultChatAgentId: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.
@@ -110,4 +113,272 @@ struct CreatedIssue: Decodable, Equatable, Sendable {
     let identifier: String?
     let title: String
     let deduplicated: Bool?
+}
+
+// MARK: Messages
+// Shapes follow packages/shared/src/team-chat.ts (AgentChatSummary,
+// TeamChatSummary), types/agent.ts and IssueComment in types/issue.ts.
+
+struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
+    let id: String
+    let name: String
+    let title: String?
+    let role: String?
+    let status: String?
+    let reportsTo: String?
+    /// The agent's gem, a PNG on the server (`/api/agent-avatars/...`).
+    var avatarUrl: String? = nil
+    var budgetMonthlyCents: Int? = nil
+    var spentMonthlyCents: Int? = nil
+    var pauseReason: String? = nil
+    var lastHeartbeatAt: Date? = nil
+
+    /// The gem at a phone-friendly size; the API's URL asks for 512px.
+    var avatarPath: String? {
+        guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
+        return parts.string
+    }
+
+    var isWorking: Bool { status == "running" }
+}
+
+struct AgentChatSummary: Decodable, Equatable, Sendable {
+    let agentId: String
+    let issueId: String
+    let lastMessageAt: Date?
+    let lastMessagePreview: String?
+    let lastMessageFromMe: Bool
+    let unreadCount: Int
+}
+
+struct TeamChatMember: Decodable, Equatable, Sendable {
+    let type: String
+    let id: String
+    let name: String
+}
+
+struct TeamChatSummary: Decodable, Equatable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    let members: [TeamChatMember]
+    let lastMessageAt: Date?
+    let lastMessagePreview: String?
+    let lastMessageFromMe: Bool?
+    let unreadCount: Int
+    let muted: Bool
+}
+
+/// The task behind a chat (`POST /companies/:id/chats/:agent`).
+struct ChatIssue: Decodable, Equatable, Sendable {
+    let id: String
+}
+
+struct ChatComment: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let issueId: String
+    let authorType: String
+    let authorAgentId: String?
+    let authorUserId: String?
+    let body: String
+    let createdAt: Date
+    let deletedAt: Date?
+}
+
+// MARK: Decisions
+// Shapes follow packages/shared/src/types/decisions-feed.ts.
+
+struct DecisionCardRequest: Decodable, Equatable, Sendable {
+    let method: String
+    let path: String
+    let body: [String: JSONValue]
+    let clientRequestId: Bool?
+}
+
+struct DecisionCardInput: Decodable, Equatable, Sendable {
+    struct Option: Decodable, Equatable, Sendable {
+        let value: String
+        let label: String
+    }
+
+    /// `agent`: pick from the feed's agents. `text`: free text. `choice`: pick from `options`.
+    let field: String
+    let type: String
+    let label: String
+    let required: Bool
+    let options: [Option]?
+}
+
+struct DecisionCardAction: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let description: String
+    let recommended: Bool?
+    let disabledReason: String?
+    /// `request`: run `requests` in order. `link`: open `href`.
+    let type: String
+    let requests: [DecisionCardRequest]
+    let href: String?
+    let input: DecisionCardInput?
+}
+
+struct DecisionAgentRef: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
+struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
+    struct Why: Decodable, Equatable, Sendable {
+        let text: String
+        let waitingSince: Date?
+    }
+
+    struct Recommendation: Decodable, Equatable, Sendable {
+        let by: DecisionAgentRef?
+        let text: String
+        let actionId: String?
+    }
+
+    struct Question: Decodable, Equatable, Sendable {
+        struct Option: Decodable, Equatable, Sendable {
+            let id: String
+            let label: String
+            let description: String?
+            let recommended: Bool
+        }
+
+        let prompt: String
+        let options: [Option]
+    }
+
+    struct AtDesk: Decodable, Equatable, Sendable {
+        let command: String?
+    }
+
+    let id: String
+    let kind: String
+    let task: Subject?
+    let title: String
+    let decision: String
+    let why: Why
+    let recommendation: Recommendation?
+    let questions: [Question]
+    let reason: String
+    let waiting: DecisionAgentRef?
+    let nextStep: String
+    let severity: AttentionItem.Severity
+    let activityAt: Date
+    let actions: [DecisionCardAction]
+    let atDesk: AtDesk?
+    /// The attention rows behind the card; a question card carries the agent's
+    /// open question here (`issue_thread_interaction`, metadata kind `ask_user_questions`).
+    var items: [Item]? = nil
+
+    struct Item: Decodable, Equatable, Sendable {
+        struct ItemSubject: Decodable, Equatable, Sendable {
+            struct Metadata: Decodable, Equatable, Sendable {
+                let kind: String?
+                let issueId: String?
+            }
+            let id: String
+            let metadata: Metadata?
+        }
+        struct Related: Decodable, Equatable, Sendable { let id: String }
+        /// What the row shows; a stalled review carries the agent's hand-off
+        /// and the work product (`AttentionItemDetail`, kind `review`).
+        struct Detail: Decodable, Equatable, Sendable {
+            struct LastUpdate: Decodable, Equatable, Sendable {
+                let excerpt: String
+                let authorAgentId: String?
+                /// `handoff` says what was done; `latest` is only the newest note.
+                let kind: String?
+            }
+            struct WorkProduct: Decodable, Equatable, Sendable {
+                let type: String
+                let title: String
+                let url: String
+            }
+            /// A picture the agent attached (`AttentionDetailImage`), at `/api/assets/<id>/content`.
+            struct ImageRef: Decodable, Equatable, Sendable {
+                let assetId: String
+                let alt: String?
+            }
+            /// The newest version of a deliverable on the task (`AttentionDetailDeliverable`).
+            struct DeliverableRef: Decodable, Equatable, Sendable {
+                let id: String
+                let title: String
+                let contentType: String
+                let contentPath: String
+                let originalFilename: String?
+            }
+            let kind: String
+            let lastUpdate: LastUpdate?
+            let workProduct: WorkProduct?
+            let summaryExcerpt: String?
+            var images: [ImageRef]? = nil
+            var deliverables: [DeliverableRef]? = nil
+        }
+        /// The task's project (`AttentionProjectRef`); older servers leave it out.
+        struct ProjectRef: Decodable, Equatable, Hashable, Sendable {
+            let id: String
+            let name: String
+            var color: String? = nil
+        }
+        let sourceKind: String
+        let subject: ItemSubject
+        let relatedIssue: Related?
+        var detail: Detail? = nil
+        var project: ProjectRef? = nil
+    }
+}
+
+/// Just what an approval link needs from `GET /api/approvals/:id`.
+struct ApprovalState: Decodable, Equatable, Sendable {
+    struct LinkedTask: Decodable, Equatable, Sendable {
+        let id: String
+        let identifier: String?
+        let title: String?
+    }
+
+    let id: String
+    let status: String
+}
+
+struct DecisionsFeed: Decodable, Equatable, Sendable {
+    let count: Int
+    let assignableAgents: [DecisionAgentRef]
+    let cards: [DecisionCard]
+}
+
+// MARK: Tasks
+// Shapes follow packages/shared/src/types/issue.ts (CompactIssue).
+
+struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let companyId: String
+    let identifier: String?
+    let title: String
+    let description: String?
+    var status: String
+    var priority: String?
+    var assigneeAgentId: String?
+    var assigneeUserId: String?
+    /// Set while an agent is working on it right now.
+    let executionRunId: String?
+    let updatedAt: Date
+    let lastActivityAt: Date?
+    var isUnreadForMe: Bool?
+    /// When it was marked done; nil on servers that leave it out.
+    var completedAt: Date? = nil
+    /// A plan action's deadline, "YYYY-MM-DD"; most tasks have none.
+    var dueDate: String? = nil
+    /// Its project and parent task; the compact list sends both.
+    var projectId: String? = nil
+    var parentId: String? = nil
+    /// Who made it and how: a focus session is a top-level task John made himself.
+    var createdByUserId: String? = nil
+    var originKind: String? = nil
+
+    var activityAt: Date { lastActivityAt ?? updatedAt }
 }

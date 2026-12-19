@@ -4,8 +4,12 @@ import SwiftUI
 struct GSAMApp: App {
     @State private var store: SessionStore
     private let startTab: HomeView.Tab
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     init() {
+        GS.applyAppearance()
+        DecisionAlerts.register()
         #if DEBUG
         if let demo = DemoMode.fromLaunchArguments() {
             _store = State(initialValue: demo.makeStore())
@@ -13,13 +17,37 @@ struct GSAMApp: App {
             return
         }
         #endif
-        _store = State(initialValue: SessionStore())
-        startTab = .needsYou
+        _store = State(initialValue: SessionStore(cache: .shared, outbox: .shared))
+        startTab = .today
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(store: store, startTab: startTab)
+            Group {
+                #if DEBUG
+                if DemoMode.fromLaunchArguments()?.screen == .share {
+                    DemoMode.shareSheet
+                } else if DemoMode.fromLaunchArguments()?.screen == .htmlviewer {
+                    HTMLFileViewer(page: DemoFiles.htmlPage)
+                } else if DemoMode.fromLaunchArguments()?.screen == .chatactions {
+                    DemoChatActions.Host(store: store)
+                } else if let screen = DemoMode.fromLaunchArguments()?.screen, DemoProjects.isMine(screen) {
+                    DemoProjects.Host(store: store, screen: screen)
+                } else {
+                    RootView(store: store, startTab: startTab)
+                        .modifier(DemoQuestions.Presenter(store: store))
+                        .overlay {
+                            if DemoMode.showsCall { VoiceCallView(engine: .demo(), name: "Everest", avatarPath: nil) }
+                        }
+                }
+                #else
+                RootView(store: store, startTab: startTab)
+                #endif
+            }
+                .tint(GS.primary)
+                .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
+                // The lock and the app switcher cover, in a window above every sheet.
+                .appLock()
         }
     }
 }
@@ -27,17 +55,50 @@ struct GSAMApp: App {
 struct RootView: View {
     let store: SessionStore
     let startTab: HomeView.Tab
+    @AppStorage(Tour.seenKey) private var tourSeen = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
             switch store.state {
             case .restoring:
-                ProgressView("Signing in")
+                VStack(spacing: 16) {
+                    GreatstoneMark(height: 48)
+                    ProgressView()
+                    Text("Signing in")
+                        .font(GS.font(.subheadline, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(GS.background)
             case .signedOut, .waitingForApproval:
                 SignInView(store: store)
             case let .signedIn(session):
-                HomeView(store: store, session: session, tab: startTab)
+                // Above Home, not over it, so each screen's bar sits below the banner.
+                VStack(spacing: 0) {
+                    OfflineBanner()
+                    HomeView(store: store, session: session, tab: startTab)
+                        .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
+                }
                     .id(session.account.userId)
+                    .task(id: session.account.userId) { await RemotePush.start() }
+                    .flushesOutbox(client: session.client)
+                    // After an offline start, check the sign-in once the server answers.
+                    .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
+                        if online { Task { await store.revalidate() } }
+                    }
+                    .onChange(of: phase) { _, new in
+                        if new == .active { Task { await store.revalidate() } }
+                        // Keeps the Live Activity, widgets and badge current once the app is closed.
+                        if new == .background {
+                            BackgroundRefresh.schedule()
+                            // The morning and evening teasers, from the latest saved counts.
+                            Task { await DailyRhythm.reschedule() }
+                        }
+                    }
+                    .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
+                        TourView { tourSeen = true }
+                    }
             case let .unreachable(message):
                 ContentUnavailableView {
                     Label("Cannot reach GSAM", systemImage: "wifi.exclamationmark")
@@ -50,6 +111,11 @@ struct RootView: View {
                 }
             }
         }
+        .gsMotionState()
+        // Shake (or Settings) for "Report a problem"; only while signed in.
+        .reportsProblems(store: store)
         .task { await store.restore() }
+        // gsam://decisions, gsam://agent/<id>, gsam://briefing… from widgets, controls and Shortcuts.
+        .onOpenURL { NotificationRouter.shared.pendingLink = DeepLink(url: $0) }
     }
 }

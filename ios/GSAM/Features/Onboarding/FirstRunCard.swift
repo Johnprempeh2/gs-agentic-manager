@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// "Get started" on Today, for a brand-new company: four steps that tick
+/// themselves off from the server. Dismiss hides it for the company.
+struct FirstRunCard: View {
+    let model: FirstRunModel
+    /// Runs a step's action (the screen owns links, sheets and alerts).
+    let perform: (FirstRunAction) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if model.phase == .allDone {
+                setUp
+            } else {
+                progress
+                VStack(spacing: 0) {
+                    ForEach(FirstRunStep.allCases) { step in
+                        row(step)
+                        if step != FirstRunStep.allCases.last { Divider().overlay(GS.border).padding(.leading, 52) }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.primary.opacity(0.35)))
+        .animation(reduceMotion ? nil : .snappy, value: model.doneCount)
+        .animation(reduceMotion ? nil : .snappy, value: model.phase)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            GreatstoneMark(height: 22)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.phase == .allDone ? "You're set up" : "Get started")
+                    .font(GS.font(.title3, .bold))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                if let name = model.company?.name {
+                    Text(model.phase == .allDone ? name : "Set up \(name) in four steps.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+            }
+            Spacer(minLength: 4)
+            Menu {
+                Button("Dismiss", systemImage: "xmark") { withAnimation(reduceMotion ? nil : .default) { model.dismiss() } }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .padding(.top, -10)
+            .padding(.trailing, -10)
+            .accessibilityLabel("More for Get started")
+            .accessibilityInputLabels(["More", "More for Get started"])
+        }
+    }
+
+    private var progress: some View {
+        HStack(spacing: 10) {
+            ProjectProgressBar(fraction: Double(model.doneCount) / Double(FirstRunStep.allCases.count))
+                .frame(height: 6)
+            Text("\(model.doneCount) of \(FirstRunStep.allCases.count)")
+                .font(GS.font(.footnote, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(GS.mutedForeground)
+                .contentTransition(.numericText())
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(model.doneCount) of \(FirstRunStep.allCases.count) steps done")
+    }
+
+    private func row(_ step: FirstRunStep) -> some View {
+        let done = model.isDone(step)
+        let agents = model.facts?.liveAgents ?? 0
+        return Button { if !done { perform(step.action(liveAgents: agents)) } } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(done ? GS.primary : GS.limeWash)
+                    Image(systemName: done ? "checkmark" : step.symbol)
+                        .font(.system(size: done ? 15 : 17, weight: .semibold))
+                        .foregroundStyle(done ? GS.primaryForeground : GS.primary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .frame(width: 40, height: 40)
+                .dynamicTypeSize(.large)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(step.title)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(done ? GS.mutedForeground : GS.foreground)
+                        .strikethrough(done, color: GS.mutedForeground)
+                    if !done {
+                        Text(step.detail(liveAgents: agents))
+                            .font(GS.font(.footnote))
+                            .foregroundStyle(GS.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !done {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Not disabled: a done step stays full colour; it just does nothing.
+        .allowsHitTesting(!done)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(done ? "Done" : "Not done")
+        // A done step does nothing: not announced as a button.
+        .accessibilityRemoveTraits(done ? .isButton : [])
+        .accessibilityHint(done ? "" : step.action(liveAgents: agents) == .hireAgent ? "Opens on the web" : "Opens it")
+    }
+
+    private var setUp: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.title2)
+                .foregroundStyle(GS.primary)
+                .accessibilityHidden(true)
+            Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and on your Desk.")
+                .font(GS.font(.subheadline))
+                .foregroundStyle(GS.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
