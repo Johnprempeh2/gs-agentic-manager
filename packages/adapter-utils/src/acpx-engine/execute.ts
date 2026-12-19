@@ -81,6 +81,11 @@ import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { wrapWithAgentSecretShield } from "../local-process-sandbox.js";
 import { stripCodexMcpServers } from "../codex-mcp-config.js";
 import { buildGeminiAllowedMcpServerNamesArg } from "../gemini-mcp-allowlist.js";
+import {
+  prepareManagedKimiHome,
+  resolveManagedKimiHomeDir,
+  resolveSourceKimiHomeDir,
+} from "../kimi-home.js";
 import { redactDiagnosticText } from "../command-redaction.js";
 import { collectRunSecretValues, redactRunSecretValues } from "../run-secret-values.js";
 import { createEphemeralSessionEnvironmentStore } from "./ephemeral-session-environment.js";
@@ -2219,11 +2224,26 @@ async function buildRuntime(input: {
     if (acpxAgent === "grok" && !config.managedAiConnection) {
       env.GROK_HOME = resolveManagedGrokHomeDir(agent.companyId);
     }
+    // `kimi acp` starts $KIMI_CODE_HOME/mcp.json and plugin servers with this
+    // run's tokens; a local run uses a managed home without them (GRE-9194).
+    let kimiCodeHome: string | undefined;
+    if (acpxAgent === "kimi" && !executionTargetIsRemote) {
+      kimiCodeHome = await prepareManagedKimiHome({
+        sourceHome: resolveSourceKimiHomeDir(envConfig),
+        targetHome: resolveManagedKimiHomeDir(agent.companyId),
+      });
+      env.KIMI_CODE_HOME = kimiCodeHome;
+      skillCommandNotes.push(`Set KIMI_CODE_HOME=${kimiCodeHome}: your Kimi login and config, without mcp.json or plugins.`);
+    }
     const desired = resolveLegacyPaperclipDesiredSkillNames(
       config,
       await readPaperclipRuntimeSkillEntries(config, input.engine.moduleDir),
     );
-    skillsIdentity = { mode: "custom_unsupported", desiredSkillNames: desired };
+    skillsIdentity = {
+      mode: "custom_unsupported",
+      desiredSkillNames: desired,
+      ...(kimiCodeHome ? { kimiCodeHome } : {}),
+    };
     if (desired.length > 0) {
       skillCommandNotes.push("Selected GS Agentic Manager skills are tracked only; ACPX custom commands do not expose a runtime skill contract yet.");
     }
