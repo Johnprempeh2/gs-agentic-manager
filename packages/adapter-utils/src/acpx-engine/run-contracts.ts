@@ -430,6 +430,8 @@ export interface PaperclipClaudeSettingsIdentity {
   readonly allow: readonly string[];
   readonly additionalDirectories: readonly string[];
   readonly defaultMode: string;
+  /** Repo settings can run commands, so the run loads user settings only (GRE-7566). */
+  readonly userSettingsOnly?: true;
 }
 
 /**
