@@ -107,6 +107,33 @@ export function formatRow(r) {
   return `| ${r.id} | ${r.number} | ${r.value ?? "n/a"} | ${r.baseline ?? "-"} | ${formatRatio(r.ratio)} | ${r.limit} | ${r.samples ?? "-"} | ${result}: ${r.reason} | ${formatMeasured(r)} |`;
 }
 
+// A budget left out of a file is listed under `omitted` with a reason and a
+// re-check trigger: `recheckAfter` (YYYY-MM-DD) and/or `waitsOn` (a GRE- id).
+// From its date on, the entry fails the run like a stale report, so a breach
+// task opens and the row is re-added or given a new date (GRE-9301). An entry
+// with no reason or no trigger, or whose id is still under `budgets`, fails too.
+// `waitsOn` alone is recorded but not checked in v1.
+export function checkOmitted(config, now = Date.now()) {
+  const ids = new Set((config.budgets ?? []).map((budget) => budget.id));
+  if (config.omitted !== undefined && !Array.isArray(config.omitted)) return [{ id: "(omitted)", status: "invalid", message: "omitted budgets: `omitted` must be a list of { id, reason, recheckAfter and/or waitsOn }" }];
+  return (config.omitted ?? []).flatMap((entry) => {
+    const id = entry?.id ?? "(no id)";
+    const problems = [];
+    if (typeof entry?.id !== "string" || !entry.id) problems.push("needs an id");
+    if (typeof entry?.reason !== "string" || !entry.reason.trim()) problems.push("needs a reason");
+    const hasDate = entry?.recheckAfter !== undefined;
+    const date = hasDate && /^\d{4}-\d\d-\d\d$/.test(entry.recheckAfter) ? Date.parse(`${entry.recheckAfter}T00:00:00Z`) : NaN;
+    if (hasDate && Number.isNaN(date)) problems.push(`recheckAfter ${JSON.stringify(entry.recheckAfter)} is not a YYYY-MM-DD date`);
+    const hasWait = entry?.waitsOn !== undefined;
+    if (hasWait && !(typeof entry.waitsOn === "string" && /^GRE-\d+$/.test(entry.waitsOn))) problems.push(`waitsOn ${JSON.stringify(entry.waitsOn)} is not a GRE- id`);
+    if (!hasDate && !hasWait) problems.push("needs a re-check trigger (recheckAfter or waitsOn)");
+    if (ids.has(entry?.id)) problems.push("is also under budgets; remove the omitted entry");
+    if (problems.length) return [{ id, status: "invalid", message: `omitted budget ${id}: ${problems.join("; ")}` }];
+    if (hasDate && now >= date) return [{ id, status: "due", message: `omitted budget ${id}: re-check due since ${entry.recheckAfter}, re-add it or set a new date` }];
+    return [];
+  });
+}
+
 export function checkBudgets(config, { group, inputs = {}, root = process.cwd(), readReport, now = Date.now() } = {}) {
   const load = readReport ?? ((file) => JSON.parse(readFileSync(file, "utf8")));
   const reports = new Map();
@@ -121,7 +148,8 @@ export function checkBudgets(config, { group, inputs = {}, root = process.cwd(),
       ? withAge(evaluateBudget(budget, report), measuredInfo(report.measuredAt, config.reportMaxAgeHours?.[budget.group], now))
       : { id: budget.id, number: budget.number, value: null, samples: null, limit: budget.max ?? budget.min, baseline: budget.baseline ?? null, ratio: null, status: "fail", reason: `missing input ${file}`, measuredAt: null, ageMs: null, stale: false });
   }
-  return { ok: results.length > 0 && results.every((result) => result.status === "pass" || result.status === NOT_ENOUGH_DATA), results };
+  const omitted = checkOmitted(config, now);
+  return { ok: results.length > 0 && omitted.length === 0 && results.every((result) => result.status === "pass" || result.status === NOT_ENOUGH_DATA), results, omitted };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -130,7 +158,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const root = resolve(import.meta.dirname, "../..");
   const config = JSON.parse(readFileSync(resolve(root, values("budgets")[0] ?? "tests/metrics-budgets/budgets.json"), "utf8"));
   const inputs = Object.fromEntries(values("input").map((pair) => pair.split("=")));
-  const { ok, results } = checkBudgets(config, { group: values("group")[0], inputs, root });
+  const { ok, results, omitted } = checkBudgets(config, { group: values("group")[0], inputs, root });
   console.log("| Budget | # | Value | Baseline | x baseline | Limit | Samples | Result | Measured |");
   console.log("|---|---|---:|---:|---:|---:|---:|---|---|");
   for (const r of results) console.log(formatRow(r));
@@ -139,6 +167,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const thin = results.filter((r) => r.status === NOT_ENOUGH_DATA).map((r) => `${r.id} (sample ${r.samples})`);
   if (thin.length) console.log(`NOT ENOUGH DATA: ${thin.join(", ")} not judged this run; the row does not fail the group (see README, Not enough data).`);
   if (results.some((r) => r.stale)) console.log("STALE: at least one report is too old or undated; collect it again, then rerun this check.");
+  for (const entry of omitted) console.log(entry.message);
   if (!ok) console.error(results.length ? "Metric budget check FAILED." : "No budgets selected.");
   process.exitCode = ok ? 0 : 1;
 }

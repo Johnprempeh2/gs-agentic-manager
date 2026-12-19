@@ -41,6 +41,7 @@ function fakeGh(latest) {
     return [
       "ui-budgets\tEnforce CI budgets\t2026-12-21T04:30:00.1234567Z s2-issue-detail-p95   812   600   FAIL",
       "ui-budgets\tEnforce CI budgets\t2026-12-21T04:30:00.1234567Z skill-prep-warm-median  40  100  PASS",
+      "ui-budgets\tEnforce CI budgets\t2026-12-21T04:30:00.1234567Z omitted budget task-chat-busy-reprojected: re-check due since 2026-12-14, re-add it or set a new date",
     ].join("\n");
   };
   return { gh, calls };
@@ -95,6 +96,7 @@ test("first failure creates one task with the run link, failed step and FAIL lin
   assert.match(p.description, /\[run 11\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/11\)/);
   assert.match(p.description, /ui-budgets: Enforce CI budgets \(failure\)/);
   assert.match(p.description, /s2-issue-detail-p95 +812 +600 +FAIL/);
+  assert.match(p.description, /omitted budget task-chat-busy-reprojected: re-check due since 2026-12-14/, "an overdue omitted budget reaches the task (GRE-9301)");
   assert.doesNotMatch(p.description, /skill-prep-warm-median/);
   assert.doesNotMatch(p.description, /Upload/);
   assert.equal(posts[0].headers["X-Paperclip-Run-Id"], "r1");

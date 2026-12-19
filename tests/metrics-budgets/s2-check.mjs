@@ -41,7 +41,7 @@ export function s2Budgets(config) {
   return { ...config, budgets: config.budgets.filter((budget) => budget.group === "ci" && budget.input === "s2") };
 }
 
-export function summarize({ ok, results }) {
+export function summarize({ ok, results, omitted = [] }) {
   const rows = results.map((r) => {
     const label = LABELS[r.id] ?? r.id;
     const unit = COUNTS.has(r.id) ? "" : " ms";
@@ -49,12 +49,11 @@ export function summarize({ ok, results }) {
     return `  ${r.status === "pass" ? "ok  " : "OVER"} ${label}: ${value} (limit ${r.limit}${unit}${r.status === "pass" ? "" : `; ${r.reason}`})`;
   });
   const failed = results.filter((r) => r.status !== "pass").map((r) => LABELS[r.id] ?? r.id);
-  const verdict = ok
-    ? "S2 page-load check: PASS (within budget)"
-    : `S2 page-load check: FAIL - over budget or not measured: ${failed.join(", ") || "no S2 budgets selected"}`;
+  const why = failed.length ? `over budget or not measured: ${failed.join(", ")}` : omitted.length ? "omitted budget needs attention" : "no S2 budgets selected";
+  const verdict = ok ? "S2 page-load check: PASS (within budget)" : `S2 page-load check: FAIL - ${why}`;
   const measured = results[0] ? formatMeasured(results[0]) : "unknown";
   const stale = results.some((r) => r.stale) ? "  STALE: this report is too old or undated; measure again." : null;
-  return [verdict, ...rows, `  measured: ${results[0]?.measuredAt ?? "unknown"} (${measured})`, stale].filter(Boolean).join("\n");
+  return [verdict, ...rows, `  measured: ${results[0]?.measuredAt ?? "unknown"} (${measured})`, stale, ...omitted.map((entry) => `  ${entry.message}`)].filter(Boolean).join("\n");
 }
 
 // One report line naming the machine that took the numbers and its load, plus a
