@@ -12,6 +12,27 @@ export function agentRunWritesRevoked(run: {
     && "state" in cancellation && cancellation.state === "requested");
 }
 
+const LIVE_AGENT_RUN_STATUSES = new Set(["queued", "scheduled_retry", "running"]);
+/** A cancelled run keeps diagnostic reads while its executor settles. */
+export const CANCELLED_RUN_READ_GRACE_MS = 5 * 60 * 1000;
+
+/**
+ * A run token dies with its run (GRE-7176). The JWT itself lives 48 hours, so
+ * without this a token copied out of a finished run keeps full API access.
+ * A missing run row also ends the token.
+ */
+export function agentRunTokenEnded(run: {
+  status: string;
+  finishedAt?: Date | null;
+  updatedAt?: Date | null;
+} | null | undefined, now = Date.now()): boolean {
+  if (!run) return true;
+  if (LIVE_AGENT_RUN_STATUSES.has(run.status)) return false;
+  if (run.status !== "cancelled") return true;
+  const endedAt = run.finishedAt ?? run.updatedAt ?? null;
+  return endedAt !== null && now - endedAt.getTime() > CANCELLED_RUN_READ_GRACE_MS;
+}
+
 /** The caller must supply its write transaction, so Stop and commit serialize. */
 export async function assertAgentRunWriteAllowed(tx: Db, companyId: string, actor: {
   agentId?: string | null;

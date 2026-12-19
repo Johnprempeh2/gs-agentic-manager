@@ -1187,6 +1187,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return toAdapterResult(initial, initialResultOpts);
   } finally {
+    // The MCP config holds this run's API token; do not leave it on disk (GRE-7176).
+    await fs.rm(localMcpConfigDir, { recursive: true, force: true }).catch(() => {});
     if (paperclipBridge) {
       await paperclipBridge.stop();
     }
