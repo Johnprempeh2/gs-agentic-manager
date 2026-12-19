@@ -41,6 +41,7 @@ struct WSDealDetailView: View {
             }
         }
         .background(GS.background)
+        .tint(GS.primary)
         .navigationTitle(deal?.case.caseKey ?? "Deal")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadEvents() }
@@ -49,8 +50,8 @@ struct WSDealDetailView: View {
 
     private func content(_ deal: WSCaseRow) -> some View {
         let stageIndex = model.stages.firstIndex { $0.id == deal.case.stageId } ?? 0
-        return List {
-            Section {
+        return SettingsScroll {
+            SettingsSection {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(deal.case.title)
                         .font(GS.font(.title3, .bold))
@@ -91,37 +92,50 @@ struct WSDealDetailView: View {
             }
 
             if let client = model.client(for: deal) {
-                Section("Client") {
+                SettingsSection("Client") {
                     NavigationLink(value: client) {
-                        HStack(spacing: 10) {
-                            Avatar(name: client.item.name, size: 32)
-                            Text(client.item.name)
-                                .font(GS.font(.body, .semibold))
-                                .foregroundStyle(GS.foreground)
+                        SettingsChevron {
+                            HStack(spacing: 10) {
+                                Avatar(name: client.item.name, size: 32)
+                                Text(client.item.name)
+                                    .font(GS.font(.body, .semibold))
+                                    .foregroundStyle(GS.foreground)
+                                Spacer(minLength: 0)
+                            }
                         }
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
-            Section("Move to") {
+            SettingsSection("Move to") {
                 ForEach(Array(model.stages.enumerated()), id: \.element.id) { index, stage in
-                    Button {
-                        Task { await model.move(deal, to: stage) }
-                    } label: {
-                        HStack {
-                            Label(stage.name, systemImage: index == stageIndex ? "checkmark.circle.fill" : index > stageIndex ? "arrow.right.circle" : "arrow.left.circle")
-                                .foregroundStyle(index == stageIndex ? GS.primary : GS.foreground)
-                            Spacer()
+                    // The current stage is a plain row, so the plain button style does not dim it.
+                    if index == stageIndex {
+                        Label(stage.name, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(GS.primary)
+                            .accessibilityLabel("\(stage.name), current stage")
+                    } else {
+                        Button {
+                            Task { await model.move(deal, to: stage) }
+                        } label: {
+                            HStack {
+                                Label(stage.name, systemImage: index > stageIndex ? "arrow.right.circle" : "arrow.left.circle")
+                                    .foregroundStyle(GS.foreground)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(model.moving.contains(deal.id))
+                        .accessibilityLabel("Move to \(stage.name)")
                     }
-                    .disabled(index == stageIndex || model.moving.contains(deal.id))
-                    .accessibilityLabel(index == stageIndex ? "\(stage.name), current stage" : "Move to \(stage.name)")
                 }
             }
 
             let fields = Self.fieldRows(deal.case.fields)
             if !fields.isEmpty {
-                Section("Details") {
+                SettingsSection("Details") {
                     ForEach(fields, id: \.0) { key, value in
                         LabeledContent(key) {
                             Text(value).multilineTextAlignment(.trailing)
@@ -131,7 +145,7 @@ struct WSDealDetailView: View {
                 }
             }
 
-            Section("History") {
+            SettingsSection("History") {
                 switch events {
                 case .loading:
                     ProgressView()
@@ -153,7 +167,6 @@ struct WSDealDetailView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
         .sensoryFeedback(.success, trigger: model.moves)
     }
 

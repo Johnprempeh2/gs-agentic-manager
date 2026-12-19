@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The shell every "New" sheet shares: a native Form, Cancel and Create in
+/// The shell every "New" sheet shares: Settings' glass cards, Cancel and Create in
 /// the bar, what is still missing under the fields, and the server's answer
 /// in plain words when it says no. The sheet stays open with what was typed.
 struct CreateSheet<Fields: View>: View {
@@ -15,18 +15,18 @@ struct CreateSheet<Fields: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            SettingsScroll {
                 fields()
                 if let failure {
-                    Section {
+                    SettingsSection {
                         Label(failure, systemImage: "exclamationmark.triangle.fill")
                             .font(GS.font(.subheadline, .medium))
                             .foregroundStyle(GS.destructive)
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
+            .font(GS.font(.body))
+            .tint(GS.primary)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -55,8 +55,8 @@ struct CreateCompanyPicker: View {
 
     var body: some View {
         if session.companies.count > 1 {
-            Section("Company") {
-                Picker("Company", selection: $companyId) {
+            SettingsSection("Company") {
+                SettingsPicker("Company", selection: $companyId) {
                     ForEach(session.companies) { Text($0.name).tag($0.id) }
                 }
             }
@@ -111,7 +111,7 @@ struct NewProjectSheet: View {
 
     var body: some View {
         CreateSheet(title: "New project", problem: problem, failure: failure, saving: saving, onCreate: create) {
-            Section {
+            SettingsSection {
                 TextField("Name", text: $name)
                     .font(GS.font(.body, .semibold))
                     .focused($focused)
@@ -119,8 +119,8 @@ struct NewProjectSheet: View {
                     .lineLimit(3 ... 8)
             } footer: { MissingHint(problem: problem) }
             CreateCompanyPicker(session: session, companyId: $companyId)
-            Section {
-                Picker("Lead", selection: $leadAgentId) {
+            SettingsSection {
+                SettingsPicker("Lead", selection: $leadAgentId) {
                     Text("Nobody yet").tag("")
                     ForEach(agents) { Text($0.name).tag($0.id) }
                 }
@@ -169,7 +169,7 @@ struct NewGoalSheet: View {
 
     var body: some View {
         CreateSheet(title: "New goal", problem: problem, failure: failure, saving: saving, onCreate: create) {
-            Section {
+            SettingsSection {
                 TextField("What do you want to achieve?", text: $title, axis: .vertical)
                     .font(GS.font(.body, .semibold))
                     .lineLimit(1 ... 3)
@@ -219,7 +219,7 @@ struct NewClientSheet: View {
 
     var body: some View {
         CreateSheet(title: "New client", problem: problem, failure: failure, saving: saving, onCreate: create) {
-            Section {
+            SettingsSection {
                 TextField("Organisation name", text: $name)
                     .font(GS.font(.body, .semibold))
                     .textContentType(.organizationName)
@@ -230,7 +230,7 @@ struct NewClientSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: { MissingHint(problem: problem) }
-            Section {
+            SettingsSection {
                 Picker("Status", selection: $status) {
                     ForEach(Self.statuses, id: \.0) { Text($0.1).tag($0.0) }
                 }
@@ -279,7 +279,7 @@ struct NewDealSheet: View {
 
     var body: some View {
         CreateSheet(title: "New deal", problem: problem, failure: failure, saving: saving, onCreate: create) {
-            Section {
+            SettingsSection {
                 TextField("Deal title", text: $title, axis: .vertical)
                     .font(GS.font(.body, .semibold))
                     .lineLimit(1 ... 3)
@@ -287,7 +287,7 @@ struct NewDealSheet: View {
                 TextField("Summary (optional)", text: $summary, axis: .vertical)
                     .lineLimit(3 ... 8)
             } footer: { MissingHint(problem: problem) }
-            Section {
+            SettingsSection {
                 switch clients {
                 case .loading:
                     LabeledContent("Client") { ProgressView() }
@@ -297,13 +297,13 @@ struct NewDealSheet: View {
                     Text("This company has no clients yet. Add one in Clients first.")
                         .foregroundStyle(GS.mutedForeground)
                 case let .loaded(orgs):
-                    Picker("Client", selection: $organisationId) {
+                    SettingsPicker("Client", selection: $organisationId) {
                         Text("Choose").tag("")
                         ForEach(orgs) { Text($0.name).tag($0.id) }
                     }
                 }
                 if !stages.isEmpty {
-                    Picker("Stage", selection: $stageKey) {
+                    SettingsPicker("Stage", selection: $stageKey) {
                         ForEach(stages) { Text($0.name).tag($0.key) }
                     }
                 }
@@ -363,6 +363,11 @@ struct NewItemButton<Item: Hashable, Sheet: View, Destination: View>: ViewModifi
                     }
                 }
             }
+            #if DEBUG
+            .onAppear {
+                if DemoMode.opensNewItem { DemoMode.opensNewItem = false; showing = true }
+            }
+            #endif
             .sheet(isPresented: $showing) {
                 sheet { item in
                     showing = false

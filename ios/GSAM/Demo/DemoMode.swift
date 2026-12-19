@@ -37,9 +37,11 @@ import UIKit
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 /// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
+/// `notifications` opens Settings on Notifications.
+/// `newProject` opens Workspace Projects with its New project sheet; `deal` opens the T&EM deal on the New business board.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -110,6 +112,10 @@ struct DemoMode {
     /// Today's account button opens Settings, once, on these pages.
     nonisolated(unsafe) static var opensSettings = false
     nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
+    /// A Workspace list opens its New sheet, once.
+    nonisolated(unsafe) static var opensNewItem = false
+    /// Pipelines opens the first board on this deal, once.
+    nonisolated(unsafe) static var opensDeal: String?
 
     let screen: Screen
 
@@ -136,7 +142,7 @@ struct DemoMode {
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .settings, .connectors, .connectorDetail, .updatelog: .today
+        case .settings, .connectors, .connectorDetail, .updatelog, .notifications, .newProject, .deal: .today
         case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
@@ -153,11 +159,12 @@ struct DemoMode {
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
-        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog].contains(screen)
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog, .notifications].contains(screen)
         Self.settingsPage = switch screen {
         case .connectors: [.connectors]
         case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
         case .updatelog: [.updateLog]
+        case .notifications: [.notifications]
         default: nil
         }
         if screen == .outbox { Self.seedOutbox() }
@@ -196,7 +203,13 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .whatsnew ? 39 : WhatsNew.currentBuild, forKey: WhatsNew.lastSeenKey)
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
-        Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
+        Self.opensWorkspace = switch screen {
+        case .timeline, .newProject: .projects
+        case .deal: .pipelines
+        default: WorkspaceDestination(rawValue: screen.rawValue)
+        }
+        Self.opensNewItem = screen == .newProject
+        Self.opensDeal = screen == .deal ? "d2" : nil
         Self.timelineDemo = screen == .timeline
         Self.meetingsDemo = screen == .meetings || screen == .calendar
         Self.calendarDemo = screen == .calendar

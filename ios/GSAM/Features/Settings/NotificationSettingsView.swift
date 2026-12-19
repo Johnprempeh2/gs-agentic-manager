@@ -56,28 +56,30 @@ struct NotificationSettingsView: View {
     @State private var rhythmNote: String?
 
     var body: some View {
-        Form {
+        SettingsScroll {
             if companies.count > 1 {
-                Picker("Company", selection: $companyId) {
-                    ForEach(companies) { Text($0.name).tag(Optional($0.id)) }
+                SettingsSection {
+                    SettingsPicker("Company", selection: $companyId) {
+                        ForEach(companies) { Text($0.name).tag(Optional($0.id)) }
+                    }
                 }
             }
             switch prefs {
             case .loading:
-                HStack { Spacer(); ProgressView(); Spacer() }
+                ProgressView().frame(maxWidth: .infinity)
             case let .failed(message):
-                Section {
+                SettingsSection {
                     Text(message).foregroundStyle(GS.mutedForeground)
                     Button("Try again") { Task { await load() } }
                 }
             case let .loaded(p):
                 form(p)
             }
-            Section {
-                Toggle(isOn: $morningOn) { Label("Morning briefing", systemImage: "sunrise") }
+            SettingsSection {
+                Toggle(isOn: $morningOn) { SettingsLabel(title: "Morning briefing", symbol: "sunrise") }
                     .tint(GS.primary)
                 if morningOn { timePicker($morningMinutes) }
-                Toggle(isOn: $eveningOn) { Label("Evening wrap", systemImage: "sunset") }
+                Toggle(isOn: $eveningOn) { SettingsLabel(title: "Evening wrap", symbol: "sunset") }
                     .tint(GS.primary)
                 if eveningOn { timePicker($eveningMinutes) }
             } header: {
@@ -87,9 +89,9 @@ struct NotificationSettingsView: View {
             }
             // Each change (and a time picked) rebuilds the alerts; same identifiers, so never twice.
             .task(id: "\(morningOn) \(morningMinutes) \(eveningOn) \(eveningMinutes)") { await updateRhythm() }
-            Section {
+            SettingsSection {
                 Toggle(isOn: $liveActivity) {
-                    Label("Show agents on the Lock Screen", systemImage: "sparkles")
+                    SettingsLabel(title: "Show agents on the Lock Screen", symbol: "sparkles")
                 }
                 .tint(GS.primary)
                 .onChange(of: liveActivity) { if !liveActivity { LiveActivityController.endAll() } }
@@ -99,10 +101,7 @@ struct NotificationSettingsView: View {
                 Text("Who is working and on what, with a live timer, on the Lock Screen and in the Dynamic Island. On this phone only.")
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(GS.background)
-        .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsPage("Notifications")
         .sensoryFeedback(.warning, trigger: saveError) { _, new in new != nil }
         .alert("Not saved", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -113,10 +112,9 @@ struct NotificationSettingsView: View {
 
     @ViewBuilder
     private func form(_ p: NotificationPrefs) -> some View {
-        Section {
+        SettingsSection {
             if p.isPaused, let until = p.pausedUntil {
-                Label("Paused until \(until.formatted(date: .omitted, time: .shortened))", systemImage: "pause.circle.fill")
-                    .foregroundStyle(GS.primary)
+                SettingsLabel(title: "Paused until \(until.formatted(date: .omitted, time: .shortened))", symbol: "pause.circle.fill")
                 Button("Resume now") { save(["pausedUntil": NSNull()]) }
             } else {
                 Menu {
@@ -124,15 +122,14 @@ struct NotificationSettingsView: View {
                     Button("For 3 hours") { pause(hours: 3) }
                     Button("Until tomorrow morning") { pauseUntilMorning() }
                 } label: {
-                    Label("Pause notifications", systemImage: "pause.circle")
+                    SettingsLabel(title: "Pause notifications", symbol: "pause.circle")
                 }
             }
             Button {
                 Task { await sendTest() }
             } label: {
                 HStack {
-                    Label("Send a test", systemImage: "bell.and.waves.left.and.right")
-                    Spacer()
+                    SettingsLabel(title: "Send a test", symbol: "bell.and.waves.left.and.right")
                     if let testNote { Text(testNote).foregroundStyle(GS.mutedForeground) }
                 }
             }
@@ -140,7 +137,7 @@ struct NotificationSettingsView: View {
             Text("A test goes to every phone and browser where you turned notifications on.")
         }
 
-        Section("Tell me when") {
+        SettingsSection("Tell me when") {
             toggle("A decision needs me", "checklist", p.decisions, key: "decisions")
             toggle("A task is given to me", "tray.and.arrow.down", p.assignedTasks, key: "assignedTasks")
             toggle("Work I asked for is done", "checkmark.seal", p.finishedWork, key: "finishedWork")
@@ -148,7 +145,7 @@ struct NotificationSettingsView: View {
             toggle("Someone writes in a team chat", "bubble.left.and.bubble.right", p.teamChat, key: "teamChat")
         }
 
-        Section("Summaries") {
+        SettingsSection("Summaries") {
             toggle("Morning summary", "sunrise", p.morningSummary, key: "morningSummary")
             if p.morningSummary == true {
                 hourPicker("At", p.morningSummaryHour ?? 8, key: "morningSummaryHour")
@@ -160,19 +157,19 @@ struct NotificationSettingsView: View {
             toggle("Weekly report on Monday", "calendar", p.weeklyReport, key: "weeklyReport")
         }
 
-        Section {
+        SettingsSection {
             Toggle(isOn: Binding(
                 get: { p.quietHoursStart != nil },
                 set: { on in save(on ? ["quietHoursStart": 22, "quietHoursEnd": 7] : ["quietHoursStart": NSNull(), "quietHoursEnd": NSNull()]) }
             )) {
-                Label("Quiet hours", systemImage: "moon")
+                SettingsLabel(title: "Quiet hours", symbol: "moon")
             }
             .tint(GS.primary)
             if let start = p.quietHoursStart, let end = p.quietHoursEnd {
-                Picker("From", selection: Binding(get: { start }, set: { save(["quietHoursStart": $0, "quietHoursEnd": end]) })) {
+                SettingsPicker("From", selection: Binding(get: { start }, set: { save(["quietHoursStart": $0, "quietHoursEnd": end]) })) {
                     ForEach(0..<24, id: \.self) { Text(Self.hourLabel($0)).tag($0) }
                 }
-                Picker("Until", selection: Binding(get: { end }, set: { save(["quietHoursStart": start, "quietHoursEnd": $0]) })) {
+                SettingsPicker("Until", selection: Binding(get: { end }, set: { save(["quietHoursStart": start, "quietHoursEnd": $0]) })) {
                     ForEach(0..<24, id: \.self) { Text(Self.hourLabel($0)).tag($0) }
                 }
             }
@@ -186,13 +183,13 @@ struct NotificationSettingsView: View {
 
     private func toggle(_ title: String, _ symbol: String, _ value: Bool?, key: String) -> some View {
         Toggle(isOn: Binding(get: { value ?? false }, set: { save([key: $0]) })) {
-            Label(title, systemImage: symbol)
+            SettingsLabel(title: title, symbol: symbol)
         }
         .tint(GS.primary)
     }
 
     private func hourPicker(_ title: String, _ value: Int, key: String) -> some View {
-        Picker(title, selection: Binding(get: { value }, set: { save([key: $0]) })) {
+        SettingsPicker(title, selection: Binding(get: { value }, set: { save([key: $0]) })) {
             ForEach(0..<24, id: \.self) { Text(Self.hourLabel($0)).tag($0) }
         }
     }

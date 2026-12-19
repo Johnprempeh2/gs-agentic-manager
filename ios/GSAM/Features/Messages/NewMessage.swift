@@ -13,23 +13,24 @@ struct NewMessageSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            SettingsScroll {
                 ForEach(model.agents) { entry in
                     let people = filtered(model.people.first { $0.company.id == entry.company.id }?.people ?? [])
                     if search.isEmpty {
-                        Section {
+                        SettingsSection {
                             NavigationLink {
                                 NewGroupView(model: model, company: entry.company, agents: entry.agents, onCreate: onPick)
                             } label: {
-                                Label(model.agents.count > 1 ? "New group in \(entry.company.name)" : "New group", systemImage: "person.2")
-                                    .font(GS.font(.body, .semibold))
-                                    .foregroundStyle(GS.foreground)
+                                SettingsChevron {
+                                    SettingsLabel(title: model.agents.count > 1 ? "New group in \(entry.company.name)" : "New group", symbol: "person.2")
+                                        .font(GS.font(.body, .semibold))
+                                }
                             }
-                            .listRowBackground(GS.card)
+                            .buttonStyle(.plain)
                         }
                     }
                     if !people.isEmpty {
-                        Section(header(entry, "People")) {
+                        SettingsSection(header(entry, "People")) {
                             ForEach(people) { person in
                                 Button {
                                     start(person, in: entry.company)
@@ -42,27 +43,29 @@ struct NewMessageSheet: View {
                                         Spacer()
                                         if starting == person.id { ProgressView() }
                                     }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                                 .disabled(starting != nil)
                                 .accessibilityHint("Opens your direct chat")
-                                .listRowBackground(GS.card)
                             }
                         }
                     }
-                    Section(header(entry, "Agents")) {
+                    SettingsSection(header(entry, "Agents")) {
                         ForEach(filtered(entry.agents)) { agent in
                             Button {
                                 onPick(model.conversation(for: agent, in: entry.company))
                             } label: {
                                 AgentPickRow(agent: agent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
-                            .listRowBackground(GS.card)
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
+            .tint(GS.primary)
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search people and agents")
             .navigationTitle("New message")
             .navigationBarTitleDisplayMode(.inline)
@@ -151,28 +154,26 @@ struct NewGroupView: View {
     }
 
     var body: some View {
-        List {
-            Section {
+        SettingsScroll {
+            SettingsSection {
                 TextField("Group name", text: $title)
                     .font(GS.font(.body))
                     .submitLabel(.done)
-                    .listRowBackground(GS.card)
             }
             if !everyone.isEmpty {
-                Section("People") {
+                SettingsSection("People") {
                     ForEach(everyone) { person in
                         pickRow(person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                     }
                 }
             }
-            Section("Agents") {
+            SettingsSection("Agents") {
                 ForEach(agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { agent in
                     pickRow(agent.name, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(GS.background)
+        .tint(GS.primary)
         .navigationTitle("New group")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -203,9 +204,10 @@ struct NewGroupView: View {
                     .foregroundStyle(picked ? GS.primary : GS.mutedForeground)
                     .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityAddTraits(picked ? .isSelected : [])
-        .listRowBackground(GS.card)
     }
 
     private func create() {
