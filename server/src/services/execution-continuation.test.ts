@@ -363,18 +363,24 @@ const support = await getEmbeddedPostgresTestSupport();
           }),
       );
     });
-    it.each(["done", "cancelled"])("rejects continuation after the task becomes %s", async (status) => {
+    it.each(["done", "cancelled"])("rejects continuation, except a mention, after the task becomes %s", async (status) => {
       await db.update(issues).set({ status }).where(eq(issues.id, issueId));
       try {
         // GRE-7721: same owner, closed task. The reason must not claim a handover.
         await expectStaleContinuation(
           () => buildExecutionContinuation({
             db, companyId, issueId, agentId,
-            context: { wakeReason: "issue_comment_mentioned", commentId: gmailId },
+            context: { wakeReason: "issue_commented", commentId: gmailId },
             summary: null, exposeLowTrustRaw: false,
           }),
           "continuation_task_closed",
         );
+        // GRE-9260: a mention of the same owner still runs on the closed task.
+        await expect(buildExecutionContinuation({
+          db, companyId, issueId, agentId,
+          context: { wakeReason: "issue_comment_mentioned", commentId: gmailId },
+          summary: null, exposeLowTrustRaw: false,
+        })).resolves.toMatchObject({ issueId, trigger: { reason: "issue_comment_mentioned" } });
         // Another agent's wake on the closed task is still an ownership change.
         await expectStaleContinuation(
           () => buildExecutionContinuation({
