@@ -355,6 +355,7 @@ private struct MonthCell: View {
     let model: CalendarModel
     let select: (Date) -> Void
     @ScaledMetric(relativeTo: .callout) private var dayCircle: CGFloat = 34
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let calendar = model.calendar
