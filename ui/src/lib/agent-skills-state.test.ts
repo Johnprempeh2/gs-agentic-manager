@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyAgentSkillSnapshot,
   isReadOnlyUnmanagedSkillEntry,
+  resolveReplacedBundledSkills,
   sameSkillSelection,
   shouldScheduleSkillAutosave,
 } from "./agent-skills-state";
@@ -157,5 +158,18 @@ describe("applyAgentSkillSnapshot", () => {
       managed: false,
       state: "external",
     }, new Set())).toBe(true);
+  });
+});
+
+describe("resolveReplacedBundledSkills", () => {
+  const library = ["paperclipai/paperclip/impeccable", "paperclipai/paperclip/ponytail", "company/c1/impeccable"];
+
+  it("marks the bundled skill replaced while the same-named company skill is on", () => {
+    expect(resolveReplacedBundledSkills(library, ["company/c1/impeccable"]))
+      .toEqual(new Map([["paperclipai/paperclip/impeccable", "company/c1/impeccable"]]));
+  });
+
+  it("does not mark it replaced when the company skill is off", () => {
+    expect(resolveReplacedBundledSkills(library, ["paperclipai/paperclip/impeccable"]).size).toBe(0);
   });
 });

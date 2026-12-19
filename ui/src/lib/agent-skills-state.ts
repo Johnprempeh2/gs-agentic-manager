@@ -1,4 +1,4 @@
-import type { AgentSkillEntry } from "@greatstone/shared";
+import { findReplacedBundledSkills, isBundledSkillKey, type AgentSkillEntry } from "@greatstone/shared";
 
 export interface AgentSkillDraftState {
   draft: string[];
@@ -72,4 +72,16 @@ export function isReadOnlyUnmanagedSkillEntry(
   if (companySkillKeys.has(entry.key)) return false;
   if (entry.origin === "user_installed" || entry.origin === "external_unknown") return true;
   return entry.managed === false && entry.state === "external";
+}
+
+/**
+ * Bundled library skills that a turned-on company skill of the same name
+ * replaces in runs (GRE-9261), mapped to the replacing key. The Skills tab
+ * shows these as "Replaced" instead of as a skill the agent can turn on.
+ */
+export function resolveReplacedBundledSkills(
+  libraryKeys: string[],
+  enabledKeys: string[],
+): Map<string, string> {
+  return findReplacedBundledSkills([...enabledKeys, ...libraryKeys.filter(isBundledSkillKey)]);
 }
