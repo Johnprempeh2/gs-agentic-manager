@@ -702,15 +702,20 @@ struct TaskMap: Equatable, Sendable {
 }
 
 /// Where each card sits: a tidy tree, the root on top and each card's
-/// sub-tasks in a row below it. Sub-tasks that have none of their own stack
-/// in a column instead, so a phone-wide map stays narrow. No two cards
-/// overlap, and the same tree always lays out the same way.
+/// sub-tasks in a row below it. Up to `maxStack` sub-tasks that have none of
+/// their own stack in a column instead, so a phone-wide map stays narrow. A row wider than
+/// `maxRowWidth` wraps onto more rows, fed by a line down its left, so a
+/// project with many tasks grows down instead of into a sliver. Cards keep
+/// their size and gaps; no two overlap, and the same tree always lays out
+/// the same way.
 struct TaskMapLayout: Equatable, Sendable {
     struct Edge: Equatable, Sendable {
         let from: String
         let to: String
         /// The child sits in a stacked column: the line runs down its left.
         let stacked: Bool
+        /// A wrapped row's line: the bends between the parent and the child.
+        var via: [CGPoint] = []
     }
 
     static let card = CGSize(width: 200, height: 96)
@@ -718,6 +723,10 @@ struct TaskMapLayout: Equatable, Sendable {
     static let gapY: CGFloat = 56
     static let stackGap: CGFloat = 14
     static let stackInset: CGFloat = 28
+    /// More sub-tasks than this wrap in rows instead of one tall column.
+    static let maxStack = 8
+    /// Four cards side by side; a wider row wraps.
+    static let maxRowWidth: CGFloat = card.width * 4 + gapX * 3
 
     var frames: [String: CGRect] = [:]
     /// Each card's branch, itself and everything under it.
@@ -728,9 +737,13 @@ struct TaskMapLayout: Equatable, Sendable {
     static func make(root: String, children: [String: [String]]) -> TaskMapLayout {
         var layout = TaskMapLayout()
         var sizes: [String: CGSize] = [:]
+        var rowsOf: [String: [[String]]] = [:]
         func isStack(_ id: String) -> Bool {
             let kids = children[id] ?? []
-            return kids.count >= 2 && kids.allSatisfy { (children[$0] ?? []).isEmpty }
+            return (2 ... maxStack).contains(kids.count) && kids.allSatisfy { (children[$0] ?? []).isEmpty }
+        }
+        func rowWidth(_ row: [String]) -> CGFloat {
+            row.map { sizes[$0]?.width ?? 0 }.reduce(0, +) + gapX * CGFloat(max(0, row.count - 1))
         }
         func measure(_ id: String) -> CGSize {
             if let known = sizes[id] { return known }
@@ -742,9 +755,25 @@ struct TaskMapLayout: Equatable, Sendable {
                 let n = CGFloat(kids.count)
                 size = CGSize(width: card.width + stackInset, height: card.height + gapY * 0.5 + n * card.height + (n - 1) * stackGap)
             } else {
-                let row = kids.map(measure)
-                let width = row.map(\.width).reduce(0, +) + gapX * CGFloat(row.count - 1)
-                size = CGSize(width: max(card.width, width), height: card.height + gapY + (row.map(\.height).max() ?? 0))
+                // Fill each row up to the limit, at least one branch a row.
+                var rows: [[String]] = []
+                var width: CGFloat = 0
+                for kid in kids {
+                    let kidWidth = measure(kid).width
+                    if rows.isEmpty || width + gapX + kidWidth > maxRowWidth {
+                        rows.append([kid])
+                        width = kidWidth
+                    } else {
+                        rows[rows.count - 1].append(kid)
+                        width += gapX + kidWidth
+                    }
+                }
+                rowsOf[id] = rows
+                let inset = rows.count > 1 ? stackInset : 0
+                let widest = rows.map(rowWidth).max() ?? 0
+                let heights = rows.map { row in row.map { measure($0).height }.max() ?? 0 }
+                size = CGSize(width: max(card.width, inset + widest),
+                              height: card.height + heights.map { gapY + $0 }.reduce(0, +))
             }
             sizes[id] = size
             return size
@@ -762,13 +791,28 @@ struct TaskMapLayout: Equatable, Sendable {
                     y += card.height + stackGap
                 }
             } else {
-                layout.frames[id] = CGRect(origin: CGPoint(x: origin.x + (size.width - card.width) / 2, y: origin.y), size: card)
-                let rowWidth = kids.map { measure($0).width }.reduce(0, +) + gapX * CGFloat(max(0, kids.count - 1))
-                var x = origin.x + (size.width - rowWidth) / 2
-                for kid in kids {
-                    place(kid, at: CGPoint(x: x, y: origin.y + card.height + gapY))
-                    layout.edges.append(Edge(from: id, to: kid, stacked: false))
-                    x += measure(kid).width + gapX
+                let frame = CGRect(origin: CGPoint(x: origin.x + (size.width - card.width) / 2, y: origin.y), size: card)
+                layout.frames[id] = frame
+                let rows = rowsOf[id] ?? []
+                let inset = rows.count > 1 ? stackInset : 0
+                let trunk = origin.x + stackInset / 2
+                let firstBus = frame.maxY + gapY / 2
+                var y = frame.maxY + gapY
+                for (index, row) in rows.enumerated() {
+                    var x = origin.x + inset + (size.width - inset - rowWidth(row)) / 2
+                    for kid in row {
+                        place(kid, at: CGPoint(x: x, y: y))
+                        var edge = Edge(from: id, to: kid, stacked: false)
+                        if index > 0, let to = layout.frames[kid] {
+                            // Down the left, along this row's gap, then down to the card.
+                            let bus = y - gapY / 2
+                            edge.via = [CGPoint(x: frame.midX, y: firstBus), CGPoint(x: trunk, y: firstBus),
+                                        CGPoint(x: trunk, y: bus), CGPoint(x: to.midX, y: bus)]
+                        }
+                        layout.edges.append(edge)
+                        x += measure(kid).width + gapX
+                    }
+                    y += (row.map { measure($0).height }.max() ?? 0) + gapY
                 }
             }
         }

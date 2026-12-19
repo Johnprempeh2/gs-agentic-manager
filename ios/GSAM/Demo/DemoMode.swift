@@ -19,6 +19,7 @@ import UserNotifications
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
+/// `reviewshots` opens a review with no file handed over but 8 screenshots (GRE-9253, build 86).
 /// `search` opens Search with "deck" typed; `searchEmpty` opens it empty, with recent searches.
 /// `timeline` opens Projects as a timeline, with a fuller set of projects.
 /// `meetings` is Today with a sample calendar on the Next meetings card.
@@ -36,6 +37,7 @@ import UserNotifications
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
 /// `projectslist`, `project` and `taskmap` are Projects: the list, Innovation Day, and its task map on what holds it up (a standalone host).
+/// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
 /// `focussession` opens the opening-deck session with its thread and two deliverables.
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
@@ -51,7 +53,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -110,6 +112,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensNewSession: String?
     /// Today opens the review screen on the sample brief, once.
     nonisolated(unsafe) static var opensReview = false
+    /// Needs you opens its first review card's review screen, once.
+    nonisolated(unsafe) static var opensReviewCard = false
     /// Projects come back as the timeline's fuller sample.
     nonisolated(unsafe) static var timelineDemo = false
     /// Today's meetings card reads a sample calendar.
@@ -161,7 +165,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         if let raw = UserDefaults.standard.string(forKey: "GSAMTab"), let tab = HomeView.Tab(rawValue: raw) { return tab }
         return switch screen {
-        case .decisions, .explain, .triage, .answer, .answerlist, .desk, .deskdeliverables: .needsYou
+        case .decisions, .explain, .triage, .answer, .answerlist, .desk, .deskdeliverables, .reviewshots: .needsYou
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
@@ -224,6 +228,7 @@ struct DemoMode {
         Self.weekCard = UserDefaults.standard.integer(forKey: "GSAMWeekCard")
         Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
         Self.opensReview = screen == .review
+        Self.opensReviewCard = screen == .reviewshots
         Self.opensSearch = screen == .search ? "deck" : screen == .searchEmpty ? "" : nil
         Self.opensNewSession = screen == .focusnew ? "Line up three sponsors for next year" : nil
         if screen == .search || screen == .searchEmpty {
@@ -365,7 +370,8 @@ struct DemoTransport: HTTPTransport {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoQuestions.response(path: path, method: request.httpMethod ?? "GET") { return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
-        if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
+        if screen == .review || screen == .reviewshots,
+           let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET", shots: screen == .reviewshots) {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .answerlist, let data = DemoAnswerList.response(path: path, method: request.httpMethod ?? "GET") {

@@ -13,6 +13,8 @@ struct ChatAttachment: Decodable, Equatable, Identifiable, Sendable {
     let byteSize: Int?
     let originalFilename: String?
     let contentPath: String
+    /// The stored file behind it; the same picture on a decision card has this id.
+    var assetId: String? = nil
 
     /// Voice notes: agents send CAF, the app sends m4a, browsers WAV.
     var isAudio: Bool {

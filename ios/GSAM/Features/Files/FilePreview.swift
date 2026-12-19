@@ -111,6 +111,8 @@ struct FilePreviewCard: View {
     var fromMe = false
     /// A picture takes the width it is given (520 at most) instead of 220.
     var fullWidth = false
+    /// A picture shows whole (a phone screenshot is tall) instead of filling the frame.
+    var fits = false
     @Environment(\.gsamClient) private var client
     @State private var opening: ChatAttachment?
     @State private var page: URL?
@@ -137,7 +139,7 @@ struct FilePreviewCard: View {
     private var label: some View {
         switch file.previewKind {
         case .image:
-            FileThumbnail(file: file, fullWidth: fullWidth)
+            FileThumbnail(file: file, fullWidth: fullWidth, fits: fits)
                 .overlay { if opening != nil { ProgressView() } }
         case .html:
             VStack(alignment: .leading, spacing: 0) {
@@ -197,6 +199,7 @@ struct FilePreviewCard: View {
 struct FileThumbnail: View {
     let file: ChatAttachment
     var fullWidth = false
+    var fits = false
     @Environment(\.gsamClient) private var client
     @State private var image: UIImage?
 
@@ -206,7 +209,7 @@ struct FileThumbnail: View {
             .frame(maxWidth: fullWidth ? 520 : 220)
             .overlay {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: fits ? .fit : .fill)
                 } else {
                     ProgressView()
                 }
@@ -216,6 +219,51 @@ struct FileThumbnail: View {
                 guard image == nil, let client, let data = try? await client.imageData(path: file.contentPath) else { return }
                 image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 1_200, height: 900))
             }
+    }
+}
+
+// MARK: Gallery
+
+/// A task's pictures a swipe apart, each opening full screen on a tap,
+/// with "3 of 8" on top; other files as cards below.
+struct FileGallery: View {
+    let files: [ChatAttachment]
+    @State private var page: String?
+
+    var body: some View {
+        let images = files.filter(\.isImage)
+        VStack(alignment: .leading, spacing: 8) {
+            if images.count == 1 {
+                FilePreviewCard(file: images[0], fullWidth: true, fits: true)
+            } else if images.count > 1 {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(images) { file in
+                            FilePreviewCard(file: file, fullWidth: true, fits: true)
+                                .containerRelativeFrame(.horizontal)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollIndicators(.hidden)
+                .scrollPosition(id: $page)
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .frame(maxWidth: 520)
+                .overlay(alignment: .topTrailing) {
+                    let index = images.firstIndex { $0.id == page } ?? 0
+                    Text("\(index + 1) of \(images.count)")
+                        .font(GS.font(.caption, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .gsGlass(cornerRadius: 12)
+                        .padding(8)
+                        .accessibilityHidden(true)
+                }
+            }
+            ForEach(files.filter { !$0.isImage }) { FilePreviewCard(file: $0) }
+        }
     }
 }
 

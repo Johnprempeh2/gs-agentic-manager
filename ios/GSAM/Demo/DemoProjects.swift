@@ -16,7 +16,10 @@ enum DemoProjects {
     nonisolated(unsafe) static var opensBackground = false
     nonisolated(unsafe) static var newSessionDraft: String?
 
-    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .taskmap, .focusproject, .focussession].contains(screen) }
+    /// `-GSAMDemo taskmapwide`: the map of a project with 25 top tasks, one with 30 sub-tasks.
+    nonisolated(unsafe) static var wide = false
+
+    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .taskmap, .taskmapwide, .focusproject, .focussession].contains(screen) }
 
     /// The demo server's answers; nil means "not mine".
     static func response(path: String, query: String, method: String) -> Data? {
@@ -27,7 +30,7 @@ enum DemoProjects {
         case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1","pr3"],"projectMemberships":{}}"#.utf8)
         case "/api/companies/c1/issues":
             return Data((query.contains("projectId=pr1") ? "[" + (tasks.map(\.json) + DemoFocus.sessions).joined(separator: ",") + "]" : openTasks).utf8)
-        case "/api/projects/pr1/tree": return Data(tree.utf8)
+        case "/api/projects/pr1/tree": return Data((wide ? wideTree : tree).utf8)
         case "/api/companies/c1/deliverables/wpd1": return Data(deck.utf8)
         case "/api/demo/files/opening-deck.md": return Data("# Hult opening deck\n\n1. Why now\n2. **Pricing**\n3. Case studies".utf8)
         default: break
@@ -141,6 +144,29 @@ enum DemoProjects {
         """
     }
 
+    /// 25 top tasks: the first with 30 sub-tasks, the second with 12 that have their own.
+    private static var wideTree: String {
+        let statuses = ["done", "in_progress", "todo", "in_review", "blocked", "backlog"]
+        var nodes: [DemoTask] = []
+        for i in 1 ... 25 {
+            nodes.append(DemoTask(id: "w\(i)", key: "GRE-\(800 + i)", title: "Workstream \(i): launch checklist", status: statuses[i % statuses.count],
+                                  agent: ["ag1", "ag2", "ag3"][i % 3], parent: nil, keyTask: i <= 3))
+        }
+        for j in 1 ... 30 {
+            nodes.append(DemoTask(id: "w1-\(j)", key: "GRE-\(900 + j)", title: "Venue check \(j)", status: statuses[j % statuses.count], agent: "ag2", parent: "w1"))
+        }
+        for j in 1 ... 12 {
+            nodes.append(DemoTask(id: "w2-\(j)", key: "GRE-\(940 + j)", title: "Speaker \(j) brief", status: statuses[(j + 1) % statuses.count], agent: "ag3", parent: "w2"))
+            nodes.append(DemoTask(id: "w2-\(j)a", key: "GRE-\(960 + j)", title: "Slides for speaker \(j)", status: "todo", agent: "ag3", parent: "w2-\(j)"))
+        }
+        return """
+        {"project":{"id":"pr1","name":"Innovation Day","status":"in_progress","lead":{"agentId":"ag1","covering":false}},
+         "keyTaskIds":["w1","w2","w3"],"unsortedIds":[],"nodes":[\(nodes.map(\.node).joined(separator: ","))],
+         "externalBlockers":[],"hiddenDoneByParent":{},"keyTaskProgress":{},"counts":{"done":0,"active":0,"blocked":0,"waiting":0},
+         "openTidyTaskId":null,"truncated":false,"limits":{"maxNodes":500,"maxDepth":8}}
+        """
+    }
+
     /// Open tasks across projects, for the list's avatars, blocked counts and next due.
     private static var openTasks: String {
         let open = tasks.filter { !["done", "cancelled"].contains($0.status) }.map(\.json) + DemoFocus.sessions.prefix(2).map { $0 }
@@ -217,7 +243,7 @@ enum DemoProjects {
                               let project = list.first(where: { $0.id == "pr1" }) else { return }
                         let link = WSLink(company: DemoProjects.company, item: project)
                         switch screen {
-                        case .taskmap: path = [.project(link), .map(.project(link))]
+                        case .taskmap, .taskmapwide: path = [.project(link), .map(.project(link))]
                         case .focussession:
                             let all = (try? await session.client.wsProjectTasks(companyId: "c1", projectId: "pr1")) ?? []
                             guard let deck = all.first(where: { $0.id == "s1" }) else { return }
@@ -232,6 +258,7 @@ enum DemoProjects {
             }
             .task {
                 DemoProjects.focusesHoldUp = screen == .taskmap
+                DemoProjects.wide = screen == .taskmapwide
                 DemoProjects.opensBackground = UserDefaults.standard.bool(forKey: "GSAMFocusBackground")
                 DemoProjects.newSessionDraft = UserDefaults.standard.string(forKey: "GSAMFocusNew")
                 UserDefaults.standard.set(["k2a2"], forKey: TaskPins.key("c1"))

@@ -176,6 +176,46 @@ import Testing
         #expect(model.title == "Run of show")
     }
 
+    // MARK: Screenshots
+
+    static let eightShots = "[" + (1 ... 8).map { n in
+        #"{"id":"img\#(n)","issueCommentId":null,"assetId":"as\#(n)","contentType":"image/png","byteSize":1000,"originalFilename":"step-\#(n).png","contentPath":"/api/attachments/img\#(n)/content"}"#
+    }.joined(separator: ",") + "]"
+
+    /// Artifacts for the first four (the same files) and a pull request.
+    static let artifacts = "[" + (1 ... 4).map { n in
+        #"{"id":"wp\#(n)","type":"artifact","provider":"paperclip","title":"step-\#(n).png","metadata":{"attachmentId":"img\#(n)","contentType":"image/png","contentPath":"/api/attachments/img\#(n)/content","originalFilename":"step-\#(n).png"}}"#
+    }.joined(separator: ",") + #",{"id":"pr","type":"pull_request","provider":"github","title":"PR 12","url":"https://example.com/pr/12"}]"#
+
+    /// Build 86: GRE-9253 handed over no file, but 8 screenshots; Review showed none.
+    @Test func aReviewWithNoFileShowsTheTasksEightScreenshotsOnce() async throws {
+        transport.on("GET /api/issues/i1/attachments", json: Self.eightShots)
+        transport.on("GET /api/issues/i1/work-products", json: Self.artifacts)
+        let detail = #"{"kind":"generic","summaryExcerpt":null,"images":[{"assetId":"as1","alt":"step-1.png"},{"assetId":"as2","alt":"step-2.png"}]}"#
+        let model = ReviewModel(company: company, decision: try decision(Self.card(detail: detail)), session: session)
+
+        await model.load()
+
+        #expect(model.deliverable == nil)
+        #expect(model.screenshots.count == 8)
+        #expect(Set(model.screenshots.map(\.contentPath)).count == 8)
+        #expect(model.screenshots.allSatisfy { $0.isImage })
+    }
+
+    @Test func screenshotsComeFromArtifactsAndTheCardWhenTheListFails() throws {
+        let products = try GSAMClient.decoder.decode([TaskWorkProduct].self, from: Data(Self.artifacts.utf8))
+        let card = try decision(Self.card(detail: #"{"kind":"generic","summaryExcerpt":null,"images":[{"assetId":"as9","alt":"extra"}]}"#)).card
+        let shots = ReviewModel.screenshots(attachments: [], products: products, cardImages: card.previewAttachments, excluding: nil)
+        #expect(shots.map(\.id) == ["img1", "img2", "img3", "img4", "asset-as9"])
+    }
+
+    @Test func theHandedOverFileIsNotShownTwice() throws {
+        let files = try GSAMClient.decoder.decode([ChatAttachment].self, from: Data(Self.eightShots.utf8))
+        let shots = ReviewModel.screenshots(attachments: files, products: [], cardImages: [], excluding: "/api/attachments/img3/content")
+        #expect(shots.count == 7)
+        #expect(!shots.contains { $0.id == "img3" })
+    }
+
     // MARK: Preview type
 
     @Test(arguments: [

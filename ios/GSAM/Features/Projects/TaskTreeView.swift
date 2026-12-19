@@ -362,11 +362,17 @@ private struct TaskMapCanvas: View {
     /// Worked out when the tree changes, not on every pinch frame.
     @State private var layout = TaskMapLayout()
     @State private var ids: [String] = []
+    /// The first layout has picked where the map opens.
+    @State private var opened = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Card titles are 14pt: under this the map shows branch summaries instead.
     static let readableScale: CGFloat = 0.68
+    /// Where a big map opens: two cards across a phone.
+    static let openScale: CGFloat = 0.8
     private static let margin: CGFloat = 24
+    /// A branch narrower than this on screen gets no summary: they would pile up.
+    static let minBadgeWidth: CGFloat = 68
 
     private func fitScale(_ size: CGSize, _ layout: TaskMapLayout) -> CGFloat {
         min(1, (size.width - Self.margin) / max(layout.size.width, 1), (size.height - Self.margin) / max(layout.size.height, 1))
@@ -420,8 +426,12 @@ private struct TaskMapCanvas: View {
             .onChange(of: children, initial: true) { _, children in
                 layout = TaskMapLayout.make(root: map.rootId, children: children)
                 ids = layout.frames.keys.sorted()
+                if !opened, focus == nil { opened = openOnRoot(viewport: geo.size) }
             }
-            .onAppear { viewport = geo.size }
+            .onAppear {
+                viewport = geo.size
+                if !opened, focus == nil { opened = openOnRoot(viewport: geo.size) }
+            }
             .onChange(of: geo.size) { _, size in viewport = size }
             .onChange(of: focus, initial: true) { _, request in
                 guard let request, let frame = layout.frames[request.id] else { return }
@@ -440,6 +450,21 @@ private struct TaskMapCanvas: View {
             if !UserDefaults.standard.bool(forKey: "GSAMMapExpanded") { onInteract() }
         }
         #endif
+    }
+
+    /// A map too big to read whole opens on its main goal, the root, near
+    /// the top at reading size; Fit and pinching out still show it all.
+    /// False until there is a viewport to open in.
+    private func openOnRoot(viewport: CGSize) -> Bool {
+        guard viewport.height > 0, let root = layout.frames[map.rootId] else { return false }
+        let fit = fitScale(viewport, layout)
+        guard fit < Self.readableScale else { return true }
+        let scale = min(Self.openScale, maxZoom(fit) * fit)
+        zoom = scale / fit
+        // Root's top `margin` below the viewport's top, centred across.
+        pan = CGSize(width: -(root.midX - layout.size.width / 2) * scale,
+                     height: Self.margin - viewport.height / 2 - (root.minY - layout.size.height / 2) * scale)
+        return true
     }
 
     /// Centres a card at `scale` (screen points per map point).
@@ -500,13 +525,18 @@ private struct TaskMapCanvas: View {
                    width: rect.width * scale, height: rect.height * scale)
         }
         let branches = [map.rootId] + (children[map.rootId] ?? [])
+        // The root's summary sits inside the canvas, not cut off above it; a
+        // branch's sits below the root's, so the two never cover each other.
+        let rootRect = layout.frames[map.rootId].map(screen) ?? .zero
+        let rootY = rootRect.minY + max(rootRect.height / 2, 40)
         return ZStack(alignment: .topLeading) {
             ForEach(branches, id: \.self) { id in
-                if let box = id == map.rootId ? layout.frames[id] : layout.boxes[id], let node = map.nodes[id] {
+                if let box = id == map.rootId ? layout.frames[id] : layout.boxes[id], let node = map.nodes[id],
+                   id == map.rootId || box.width * scale >= Self.minBadgeWidth {
                     let rect = screen(box)
                     TaskMapBranchBadge(node: node, counts: branchCounts(id), isRoot: id == map.rootId)
-                        .frame(width: max(64, rect.width - 4))
-                        .position(x: rect.midX, y: rect.minY + (id == map.rootId ? rect.height / 2 : 30))
+                        .frame(width: max(id == map.rootId ? 150 : 64, rect.width - 4))
+                        .position(x: rect.midX, y: id == map.rootId ? rootY : max(rect.minY + 30, rootY + 90))
                         .onTapGesture {
                             // Into the branch, names readable.
                             show(id == map.rootId ? box : CGRect(x: box.minX, y: box.minY, width: box.width, height: min(box.height, 360)),
@@ -579,6 +609,10 @@ private struct TaskMapLines: View {
                     lines.addLine(to: CGPoint(x: spine, y: to.midY - 10))
                     lines.addQuadCurve(to: CGPoint(x: spine + 10, y: to.midY), control: CGPoint(x: spine, y: to.midY))
                     lines.addLine(to: CGPoint(x: to.minX, y: to.midY))
+                } else if !edge.via.isEmpty {
+                    lines.move(to: CGPoint(x: from.midX, y: from.maxY))
+                    for point in edge.via { lines.addLine(to: point) }
+                    lines.addLine(to: CGPoint(x: to.midX, y: to.minY))
                 } else {
                     let midY = from.maxY + TaskMapLayout.gapY / 2
                     lines.move(to: CGPoint(x: from.midX, y: from.maxY))
