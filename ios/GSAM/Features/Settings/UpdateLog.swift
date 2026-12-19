@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 94...94, date: "2026-12-19", headline: "Task maps you can read, and every screenshot in a review",
+              changes: [
+                  "Big task maps no longer squash cards into one row: rows wrap and the map opens on the main goal at a readable size.",
+                  "Reviews show all the task's screenshots in a swipeable gallery, even when no single file was handed over.",
+                  "Decision cards show their pictures as a gallery too.",
+              ], tags: [.tasks, .decisions], tryIt: nil),
         Build(builds: 93...93, date: "2026-12-19", headline: "Tidier on small phones",
               changes: [
                   "A focus session's project and Deliverables fit on the smallest phones, even at larger text sizes.",
