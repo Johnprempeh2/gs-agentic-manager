@@ -189,6 +189,7 @@ import { tourDismissalRoutes } from "./routes/tour-dismissals.js";
 import { onboardingQuestRoutes } from "./routes/onboarding-quest.js";
 import { serverVersion } from "./version.js";
 import { resourceMembershipRoutes } from "./routes/resource-memberships.js";
+import { chatPinRoutes } from "./routes/chat-pins.js";
 import { inboxDismissalRoutes } from "./routes/inbox-dismissals.js";
 import { issueFollowRoutes } from "./routes/issue-follows.js";
 import { agentQaLoginRoutes } from "./routes/agent-qa-logins.js";
@@ -1135,6 +1136,7 @@ export async function createApp(
   api.use(tourDismissalRoutes(db));
   api.use(onboardingQuestRoutes(db));
   api.use(resourceMembershipRoutes(db));
+  api.use(chatPinRoutes(db));
   api.use(inboxDismissalRoutes(db));
   api.use(issueFollowRoutes(db));
   api.use(agentQaLoginRoutes(db, { authPublicBaseUrl: opts.authPublicBaseUrl }));
