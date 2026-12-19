@@ -172,8 +172,8 @@ enum SettingsCatalog {
 
         // Security
         SettingsItem(id: "security", group: .security, title: "Sign-in and devices", symbol: "lock.shield",
-                     subtitle: "Two-step sign-in, devices, API keys",
-                     keywords: ["2fa", "two-factor", "two step", "sessions", "devices", "sign out everywhere", "api keys", "tokens", "password"],
+                     subtitle: "App lock, two-step sign-in, devices, API keys",
+                     keywords: ["lock", "app lock", "face id", "touch id", "passcode", "2fa", "two-factor", "two step", "sessions", "devices", "sign out everywhere", "api keys", "tokens", "password"],
                      destination: .page(.security)),
         SettingsItem(id: "signInHistory", group: .security, title: "Sign-in history", symbol: "clock.arrow.circlepath",
                      keywords: ["login", "attempts", "audit"], hiddenKey: "instance.profile",

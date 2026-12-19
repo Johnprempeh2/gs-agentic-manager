@@ -46,6 +46,8 @@ struct GSAMApp: App {
             }
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
+                // The lock and the app switcher cover, in a window above every sheet.
+                .appLock()
         }
     }
 }

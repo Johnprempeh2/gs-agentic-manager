@@ -18,8 +18,26 @@ protocol DeviceAuthenticator: Sendable {
 }
 
 struct SystemAuthenticator: DeviceAuthenticator {
+    /// System prompts on screen now. The app lock keeps its cover down while
+    /// one shows, so a Face ID sheet never flashes the cover.
+    @MainActor static var showing = 0
+    /// Every LAContext the app makes, counted, so tests can prove demo mode makes none.
+    nonisolated(unsafe) static var contextsMade = 0
+
+    static func makeContext() -> LAContext {
+        contextsMade += 1
+        return LAContext()
+    }
+
     func authenticate(reason: String) async -> DeviceAuthResult {
-        let context = LAContext()
+        await MainActor.run { Self.showing += 1 }
+        let result = await evaluate(reason: reason)
+        await MainActor.run { Self.showing -= 1 }
+        return result
+    }
+
+    private func evaluate(reason: String) async -> DeviceAuthResult {
+        let context = Self.makeContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return .unavailable }
         do {

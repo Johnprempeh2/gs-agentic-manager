@@ -498,6 +498,7 @@ struct SecuritySettingsView: View {
 
     var body: some View {
         SettingsScroll {
+            AppLockSection()
             SettingsSection {
                 HStack {
                     SettingsLabel(title: "Two-step sign-in", symbol: "lock.rotation",
