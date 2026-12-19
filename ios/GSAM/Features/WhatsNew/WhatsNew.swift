@@ -56,6 +56,10 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 77, symbol: "bubble.left.and.bubble.right.fill", title: "A neater chat",
+              detail: "Replies sit in tidy bubbles, and long ones fold away until you tap Read more.", link: .link(.messages)),
+        Entry(build: 77, symbol: "checklist.checked", title: "Answer everything in one list",
+              detail: "Tap Answer to see what your agent needs, then tick each one off.", link: .link(.decisions)),
         Entry(build: 76, symbol: "person.3.sequence.fill", title: "See your whole team at a glance",
               detail: "Team live shows each crew with who is working. Tap a crew to zoom in.", link: nil),
         Entry(build: 72, symbol: "checkmark.bubble", title: "Approve right in the chat",
