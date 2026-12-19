@@ -237,11 +237,11 @@ final class FirstRunModel {
                 settled.insert(company.id)
                 continue
             }
-            defaults.set(true, forKey: Self.startedKey(company.id))
+            if !started { defaults.set(true, forKey: Self.startedKey(company.id)) }
             self.company = company
             self.facts = facts
             if facts.allDone {
-                defaults.set(true, forKey: Self.finishedKey(company.id))
+                if !defaults.bool(forKey: Self.finishedKey(company.id)) { defaults.set(true, forKey: Self.finishedKey(company.id)) }
                 phase = .allDone
             } else {
                 phase = .steps

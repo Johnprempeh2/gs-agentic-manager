@@ -95,6 +95,9 @@ struct HomeView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = LaunchProbe.homeBody()
+        #endif
         // A tab bar on iPhone; on iPad the same tabs can open as a sidebar.
         TabView(selection: $tab) {
             // SwiftUI.Tab (not .tabItem) so the iPad sidebar lists the same

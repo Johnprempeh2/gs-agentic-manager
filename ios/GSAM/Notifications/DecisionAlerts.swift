@@ -136,7 +136,9 @@ enum DecisionAlerts {
     /// The app saw these cards on screen: no alert for them later.
     static func markSeen(_ ids: [String], defaults: UserDefaults = .standard) {
         let old = Set(defaults.array(forKey: seenKey) as? [String] ?? [])
-        defaults.set(Array(old.union(ids)), forKey: seenKey)
+        // Only a real change: every Decisions load (each minute) calls this,
+        // and a write redraws every @AppStorage view, Home included.
+        if !old.isSuperset(of: ids) { defaults.set(Array(old.union(ids)), forKey: seenKey) }
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(ids.count) }
     }
 

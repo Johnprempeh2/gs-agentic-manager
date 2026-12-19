@@ -72,7 +72,8 @@ final class AppLock {
 
     private(set) var enabled: Bool
     var delay: Delay {
-        didSet { defaults.set(delay.rawValue, forKey: Self.delayKey) }
+        // Only a real change: this also runs in init (see CalendarModel.mode).
+        didSet { if defaults.object(forKey: Self.delayKey) as? Int != delay.rawValue { defaults.set(delay.rawValue, forKey: Self.delayKey) } }
     }
     /// The lock screen is up: nothing under it shows until Unlock.
     private(set) var isLocked: Bool {

@@ -47,6 +47,9 @@ struct TodayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        #if DEBUG
+        let _ = LaunchProbe.todayBody()
+        #endif
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -192,6 +195,9 @@ struct TodayView: View {
             await loadAll()
         }
         .sensoryFeedback(.success, trigger: decided)
+        #if DEBUG
+        .onAppear { LaunchProbe.todayAppeared() }
+        #endif
         // Back from a step (the lead picker, Settings, iOS Settings): tick it off.
         .onChange(of: path.isEmpty) { _, empty in if empty { reloadFirstRun() } }
         .onChange(of: link == nil) { _, closed in if closed { reloadFirstRun() } }

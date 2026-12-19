@@ -66,13 +66,17 @@ final class ChatModel {
         session: Session,
         pollInterval: Duration = .seconds(3),
         outbox: Outbox = .shared,
-        onSessionEnded: @escaping @MainActor () -> Void = {}
+        onSessionEnded: @escaping @MainActor () -> Void = {},
+        draft: String = ""
     ) {
         self.conversation = conversation
         self.session = session
         self.pollInterval = pollInterval
         self.outbox = outbox
         self.onSessionEnded = onSessionEnded
+        // The storage, not the setter: its didSet sends "typing" to the server,
+        // and a view's init (which SwiftUI calls on every redraw) builds this.
+        _draft = draft
     }
 
     var canSend: Bool {

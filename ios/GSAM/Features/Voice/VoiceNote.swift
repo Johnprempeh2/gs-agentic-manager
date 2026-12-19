@@ -356,7 +356,9 @@ struct DictationTranscript: Equatable {
 final class Dictation {
     private(set) var isListening = false
     var error: String?
-    @ObservationIgnored private let engine = AVAudioEngine()
+    /// Made on first listen: every chat (and Review) builds a Dictation in
+    /// its init, which SwiftUI calls on every redraw of the screen under it.
+    @ObservationIgnored private lazy var engine = AVAudioEngine()
     @ObservationIgnored private let feed = AudioFeed()
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
