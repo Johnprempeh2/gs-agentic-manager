@@ -477,15 +477,17 @@ start_detached() {
 
 # The last background start, from start.log: "up" once it logged "Preview is
 # up" and the preview runs, "starting" while it runs, else "failed" and why.
-# Prints nothing when there was none since the last stop.
+# Prints nothing when there was none since the last stop. The log is read again
+# after the worker is found gone: it logs "Preview is up" and then exits, and a
+# worker that did both between the two reads was shown failed (GRE-9198).
 start_status() {
   [ -f "$START_STATE_FILE" ] || return 0
   local log what reason="" pid step="" tail_lines=""
   log="$(start_state log)" pid="$(start_state pid)"
-  if grep -q '^Preview is up: ' "$log" 2>/dev/null; then
-    if preview_running; then what=up; else what=failed reason="it was up, but the preview server no longer runs; see $PREVIEW_LOG"; fi
-  elif pid="$(start_worker_pid)"; then
+  if ! grep -q '^Preview is up: ' "$log" 2>/dev/null && pid="$(start_worker_pid)"; then
     what=starting reason="$(tail -n 1 "$log" 2>/dev/null || true)"
+  elif pid="$(start_state pid)"; grep -q '^Preview is up: ' "$log" 2>/dev/null; then
+    if preview_running; then what=up; else what=failed reason="it was up, but the preview server no longer runs; see $PREVIEW_LOG"; fi
   else
     pid="$(start_state pid)"
     what=failed reason="$(grep '^preview: ' "$log" 2>/dev/null | tail -n 1 || true)"
