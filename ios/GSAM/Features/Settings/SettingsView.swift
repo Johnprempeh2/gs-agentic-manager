@@ -464,6 +464,8 @@ struct SettingsLabel: View {
                         .labelStyle(.titleAndIcon)
                 }
             }
+            // A button label centres wrapped lines; settings rows read left-aligned.
+            .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             if opensOnWeb {
                 Image(systemName: "arrow.up.forward")
