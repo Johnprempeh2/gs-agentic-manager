@@ -6,6 +6,8 @@ import SwiftUI
 struct BriefingCard: View {
     let session: Session
     let agents: AgentsModel
+    /// One row (play, "Your briefing · about a minute") until it plays; Today's way.
+    var compact = false
     private let player = BriefingPlayer.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -18,6 +20,39 @@ struct BriefingCard: View {
     }
 
     var body: some View {
+        Group {
+            if compact, !player.isActive { row } else { card }
+        }
+        .task {
+            #if DEBUG
+            if DemoMode.playsBriefing { DemoMode.playsBriefing = false; player.start(client: session.client) }
+            #endif
+        }
+    }
+
+    /// The briefing as one line: the play button and what it is.
+    private var row: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                playButton
+                Text(player.phase == .preparing ? "Getting your briefing ready…" : "Your briefing · about a minute")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityLabel(player.phase == .preparing ? "Getting your briefing ready" : "Your briefing, about a minute")
+                Spacer(minLength: 0)
+            }
+            if case let .failed(message) = player.phase {
+                Text(message)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.destructive)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .gsGlass(cornerRadius: 20)
+    }
+
+    private var card: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: player.phase != .playing)) { context in
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 14) {
@@ -85,11 +120,6 @@ struct BriefingCard: View {
         .padding(16)
         .gsGlass(cornerRadius: 22, tint: player.isActive ? GS.primary.opacity(0.08) : nil)
         .animation(.snappy, value: player.isActive)
-        .task {
-            #if DEBUG
-            if DemoMode.playsBriefing { DemoMode.playsBriefing = false; player.start(client: session.client) }
-            #endif
-        }
     }
 
     private var title: String {

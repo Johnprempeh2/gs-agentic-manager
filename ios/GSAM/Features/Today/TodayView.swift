@@ -44,6 +44,8 @@ struct TodayView: View {
     @State private var pickUp: PickUpModel?
     /// New focus session, open with what is typed in it first (the demo's goal).
     @State private var newSession: TypedRequest?
+    /// "Your team today" open; read here, written only by its tap.
+    @State private var teamOpen = TeamToday.isOpen()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -56,27 +58,7 @@ struct TodayView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    // At accessibility sizes the tiles say it all; the sentence would fill the screen.
-                    if !typeSize.isAccessibilitySize { header }
-                    if let firstRun, firstRun.phase != .hidden {
-                        FirstRunCard(model: firstRun) { perform($0) }
-                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                    }
-                    BriefingCard(session: session, agents: agents)
-                    // What needs a thumb first, above everything else.
-                    decideNext
-                    pickUpCard
-                    MeetingsCard(session: session, agents: agents)
-                    yourDay
-                    yourTasks
-                    WeekEntryCard { week.isPresented = true }
-                    pulse
-                    workingNow
-                    // The Get started card asks for alerts itself.
-                    if askAlerts, firstRun?.phase != .steps { alertsPrompt }
-                    unread
-                    workspace
-                    spend
+                    ForEach(TodaySection.order, id: \.self) { view(for: $0) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
@@ -157,7 +139,7 @@ struct TodayView: View {
             }
             .reviewToast($toast)
             .sheet(item: $newSession) { request in
-                NewSessionSheet(session: session, preferredProjectId: pickUp?.shown.first?.project.id, text: request.text,
+                NewSessionSheet(session: session, preferredProjectId: pickUp?.shown(pinned: messages.starredProjects).first?.project.id, text: request.text,
                                 onSessionEnded: onSessionEnded) { link in
                     newSession = nil
                     openSession(link)
@@ -220,6 +202,84 @@ struct TodayView: View {
         .whatsNew()
     }
 
+    /// One section of Today, in `TodaySection.order`: John's own work first,
+    /// the agents folded into "Your team today".
+    @ViewBuilder
+    private func view(for section: TodaySection) -> some View {
+        switch section {
+        case .header:
+            // At accessibility sizes the tiles say it all; the sentence would fill the screen.
+            if !typeSize.isAccessibilitySize { header }
+        case .firstRun:
+            if let firstRun, firstRun.phase != .hidden {
+                FirstRunCard(model: firstRun) { perform($0) }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        case .decideNext: decideNext
+        case .pickUp: pickUpCard
+        case .meetings: MeetingsCard(session: session, agents: agents)
+        case .briefing: BriefingCard(session: session, agents: agents, compact: true)
+        case .team: teamToday
+        case .tasks: yourTasks
+        case .week: WeekEntryCard { week.isPresented = true }
+        // The Get started card asks for alerts itself.
+        case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
+        case .unread: unread
+        case .workspace: workspace
+        case .spend: spend
+        }
+    }
+
+    // MARK: Your team today
+
+    /// The agents' side of the day in one line, opened in place on a tap.
+    @ViewBuilder
+    private var teamToday: some View {
+        let summary = TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "person.2")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(GS.limeWash))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your team today")
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(summary)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .contentTransition(.numericText())
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .rotationEffect(.degrees(teamOpen ? 180 : 0))
+            }
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .gsGlass(cornerRadius: 20, interactive: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your team today")
+        .accessibilityValue("\(summary), \(teamOpen ? "expanded" : "collapsed")")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(teamOpen ? "Hides the team's numbers" : "Shows the team's numbers, who is working, and your day")
+        if teamOpen {
+            Group {
+                pulse
+                workingNow
+                yourDay
+            }
+            .transition(.opacity)
+        }
+    }
+
     /// Everything Today shows, at once. Coming back to Today skips what
     /// loaded in the last few seconds; pull to refresh loads it all.
     private func loadAll(force: Bool = false) async {
@@ -271,7 +331,7 @@ struct TodayView: View {
     @ViewBuilder
     private var pickUpCard: some View {
         if let pickUp, !pickUp.shown.isEmpty {
-            PickUpCard(model: pickUp, leadName: leadName) { row in
+            PickUpCard(model: pickUp, leadName: leadName, pinned: messages.starredProjects) { row in
                 pickUp.markRead(row.id)
                 openSession(SessionLink(task: row.session.task))
             } newSession: {
@@ -349,7 +409,9 @@ struct TodayView: View {
         if case .failed = decisions.state {
             return "Could not reach GSAM, so this may be out of date. Pull down to try again."
         }
-        return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total, unread: messages.unreadCount)
+        let sessions = pickUp?.all.filter { !$0.session.isDone }.count ?? 0
+        return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total,
+                                   unread: messages.unreadCount, sessions: sessions)
     }
 
     private var header: some View {
@@ -444,7 +506,8 @@ struct TodayView: View {
 
     @ViewBuilder
     private var decideNext: some View {
-        if let next = decisions.phoneCards.first {
+        let cards = phoneCards
+        if let next = cards.first {
             section("Decide next", trailing: decisions.count > 1 ? "All \(decisions.count)" : nil) { go(.needsYou) }
             VStack(alignment: .leading, spacing: 10) {
                 // Same spacing as the card, so nothing moves: one element for VoiceOver.
@@ -527,7 +590,7 @@ struct TodayView: View {
             .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
-            upNext(after: next)
+            upNext(Array(cards.dropFirst().prefix(2)))
         } else if case .loaded = decisions.state {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.seal.fill")
@@ -550,13 +613,23 @@ struct TodayView: View {
         }
     }
 
+    /// The decisions, starred projects' first (Desk's pins), each group in feed order.
+    private var phoneCards: [CompanyDecision] {
+        var taskProjects: [String: String] = [:]
+        if case let .loaded(rows) = tasks.state {
+            taskProjects = Dictionary(rows.compactMap { row in row.task.projectId.map { (row.task.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        }
+        return DeskFilter.pinnedFirst(decisions.phoneCards, starred: messages.starredProjects) {
+            DeskFilter.project(for: $0.card, taskProjects: taskProjects, projects: [:])?.id
+        }
+    }
+
     /// The two after the first, one tap from opening in full.
     @ViewBuilder
-    private func upNext(after first: CompanyDecision) -> some View {
-        let rest = decisions.phoneCards.dropFirst().prefix(2)
+    private func upNext(_ rest: [CompanyDecision]) -> some View {
         if !rest.isEmpty {
             VStack(spacing: 0) {
-                ForEach(Array(rest)) { decision in
+                ForEach(rest) { decision in
                     Button {
                         focus = FocusedDecision(id: decision.id)
                     } label: {
@@ -768,14 +841,52 @@ enum TodayRoute: Hashable {
     case workspace(WorkspaceDestination)
 }
 
-/// The one-line brief under the greeting.
+/// Today's sections, top to bottom: John's own work first, then the
+/// agents folded into one card, then the rest.
+enum TodaySection: CaseIterable {
+    case header, firstRun, decideNext, pickUp, meetings, briefing, team, tasks, week, alerts, unread, workspace, spend
+    static let order = allCases
+}
+
+/// "Your team today": the agents' day in one line, folded by default.
+enum TeamToday {
+    static let openKey = "GSAM.today.teamOpen"
+
+    static func isOpen(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: openKey) }
+
+    /// The tap: flips it and saves it. Nothing else writes the setting.
+    static func toggle(_ open: Bool, defaults: UserDefaults = .standard) -> Bool {
+        defaults.set(!open, forKey: openKey)
+        return !open
+    }
+
+    /// "3 agents working · 12 tasks moved today · 2 blocked": agents always,
+    /// the other two only when there are any.
+    static func summary(working: Int, moved: Int, blocked: Int) -> String {
+        var parts = [working == 0 ? "No agents working" : "\(working) \(working == 1 ? "agent" : "agents") working"]
+        if moved > 0 { parts.append("\(moved) \(moved == 1 ? "task" : "tasks") moved today") }
+        if blocked > 0 { parts.append("\(blocked) blocked") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Tasks John is part of with activity today, from Tasks' updates (already loaded).
+    @MainActor
+    static func movedToday(_ inbox: InboxModel, now: Date = Date(), calendar: Calendar = .current) -> Int {
+        guard case let .loaded(rows) = inbox.state else { return 0 }
+        return rows.filter { calendar.isDate($0.task.activityAt, inSameDayAs: now) }.count
+    }
+}
+
+/// The one-line brief under the greeting: what needs John and his sessions,
+/// the agents last.
 enum TodayBrief {
-    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int) -> String {
+    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int, sessions: Int = 0) -> String {
         var parts: [String] = []
         if decisions > 0 { parts.append("\(decisions) \(decisions == 1 ? "decision waits" : "decisions wait") on you") }
+        if unread > 0 { parts.append("\(unread) unread \(unread == 1 ? "message" : "messages")") }
+        if sessions > 0 { parts.append("\(sessions) focus \(sessions == 1 ? "session is" : "sessions are") open") }
         if working > 0 { parts.append("\(working) \(working == 1 ? "agent is" : "agents are") working") }
         if blocked > 0 { parts.append("\(blocked) \(blocked == 1 ? "task is" : "tasks are") blocked") }
-        if unread > 0 { parts.append("\(unread) unread \(unread == 1 ? "message" : "messages")") }
         guard !parts.isEmpty else { return "All quiet. Your agents have nothing for you." }
         if parts.count == 1 { return parts[0].prefix(1).uppercased() + parts[0].dropFirst() + "." }
         let head = parts.dropLast().joined(separator: ", ")

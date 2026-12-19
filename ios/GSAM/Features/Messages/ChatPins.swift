@@ -60,6 +60,7 @@ struct CompanyPeople: Equatable, Identifiable, Sendable {
 
 private struct ResourceMemberships: Decodable {
     var starredAgentIds: [String]?
+    var starredProjectIds: [String]?
 }
 
 private struct SidebarLayoutPreference: Codable {
@@ -80,10 +81,11 @@ private struct UserDirectory: Decodable {
 }
 
 extension GSAMClient {
-    /// The agents the reader starred in one company, newest first.
-    func starredAgentIds(companyId: String) async throws -> [String] {
+    /// The agents (newest first) and projects the reader starred in one
+    /// company: one call, so Today's pinned projects cost no extra request.
+    func stars(companyId: String) async throws -> (agents: [String], projects: [String]) {
         let memberships: ResourceMemberships = try await send("GET", "/api/companies/\(companyId)/resource-memberships/me")
-        return memberships.starredAgentIds ?? []
+        return (memberships.starredAgentIds ?? [], memberships.starredProjectIds ?? [])
     }
 
     func setAgentStarred(companyId: String, agentId: String, starred: Bool) async throws {

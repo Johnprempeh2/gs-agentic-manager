@@ -58,6 +58,13 @@ final class PickUpModel: FreshLoading {
     /// The card's rows: open ones only, newest first, three at most.
     var shown: [Row] { Self.pickUp(all) }
 
+    /// The card's rows with starred projects' sessions first.
+    // ponytail: reorders within the three newest, which have previews; a pinned
+    // fourth-newest stays off the card. Widen when previews load for more.
+    func shown(pinned: Set<String>) -> [Row] {
+        DeskFilter.pinnedFirst(shown, starred: pinned) { $0.project.item.id }
+    }
+
     nonisolated static func pickUp(_ rows: [Row], limit: Int = 3) -> [Row] {
         Array(ordered(rows.filter { !$0.session.isDone }).prefix(limit))
     }
@@ -120,10 +127,13 @@ struct PickUpCard: View {
     let model: PickUpModel
     /// The lead's name on a session, for "Everest is working…".
     let leadName: (TaskItem) -> String
+    /// Starred projects, whose sessions come first.
+    var pinned: Set<String> = []
     let open: (PickUpModel.Row) -> Void
     let newSession: () -> Void
 
     var body: some View {
+        let shown = model.shown(pinned: pinned)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Pick up where you left off")
@@ -141,14 +151,14 @@ struct PickUpCard: View {
                 .accessibilityHint("Starts a focus session with your lead")
             }
             VStack(spacing: 0) {
-                ForEach(model.shown) { row in
+                ForEach(shown) { row in
                     Button { open(row) } label: {
                         FocusSessionRow(session: row.session, leadName: leadName(row.session.task), project: row.project.item)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                     }
                     .buttonStyle(.plain)
-                    if row.id != model.shown.last?.id { Divider().overlay(GS.border).padding(.leading, 66) }
+                    if row.id != shown.last?.id { Divider().overlay(GS.border).padding(.leading, 66) }
                 }
             }
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
