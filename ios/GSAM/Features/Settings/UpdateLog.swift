@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 89...89, date: "2026-12-19", headline: "Find in a chat",
+              changes: [
+                  "Tap the magnifying glass in any chat to search it. Matches are highlighted, with arrows to step through them.",
+                  "It finds words in replies, links and file names, and opens long replies that hold a match.",
+                  "Search older messages looks back through up to 500 messages.",
+              ], tags: [.chat], tryIt: .messages),
         Build(builds: 88...88, date: "2026-12-19", headline: "Steadier and lighter",
               changes: [
                   "Checking for new decisions no longer rewrites the app's settings every minute, which caused needless redraws.",
