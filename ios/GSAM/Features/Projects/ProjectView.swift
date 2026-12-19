@@ -324,13 +324,14 @@ struct ProjectView: View {
         return HStack(alignment: .center, spacing: 12) {
             ProjectTile(project: project, size: 40)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // The health pill goes under the name at the largest sizes, so the name never breaks mid-word.
+                GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 8) {
                     Text(project.name)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                         .gsLineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
                     if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
                 }
                 ProjectProgressBar(fraction: progress.total == 0 ? nil : Double(progress.done) / Double(progress.total),

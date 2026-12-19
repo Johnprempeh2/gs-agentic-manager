@@ -44,7 +44,19 @@ struct FocusSessionView: View {
     }
 
     /// The project, the deliverables button and Open or Done, in one slim row.
+    /// Where the project's name would truncate, Deliverables shrinks to its count.
     private var bar: some View {
+        ViewThatFits(in: .horizontal) {
+            barRow(compact: false)
+            barRow(compact: true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 2)
+        .background(GS.background)
+        .animation(reduceMotion ? nil : .snappy, value: model.isDone)
+    }
+
+    private func barRow(compact: Bool) -> some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(Color(projectHex: route.project.item.color)).frame(width: 8, height: 8)
@@ -61,7 +73,7 @@ struct FocusSessionView: View {
             .accessibilityLabel("Project: \(route.project.item.name)")
             Spacer(minLength: 0)
             Button { showsDeliverables = true } label: {
-                Label(model.deliverablesLoading ? "Deliverables" : "Deliverables · \(model.deliverables.count)", systemImage: "shippingbox")
+                Label(deliverablesTitle(compact: compact), systemImage: "shippingbox")
                     .font(GS.font(.caption, .semibold))
                     .lineLimit(1)
                     .fixedSize()
@@ -73,6 +85,7 @@ struct FocusSessionView: View {
             }
             .buttonStyle(.plain)
             .frame(minHeight: 44)
+            .accessibilityLabel(deliverablesTitle(compact: false))
             .accessibilityHint("Shows what this session has made")
             Menu {
                 Picker("Status", selection: Binding(get: { model.isDone }, set: { done in Task { await model.setDone(done) } })) {
@@ -107,10 +120,11 @@ struct FocusSessionView: View {
             .accessibilityLabel("Bring in a task")
             .accessibilityHint("Links another task of the project to this session")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 2)
-        .background(GS.background)
-        .animation(reduceMotion ? nil : .snappy, value: model.isDone)
+    }
+
+    private func deliverablesTitle(compact: Bool) -> String {
+        if model.deliverablesLoading { return compact ? "…" : "Deliverables" }
+        return compact ? "\(model.deliverables.count)" : "Deliverables · \(model.deliverables.count)"
     }
 }
 

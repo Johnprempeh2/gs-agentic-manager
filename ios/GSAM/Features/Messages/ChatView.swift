@@ -159,31 +159,12 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
-                HStack(spacing: 8) {
-                    Avatar(
-                        name: model.conversation.name,
-                        symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
-                            : model.conversation.kind == .group ? "person.2" : nil,
-                        imagePath: model.conversation.avatarPath,
-                        size: 32,
-                        live: model.conversation.isWorking
-                    )
-                    .dynamicTypeSize(.large)
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
-                        if let task = headerTask {
-                            // What it is on: tap to open the task.
-                            Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
-                                subtitleLine.contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(ChatHeader.subtitle(isWorking: true, task: task.task.title))
-                            .accessibilityHint("Opens the task")
-                        } else {
-                            subtitleLine
-                        }
-                    }
+                // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
+                // would truncate drops the gem instead; a long name truncates either way.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { headerAvatar; headerTitle }
+                    headerTitle
+                    HStack(spacing: 8) { headerAvatar; headerTitle }
                 }
                 .accessibilityElement(children: headerTask == nil ? .combine : .contain)
             }
@@ -365,6 +346,36 @@ struct ChatView: View {
 
     /// John's last message, while the agent has not answered it.
     private var awaitingReply: ChatModel.Message? { ReplyStatus.awaiting(model.messages, conversation: model.conversation) }
+
+    private var headerAvatar: some View {
+        Avatar(
+            name: model.conversation.name,
+            symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
+                : model.conversation.kind == .group ? "person.2" : nil,
+            imagePath: model.conversation.avatarPath,
+            size: 32,
+            live: model.conversation.isWorking
+        )
+        .dynamicTypeSize(.large)
+        .accessibilityHidden(true)
+    }
+
+    private var headerTitle: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
+            if let task = headerTask {
+                // What it is on: tap to open the task.
+                Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
+                    subtitleLine.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(ChatHeader.subtitle(isWorking: true, task: task.task.title))
+                .accessibilityHint("Opens the task")
+            } else {
+                subtitleLine
+            }
+        }
+    }
 
     private var leadOffer: Agent? { askAbout?.leadOffer(for: model.conversation) }
 
