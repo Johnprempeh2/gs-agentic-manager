@@ -421,7 +421,11 @@ import {
   WORKTREE_INSTANCE_ROOT_METADATA_KEY,
 } from "./workspace-instance-cleanup.js";
 import { issueService } from "./issues.js";
-import { warnIfRunWorkspaceOwnedByFinishedIssue } from "./foreign-workspace-warning.js";
+import {
+  findFinishedWorkspaceOwner,
+  formatFinishedOwnerWorkspaceFallbackComment,
+  warnIfRunWorkspaceOwnedByFinishedIssue,
+} from "./foreign-workspace-warning.js";
 import { agentTeamService } from "./agent-teams.js";
 import {
   blockRunnerGoalRecovery,
@@ -6234,6 +6238,10 @@ export type ExecutionWorkspaceReuseRequestForIssue = {
   // The issue asked to reuse a workspace that is already archived. The run
   // realizes a fresh workspace instead of failing at setup (GRE-229).
   archivedWorkspaceFallback: boolean;
+  // The issue asked to reuse a workspace that belongs to another task that is
+  // already done or cancelled. The run realizes a fresh workspace and branch
+  // for this issue instead (row 329 part B, GRE-9174).
+  finishedOwnerFallback: boolean;
 };
 
 /**
@@ -6255,6 +6263,7 @@ export function resolveExecutionWorkspaceReuseRequestForIssue(input: {
   existingExecutionWorkspaceStatus?: string | null;
   requestedExistingBranch?: string | null;
   existingExecutionWorkspaceBranchName?: string | null;
+  existingExecutionWorkspaceOwnedByFinishedIssue?: boolean;
 }): ExecutionWorkspaceReuseRequestForIssue {
   const requestedExecutionWorkspaceId = readNonEmptyString(
     input.issueExecutionWorkspaceId,
@@ -6278,13 +6287,20 @@ export function resolveExecutionWorkspaceReuseRequestForIssue(input: {
   // and let the caller rebind the issue and say so once.
   const archivedWorkspaceFallback =
     reuseRequested && input.existingExecutionWorkspaceStatus === "archived";
+  // A finished task's workspace carries that task's branch, so a follow-up
+  // that reused it would ship under the old task's name (GRE-789 on GRE-757).
+  const finishedOwnerFallback =
+    reuseRequested &&
+    !archivedWorkspaceFallback &&
+    input.existingExecutionWorkspaceOwnedByFinishedIssue === true;
   const requestedShouldReuseExisting =
-    reuseRequested && !archivedWorkspaceFallback;
+    reuseRequested && !archivedWorkspaceFallback && !finishedOwnerFallback;
 
   return {
     requestedExecutionWorkspaceId,
     requestedShouldReuseExisting,
     archivedWorkspaceFallback,
+    finishedOwnerFallback,
     existingExecutionWorkspaceAvailable:
       requestedShouldReuseExisting &&
       input.existingExecutionWorkspaceStatus !== null &&
@@ -24479,6 +24495,21 @@ export function heartbeatService(
           bindingId: persistedNativeExecutionWorkspaceId,
           persistedWorkspaceFound: existingExecutionWorkspace !== null,
         });
+      // Row 329 part B: a workspace owned by another task that is done or
+      // cancelled is not reused. A native recovery run must resume in its
+      // persisted workspace, and a projectless issue has no project to make a
+      // fresh worktree from, so both keep it and get the part A warning.
+      const finishedWorkspaceOwner =
+        issueId &&
+        existingExecutionWorkspace &&
+        !nativeRecoveryExecutionWorkspaceId &&
+        (issueRef?.projectId || issueRef?.projectWorkspaceId)
+          ? await findFinishedWorkspaceOwner(db, {
+              companyId: agent.companyId,
+              issueId,
+              workspace: existingExecutionWorkspace,
+            })
+          : null;
       const workspaceReuseRequest =
         resolveExecutionWorkspaceReuseRequestForIssue({
           issueExecutionWorkspaceId: requestedExecutionWorkspaceId,
@@ -24487,7 +24518,13 @@ export function heartbeatService(
             : (issueRef?.executionWorkspacePreference ?? null),
           existingExecutionWorkspaceStatus:
             existingExecutionWorkspace?.status ?? null,
+          existingExecutionWorkspaceOwnedByFinishedIssue:
+            finishedWorkspaceOwner !== null,
         });
+      const finishedOwnerFallback =
+        workspaceReuseRequest.finishedOwnerFallback && finishedWorkspaceOwner
+          ? finishedWorkspaceOwner
+          : null;
       // A native recovery run resumes a provider session inside the persisted
       // workspace, so it keeps failing loudly on an archived binding rather than
       // resuming in a different directory.
@@ -25356,6 +25393,7 @@ export function heartbeatService(
                 companyId: agent.companyId,
               },
               recordedBranchOwnership:
+                !finishedOwnerFallback &&
                 existingExecutionWorkspace?.status !== "archived" &&
                 existingExecutionWorkspace?.branchName
                   ? {
@@ -25699,8 +25737,33 @@ export function heartbeatService(
           { authorType: "system" },
         );
       }
-      // Row 329 part A: warn once when the workspace belongs to another task
-      // that is already finished. Warning only; the run keeps this workspace.
+      // Same for a workspace that belonged to a finished task: the issue is
+      // now bound to its own fresh workspace, so this is said once.
+      if (
+        finishedOwnerFallback &&
+        issueId &&
+        persistedExecutionWorkspace &&
+        issueExecutionWorkspaceIdForRun === persistedExecutionWorkspace.id
+      ) {
+        await issuesSvc.addComment(
+          issueId,
+          formatFinishedOwnerWorkspaceFallbackComment({
+            owner: finishedOwnerFallback,
+            workspace: persistedExecutionWorkspace,
+          }),
+          { runId: run.id },
+          { authorType: "system" },
+        );
+        await appendRunEvent(run, {
+          eventType: "workspace.finished_owner_fallback",
+          stream: "system",
+          level: "info",
+          message: `Left ${finishedOwnerFallback.ownerIdentifier ?? finishedOwnerFallback.ownerIssueId}'s workspace (${finishedOwnerFallback.ownerStatus}); using fresh workspace ${persistedExecutionWorkspace.id}`,
+          payload: { ...finishedOwnerFallback, freshWorkspaceId: persistedExecutionWorkspace.id },
+        });
+      }
+      // Row 329 part A: warn once when the workspace still belongs to another
+      // finished task, for any case part B above does not cover.
       if (issueId && persistedExecutionWorkspace) {
         try {
           const foreignOwner = await warnIfRunWorkspaceOwnedByFinishedIssue(db, {

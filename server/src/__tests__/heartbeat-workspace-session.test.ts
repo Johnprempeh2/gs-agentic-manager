@@ -1724,6 +1724,7 @@ describe("effective run execution workspace config freshness", () => {
       requestedShouldReuseExisting: true,
       existingExecutionWorkspaceAvailable: false,
       archivedWorkspaceFallback: false,
+      finishedOwnerFallback: false,
     });
 
     const metadata = buildWorkspaceConfigMetadata();
@@ -1749,6 +1750,28 @@ describe("effective run execution workspace config freshness", () => {
     expect(realizeWorkspace).not.toHaveBeenCalled();
   });
 
+  it("does not reuse a workspace whose owning task is finished (GRE-9174)", () => {
+    expect(resolveExecutionWorkspaceReuseRequestForIssue({
+      issueExecutionWorkspaceId: "workspace-of-done-task",
+      issueExecutionWorkspacePreference: "reuse_existing",
+      existingExecutionWorkspaceStatus: "idle",
+      existingExecutionWorkspaceOwnedByFinishedIssue: true,
+    })).toEqual({
+      requestedExecutionWorkspaceId: "workspace-of-done-task",
+      requestedShouldReuseExisting: false,
+      existingExecutionWorkspaceAvailable: false,
+      archivedWorkspaceFallback: false,
+      finishedOwnerFallback: true,
+    });
+    // An archived workspace keeps its own fallback and message.
+    expect(resolveExecutionWorkspaceReuseRequestForIssue({
+      issueExecutionWorkspaceId: "workspace-of-done-task",
+      issueExecutionWorkspacePreference: "reuse_existing",
+      existingExecutionWorkspaceStatus: "archived",
+      existingExecutionWorkspaceOwnedByFinishedIssue: true,
+    })).toMatchObject({ archivedWorkspaceFallback: true, finishedOwnerFallback: false });
+  });
+
   it("falls back to a fresh workspace when the inherited workspace is archived (GRE-229)", async () => {
     const reuseRequest = resolveExecutionWorkspaceReuseRequestForIssue({
       issueExecutionWorkspaceId: "workspace-old",
@@ -1761,6 +1784,7 @@ describe("effective run execution workspace config freshness", () => {
       requestedShouldReuseExisting: false,
       existingExecutionWorkspaceAvailable: false,
       archivedWorkspaceFallback: true,
+      finishedOwnerFallback: false,
     });
 
     const decision = resolveExecutionWorkspaceConfigFreshness({
@@ -1825,6 +1849,7 @@ describe("effective run execution workspace config freshness", () => {
         requestedShouldReuseExisting: false,
         existingExecutionWorkspaceAvailable: false,
         archivedWorkspaceFallback: false,
+        finishedOwnerFallback: false,
       });
 
       const metadata = buildWorkspaceConfigMetadata();
@@ -1864,6 +1889,7 @@ describe("effective run execution workspace config freshness", () => {
       requestedShouldReuseExisting: true,
       existingExecutionWorkspaceAvailable: true,
       archivedWorkspaceFallback: false,
+      finishedOwnerFallback: false,
     });
   });
 
