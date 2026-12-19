@@ -36,9 +36,10 @@ import UIKit
 /// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -106,6 +107,9 @@ struct DemoMode {
     /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
     nonisolated(unsafe) static var opensTriage = false
     nonisolated(unsafe) static var opensAnswer = false
+    /// Today's account button opens Settings, once, on these pages.
+    nonisolated(unsafe) static var opensSettings = false
+    nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
 
     let screen: Screen
 
@@ -132,6 +136,7 @@ struct DemoMode {
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
+        case .settings, .connectors, .connectorDetail, .updatelog: .today
         case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
@@ -148,6 +153,13 @@ struct DemoMode {
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog].contains(screen)
+        Self.settingsPage = switch screen {
+        case .connectors: [.connectors]
+        case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
+        case .updatelog: [.updateLog]
+        default: nil
+        }
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -237,6 +249,9 @@ struct DemoTransport: HTTPTransport {
         }
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
