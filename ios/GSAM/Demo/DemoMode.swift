@@ -28,10 +28,11 @@ import UIKit
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
+/// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -59,6 +60,9 @@ struct DemoMode {
     nonisolated(unsafe) static var chatDraft: String?
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
+    /// Tasks opens this task once it loads; with `opensTaskEdit`, its Edit sheet too.
+    nonisolated(unsafe) static var opensTask: String?
+    nonisolated(unsafe) static var opensTaskEdit = false
     /// Today starts playing the briefing.
     nonisolated(unsafe) static var playsBriefing = false
     nonisolated(unsafe) static var opensLastTourCard = false
@@ -108,7 +112,7 @@ struct DemoMode {
         switch screen {
         case .blocked: .tasks
         case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
-        case .tasks, .board, .newTask: .tasks
+        case .tasks, .board, .newTask, .taskdetail, .taskedit: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
@@ -138,6 +142,8 @@ struct DemoMode {
         Self.showsChatPresence = screen == .chat
         Self.chatDraft = screen == .chat ? UserDefaults.standard.string(forKey: "GSAMDraft") : nil
         Self.opensNewTask = screen == .newTask
+        Self.opensTask = screen == .taskdetail || screen == .taskedit ? "t1" : nil
+        Self.opensTaskEdit = screen == .taskedit
         // Board for the board screen; the list everywhere else.
         UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)
         Self.playsBriefing = screen == .briefing
@@ -211,6 +217,9 @@ struct DemoTransport: HTTPTransport {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let data = DemoTaskHub.response(path: path, method: request.httpMethod ?? "GET", body: request.httpBody) {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasPrefix("/api/attachments/img") {
