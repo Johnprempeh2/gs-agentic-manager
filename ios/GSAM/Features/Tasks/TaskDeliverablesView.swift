@@ -11,6 +11,8 @@ struct TaskDeliverablesSection: View {
     @Environment(\.gsamClient) private var client
     @Environment(\.openURL) private var openURL
     @State private var quickLook: URL?
+    /// HTML deliverables open in the safe HTML viewer (no scripts, own folder only).
+    @State private var htmlFile: ChatAttachment?
     @State private var document: TaskDocument?
     @State private var reviewing: WSDeliverable?
     @State private var opening: String?
@@ -32,6 +34,7 @@ struct TaskDeliverablesSection: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
         .id(Self.anchor)
         .quickLookPreview($quickLook)
+        .filePreview(item: $htmlFile)
         .sheet(item: $document) { TaskDocumentSheet(document: $0, issueId: model.issueId, client: model.session.client) }
         .fullScreenCover(item: $reviewing) { deliverable in
             ReviewView(model: ReviewModel(company: company, deliverable: deliverable, session: model.session, onSessionEnded: model.onSessionEnded))
@@ -169,10 +172,14 @@ struct TaskDeliverablesSection: View {
         }
     }
 
-    /// Downloads the file with the sign-in and opens it in Quick Look.
-    /// HTML preview: use FilePreview when merged. Until then Quick Look renders HTML.
+    /// Downloads the file with the sign-in and opens it in Quick Look;
+    /// HTML goes to the safe HTML viewer instead.
     private func preview(_ item: TaskDeliverable) {
         guard let path = item.filePath else { return }
+        if item.fileType?.conforms(to: .html) == true {
+            htmlFile = ChatAttachment(id: item.id, issueCommentId: nil, contentType: "text/html", byteSize: nil, originalFilename: item.title, contentPath: path)
+            return
+        }
         load(item) { () -> URL? in
             guard let client else { return nil }
             let data = try await client.imageData(path: path)
