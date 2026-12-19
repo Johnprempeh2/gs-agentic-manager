@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 92...92, date: "2026-12-19", headline: "Today puts your work first",
+              changes: [
+                  "Today opens on what needs you, the sessions to pick up and your meetings.",
+                  "Your briefing is one row, and your agents' activity folds into a \u{201C}Your team today\u{201D} line you can open.",
+                  "Decisions and sessions from pinned projects come first.",
+              ], tags: [.today], tryIt: .today),
         Build(builds: 91...91, date: "2026-12-19", headline: "Pick up where you left off",
               changes: [
                   "Today shows your most recent open focus sessions, with what your lead said last.",

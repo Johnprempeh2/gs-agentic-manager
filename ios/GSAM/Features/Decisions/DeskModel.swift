@@ -71,6 +71,13 @@ enum DeskFilter {
         }
     }
 
+    /// Items in starred projects first, each group in the order it came.
+    static func pinnedFirst<T>(_ items: [T], starred: Set<String>, project: (T) -> String?) -> [T] {
+        guard !starred.isEmpty else { return items }
+        let marks = items.map { project($0).map(starred.contains) ?? false }
+        return zip(items, marks).filter { $0.1 }.map(\.0) + zip(items, marks).filter { !$0.1 }.map(\.0)
+    }
+
     /// Every company's deliverables in one list, newest first.
     static func newestFirst(_ links: [WSLink<WSDeliverable>]) -> [WSLink<WSDeliverable>] {
         links.sorted { ($0.item.updatedAt ?? .distantPast) > ($1.item.updatedAt ?? .distantPast) }

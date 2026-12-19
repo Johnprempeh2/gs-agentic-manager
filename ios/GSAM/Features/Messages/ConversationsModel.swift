@@ -70,6 +70,9 @@ final class ConversationsModel: FreshLoading {
     /// People to message, per company, once New message asks for them.
     private(set) var people: [CompanyPeople] = []
     private(set) var pins = ChatPins()
+    /// Projects the reader starred (the website's stars, Desk's pins), from the
+    /// same memberships call as the agent pins; Today puts their work first.
+    private(set) var starredProjects: Set<String> = []
     /// A pin that did not save, for an alert.
     var pinError: String?
     var search = ""
@@ -122,13 +125,13 @@ final class ConversationsModel: FreshLoading {
         do {
             // Pins are extra: a server without them still lists every chat.
             async let layout = try? client.sidebarLayout()
-            let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent], [String]).self) { group in
+            let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent], [String], [String]).self) { group in
                 for (index, company) in companies.enumerated() {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
                         async let agentChats = client.agentChats(companyId: company.id)
                         async let teamChats = client.teamChats(companyId: company.id)
-                        async let starred = (try? client.starredAgentIds(companyId: company.id)) ?? []
+                        async let stars = (try? client.stars(companyId: company.id)) ?? (agents: [], projects: [])
                         // Chats named after a task ("GRE-4241") show its title: one list call, cached.
                         let refs = Set(try await teamChats.compactMap { ChatName.taskReference($0.title, prefix: company.issuePrefix)?.id })
                         let rows = try await Self.build(
@@ -138,12 +141,12 @@ final class ConversationsModel: FreshLoading {
                             teamChats: teamChats,
                             me: me,
                             titles: refs.isEmpty ? [:] : client.taskTitles(refs),
-                            starred: Set(await starred)
+                            starred: Set(await stars.agents)
                         )
-                        return (index, rows, try await agents, await starred)
+                        return (index, rows, try await agents, await stars.agents, await stars.projects)
                     }
                 }
-                var results: [(Int, [Conversation], [Agent], [String])] = []
+                var results: [(Int, [Conversation], [Agent], [String], [String])] = []
                 for try await result in group { results.append(result) }
                 return results.sorted { $0.0 < $1.0 }
             }
@@ -151,6 +154,7 @@ final class ConversationsModel: FreshLoading {
                 CompanyAgents(company: companies[result.0], agents: result.2.filter { $0.status != "terminated" })
             }
             pins.starred = perCompany.flatMap { $0.3.map { "agent:\($0)" } }
+            starredProjects = Set(perCompany.flatMap(\.4))
             pins.chats = (await layout)?.pinnedChats ?? []
             state = .loaded(pins.arrange(perCompany.flatMap(\.1)))
             freshness.mark()
