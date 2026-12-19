@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 93...93, date: "2026-12-19", headline: "Tidier on small phones",
+              changes: [
+                  "A focus session's project and Deliverables fit on the smallest phones, even at larger text sizes.",
+                  "Chat headers show the agent's full name on small phones.",
+                  "Project names no longer break in the middle of a word at larger text sizes.",
+              ], tags: [.accessibility, .chat], tryIt: nil),
         Build(builds: 92...92, date: "2026-12-19", headline: "Today puts your work first",
               changes: [
                   "Today opens on what needs you, the sessions to pick up and your meetings.",
