@@ -65,7 +65,8 @@
 # --watch prints only the watched PRs that are not merged yet ("#<PR> <state>
 # opened <YYYY-MM-DD> <N>d <date> <reason> -- <title>"), read with `gh pr view`
 # (read-only), and a "MERGED" line for each one merged but still in the file.
-# Then "Watch over 7 days: N, oldest X days" (open PRs opened more than 7 days
+# A PR closed without merge gets "CLOSED #<PR> -- remove the line" instead and
+# counts only in "Watch closed: N" (GRE-9307). Then "Watch over 7 days: N, oldest X days" (open PRs opened more than 7 days
 # before --today) for the daily note, and "To Beacon (no decision yet): #<PR> ..."
 # for those with no "decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task>" line
 # in doc/upstream-watch.txt. Send each to Beacon once, then add that line.
@@ -366,7 +367,7 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
     echo $((era * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468))
   }
   today_n="$(day_number "$TODAY")"
-  lines=() merged=() over=0 oldest=0 to_beacon=()
+  lines=() merged=() closed=() over=0 oldest=0 to_beacon=()
   while read -r pr since reason; do
     [ -n "$pr" ] || continue
     if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,createdAt,title --jq '.state + " " + .createdAt + " " + .title' 2>/dev/null)"; then
@@ -377,6 +378,10 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
     opened="${info%% *}" title="${info#* }"
     if [ "$state" = "MERGED" ]; then
       merged+=("MERGED #$pr $since $reason -- in the pending list; remove the line when taken or skipped")
+      continue
+    fi
+    if [ "$state" = "CLOSED" ]; then
+      closed+=("CLOSED #$pr -- remove the line")
       continue
     fi
     age="" mark=""
@@ -402,6 +407,8 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
   echo "## Watch (${#lines[@]} not merged)"
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
   [ "${#merged[@]}" -eq 0 ] || printf '%s\n' "${merged[@]}"
+  [ "${#closed[@]}" -eq 0 ] || printf '%s\n' "${closed[@]}"
+  echo "Watch closed: ${#closed[@]}"
   if [ "$over" -eq 0 ]; then
     echo "Watch over 7 days: 0"
   else

@@ -56,6 +56,7 @@ test("--watch lists watched PRs not merged yet and changes nothing", () => {
         "#23161 OPEN opened 2026-11-28 9d 2026-11-29 own sandbox settings -- fix(agents): keep agents from changing their own settings  [to Beacon]",
         "#23169 OPEN opened 2026-11-30 7d 2026-11-30 mismatched projectId -- fix(tool-gateway): reject mismatched projectId",
         "MERGED #5 2026-11-01 merged one -- in the pending list; remove the line when taken or skipped",
+        "Watch closed: 0",
         "Watch over 7 days: 1, oldest 9 days",
         "To Beacon (no decision yet): #23161",
         "",
@@ -134,7 +135,7 @@ test("--watch-diff keys decided lines by PR number: a later decision here replac
   }
 });
 
-test("--watch counts open PRs over 7 days and does not send a decided one to Beacon again", () => {
+test("--watch counts open PRs over 7 days, lists CLOSED ones apart, and does not send a decided one to Beacon again", () => {
   const { dir } = fixture();
   try {
     writeFileSync(
@@ -169,11 +170,12 @@ test("--watch counts open PRs over 7 days and does not send a decided one to Bea
     assert.equal(
       r.stdout,
       [
-        "## Watch (4 not merged)",
+        "## Watch (3 not merged)",
         "#101 OPEN opened 2026-11-08 30d 2026-11-20 decided long ago -- fix: decided long ago  [decided: wait 2026-12-05 GRE-2]",
         "#102 OPEN opened 2026-11-30 8d 2026-11-20 not decided -- fix: not decided  [to Beacon]",
         "#103 OPEN opened 2026-12-01 7d 2026-12-01 young -- fix: young",
-        "#104 CLOSED opened 2026-11-01 37d 2026-11-20 closed upstream -- fix: closed upstream",
+        "CLOSED #104 -- remove the line",
+        "Watch closed: 1",
         "Watch over 7 days: 2, oldest 30 days",
         "To Beacon (no decision yet): #102",
         "",
@@ -186,6 +188,8 @@ test("--watch counts open PRs over 7 days and does not send a decided one to Bea
       encoding: "utf8",
     });
     assert.match(none.stdout, /\nWatch over 7 days: 0\n$/);
+    assert.match(none.stdout, /^## Watch \(3 not merged\)\n/);
+    assert.match(none.stdout, /\nCLOSED #104 -- remove the line\nWatch closed: 1\n/);
     assert.doesNotMatch(none.stdout, /To Beacon/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
