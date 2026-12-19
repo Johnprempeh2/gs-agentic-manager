@@ -65,6 +65,8 @@ final class ChatActionsModel {
     nonisolated static func belongs(_ decision: CompanyDecision, to conversation: Conversation) -> Bool {
         let card = decision.card
         guard decision.company.id == conversation.company.id, card.atDesk == nil else { return false }
+        // A focus session (or a project) keeps to its own tasks, not everything its agent asks.
+        if let scope = conversation.scopeTaskIds { return ProjectFocus.touches(decision, scope) }
         if let issue = conversation.issueId {
             if card.task?.id == issue { return true }
             if (card.items ?? []).contains(where: { $0.relatedIssue?.id == issue || $0.subject.metadata?.issueId == issue }) { return true }

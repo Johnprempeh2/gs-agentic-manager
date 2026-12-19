@@ -65,6 +65,9 @@ extension WSDeliverable {
         return PreviewFiles.folder.appending(path: flat(id)).appending(path: flat(name))
     }
 
+    /// A file or a live site opens on the review screen; anything else as its task.
+    var opensOnReview: Bool { url != nil || openPath?.hasPrefix("/api/") == true }
+
     func matches(_ query: String) -> Bool {
         query.isEmpty
             || title.localizedCaseInsensitiveContains(query)
@@ -153,7 +156,7 @@ struct WSDeliverablesView: View {
     /// A file or site opens on the review screen; anything else as its task.
     private func open(_ target: WSLink<WSDeliverable>) {
         let item = target.item
-        if item.url != nil || item.openPath?.hasPrefix("/api/") == true {
+        if item.opensOnReview {
             reviewing = target
         } else if let issue = item.issue {
             Task { try? await session.client.wsMarkDeliverableOpened(companyId: target.company.id, id: item.id) }

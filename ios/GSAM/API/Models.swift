@@ -319,10 +319,17 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
             var images: [ImageRef]? = nil
             var deliverables: [DeliverableRef]? = nil
         }
+        /// The task's project (`AttentionProjectRef`); older servers leave it out.
+        struct ProjectRef: Decodable, Equatable, Hashable, Sendable {
+            let id: String
+            let name: String
+            var color: String? = nil
+        }
         let sourceKind: String
         let subject: ItemSubject
         let relatedIssue: Related?
         var detail: Detail? = nil
+        var project: ProjectRef? = nil
     }
 }
 
@@ -361,7 +368,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let executionRunId: String?
     let updatedAt: Date
     let lastActivityAt: Date?
-    let isUnreadForMe: Bool?
+    var isUnreadForMe: Bool?
     /// When it was marked done; nil on servers that leave it out.
     var completedAt: Date? = nil
     /// A plan action's deadline, "YYYY-MM-DD"; most tasks have none.
@@ -369,6 +376,9 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Its project and parent task; the compact list sends both.
     var projectId: String? = nil
     var parentId: String? = nil
+    /// Who made it and how: a focus session is a top-level task John made himself.
+    var createdByUserId: String? = nil
+    var originKind: String? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
 }

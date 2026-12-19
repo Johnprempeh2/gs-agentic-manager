@@ -37,7 +37,7 @@ import Testing
     }
 
     @Test func quickActionsNameTheLeadElseYourLead() {
-        #expect(QuickAction.items(lead: "Everest").map(\.localizedTitle) == ["Ask Everest", "Your briefing", "Decisions", "New task"])
+        #expect(QuickAction.items(lead: "Everest").map(\.localizedTitle) == ["Ask Everest", "Your briefing", "Desk", "New task"])
         #expect(QuickAction.items(lead: nil).first?.localizedTitle == "Ask your lead")
     }
 

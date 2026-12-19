@@ -29,11 +29,15 @@ import UserNotifications
 /// `report` opens it on the type picker; `reportagent` on Agent behaviour about Mica;
 /// `reportcustomer` on an app problem from a customer's company, bound for Greatstone by email.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
-/// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
+/// `desk` opens Desk with project chips over the decisions (Innovation Day pinned); `deskdeliverables` opens its Deliverables.
+/// Add `-GSAM.desk.project.c1 pr1` to open it filtered to Innovation Day.
+/// `triage` opens Desk's decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
 /// `projectslist`, `project` and `taskmap` are Projects: the list, Innovation Day, and its task map on what holds it up (a standalone host).
+/// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
+/// `focussession` opens the opening-deck session with its thread and two deliverables.
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
@@ -47,7 +51,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -75,6 +79,8 @@ struct DemoMode {
     nonisolated(unsafe) static var showsChatPresence = false
     /// The chat opens with this typed in the composer (`-GSAMDraft "…"`), once.
     nonisolated(unsafe) static var chatDraft: String?
+    /// The chat opens with Find showing these words (`chatfind`, `chatfindolder`).
+    nonisolated(unsafe) static var chatFind: String?
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
     /// Tasks opens this task once it loads; with `opensTaskEdit`, its Edit sheet too.
@@ -116,6 +122,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensReport: Screen?
     /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
     nonisolated(unsafe) static var opensTriage = false
+    /// Desk opens on Deliverables.
+    nonisolated(unsafe) static var opensDeskDeliverables = false
     nonisolated(unsafe) static var opensAnswer = false
     /// Today's account button opens Settings, once, on these pages.
     nonisolated(unsafe) static var opensSettings = false
@@ -158,7 +166,7 @@ struct DemoMode {
     var tab: HomeView.Tab {
         if let raw = UserDefaults.standard.string(forKey: "GSAMTab"), let tab = HomeView.Tab(rawValue: raw) { return tab }
         return switch screen {
-        case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
+        case .decisions, .explain, .triage, .answer, .answerlist, .desk, .deskdeliverables: .needsYou
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
@@ -172,12 +180,16 @@ struct DemoMode {
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
         Self.opensNewMessage = screen == .newmessage
-        Self.opensAgentChat = DemoReplyStatus.covers(screen) ? "ag2" : nil
+        Self.opensAgentChat = DemoReplyStatus.covers(screen) ? "ag2" : DemoChatFind.covers(screen) ? "ag1" : nil
+        Self.chatFind = DemoChatFind.term(screen)
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
+        Self.opensDeskDeliverables = screen == .deskdeliverables
+        // Desk starts on All unless `-GSAM.desk.project.c1` says otherwise.
+        UserDefaults.standard.removeObject(forKey: DeskModel.selectionKey("c1"))
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
         Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
@@ -319,7 +331,13 @@ struct DemoTransport: HTTPTransport {
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let data = DemoChatFind.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoReplyStatus.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoDesk.covers(screen), let data = DemoDesk.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {

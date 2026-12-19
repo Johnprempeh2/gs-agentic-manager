@@ -5,7 +5,7 @@ import Testing
 /// APP-23: the new tab bar, where links land, and the Calendar tab's maths and layers.
 @Suite struct NavigationTests {
     @Test func tabsAreTodayMessagesDecisionsCalendarProjects() {
-        #expect(HomeView.Tab.allCases.map(\.title) == ["Today", "Messages", "Decisions", "Calendar", "Projects"])
+        #expect(HomeView.Tab.allCases.map(\.title) == ["Today", "Messages", "Desk", "Calendar", "Projects"])
         #expect(HomeView.Tab.allCases.last == .projects)
     }
 

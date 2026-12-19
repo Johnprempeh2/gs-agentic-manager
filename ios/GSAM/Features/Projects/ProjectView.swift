@@ -1,14 +1,21 @@
 import SwiftUI
 
-/// A project's tasks, deliverables and pins.
+/// A project led by John's own work: his focus sessions, what they have made,
+/// what needs him, and, folded away, the agents' background tasks.
 @MainActor
 @Observable
 final class ProjectModel {
     private(set) var state: LoadState<[TaskRow]> = .loading
     private(set) var agents: [Agent] = []
+    /// Every task of the project, as loaded.
+    private(set) var tasks: [TaskItem] = []
+    private(set) var sessions: [FocusSession] = []
     private(set) var deliverables: [UpcomingDeliverable] = []
     private(set) var deliverablesLoading = true
     private(set) var deliverablesProblem: String?
+    /// This project's cards, through the chat's decision path (Undo, Face ID, sheets).
+    private(set) var needsYou: ChatActionsModel?
+    private(set) var creating = false
     var actionError: String?
 
     @ObservationIgnored let link: WSLink<WSProject>
@@ -21,10 +28,16 @@ final class ProjectModel {
         self.onSessionEnded = onSessionEnded
     }
 
+    private var me: String { session.account.userId }
+
     var rows: [TaskRow] {
         guard case let .loaded(rows) = state else { return [] }
         return rows
     }
+
+    /// The agents' tasks: everything but John's sessions.
+    var backgroundRows: [TaskRow] { rows.filter { !ProjectFocus.isSession($0.task, me: me) } }
+    var backgroundCount: Int { ProjectFocus.backgroundCount(tasks, me: me) }
 
     var names: [String: String] {
         var names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -32,7 +45,8 @@ final class ProjectModel {
         return names
     }
 
-    var lead: Agent? { agents.first { $0.id == link.item.leadAgentId } }
+    /// Who sessions start with: the company's lead, found by role.
+    var lead: Agent? { agents.lead(preferring: link.company.defaultChatAgentId) }
 
     /// Done over total from the tasks once loaded, else the list's counts.
     var progress: TaskMap.Progress {
@@ -56,9 +70,9 @@ final class ProjectModel {
 
     static let statusOrder = ["in_progress", "in_review", "blocked", "todo", "backlog", "done", "cancelled"]
 
-    /// Tasks by status, in working order.
+    /// Background tasks by status, in working order.
     var groups: [(status: String, rows: [TaskRow])] {
-        let byStatus = Dictionary(grouping: rows, by: \.task.status)
+        let byStatus = Dictionary(grouping: backgroundRows, by: \.task.status)
         return Self.statusOrder.compactMap { status in byStatus[status].map { (status, $0) } }
     }
 
@@ -71,13 +85,23 @@ final class ProjectModel {
         do {
             async let items = client.wsProjectTasks(companyId: company.id, projectId: link.item.id)
             async let team = client.agents(companyId: company.id)
-            let (tasks, loadedAgents) = try await (items, team)
+            let (loaded, loadedAgents) = try await (items, team)
             agents = loadedAgents
-            let rows = tasks
+            tasks = loaded
+            let rows = loaded
                 .map { TaskRow(company: company, task: $0, agents: loadedAgents, account: session.account) }
                 .sorted { $0.task.activityAt > $1.task.activityAt }
             state = .loaded(rows)
-            await loadDeliverables(tasks)
+            let known = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            sessions = ProjectFocus.ordered(loaded.filter { ProjectFocus.isSession($0, me: me) }.map { task in
+                var row = known[task.id] ?? FocusSession(task: task)
+                row.task = task
+                return row
+            })
+            async let previews: Void = loadPreviews()
+            async let made: Void = loadDeliverables()
+            async let cards: Void = loadDecisions()
+            _ = await (previews, made, cards)
         } catch is CancellationError {
         } catch GSAMError.signedOut {
             onSessionEnded()
@@ -86,11 +110,108 @@ final class ProjectModel {
         }
     }
 
-    private func loadDeliverables(_ tasks: [TaskItem]) async {
-        let result = await ProjectDeliverables.load(ProjectDeliverables.sources(tasks), session: session, onSessionEnded: onSessionEnded)
-        deliverables = result.entries
+    /// Each session's last message, for its row. A failure leaves the row without one.
+    private func loadPreviews() async {
+        let client = session.client
+        // ponytail: one comments call per session, newest 12 only; a project with more shows the rest without a preview.
+        let ids = sessions.prefix(12).map(\.id)
+        let latest = await withTaskGroup(of: (String, ChatComment?).self) { group in
+            for id in ids { group.addTask { (id, try? await client.comments(issueId: id, limit: 1).first) } }
+            var out: [String: ChatComment] = [:]
+            for await (id, comment) in group { if let comment { out[id] = comment } }
+            return out
+        }
+        sessions = ProjectFocus.ordered(sessions.map { row in
+            guard let comment = latest[row.id], comment.deletedAt == nil else { return row }
+            var row = row
+            row.lastMessage = comment.body
+            row.lastMessageAt = comment.createdAt
+            row.lastMessageFromMe = comment.authorType == "user" && comment.authorUserId == me
+            return row
+        })
+    }
+
+    /// The sessions' deliverables (theirs and their sub-tasks') first, then
+    /// the background tasks most likely to bring one. Newest first.
+    private func loadDeliverables() async {
+        var sources: [TaskItem] = []
+        var seen = Set<String>()
+        for row in sessions { for task in [row.task] + ProjectFocus.descendants(of: row.id, in: tasks) where seen.insert(task.id).inserted { sources.append(task) } }
+        sources += ProjectDeliverables.sources(tasks.filter { !seen.contains($0.id) })
+        // ponytail: 16 tasks at most (3 calls each); a bigger project's oldest work goes uncounted.
+        let result = await ProjectDeliverables.load(Array(sources.prefix(16)), session: session, onSessionEnded: onSessionEnded)
+        deliverables = result.entries.sorted { ($0.item.date ?? .distantPast) > ($1.item.date ?? .distantPast) }
         deliverablesProblem = result.problem
         deliverablesLoading = false
+        sessions = sessions.map { row in
+            var row = row
+            let scope = Set([row.id] + ProjectFocus.descendants(of: row.id, in: tasks).map(\.id))
+            row.deliverables = deliverables.filter { scope.contains($0.task.id) }.count
+            return row
+        }
+    }
+
+    private func loadDecisions() async {
+        let scope = Set(tasks.map(\.id))
+        if needsYou == nil {
+            let project = Conversation(
+                id: "project:\(link.item.id)", kind: .group, company: link.company, name: link.item.name, agentId: nil,
+                issueId: nil, lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false,
+                names: names, scopeTaskIds: scope
+            )
+            needsYou = ChatActionsModel(session: session, conversation: project, onSessionEnded: onSessionEnded)
+        }
+        needsYou?.conversation.scopeTaskIds = scope
+        await needsYou?.decisions.load()
+    }
+
+    /// What opens a session.
+    func route(for task: TaskItem, draft: String = "") -> FocusRoute {
+        let leadId = task.assigneeAgentId ?? lead?.id
+        return FocusRoute(project: link, session: task, leadId: leadId,
+                          leadAvatar: agents.first { $0.id == leadId }?.avatarPath,
+                          names: names, tasks: tasks, draft: draft)
+    }
+
+    /// Makes the session (the task, handed to the lead) and sends John's words
+    /// as its first message. If only the message fails, the session opens with
+    /// the words back in the composer.
+    func startSession(_ text: String) async -> FocusRoute? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, !creating else { return nil }
+        guard let lead else {
+            actionError = "This company has no lead agent to work with yet."
+            return nil
+        }
+        creating = true
+        defer { creating = false }
+        let client = session.client
+        do {
+            let created = try await client.createFocusTask(companyId: link.company.id, projectId: link.item.id, leadId: lead.id, text: words)
+            var task = TaskItem.stub(id: created.id, companyId: link.company.id, identifier: created.identifier,
+                                     title: created.title, status: "todo", agentId: lead.id)
+            task.projectId = link.item.id
+            task.createdByUserId = me
+            let sent = (try? await client.postComment(issueId: created.id, body: words, clientRequestId: UUID().uuidString)) != nil
+            var row = FocusSession(task: task)
+            if sent { (row.lastMessage, row.lastMessageAt, row.lastMessageFromMe) = (words, Date(), true) }
+            if !tasks.contains(where: { $0.id == task.id }) {
+                tasks.insert(task, at: 0)
+                sessions = ProjectFocus.ordered([row] + sessions)
+            }
+            return route(for: task, draft: sent ? "" : words)
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            actionError = "Could not start the session. \(error.localizedDescription)"
+        }
+        return nil
+    }
+
+    /// Opening a session reads it.
+    func markRead(_ id: String) {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        sessions[index].task.isUnreadForMe = false
     }
 
     /// Changes at once; a refusal puts it back and says why.
@@ -115,16 +236,23 @@ final class ProjectModel {
     }
 }
 
-/// A project: its header, what is due, pinned tasks, then every task by
-/// status. The Task map button opens the tree.
+/// A project: a slim header, then John's focus sessions and a field to start
+/// one, what they have made, what needs him, and, folded, the agents'
+/// background tasks with the Task map and pins.
 struct ProjectView: View {
     let link: WSLink<WSProject>
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: ProjectModel
     @State private var showsDone = false
+    @State private var showsBackground = false
+    @State private var newSession = ""
+    @FocusState private var newSessionFocused: Bool
     /// A task whose own map is open.
     @State private var mapTask: TaskRow?
+    /// The session open now.
+    @State private var opened: FocusRoute?
+    @State private var link_: AppLink?
     private let pins = TaskPins.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -136,17 +264,29 @@ struct ProjectView: View {
     }
 
     private var project: WSProject { link.item }
+    static let backgroundAnchor = "project-background"
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
             header.listRowBackground(GS.background).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
-            NavigationLink(value: ProjectRoute.map(.project(link))) { mapButton }
-                .gsHidesDisclosure()
-                .listRowBackground(GS.background).listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
+            sessionsSection
+            newSessionSection
             deliverablesSection
-            tasksSections
+            needsYouSection
+            backgroundSection
+        }
+        #if DEBUG
+        .task {
+            if DemoProjects.opensBackground {
+                DemoProjects.opensBackground = false
+                showsBackground = true
+                try? await Task.sleep(for: .seconds(4))
+                proxy.scrollTo(Self.backgroundAnchor, anchor: .top)
+            }
+        }
+        #endif
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -155,10 +295,21 @@ struct ProjectView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task { await model.load() }
+        .task {
+            #if DEBUG
+            if let draft = DemoProjects.newSessionDraft { DemoProjects.newSessionDraft = nil; newSession = draft; newSessionFocused = true }
+            #endif
+        }
         .navigationDestination(item: $mapTask) { row in
             TaskTreeView(source: .task(company: row.company, id: row.id, title: row.task.title), session: session, onSessionEnded: onSessionEnded)
         }
-        .animation(reduceMotion ? nil : .snappy, value: model.rows.map(\.task.status))
+        .navigationDestination(item: $opened) { route in
+            FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
+        }
+        .chatActions(model.needsYou) { link_ = $0 }
+        .appLink($link_, session: session, onSessionEnded: onSessionEnded)
+        .animation(reduceMotion ? nil : .snappy, value: model.sessions.map(\.id))
+        .animation(reduceMotion ? nil : .snappy, value: showsBackground)
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -168,60 +319,226 @@ struct ProjectView: View {
 
     // MARK: Header
 
+    /// Name, health and progress; the rest lives further down.
     private var header: some View {
         let progress = model.progress
-        return VStack(alignment: .leading, spacing: 14) {
-            GSAdaptiveStack(horizontal: .top, spacing: 12) {
-                ProjectTile(project: project, size: 52)
-                VStack(alignment: .leading, spacing: 6) {
+        return HStack(alignment: .center, spacing: 12) {
+            ProjectTile(project: project, size: 40)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(project.name)
-                        .font(GS.font(.title2, .bold))
+                        .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
+                        .gsLineLimit(2)
                         .accessibilityAddTraits(.isHeader)
-                    GSAdaptiveStack(spacing: 6) {
-                        if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
-                        WSPill(text: project.statusParts.label, symbol: project.statusParts.symbol, color: project.statusParts.color)
-                    }
+                    Spacer(minLength: 0)
+                    if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
                 }
-            }
-            if let description = project.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
-                Text(description)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .gsLineLimit(5)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            TaskProgressSummary(progress: progress)
-            GSAdaptiveStack(spacing: 16) {
-                if let lead = model.lead {
-                    HStack(spacing: 8) {
-                        Avatar(name: lead.name, imagePath: lead.avatarPath, size: 28)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("Lead").font(GS.font(.caption2)).foregroundStyle(GS.mutedForeground)
-                            Text(lead.name).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if let due = WSDay.label(project.targetDate) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(GS.primary)
-                            .frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("Due").font(GS.font(.caption2)).foregroundStyle(GS.mutedForeground)
-                            Text(due).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                Spacer(minLength: 0)
+                ProjectProgressBar(fraction: progress.total == 0 ? nil : Double(progress.done) / Double(progress.total),
+                                   tint: Color(projectHex: project.color))
+                Text(caption(progress))
+                    .font(GS.font(.caption))
+                    .foregroundStyle(GS.mutedForeground)
+                    .gsLineLimit(2)
             }
         }
-        .padding(18)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .gsGlass(cornerRadius: 24, tint: Color(projectHex: project.color).opacity(0.06))
+        .gsGlass(cornerRadius: 20, tint: Color(projectHex: project.color).opacity(0.06))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func caption(_ progress: TaskMap.Progress) -> String {
+        var parts = [progress.total == 0 ? "No tasks yet" : "\(progress.done) of \(progress.total) done"]
+        if let due = WSDay.label(project.targetDate) { parts.append("due \(due)") }
+        if let lead = model.lead { parts.append("Lead \(lead.name)") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Focus sessions
+
+    @ViewBuilder
+    private var sessionsSection: some View {
+        Section {
+            switch model.state {
+            case .loading:
+                ForEach(0 ..< 2, id: \.self) { _ in FocusSessionRow.skeleton.wsRow() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading sessions")
+            case let .failed(message):
+                GSEmptyState(title: "Could not load this project", symbol: "wifi.exclamationmark", message: message) {
+                    Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+            case .loaded:
+                if model.sessions.isEmpty {
+                    Text("Start a session below: one goal, one thread with \(model.lead?.name ?? "your lead"). Its deliverables collect here.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .wsRow()
+                }
+                ForEach(model.sessions) { row in
+                    Button {
+                        model.markRead(row.id)
+                        opened = model.route(for: row.task)
+                    } label: {
+                        FocusSessionRow(session: row, leadName: row.task.assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
+                    }
+                    .buttonStyle(.plain)
+                    .wsRow()
+                    .gsTransition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        } header: { WSSectionHeader(title: "Focus sessions") }
+    }
+
+    private var newSessionSection: some View {
+        Section {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("What do you want to get done?", text: $newSession, axis: .vertical)
+                    .font(GS.font(.body))
+                    .lineLimit(1 ... 5)
+                    .focused($newSessionFocused)
+                    .submitLabel(.send)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(newSessionFocused ? GS.primary : GS.border))
+                    .accessibilityLabel("New session")
+                    .accessibilityHint("Say what you want to get done. Your lead starts on it.")
+                Button { start() } label: {
+                    Group {
+                        if model.creating { ProgressView().tint(GS.primaryForeground) } else { Image(systemName: "arrow.up").font(.body.weight(.bold)) }
+                    }
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(canStart ? GS.primary : GS.muted))
+                    .foregroundStyle(GS.primaryForeground)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canStart)
+                .accessibilityLabel("Start session")
+            }
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+            .onSubmit { start() }
+        } header: { WSSectionHeader(title: "New session") }
+    }
+
+    private var canStart: Bool {
+        !model.creating && !newSession.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func start() {
+        guard canStart else { return }
+        let text = newSession
+        Task {
+            if let route = await model.startSession(text) {
+                newSession = ""
+                newSessionFocused = false
+                opened = route
+            }
+        }
+    }
+
+    // MARK: Deliverables
+
+    @ViewBuilder
+    private var deliverablesSection: some View {
+        let loaded: Bool = if case .loaded = model.state { true } else { false }
+        if !loaded || model.deliverablesLoading {
+            Section {
+                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsRow() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading deliverables")
+            } header: { WSSectionHeader(title: "Deliverables") }
+        } else if !model.deliverables.isEmpty || model.deliverablesProblem != nil {
+            Section {
+                ForEach(model.deliverables.prefix(6)) { entry in
+                    TaskDeliverableButton(
+                        item: entry.item, issueId: entry.task.id, company: link.company, names: model.names,
+                        session: session, onSessionEnded: onSessionEnded,
+                        context: [entry.task.identifier, entry.task.due.map { "due \(WSDay.label(date: $0))" }].compactMap { $0 }.joined(separator: " · ")
+                    )
+                    .wsRow()
+                    .gsTransition(.opacity)
+                }
+                if let problem = model.deliverablesProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(GS.font(.footnote, .medium))
+                        .foregroundStyle(GS.destructive)
+                        .wsRow()
+                }
+            } header: { WSSectionHeader(title: "Deliverables · \(model.deliverables.count)") }
+        }
+    }
+
+    // MARK: Needs you
+
+    @ViewBuilder
+    private var needsYouSection: some View {
+        if let actions = model.needsYou, !actions.shown.isEmpty {
+            Section {
+                ForEach(actions.shown) { decision in
+                    ChatDecisionCardView(decision: decision, model: actions)
+                        .listRowBackground(GS.background)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+            } header: { WSSectionHeader(title: "Needs you · \(actions.shown.count)") }
+        }
+    }
+
+    // MARK: Background
+
+    @ViewBuilder
+    private var backgroundSection: some View {
+        if case .loaded = model.state {
+            Section {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { showsBackground.toggle() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "gearshape.2")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(GS.mutedForeground)
+                            .frame(width: 32)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Agents working in the background (\(model.backgroundCount))")
+                                .font(GS.font(.subheadline, .semibold))
+                                .foregroundStyle(GS.foreground)
+                            Text("Their tasks, pins and the Task map")
+                                .font(GS.font(.caption))
+                                .foregroundStyle(GS.mutedForeground)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(GS.mutedForeground)
+                            .rotationEffect(.degrees(showsBackground ? 0 : -90))
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showsBackground ? "Shown" : "Hidden")
+                .accessibilityHint(showsBackground ? "Hides the agents' tasks" : "Shows the agents' tasks")
+                .wsRow()
+                .id(Self.backgroundAnchor)
+            }
+            if showsBackground {
+                NavigationLink(value: ProjectRoute.map(.project(link))) { mapButton }
+                    .gsHidesDisclosure()
+                    .listRowBackground(GS.background).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
+                backgroundTasks
+            }
+        }
     }
 
     private var mapButton: some View {
@@ -249,99 +566,42 @@ struct ProjectView: View {
         .accessibilityHint("Opens the project's task tree")
     }
 
-    // MARK: Deliverables
-
     @ViewBuilder
-    private var deliverablesSection: some View {
-        let loaded: Bool = if case .loaded = model.state { true } else { false }
-        if !loaded || model.deliverablesLoading {
+    private var backgroundTasks: some View {
+        let pinnedIds = pins.pinned(in: link.company.id)
+        let pinned = pinnedIds.compactMap { id in model.backgroundRows.first { $0.id == id } }
+        if !pinned.isEmpty {
             Section {
-                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsRow() }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Loading deliverables")
-            } header: { WSSectionHeader(title: "Coming up") }
-        } else if !model.deliverables.isEmpty || model.deliverablesProblem != nil {
-            Section {
-                ForEach(model.deliverables.prefix(6)) { entry in
-                    TaskDeliverableButton(
-                        item: entry.item, issueId: entry.task.id, company: link.company, names: model.names,
-                        session: session, onSessionEnded: onSessionEnded,
-                        context: [entry.task.identifier, entry.task.due.map { "due \(WSDay.label(date: $0))" }].compactMap { $0 }.joined(separator: " · ")
-                    )
-                    .wsRow()
-                    .gsTransition(.opacity)
-                }
-                if let problem = model.deliverablesProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(GS.font(.footnote, .medium))
-                        .foregroundStyle(GS.destructive)
-                        .wsRow()
-                }
-            } header: { WSSectionHeader(title: "Coming up") }
+                ForEach(pinned) { taskRow($0, pinned: true) }
+            } header: { WSSectionHeader(title: "Pinned") }
         }
-    }
-
-    // MARK: Tasks
-
-    @ViewBuilder
-    private var tasksSections: some View {
-        switch model.state {
-        case .loading:
+        ForEach(model.groups, id: \.status) { group in
+            let isDone = group.status == "done" || group.status == "cancelled"
             Section {
-                ForEach(0 ..< 4, id: \.self) { _ in taskSkeleton.wsRow() }
-            } header: { WSSectionHeader(title: "Tasks") }
-        case let .failed(message):
-            GSEmptyState(title: "Could not load tasks", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-            .listRowBackground(GS.background)
-            .listRowSeparator(.hidden)
-        case .loaded:
-            if model.rows.isEmpty {
-                GSEmptyState(title: "No tasks in this project", symbol: "checklist", message: "Ask the project lead to plan the work and the tasks show here.")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .listRowBackground(GS.background)
-                    .listRowSeparator(.hidden)
-            } else {
-                let pinnedIds = pins.pinned(in: link.company.id)
-                let pinned = pinnedIds.compactMap { id in model.rows.first { $0.id == id } }
-                if !pinned.isEmpty {
-                    Section {
-                        ForEach(pinned) { taskRow($0, pinned: true) }
-                    } header: { WSSectionHeader(title: "Pinned") }
+                if !isDone || showsDone {
+                    ForEach(group.rows) { taskRow($0, pinned: pinnedIds.contains($0.id)) }
                 }
-                ForEach(model.groups, id: \.status) { group in
-                    let isDone = group.status == "done" || group.status == "cancelled"
-                    Section {
-                        if !isDone || showsDone {
-                            ForEach(group.rows) { taskRow($0, pinned: pinnedIds.contains($0.id)) }
-                        }
-                    } header: {
-                        if isDone {
-                            Button {
-                                withAnimation(reduceMotion ? nil : .snappy) { showsDone.toggle() }
-                            } label: {
-                                HStack {
-                                    WSSectionHeader(title: "\(TaskItem.statusLabel(group.status)) · \(group.rows.count)")
-                                    Spacer()
-                                    Text(showsDone ? "Hide" : "Show").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(TaskItem.statusLabel(group.status)), \(Spoken.count(group.rows.count, "task"))")
-                            .accessibilityValue(showsDone ? "Shown" : "Hidden")
-                            .accessibilityHint(showsDone ? "Hides them" : "Shows them")
-                            .accessibilityAddTraits([.isHeader, .isButton])
-                        } else {
+            } header: {
+                if isDone {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { showsDone.toggle() }
+                    } label: {
+                        HStack {
                             WSSectionHeader(title: "\(TaskItem.statusLabel(group.status)) · \(group.rows.count)")
+                            Spacer()
+                            Text(showsDone ? "Hide" : "Show").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(TaskItem.statusLabel(group.status)), \(Spoken.count(group.rows.count, "task"))")
+                    .accessibilityValue(showsDone ? "Shown" : "Hidden")
+                    .accessibilityHint(showsDone ? "Hides them" : "Shows them")
+                    .accessibilityAddTraits([.isHeader, .isButton])
+                } else {
+                    WSSectionHeader(title: "\(TaskItem.statusLabel(group.status)) · \(group.rows.count)")
                 }
             }
         }
@@ -393,13 +653,99 @@ struct ProjectView: View {
         .wsRow()
         .gsTransition(.opacity.combined(with: .move(edge: .top)))
     }
+}
 
-    private var taskSkeleton: some View {
+/// One focus session: its goal, the last word, unread, deliverables, and
+/// "Everest is working…" while the lead's run is live.
+struct FocusSessionRow: View {
+    let session: FocusSession
+    let leadName: String
+
+    var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Circle().fill(GS.muted).frame(width: 16, height: 16)
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: session.isDone ? "checkmark.bubble" : "bubble.left.and.text.bubble.right")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(session.isDone ? GS.mutedForeground : GS.primary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill((session.isDone ? GS.mutedForeground : GS.primary).opacity(0.12)))
+                if session.isUnread {
+                    Circle().fill(GS.primary).frame(width: 11, height: 11)
+                        .overlay(Circle().strokeBorder(GS.background, lineWidth: 2))
+                        .offset(x: 2, y: -2)
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(session.task.title)
+                        .font(GS.font(.subheadline, session.isUnread ? .bold : .semibold))
+                        .foregroundStyle(session.isDone ? GS.mutedForeground : GS.foreground)
+                        .gsLineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Text(session.activityAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                        .font(GS.font(.caption2))
+                        .foregroundStyle(session.isUnread ? GS.primary : GS.mutedForeground)
+                }
+                if let preview = session.preview {
+                    Text(preview)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .gsLineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                if session.isWorking || session.deliverables > 0 || session.isDone {
+                    HStack(spacing: 10) {
+                        if session.isWorking {
+                            HStack(spacing: 4) {
+                                Circle().fill(GS.live).frame(width: 6, height: 6)
+                                Text("\(leadName) is working…")
+                            }
+                            .foregroundStyle(GS.live)
+                        }
+                        if session.deliverables > 0 {
+                            HStack(spacing: 3) {
+                                Image(systemName: "shippingbox")
+                                Text("\(session.deliverables)")
+                            }
+                            .foregroundStyle(GS.mutedForeground)
+                        }
+                        if session.isDone {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark")
+                                Text("Done")
+                            }
+                            .foregroundStyle(GS.status("done"))
+                        }
+                    }
+                    .font(GS.font(.caption, .semibold))
+                }
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Opens the session")
+    }
+
+    private var spoken: String {
+        var parts = [session.task.title]
+        if session.isUnread { parts.append("unread") }
+        if let preview = session.preview { parts.append(preview) }
+        if session.isWorking { parts.append("\(leadName) is working") }
+        if session.deliverables > 0 { parts.append(Spoken.count(session.deliverables, "deliverable")) }
+        if session.isDone { parts.append("done") }
+        return parts.joined(separator: ", ")
+    }
+
+    static var skeleton: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Circle().fill(GS.muted).frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 6) {
-                Capsule().fill(GS.muted).frame(width: 210, height: 12)
-                Capsule().fill(GS.muted).frame(width: 130, height: 10)
+                Capsule().fill(GS.muted).frame(width: 200, height: 12)
+                Capsule().fill(GS.muted).frame(width: 150, height: 10)
             }
         }
         .redacted(reason: .placeholder)

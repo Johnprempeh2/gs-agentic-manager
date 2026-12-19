@@ -37,8 +37,15 @@ struct ChatView: View {
     @State private var replyStatus = ReplyStatusModel()
     /// Opens the lead's chat with a draft ("Ask Everest instead").
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
+    /// Find in chat, made when the search button is first tapped.
+    @State private var find: ChatFindModel?
+    @State private var findOpen = false
+    @FocusState private var findFocused: Bool
+    /// The composer had the keyboard when Find opened, so Done gives it back.
+    @State private var composerHadFocus = false
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(spacing: 0) {
                 if let header {
@@ -66,42 +73,7 @@ struct ChatView: View {
                     }
                 }
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
-                    let previous = index > 0 ? model.messages[index - 1] : nil
-                    let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
-                    decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
-                    if ChatTime.startsNewDay(message, after: previous) {
-                        // A small centred pill, as in WhatsApp.
-                        Text(ChatTime.dayLabel(for: message.createdAt))
-                            .font(GS.font(.caption2, .semibold))
-                            .foregroundStyle(GS.mutedForeground)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(GS.card))
-                            .overlay(Capsule().strokeBorder(GS.border))
-                            .padding(.top, index == 0 ? 8 : 16)
-                            .padding(.bottom, 8)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    let startsRun = ChatRun.starts(message, after: previous)
-                    MessageBubble(
-                        message: message,
-                        showsAuthor: !message.fromMe && startsRun,
-                        startsRun: startsRun,
-                        endsRun: ChatRun.ends(message, before: next),
-                        // "Seen" joins the last bubble's time, not a line of its own.
-                        seen: next == nil ? model.seenLabel : nil,
-                        maxWidth: ChatLayout.bubbleMaxWidth(in: width),
-                        authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
-                        issuePrefixes: model.issuePrefixes,
-                        onRetry: { Task { await model.retry(message) } },
-                        onSendNow: { Task { await model.sendNow() } },
-                        onDelete: { model.deleteQueued(message) }
-                    )
-                    .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
-                    .id(message.id)
-                    // Yours rises from the composer, replies rise and fade in.
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
-                    actionCards(for: message)
+                    row(index, message)
                 }
                 decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
                 // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
@@ -149,6 +121,26 @@ struct ChatView: View {
             AccessibilityNotification.Announcement("New reply").post()
         }
         .scrollPosition($scrollPosition)
+        .onChange(of: findOpen ? find?.currentId : nil) { _, id in
+            guard let id else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }
+            // Then to the words themselves, once an unfolded reply has its full height.
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard find?.currentId == id else { return }
+                // The message first, so a lazy row is built and its words have a place.
+                proxy.scrollTo(id, anchor: .center)
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(ChatFind.anchor(id), anchor: .center) }
+            }
+        }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if findOpen, let find {
+                ChatFindBar(find: find, focused: $findFocused) { closeFind() }
+                    .gsTransition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .onChange(of: model.messages.count) { find?.refresh() }
         .overlay(alignment: .bottom) {
             ZStack {
                 if unseenReply {
@@ -195,7 +187,13 @@ struct ChatView: View {
                 }
                 .accessibilityElement(children: headerTask == nil ? .combine : .contain)
             }
-            if model.conversation.kind == .agent, !isTask {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { openFind() } label: {
+                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Find in chat")
+            }
+            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
                 ToolbarItem(placement: .topBarTrailing) {
                     VoiceCallButton(session: model.session, conversation: model.conversation)
                 }
@@ -224,6 +222,18 @@ struct ChatView: View {
                 try? await Task.sleep(for: .milliseconds(350))
                 composerFocused = true
             }
+            #if DEBUG
+            if let term = DemoMode.chatFind {
+                DemoMode.chatFind = nil
+                while model.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
+                // The thread's cards land first, so the scroll is not pushed.
+                try? await Task.sleep(for: .seconds(2))
+                openFind()
+                find?.search(term)
+                for _ in 0 ..< DemoChatFind.steps(DemoMode.fromLaunchArguments()?.screen) { find?.next() }
+                findFocused = false
+            }
+            #endif
         }
         .onDisappear { dictation.stop() }
         // Typing takes over from the voice.
@@ -283,6 +293,74 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
         }
+    }
+
+    /// One message with its day pill above and its cards under it.
+    @ViewBuilder
+    private func row(_ index: Int, _ message: ChatModel.Message) -> some View {
+        let previous = index > 0 ? model.messages[index - 1] : nil
+        let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
+        decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
+        if ChatTime.startsNewDay(message, after: previous) {
+            // A small centred pill, as in WhatsApp.
+            Text(ChatTime.dayLabel(for: message.createdAt))
+                .font(GS.font(.caption2, .semibold))
+                .foregroundStyle(GS.mutedForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(GS.card))
+                .overlay(Capsule().strokeBorder(GS.border))
+                .padding(.top, index == 0 ? 8 : 16)
+                .padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+        }
+        let startsRun = ChatRun.starts(message, after: previous)
+        MessageBubble(
+            message: message,
+            showsAuthor: !message.fromMe && startsRun,
+            startsRun: startsRun,
+            endsRun: ChatRun.ends(message, before: next),
+            // "Seen" joins the last bubble's time, not a line of its own.
+            seen: next == nil ? model.seenLabel : nil,
+            maxWidth: ChatLayout.bubbleMaxWidth(in: width),
+            authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
+            issuePrefixes: model.issuePrefixes,
+            highlight: highlight(for: message),
+            opensFold: findOpen && find?.unfolded.contains(message.id) == true,
+            onRetry: { Task { await model.retry(message) } },
+            onSendNow: { Task { await model.sendNow() } },
+            onDelete: { model.deleteQueued(message) }
+        )
+        .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
+        .id(message.id)
+        // Yours rises from the composer, replies rise and fade in.
+        .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
+        actionCards(for: message)
+    }
+
+    /// How a bubble marks Find's words: nil when Find is closed or it holds none.
+    private func highlight(for message: ChatModel.Message) -> ChatFind.Highlight? {
+        guard findOpen, let find, !find.term.isEmpty, find.matches.contains(message.id) else { return nil }
+        let current = find.currentId == message.id
+        return ChatFind.Highlight(term: find.term, current: current, onLime: message.fromMe, anchor: current ? ChatFind.anchor(message.id) : nil)
+    }
+
+    /// The find bar takes the keyboard from the composer.
+    private func openFind() {
+        if find == nil { find = ChatFindModel(chat: model) }
+        composerHadFocus = composerFocused
+        composerFocused = false
+        dictation.stop()
+        withAnimation(reduceMotion ? nil : .snappy) { findOpen = true }
+        findFocused = true
+    }
+
+    /// Done: the bar goes and the composer gets the keyboard back if it had it.
+    private func closeFind() {
+        findFocused = false
+        withAnimation(reduceMotion ? nil : .snappy) { findOpen = false }
+        find = nil
+        if composerHadFocus { composerFocused = true }
     }
 
     /// John's last message, while the agent has not answered it.
@@ -352,6 +430,10 @@ struct ChatView: View {
 
     private var headerSubtitle: String {
         if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
+        if model.conversation.isFocus {
+            let lead = model.conversation.agentId.flatMap { model.conversation.names[$0] } ?? "the lead"
+            return model.conversation.isWorking ? "\(lead) is working…" : "Focus session with \(lead)"
+        }
         let what: String = switch model.conversation.kind {
         case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
         case .direct: "Direct message"
@@ -514,9 +596,14 @@ struct MessageBubble: View {
     var authorAvatarPath: String? = nil
     /// Company prefixes whose task ids ("GRE-12") become links.
     var issuePrefixes: Set<String> = []
+    /// Find in chat's words in this bubble; set only when it is a match.
+    var highlight: ChatFind.Highlight? = nil
+    /// Find's current match is in this folded reply: it opens.
+    var opensFold = false
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
+    @State private var pulses = false
     /// A reply's full height, so a long one folds (ChatLayout.folds).
     @State private var fullHeight: CGFloat = 0
     @State private var expanded = false
@@ -556,6 +643,7 @@ struct MessageBubble: View {
             .accessibilityElement(children: .combine)
             // Only a run's first message shows the name: say who wrote every one.
             .accessibilityLabel { label in
+                if let highlight { Text(highlight.current ? "Current match" : "Match") }
                 if let sender = Self.spokenSender(message, showsAuthor: showsAuthor) { Text(sender) }
                 label
             }
@@ -573,6 +661,16 @@ struct MessageBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
+        .onChange(of: opensFold, initial: true) { _, opens in if opens { expanded = true } }
+        // The current match pulses once as Find lands on it; Reduce Motion keeps it still.
+        .onChange(of: highlight?.current == true, initial: true) { _, current in
+            guard current, !reduceMotion else { return }
+            withAnimation(.snappy(duration: 0.2)) { pulses = true }
+            Task {
+                try? await Task.sleep(for: .milliseconds(220))
+                withAnimation(.snappy(duration: 0.3)) { pulses = false }
+            }
+        }
     }
 
     /// The time (and "Seen") inside the bubble, as in WhatsApp; none while
@@ -628,6 +726,9 @@ struct MessageBubble: View {
         }
         .background(shape.fill(fromMe ? GS.bubbleOut : GS.bubbleIn))
         .overlay { if !fromMe { shape.strokeBorder(GS.bubbleInBorder) } }
+        // Find's current match: a firm rim (ink on your lime, the brand colour on theirs).
+        .overlay { if highlight?.current == true { shape.strokeBorder(fromMe ? GS.bubbleOutText : GS.primary, lineWidth: 2) } }
+        .scaleEffect(pulses ? 1.04 : 1, anchor: fromMe ? .trailing : .leading)
         .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
@@ -649,7 +750,7 @@ struct MessageBubble: View {
         let trailer = reserve.map { Text("  " + $0).font(GS.font(.caption2)).foregroundStyle(.clear) }
         if message.fromMe || message.voiceNote != nil {
             let fromMe = message.fromMe
-            (Text(Self.render(message.body, issuePrefixes: issuePrefixes)) + (trailer ?? Text("")))
+            (Text(ChatFind.highlighted(Self.render(message.body, issuePrefixes: issuePrefixes), highlight)) + (trailer ?? Text("")))
                 .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
                 .lineSpacing(2)
                 // A voice note's transcript is quieter than a written reply.
@@ -658,9 +759,11 @@ struct MessageBubble: View {
                 .textSelection(.enabled)
                 // Long messages and links wrap; never cut off with "…".
                 .fixedSize(horizontal: false, vertical: true)
+                // Find scrolls to the words of the current match.
+                .id(highlight?.anchor ?? "\(message.id)#text")
         } else {
             let folded = folds && !expanded
-            RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer)
+            RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer, highlight: highlight)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 .frame(height: folded ? ChatLayout.foldedHeight(lineHeight: lineHeight) : nil, alignment: .top)

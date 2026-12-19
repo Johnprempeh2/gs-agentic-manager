@@ -47,6 +47,16 @@ enum GS {
             : UIColor(rgb: 0xF1FEC4)
     })
 
+    /// Find in chat: every match under a lime wash, the current one solid
+    /// lime under ink. On your lime bubble the wash is ink and the current
+    /// one swaps to lime on ink.
+    static let findWash = Color(uiColor: UIColor { traits in
+        UIColor(red: 200 / 255, green: 1, blue: 0, alpha: traits.userInterfaceStyle == .dark ? 0.28 : 0.55)
+    })
+    static let findWashOnLime = Color(uiColor: UIColor(red: 18 / 255, green: 18 / 255, blue: 18 / 255, alpha: 0.14))
+    static let findCurrent = Color(uiColor: UIColor(rgb: 0xC8FF00))
+    static let findCurrentText = Color(uiColor: UIColor(rgb: 0x121212))
+
     /// Task status hues (ui/src status tokens). The day shades are deepened
     /// so status words keep 4.5:1 on the stone background.
     static func status(_ status: String) -> Color {

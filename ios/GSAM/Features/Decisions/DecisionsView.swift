@@ -1,11 +1,25 @@
 import SwiftUI
 import UserNotifications
 
-/// Decisions: one card per thing that needs John, decided on the card with
-/// one thumb. The yes is the one filled button; Not now and the rest sit beside it.
+/// Desk (the website's Desk, John 19 Dec 2026): Decisions, one card per thing
+/// that needs John, decided on the card with one thumb, and the newest
+/// Deliverables; both filtered by project. The yes is the one filled button;
+/// Not now and the rest sit beside it.
 struct DecisionsView: View {
+    enum Segment: String, CaseIterable, Identifiable {
+        case decisions, deliverables
+        var id: String { rawValue }
+        var title: String { self == .decisions ? "Decisions" : "Deliverables" }
+    }
+
     let model: DecisionsModel
     let session: Session
+    /// Tasks already loaded elsewhere: a card's project when its rows do not say.
+    var tasks: TasksModel?
+    @State private var desk: DeskModel
+    @State private var segment: Segment = .decisions
+    /// A deliverable open on the full-screen review.
+    @State private var reviewingDeliverable: WSLink<WSDeliverable>?
     @State private var pending: PendingInput?
     @State private var link: AppLink?
     @State private var decidedCount = 0
@@ -22,6 +36,13 @@ struct DecisionsView: View {
     /// Alerts are on, so the empty screen need not ask.
     @State private var alertsOn = true
 
+    init(model: DecisionsModel, session: Session, tasks: TasksModel? = nil) {
+        self.model = model
+        self.session = session
+        self.tasks = tasks
+        _desk = State(initialValue: DeskModel(session: session, onSessionEnded: model.onSessionEnded))
+    }
+
     struct PendingInput: Identifiable {
         let decision: CompanyDecision
         let action: DecisionCardAction
@@ -32,7 +53,7 @@ struct DecisionsView: View {
         content
             .gsReadableWidth()
             .background(GS.background)
-            .navigationTitle("Decisions")
+            .navigationTitle("Desk")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
@@ -53,7 +74,20 @@ struct DecisionsView: View {
                 Task { await model.load() }
             }
             .reviewToast($toast)
+            .task { await desk.loadProjects() }
+            .task(id: segment) {
+                if segment == .deliverables, case .loading = desk.deliverables.state { await desk.deliverables.load() }
+            }
+            .fullScreenCover(item: $reviewingDeliverable) { target in
+                ReviewView(model: ReviewModel(company: target.company, deliverable: target.item, session: session, onSessionEnded: model.onSessionEnded)) { message in
+                    toast = message
+                    Task { await desk.deliverables.load() }
+                }
+            }
             .task {
+                #if DEBUG
+                if DemoMode.opensDeskDeliverables { DemoMode.opensDeskDeliverables = false; segment = .deliverables }
+                #endif
                 await model.loadIfStale()
                 // A single decision opens on its own: nothing to choose between.
                 if model.phoneCards.count == 1 { expandedId = model.phoneCards.first?.id }
@@ -99,41 +133,167 @@ struct DecisionsView: View {
     private var content: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                ForEach(model.phoneCards) { decision in
-                    swipeable(cardView(decision), decision)
-                }
-                if !model.deskCards.isEmpty {
-                    DisclosureGroup(isExpanded: $showsDesk) {
-                        VStack(spacing: 14) {
-                            ForEach(model.deskCards) { decision in
-                                cardView(decision)
-                            }
+                header
+                if segment == .decisions { decisionsList } else { deliverablesList }
+            }
+            .padding(.bottom, 24)
+            .accessibilityRotor("Decisions", entries: shownCards, entryLabel: \.card.title)
+        }
+        .modifier(SwipeContainer())
+        .refreshable {
+            async let projects: Void = desk.loadProjects(force: true)
+            if segment == .decisions { await model.load() } else { await desk.deliverables.load() }
+            await projects
+        }
+        .overlay { overlay }
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        if segment == .decisions { stateOverlay } else { deliverablesOverlay }
+    }
+
+    // MARK: Desk: segments and project chips
+
+    /// Every card's project, worked out once per render from what is loaded.
+    private var taskProjects: [String: String] {
+        guard let tasks, case let .loaded(rows) = tasks.state else { return [:] }
+        return Dictionary(rows.compactMap { row in row.task.projectId.map { (row.task.id, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func project(_ decision: CompanyDecision, _ lookup: [String: String]) -> DeskProject? {
+        DeskFilter.project(for: decision.card, taskProjects: lookup, projects: desk.projects)
+    }
+
+    /// What the chips count: the cards on Decisions, the files on Deliverables.
+    private var segmentProjects: [DeskProject?] {
+        switch segment {
+        case .decisions:
+            let lookup = taskProjects
+            return (model.phoneCards + model.deskCards).map { project($0, lookup) }
+        case .deliverables:
+            return desk.deliverables.all.map { $0.item.deskProject(desk.projects) }
+        }
+    }
+
+    private var chips: [DeskFilter.Chip] {
+        let items = segmentProjects
+        guard DeskFilter.showsChips(items) else { return [] }
+        return DeskFilter.chips(items, starred: desk.starred, projects: desk.projects)
+    }
+
+    /// The chosen chip, or All when the chips are hidden or no longer offer it.
+    private var selection: String { DeskFilter.effective(desk.selection, chips: chips) }
+
+    private var shownCards: [CompanyDecision] {
+        let lookup = taskProjects, selection = selection
+        return model.phoneCards.filter { DeskFilter.keeps(project($0, lookup), selection: selection) }
+    }
+
+    private var shownDeskCards: [CompanyDecision] {
+        let lookup = taskProjects, selection = selection
+        return model.deskCards.filter { DeskFilter.keeps(project($0, lookup), selection: selection) }
+    }
+
+    private var shownDeliverables: [WSLink<WSDeliverable>] {
+        let selection = selection
+        return DeskFilter.newestFirst(desk.deliverables.all).filter { DeskFilter.keeps($0.item.deskProject(desk.projects), selection: selection) }
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            Picker("Show", selection: $segment) {
+                ForEach(Segment.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            let chips = chips
+            if !chips.isEmpty {
+                WSChips(
+                    chips: chips.map { chip in
+                        WSChips.Chip(id: chip.id, label: chip.label, count: chip.count,
+                                     symbol: chip.pinned ? "star.fill" : nil,
+                                     dot: chip.id == DeskFilter.all || chip.id == DeskFilter.none ? nil : Color(projectHex: chip.color))
+                    },
+                    selection: Binding(get: { selection }, set: { desk.select($0) })
+                )
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var decisionsList: some View {
+        let lookup = taskProjects
+        let cards = shownCards
+        let deskCards = shownDeskCards
+        Group {
+            ForEach(cards) { decision in
+                swipeable(cardView(decision, project: project(decision, lookup)), decision)
+            }
+            if cards.isEmpty, deskCards.isEmpty, selection != DeskFilter.all, !model.phoneCards.isEmpty || !model.deskCards.isEmpty {
+                GSEmptyState(title: "Nothing here needs you", symbol: "checkmark.circle",
+                             message: "No decisions wait on this project. Pick All to see the rest.") {}
+                    .padding(.top, 40)
+            }
+            if !deskCards.isEmpty {
+                DisclosureGroup(isExpanded: $showsDesk) {
+                    VStack(spacing: 14) {
+                        ForEach(deskCards) { decision in
+                            cardView(decision, project: project(decision, lookup))
                         }
-                        .padding(.top, 10)
-                    } label: {
-                        Text("Needs your computer (\(model.deskCards.count))")
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("Needs your computer (\(deskCards.count))")
                             .font(GS.font(.subheadline, .bold))
                             .foregroundStyle(GS.mutedForeground)
                     }
                     .tint(GS.mutedForeground)
-                    .padding(.top, 8)
-                }
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
-            .accessibilityRotor("Decisions", entries: model.phoneCards, entryLabel: \.card.title)
         }
-        .modifier(SwipeContainer())
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        .padding(.horizontal, 16)
     }
 
-    private func cardView(_ decision: CompanyDecision) -> some View {
+    private var deliverablesList: some View {
+        ForEach(shownDeliverables) { link in
+            Button { open(link) } label: {
+                DeskDeliverableRow(deliverable: link.item, project: link.item.deskProject(desk.projects),
+                                   company: session.companies.count > 1 ? link.company.name : nil)
+            }
+            .buttonStyle(.plain)
+            .disabled(!link.item.canOpen)
+            .contextMenu { AskAboutButton(AskAbout.deliverable(link)) }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var deliverablesOverlay: some View {
+        WSListOverlay(
+            model: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
+            emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
+        )
+        .padding(.top, 120)
+    }
+
+    /// A file or a live site opens on the review screen; anything else as its task.
+    private func open(_ target: WSLink<WSDeliverable>) {
+        let item = target.item
+        if item.opensOnReview {
+            reviewingDeliverable = target
+        } else if let issue = item.issue {
+            Task { try? await session.client.wsMarkDeliverableOpened(companyId: target.company.id, id: item.id) }
+            link = .task(prefix: target.company.issuePrefix, id: issue.id)
+        }
+    }
+
+    private func cardView(_ decision: CompanyDecision, project: DeskProject? = nil) -> some View {
         DecisionCardView(
             decision: decision,
             isWorking: model.working.contains(decision.id),
             showsCompany: session.companies.count > 1,
+            project: project,
             isExpanded: expandedId == decision.id,
             onToggle: {
                 withAnimation(.snappy(duration: 0.25)) {
@@ -273,6 +433,8 @@ struct DecisionCardView: View {
     let decision: CompanyDecision
     let isWorking: Bool
     var showsCompany = false
+    /// The project it belongs to, a small chip in the project's colour (Desk).
+    var project: DeskProject? = nil
     var isExpanded = false
     var onToggle: () -> Void = {}
     let onAction: (DecisionCardAction) -> Void
@@ -314,7 +476,7 @@ struct DecisionCardView: View {
             }
             .buttonStyle(.plain)
             // Severity is a colour stripe: say it, with who asks and how long it has waited.
-            .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil))
+            .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil) + (project.map { ", \($0.name)" } ?? ""))
             .accessibilityValue(card.decision)
             .accessibilityInputLabels([card.title, card.kindLabel])
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
@@ -385,6 +547,9 @@ struct DecisionCardView: View {
                     .padding(.vertical, 4)
                     .background(Capsule().fill(GS.limeWash))
                     .overlay(Capsule().strokeBorder(GS.border))
+                if let project {
+                    DeskProjectChip(project: project)
+                }
                 if showsCompany {
                     Text(decision.company.name)
                         .font(GS.font(.caption))

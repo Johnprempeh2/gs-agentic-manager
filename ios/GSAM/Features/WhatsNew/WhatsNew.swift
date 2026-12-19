@@ -56,6 +56,12 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 90, symbol: "scope", title: "Focus sessions in your projects",
+              detail: "Start a session on what you want done and work it through with your lead, deliverables included.", link: .link(.projects)),
+        Entry(build: 90, symbol: "tray.full", title: "Decisions is now your Desk",
+              detail: "Filter by project, pinned ones first, and see every deliverable in one place.", link: .link(.decisions)),
+        Entry(build: 89, symbol: "text.magnifyingglass", title: "Find in a chat",
+              detail: "Search any conversation and jump straight to the message, even older ones.", link: .link(.messages)),
         Entry(build: 87, symbol: "hourglass", title: "See why a reply is slow",
               detail: "Chats say when your message is waiting for a free slot, and offer to ask your lead instead.", link: .link(.messages)),
         Entry(build: 84, symbol: "accessibility", title: "Easier to read and hear",

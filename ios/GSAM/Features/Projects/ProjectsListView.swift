@@ -7,6 +7,7 @@ enum ProjectRoute: Hashable {
     case project(WSLink<WSProject>)
     case map(TaskMapSource)
     case task(TaskRow)
+    case session(FocusRoute)
 }
 
 /// What a task map shows: a project's tree or one task's.
@@ -267,6 +268,22 @@ struct ProjectRowView: View {
                     Spacer(minLength: 0)
                     if !card.working.isEmpty { AvatarStack(agents: card.working) }
                 }
+                if let latest = card.latestSession {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if card.hasUnread {
+                            Circle().fill(GS.primary).frame(width: 8, height: 8)
+                                .accessibilityLabel("Unread")
+                        }
+                        Text(latest.title)
+                            .font(GS.font(.subheadline, card.hasUnread ? .bold : .medium))
+                            .foregroundStyle(GS.foreground)
+                            .gsLineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(latest.at.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                            .font(GS.font(.caption2))
+                            .foregroundStyle(card.hasUnread ? GS.primary : GS.mutedForeground)
+                    }
+                }
                 GSAdaptiveStack(spacing: 6) {
                     if let health = card.health() { health.pill }
                     if card.blocked > 0 {
@@ -324,6 +341,7 @@ struct ProjectRoutes: ViewModifier {
             case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
             case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
             case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
             }
         }
     }
