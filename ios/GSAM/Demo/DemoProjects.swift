@@ -12,16 +12,21 @@ enum DemoProjects {
 
     static let company = Company(id: "c1", name: "Greatstone International", issuePrefix: "GRE")
 
-    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .taskmap].contains(screen) }
+    /// The project page opens its background tasks; New session starts with this typed.
+    nonisolated(unsafe) static var opensBackground = false
+    nonisolated(unsafe) static var newSessionDraft: String?
+
+    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .taskmap, .focusproject, .focussession].contains(screen) }
 
     /// The demo server's answers; nil means "not mine".
     static func response(path: String, query: String, method: String) -> Data? {
         guard method == "GET" else { return method == "PATCH" ? Data("{}".utf8) : nil }
+        if let data = DemoFocus.response(path: path, query: query) { return data }
         switch path {
         case "/api/companies/c1/projects": return Data(projects.utf8)
         case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1","pr3"],"projectMemberships":{}}"#.utf8)
         case "/api/companies/c1/issues":
-            return Data((query.contains("projectId=pr1") ? "[" + tasks.map(\.json).joined(separator: ",") + "]" : openTasks).utf8)
+            return Data((query.contains("projectId=pr1") ? "[" + (tasks.map(\.json) + DemoFocus.sessions).joined(separator: ",") + "]" : openTasks).utf8)
         case "/api/projects/pr1/tree": return Data(tree.utf8)
         case "/api/companies/c1/deliverables/wpd1": return Data(deck.utf8)
         case "/api/demo/files/opening-deck.md": return Data("# Hult opening deck\n\n1. Why now\n2. **Pricing**\n3. Case studies".utf8)
@@ -138,7 +143,7 @@ enum DemoProjects {
 
     /// Open tasks across projects, for the list's avatars, blocked counts and next due.
     private static var openTasks: String {
-        let open = tasks.filter { !["done", "cancelled"].contains($0.status) }.map(\.json)
+        let open = tasks.filter { !["done", "cancelled"].contains($0.status) }.map(\.json) + DemoFocus.sessions.prefix(2).map { $0 }
         let others = [
             #"{"id":"o1","companyId":"c1","identifier":"GRE-401","title":"Settings screen","status":"in_progress","assigneeAgentId":"ag2","projectId":"pr2","dueDate":"\#(day(10))","executionRunId":"r1","updatedAt":"\#(DemoExtra.ago(900))"}"#,
             #"{"id":"o2","companyId":"c1","identifier":"GRE-402","title":"Widgets","status":"in_progress","assigneeAgentId":"ag3","projectId":"pr2","updatedAt":"\#(DemoExtra.ago(1900))"}"#,
@@ -211,7 +216,15 @@ enum DemoProjects {
                               let list = try? await session.client.wsProjects(companyId: "c1"),
                               let project = list.first(where: { $0.id == "pr1" }) else { return }
                         let link = WSLink(company: DemoProjects.company, item: project)
-                        path = screen == .taskmap ? [.project(link), .map(.project(link))] : [.project(link)]
+                        switch screen {
+                        case .taskmap: path = [.project(link), .map(.project(link))]
+                        case .focussession:
+                            let all = (try? await session.client.wsProjectTasks(companyId: "c1", projectId: "pr1")) ?? []
+                            guard let deck = all.first(where: { $0.id == "s1" }) else { return }
+                            let names = ["ag1": "Everest", "ag2": "Mica", "ag3": "Ridge", "u1": "John"]
+                            path = [.project(link), .session(FocusRoute(project: link, session: deck, leadId: "ag1", leadAvatar: nil, names: names, tasks: all))]
+                        default: path = [.project(link)]
+                        }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(GS.background)
@@ -219,6 +232,8 @@ enum DemoProjects {
             }
             .task {
                 DemoProjects.focusesHoldUp = screen == .taskmap
+                DemoProjects.opensBackground = UserDefaults.standard.bool(forKey: "GSAMFocusBackground")
+                DemoProjects.newSessionDraft = UserDefaults.standard.string(forKey: "GSAMFocusNew")
                 UserDefaults.standard.set(["k2a2"], forKey: TaskPins.key("c1"))
                 await store.restore()
             }

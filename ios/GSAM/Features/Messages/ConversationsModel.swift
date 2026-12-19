@@ -33,6 +33,13 @@ struct Conversation: Equatable, Identifiable, Sendable {
     /// The company's lead agent chat (Everest): pinned until unpinned.
     var isLead = false
     var isPinned = false
+    /// A focus session's project name (`focus:<taskId>` chats, from Projects).
+    var projectName: String? = nil
+    /// Only cards about these tasks belong in the chat (a focus session and its sub-tasks).
+    var scopeTaskIds: Set<String>? = nil
+
+    /// A focus session: John's thread with the lead about one goal in a project.
+    var isFocus: Bool { id.hasPrefix("focus:") }
 
     var subtitle: String {
         guard let preview = lastMessagePreview, !preview.isEmpty else {

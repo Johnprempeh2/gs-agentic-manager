@@ -114,6 +114,9 @@ struct ProjectCard: Equatable, Identifiable, Sendable {
     var next: (title: String, due: Date)?
     var isMine = false
     var isStarred = false
+    /// The reader's newest open focus session here, and whether any has news.
+    var latestSession: (title: String, at: Date)?
+    var hasUnread = false
 
     var id: String { project.id }
     var link: WSLink<WSProject> { WSLink(company: company, item: project) }
@@ -123,6 +126,8 @@ struct ProjectCard: Equatable, Identifiable, Sendable {
         lhs.project == rhs.project && lhs.company == rhs.company && lhs.blocked == rhs.blocked
             && lhs.working == rhs.working && lhs.next?.title == rhs.next?.title && lhs.next?.due == rhs.next?.due
             && lhs.isMine == rhs.isMine && lhs.isStarred == rhs.isStarred
+            && lhs.latestSession?.title == rhs.latestSession?.title && lhs.latestSession?.at == rhs.latestSession?.at
+            && lhs.hasUnread == rhs.hasUnread
     }
 
     /// `tasks` are the project's open tasks.
@@ -134,11 +139,15 @@ struct ProjectCard: Equatable, Identifiable, Sendable {
         var seen = Set<String>()
         let working = active.compactMap { $0.assigneeAgentId.flatMap { byId[$0] } }.filter { seen.insert($0.id).inserted }
         let next = tasks.compactMap { task in task.due.map { (title: task.title, due: $0) } }.min { $0.due < $1.due }
+        let sessions = tasks.filter { ProjectFocus.isSession($0, me: me) }
+        let latest = sessions.max { $0.activityAt < $1.activityAt }
         return ProjectCard(
             company: company, project: project, blocked: tasks.filter { $0.status == "blocked" }.count,
             working: Array(working.prefix(3)), next: next,
-            isMine: starred || joined || tasks.contains { $0.assigneeUserId == me },
-            isStarred: starred
+            isMine: starred || joined || !sessions.isEmpty || tasks.contains { $0.assigneeUserId == me },
+            isStarred: starred,
+            latestSession: latest.map { (title: $0.title, at: $0.activityAt) },
+            hasUnread: sessions.contains { $0.isUnreadForMe == true }
         )
     }
 }
