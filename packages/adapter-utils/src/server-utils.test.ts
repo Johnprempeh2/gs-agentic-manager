@@ -167,6 +167,18 @@ describe("legacy adapter skill selection", () => {
     ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, impeccableEntry.key]);
   });
 
+  it("drops a bundled skill when a company skill has the same name", () => {
+    const bundledImpeccable = { key: "paperclipai/paperclip/impeccable", runtimeName: "impeccable" };
+    const companyImpeccable = { key: "company/company-1/impeccable", runtimeName: "impeccable--1cb0126340" };
+    const companyPaperclip = { key: "company/company-1/paperclip", runtimeName: "paperclip--abc" };
+    expect(
+      resolveLegacyPaperclipDesiredSkillNames(
+        { paperclipSkillSync: { desiredSkills: [companyImpeccable.key, companyPaperclip.key] } },
+        [operationalEntry, bundledImpeccable, companyImpeccable, companyPaperclip],
+      ),
+    ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, companyImpeccable.key, companyPaperclip.key]);
+  });
+
   it("leaves the configurable resolver available for native runners", () => {
     expect(resolvePaperclipDesiredSkillNames({}, [operationalEntry])).toEqual(
       [],

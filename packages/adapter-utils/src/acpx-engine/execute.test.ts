@@ -1629,6 +1629,56 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(String(meta[0]?.prompt ?? "")).toContain(`Skill root: ${skillsHome}`);
   });
 
+  it.skipIf(process.platform === "win32")("materializes only the company copy when a company skill shares a bundled skill's name", async () => {
+    const root = await makeTempRoot();
+    const bundled = {
+      ...await createSkill(path.join(root, "bundled"), "impeccable", "---\nname: impeccable\n---\n# upstream impeccable\n"),
+      key: "paperclipai/paperclip/impeccable",
+    };
+    const company = {
+      ...await createSkill(path.join(root, "company"), "impeccable", "---\nname: impeccable\n---\n# brand rules first\n"),
+      key: "company/company-1/impeccable",
+      runtimeName: "impeccable--1cb0126340",
+    };
+
+    const stateDir = path.join(root, "state");
+    const { meta } = await runExecutor({
+      agent: "claude",
+      stateDir,
+      paperclipRuntimeSkills: [bundled, company],
+      // Bundled impeccable is built in, so it would mount without being listed.
+      paperclipSkillSync: { desiredSkills: [company.key] },
+    });
+
+    const skillsHome = path.join(await onlyChildDir(path.join(stateDir, "runtime-skills", "claude")), ".claude", "skills");
+    expect((await fs.readdir(skillsHome)).filter((name) => name.startsWith("impeccable"))).toEqual([company.runtimeName]);
+    expect(await fs.readFile(path.join(skillsHome, company.runtimeName, "SKILL.md"), "utf8")).toContain("# brand rules first");
+    expect(String(meta[0]?.prompt ?? "")).toContain("Selected skills: impeccable--1cb0126340");
+  });
+
+  it.skipIf(process.platform === "win32")("still materializes a bundled skill that no company skill replaces", async () => {
+    const root = await makeTempRoot();
+    const bundled = {
+      ...await createSkill(path.join(root, "bundled"), "impeccable"),
+      key: "paperclipai/paperclip/impeccable",
+    };
+    const other = {
+      ...await createSkill(path.join(root, "company"), "greatstone-brand"),
+      key: "company/company-1/greatstone-brand",
+    };
+
+    const stateDir = path.join(root, "state");
+    await runExecutor({
+      agent: "claude",
+      stateDir,
+      paperclipRuntimeSkills: [bundled, other],
+      paperclipSkillSync: { desiredSkills: [other.key] },
+    });
+
+    const skillsHome = path.join(await onlyChildDir(path.join(stateDir, "runtime-skills", "claude")), ".claude", "skills");
+    expect((await fs.readdir(skillsHome)).sort()).toEqual(["greatstone-brand", "impeccable"]);
+  });
+
   it.skipIf(process.platform === "win32")("revokes removed ACPX Codex skills and skips symlinked descendants", async () => {
     const root = await makeTempRoot();
     const skillRoot = path.join(root, "skills");

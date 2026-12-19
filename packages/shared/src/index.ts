@@ -3401,3 +3401,4 @@ export {
   looksBlankScreenshot,
 } from "./screenshot-blank-check.js";
 export * from "./run-failure-cause.js";
+export * from "./skill-replacement.js";

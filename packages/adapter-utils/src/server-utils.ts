@@ -13,6 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { CONNECTION_INTENT_AGENT_GUIDANCE } from "@greatstone/shared";
+import { dropReplacedBundledSkills } from "@greatstone/shared/skill-replacement";
 import { sanitizeRemoteExecutionEnv } from "./remote-execution-env.js";
 import { projectAgentInheritedHostEnv, stripServerAuthorityEnv } from "./agent-host-env.js";
 export {
@@ -4602,12 +4603,14 @@ export function resolveLegacyPaperclipDesiredSkillNames(
   const builtIn = availableEntries.filter((entry) =>
     GSAM_BUILT_IN_SKILL_KEYS.includes(entry.key.trim().toLowerCase()),
   );
-  return [
+  // One copy per skill name: a company skill replaces the same-named bundled
+  // one, built-in or not (GRE-9261).
+  return dropReplacedBundledSkills([
     ...builtIn.map((entry) => entry.key),
     ...desiredSkills.filter(
       (key) => !GSAM_BUILT_IN_SKILL_KEYS.includes(key.trim().toLowerCase()),
     ),
-  ];
+  ]);
 }
 
 export function writePaperclipSkillSyncPreference(
