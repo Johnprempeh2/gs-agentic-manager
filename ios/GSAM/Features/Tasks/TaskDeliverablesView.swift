@@ -8,13 +8,6 @@ struct TaskDeliverablesSection: View {
     let company: Company
     /// Ids to names, for who made each one.
     let names: [String: String]
-    @Environment(\.gsamClient) private var client
-    @Environment(\.openURL) private var openURL
-    @State private var quickLook: URL?
-    @State private var document: TaskDocument?
-    @State private var reviewing: WSDeliverable?
-    @State private var opening: String?
-    @State private var failure: String?
 
     static let anchor = "task-deliverables"
 
@@ -31,23 +24,12 @@ struct TaskDeliverablesSection: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
         .id(Self.anchor)
-        .quickLookPreview($quickLook)
-        .sheet(item: $document) { TaskDocumentSheet(document: $0, issueId: model.issueId, client: model.session.client) }
-        .fullScreenCover(item: $reviewing) { deliverable in
-            ReviewView(model: ReviewModel(company: company, deliverable: deliverable, session: model.session, onSessionEnded: model.onSessionEnded))
-        }
-        .sensoryFeedback(.warning, trigger: failure) { _, new in new != nil }
-        .alert("Could not open it", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(failure ?? "")
-        }
     }
 
     @ViewBuilder
     private var content: some View {
         if model.isLoading {
-            ForEach(0 ..< 2, id: \.self) { _ in skeletonRow }
+            ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Loading deliverables")
         } else {
@@ -57,12 +39,8 @@ struct TaskDeliverablesSection: View {
                     .foregroundStyle(GS.mutedForeground)
             }
             ForEach(model.items) { item in
-                Button { open(item) } label: { row(item) }
-                    .buttonStyle(.plain)
-                    .disabled(!canOpen(item))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(accessibilityText(item))
-                    .accessibilityHint(canOpen(item) ? "Opens it" : "Nothing to open")
+                TaskDeliverableButton(item: item, issueId: model.issueId, company: company, names: names,
+                                      session: model.session, onSessionEnded: model.onSessionEnded)
             }
             if let problem = model.problem {
                 VStack(alignment: .leading, spacing: 6) {
@@ -77,8 +55,49 @@ struct TaskDeliverablesSection: View {
             }
         }
     }
+}
 
-    private func row(_ item: TaskDeliverable) -> some View {
+/// One deliverable as a row that opens it where it reads best: a deliverable
+/// on the review screen, a file in Quick Look, a document as Markdown, a
+/// link in the browser. Used by the task and by its project.
+struct TaskDeliverableButton: View {
+    let item: TaskDeliverable
+    let issueId: String
+    let company: Company
+    let names: [String: String]
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    /// Goes before the kind in the caption (the task's key, on a project).
+    var context: String?
+    @Environment(\.gsamClient) private var client
+    @Environment(\.openURL) private var openURL
+    @State private var quickLook: URL?
+    @State private var document: TaskDocument?
+    @State private var reviewing: WSDeliverable?
+    @State private var opening = false
+    @State private var failure: String?
+
+    var body: some View {
+        Button { open() } label: { row }
+            .buttonStyle(.plain)
+            .disabled(!canOpen)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(item.title), \(subtitle)")
+            .accessibilityHint(canOpen ? "Opens it" : "Nothing to open")
+            .quickLookPreview($quickLook)
+            .sheet(item: $document) { TaskDocumentSheet(document: $0, issueId: issueId, client: session.client) }
+            .fullScreenCover(item: $reviewing) { deliverable in
+                ReviewView(model: ReviewModel(company: company, deliverable: deliverable, session: session, onSessionEnded: onSessionEnded))
+            }
+            .sensoryFeedback(.warning, trigger: failure) { _, new in new != nil }
+            .alert("Could not open it", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(failure ?? "")
+            }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             TaskDeliverableIcon(item: item)
             VStack(alignment: .leading, spacing: 2) {
@@ -87,15 +106,15 @@ struct TaskDeliverablesSection: View {
                     .foregroundStyle(GS.foreground)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(subtitle(item))
+                Text(subtitle)
                     .font(GS.font(.caption))
                     .foregroundStyle(GS.mutedForeground)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-            if opening == item.id {
+            if opening {
                 ProgressView().controlSize(.small)
-            } else if canOpen(item) {
+            } else if canOpen {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(GS.mutedForeground)
@@ -106,7 +125,7 @@ struct TaskDeliverablesSection: View {
         .contentShape(Rectangle())
     }
 
-    private var skeletonRow: some View {
+    static var skeleton: some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GS.muted).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 6) {
@@ -117,7 +136,7 @@ struct TaskDeliverablesSection: View {
         .redacted(reason: .placeholder)
     }
 
-    private func author(_ item: TaskDeliverable) -> String? {
+    private var author: String? {
         if let id = item.agentId { return names[id] ?? "An agent" }
         if let id = item.userId { return names[id] ?? "A person" }
         if case let .workProduct(product) = item.source, let provider = product.provider, provider != "paperclip" {
@@ -126,18 +145,14 @@ struct TaskDeliverablesSection: View {
         return nil
     }
 
-    private func subtitle(_ item: TaskDeliverable) -> String {
-        var parts = [item.kind]
-        if let author = author(item) { parts.append(author) }
+    private var subtitle: String {
+        var parts = [context, item.kind].compactMap { $0 }
+        if let author { parts.append(author) }
         if let date = item.date { parts.append(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))) }
         return parts.joined(separator: " · ")
     }
 
-    private func accessibilityText(_ item: TaskDeliverable) -> String {
-        "\(item.title), \(subtitle(item))"
-    }
-
-    private func canOpen(_ item: TaskDeliverable) -> Bool {
+    private var canOpen: Bool {
         switch item.source {
         case .document, .file: true
         case let .workProduct(product): product.type == "deliverable" || item.filePath != nil || link(product) != nil
@@ -146,23 +161,23 @@ struct TaskDeliverablesSection: View {
 
     /// A work product's own link, on the web only (never a script or file URL).
     private func link(_ product: TaskWorkProduct) -> URL? {
-        guard let url = product.url.flatMap({ URL(string: $0, relativeTo: model.session.client.baseURL)?.absoluteURL }),
+        guard let url = product.url.flatMap({ URL(string: $0, relativeTo: session.client.baseURL)?.absoluteURL }),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "")
         else { return nil }
         return url
     }
 
-    private func open(_ item: TaskDeliverable) {
+    private func open() {
         switch item.source {
         case let .document(doc):
             document = doc
         case .file:
-            preview(item)
+            preview()
         case let .workProduct(product):
             if product.type == "deliverable" {
-                load(item) { try await client?.wsDeliverable(companyId: company.id, id: product.id) } done: { reviewing = $0 }
+                load { try await client?.wsDeliverable(companyId: company.id, id: product.id) } done: { reviewing = $0 }
             } else if item.filePath != nil {
-                preview(item)
+                preview()
             } else if let url = link(product) {
                 openURL(url)
             }
@@ -171,9 +186,10 @@ struct TaskDeliverablesSection: View {
 
     /// Downloads the file with the sign-in and opens it in Quick Look.
     /// HTML preview: use FilePreview when merged. Until then Quick Look renders HTML.
-    private func preview(_ item: TaskDeliverable) {
+    private func preview() {
         guard let path = item.filePath else { return }
-        load(item) { () -> URL? in
+        let item = item
+        load { () -> URL? in
             guard let client else { return nil }
             let data = try await client.imageData(path: path)
             func flat(_ part: String) -> String { part.replacingOccurrences(of: "/", with: "-") }
@@ -187,15 +203,15 @@ struct TaskDeliverablesSection: View {
         } done: { quickLook = $0 }
     }
 
-    private func load<T>(_ item: TaskDeliverable, _ work: @escaping () async throws -> T?, done: @escaping (T) -> Void) {
-        guard opening == nil else { return }
-        opening = item.id
+    private func load<T>(_ work: @escaping () async throws -> T?, done: @escaping (T) -> Void) {
+        guard !opening else { return }
+        opening = true
         Task {
-            defer { opening = nil }
+            defer { opening = false }
             do {
                 if let value = try await work() { done(value) } else { failure = GSAMError.cannotReach.localizedDescription }
             } catch GSAMError.signedOut {
-                model.onSessionEnded()
+                onSessionEnded()
             } catch {
                 failure = error.localizedDescription
             }
