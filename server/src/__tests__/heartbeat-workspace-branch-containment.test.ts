@@ -1415,4 +1415,220 @@ describeEmbeddedPostgres("heartbeat workspace branch containment", () => {
     expect(fallbackComments[0]!.body).toContain(archivedWorkspaceId);
     expect(fallbackComments[0]!.body).toContain(openIssue!.executionWorkspaceId!);
   }, 60_000);
+
+  // Row 329 part B (GRE-9174): GRE-789 ran in GRE-757's workspace after
+  // GRE-757 was done, so its PR carried GRE-757's branch name.
+  async function seedFollowUpInOwnerWorkspace(ownerStatus: "done" | "in_progress") {
+    const repoRoot = await createGitRepo();
+    tempRoots.push(repoRoot);
+    const companyId = randomUUID();
+    const projectId = randomUUID();
+    const projectWorkspaceId = randomUUID();
+    const agentId = randomUUID();
+    const ownerIssueId = randomUUID();
+    const followUpIssueId = randomUUID();
+    const ownerWorkspaceId = randomUUID();
+    const runId = randomUUID();
+    const wakeupRequestId = randomUUID();
+    const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    const ownerBranch = `${issuePrefix}-1-fresh`;
+    const ownerPath = path.join(repoRoot, ".gsam", "worktrees", ownerBranch);
+    const now = new Date();
+    await mkdir(path.dirname(ownerPath), { recursive: true });
+    await runGit(repoRoot, ["worktree", "add", "-b", ownerBranch, ownerPath, "HEAD"]);
+
+    await instanceSettingsService(db).updateExperimental({ enableIsolatedWorkspaces: true });
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Acme",
+      issuePrefix,
+      status: "active",
+      defaultResponsibleUserId: "responsible-user",
+    });
+    await db.insert(projects).values({
+      id: projectId,
+      companyId,
+      name: "Follow-up reuse",
+      status: "active",
+      executionWorkspacePolicy: {
+        enabled: true,
+        defaultMode: "isolated_workspace",
+        workspaceStrategy: { type: "git_worktree", baseRef: "HEAD", branchTemplate: "{{issue.identifier}}-fresh" },
+      },
+    });
+    await db.insert(projectWorkspaces).values({
+      id: projectWorkspaceId,
+      companyId,
+      projectId,
+      name: "Primary",
+      cwd: repoRoot,
+      isPrimary: true,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "CodexCoder",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } },
+      permissions: {},
+    });
+    await db.insert(executionWorkspaces).values({
+      id: ownerWorkspaceId,
+      companyId,
+      projectId,
+      projectWorkspaceId,
+      mode: "isolated_workspace",
+      strategyType: "git_worktree",
+      name: ownerBranch,
+      status: "idle",
+      cwd: ownerPath,
+      baseRef: "HEAD",
+      branchName: ownerBranch,
+      providerType: "git_worktree",
+      providerRef: ownerPath,
+      metadata: { createdByRuntime: true, gitBranchOwnershipVersion: 1 },
+    });
+    await db.insert(agentWakeupRequests).values({
+      id: wakeupRequestId,
+      companyId,
+      agentId,
+      source: "assignment",
+      triggerDetail: "system",
+      reason: "issue_assigned",
+      payload: { issueId: followUpIssueId },
+      status: "queued",
+      runId,
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId,
+      agentId,
+      invocationSource: "assignment",
+      triggerDetail: "system",
+      status: "queued",
+      wakeupRequestId,
+      contextSnapshot: { issueId: followUpIssueId, taskId: followUpIssueId, wakeReason: "issue_assigned" },
+      responsibleUserId: "responsible-user",
+    });
+    await db.insert(issues).values([
+      {
+        id: ownerIssueId,
+        companyId,
+        projectId,
+        projectWorkspaceId,
+        title: "Task that owns the workspace",
+        status: ownerStatus,
+        workMode: "standard",
+        priority: "medium",
+        issueNumber: 1,
+        identifier: `${issuePrefix}-1`,
+        executionWorkspaceId: ownerWorkspaceId,
+        completedAt: ownerStatus === "done" ? now : null,
+      },
+      {
+        id: followUpIssueId,
+        companyId,
+        projectId,
+        projectWorkspaceId,
+        title: "Follow-up that reuses the workspace",
+        status: "in_progress",
+        workMode: "standard",
+        priority: "medium",
+        assigneeAgentId: agentId,
+        checkoutRunId: runId,
+        executionRunId: runId,
+        executionAgentNameKey: "codexcoder",
+        executionLockedAt: now,
+        responsibleUserId: "responsible-user",
+        issueNumber: 2,
+        identifier: `${issuePrefix}-2`,
+        executionWorkspaceId: ownerWorkspaceId,
+        executionWorkspacePreference: "reuse_existing",
+        executionWorkspaceSettings: { mode: "isolated_workspace" },
+        startedAt: now,
+      },
+    ]);
+    await db
+      .update(executionWorkspaces)
+      .set({ sourceIssueId: ownerIssueId })
+      .where(eq(executionWorkspaces.id, ownerWorkspaceId));
+    const [ownerWorkspaceBefore] = await db
+      .select()
+      .from(executionWorkspaces)
+      .where(eq(executionWorkspaces.id, ownerWorkspaceId));
+
+    let adapterCwd: string | null = null;
+    adapterExecute.mockImplementationOnce(async (adapterInput) => {
+      adapterCwd = readAdapterWorkspace(adapterInput).cwd;
+      return {
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        summary: "Follow-up run.",
+        provider: "test",
+        model: "test-model",
+      };
+    });
+    const heartbeat = heartbeatService(db);
+    await heartbeat.resumeQueuedRuns();
+    const finishedRun = await waitForRunToFinish(heartbeat, runId, 30_000);
+    const [followUp] = await db
+      .select({ executionWorkspaceId: issues.executionWorkspaceId })
+      .from(issues)
+      .where(eq(issues.id, followUpIssueId));
+    const [ownerWorkspaceAfter] = await db
+      .select()
+      .from(executionWorkspaces)
+      .where(eq(executionWorkspaces.id, ownerWorkspaceId));
+    const comments = await readContainmentComments(db, [followUpIssueId]);
+    return {
+      issuePrefix, followUpIssueId, ownerWorkspaceId, ownerBranch, ownerPath, finishedRun,
+      adapterCwd: adapterCwd as string | null, followUp, ownerWorkspaceBefore, ownerWorkspaceAfter, comments,
+    };
+  }
+
+  it("gives a follow-up its own workspace and branch when the owning task is done, leaving the old one alone (GRE-9174)", async () => {
+    const seeded = await seedFollowUpInOwnerWorkspace("done");
+
+    expect(seeded.finishedRun?.status).toBe("succeeded");
+    expect(seeded.adapterCwd).not.toBeNull();
+    expect(seeded.adapterCwd).not.toBe(seeded.ownerPath);
+    expect(seeded.followUp?.executionWorkspaceId).toEqual(expect.any(String));
+    expect(seeded.followUp?.executionWorkspaceId).not.toBe(seeded.ownerWorkspaceId);
+    const [freshWorkspace] = await db
+      .select()
+      .from(executionWorkspaces)
+      .where(eq(executionWorkspaces.id, seeded.followUp!.executionWorkspaceId!));
+    expect(freshWorkspace).toMatchObject({
+      sourceIssueId: seeded.followUpIssueId,
+      branchName: `${seeded.issuePrefix}-2-fresh`,
+      cwd: seeded.adapterCwd,
+    });
+    expect(await readGit(seeded.adapterCwd!, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe(`${seeded.issuePrefix}-2-fresh`);
+
+    // The done task's workspace row and worktree are untouched.
+    expect(seeded.ownerWorkspaceAfter).toEqual(seeded.ownerWorkspaceBefore);
+    expect(await readGit(seeded.ownerPath, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe(seeded.ownerBranch);
+
+    const fallbackComments = seeded.comments.filter((comment) => comment.body.includes("started in a fresh workspace and branch"));
+    expect(fallbackComments).toHaveLength(1);
+    expect(fallbackComments[0]).toMatchObject({ authorType: "system" });
+    expect(fallbackComments[0]!.body).toContain(`${seeded.issuePrefix}-1`);
+    expect(fallbackComments[0]!.body).toContain(seeded.ownerWorkspaceId);
+    expect(fallbackComments[0]!.body).toContain(freshWorkspace!.id);
+    // Part A's warning has nothing left to warn about.
+    expect(seeded.comments.some((comment) => comment.body.includes("This run uses the execution workspace of"))).toBe(false);
+  }, 60_000);
+
+  it("keeps sharing the workspace while the owning task is still live (GRE-9174)", async () => {
+    const seeded = await seedFollowUpInOwnerWorkspace("in_progress");
+
+    expect(seeded.finishedRun?.status).toBe("succeeded");
+    expect(seeded.adapterCwd).toBe(seeded.ownerPath);
+    expect(seeded.followUp?.executionWorkspaceId).toBe(seeded.ownerWorkspaceId);
+    expect(seeded.comments.some((comment) => comment.body.includes("started in a fresh workspace and branch"))).toBe(false);
+  }, 60_000);
 });

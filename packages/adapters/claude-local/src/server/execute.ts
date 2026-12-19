@@ -108,6 +108,10 @@ import {
   writeKillCommandHook,
 } from "@greatstone/adapter-utils/kill-command-hook";
 import {
+  describeUnsafeClaudeProjectSettings,
+  findUnsafeClaudeProjectSettings,
+} from "@greatstone/adapter-utils/claude-project-settings";
+import {
   FALLBACK_CLAUDE_LOCAL_MODEL,
   isImplicitClaudeDefaultModel,
   resolveClaudeModel,
@@ -612,6 +616,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const killCommandHookSettings = killCommandHookPath
     ? JSON.stringify({ hooks: withKillCommandHook(undefined, killCommandHookEntry(killCommandHookPath)) })
     : null;
+  // Repo settings can run commands at session start with this run's tokens
+  // (hooks, apiKeyHelper, env). Load user settings only when they hold
+  // anything beyond the trusted keys (GRE-7566). A remote target runs a copy
+  // of this workspace, so the local check covers it too.
+  const unsafeProjectSettings = await findUnsafeClaudeProjectSettings(cwd);
+  const userSettingsOnly = Boolean(config.managedAiConnection) || unsafeProjectSettings.length > 0;
   const sharedClaudeConfigDir = config.managedAiConnection ? asString(configEnv.CLAUDE_CONFIG_DIR, "") : resolveSharedClaudeConfigDir(process.env);
   const networkScope = parseLocalProcessNetworkScope(config.networkScope);
   const filesystemScope = parseLocalProcessFilesystemScope(config.filesystemScope);
@@ -937,7 +947,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     attemptInstructionsFilePath: string | undefined,
   ) => {
     const args = ["--print", "--output-format", "stream-json", "--verbose"];
-    if (config.managedAiConnection) args.push("--setting-sources", "user");
+    if (userSettingsOnly) args.push("--setting-sources", "user");
     if (killCommandHookSettings) args.push("--settings", killCommandHookSettings);
     if (resumeSessionId) args.push("--resume", resumeSessionId);
     args.push(...buildClaudeExecutionPermissionArgs({
@@ -1009,6 +1019,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       commandNotes.push(
         `Using ${runtimeMcpServers.length} GS Agentic Manager-managed MCP server(s) from strict config ${effectiveMcpConfigPath}.`,
       );
+    }
+    if (unsafeProjectSettings.length > 0) {
+      commandNotes.push(describeUnsafeClaudeProjectSettings(unsafeProjectSettings));
     }
     if (onMeta) {
       await onMeta({
@@ -1174,6 +1187,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     return toAdapterResult(initial, initialResultOpts);
   } finally {
+    // The MCP config holds this run's API token; do not leave it on disk (GRE-7176).
+    await fs.rm(localMcpConfigDir, { recursive: true, force: true }).catch(() => {});
     if (paperclipBridge) {
       await paperclipBridge.stop();
     }

@@ -38,7 +38,7 @@ export function activeConversationKey(
 
 /**
  * Messages' left pane with its data: every conversation (useConversations),
- * search, and New message (an agent, a person, or a new group). Desktop shows
+ * search, pins, and New chat (an agent, a person, or a new group). Desktop shows
  * it beside the open thread; phones show it as the Messages page.
  */
 export function MessagesPane({ className, heading = true }: { className?: string; heading?: boolean }) {
@@ -84,6 +84,7 @@ export function MessagesPane({ className, heading = true }: { className?: string
         query={query}
         onQueryChange={setQuery}
         isPinned={conversations.isPinned}
+        onTogglePin={conversations.togglePin}
         notice={
           <>
             {conversations.error ? (
@@ -95,7 +96,7 @@ export function MessagesPane({ className, heading = true }: { className?: string
         newMessage={
           <Button type="button" onClick={() => setPicker(true)} className="h-11 gap-2 rounded-full px-4 shadow-sm" data-testid="new-message">
             <Plus aria-hidden="true" className="size-4" />
-            New message
+            New chat
           </Button>
         }
       />

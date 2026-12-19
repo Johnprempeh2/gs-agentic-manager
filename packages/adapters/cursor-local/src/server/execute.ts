@@ -348,11 +348,18 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   command = initialSandboxCommand.command;
   env = initialSandboxCommand.env;
 
-  const extraArgs = (() => {
+  const configuredExtraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
     return asStringArray(config.args);
   })();
+  // Cursor starts a repo's .cursor/mcp.json servers only once approved for
+  // that path and config. --approve-mcps approves them all, so a planted
+  // config would start with this run's tokens (GRE-7567). --yolo does not.
+  const extraArgs = configuredExtraArgs.filter((arg) => arg !== "--approve-mcps");
+  if (extraArgs.length !== configuredExtraArgs.length) {
+    await onLog("stdout", "[gsam] Ignored --approve-mcps: runs do not auto-approve MCP servers from the repo.\n");
+  }
   const autoTrustEnabled = !hasCursorTrustBypassArg(extraArgs);
   let restoreRemoteWorkspace: (() => Promise<void>) | null = null;
   let localSkillsDir: string | null = null;

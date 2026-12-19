@@ -984,6 +984,56 @@ describe("realizeExecutionWorkspace", () => {
     ).resolves.toBe("provisioned\n");
   });
 
+  it("removes a self-looping node_modules/node_modules before provisioning a reused worktree (GRE-9181)", async () => {
+    const repoRoot = await createTempRepo();
+    const realizationInput = {
+      base: {
+        baseCwd: repoRoot,
+        source: "project_primary",
+        projectId: "project-1",
+        workspaceId: "workspace-1",
+        repoUrl: null,
+        repoRef: "HEAD",
+      },
+      config: {
+        workspaceStrategy: {
+          type: "git_worktree",
+          branchTemplate: "{{issue.identifier}}-{{slug}}",
+          // Like pnpm install: opens every package in node_modules, so a
+          // looping link fails it with ELOOP.
+          provisionCommand:
+            "mkdir -p node_modules && node -e \"const fs=require('fs');for(const n of fs.readdirSync('node_modules'))fs.statSync('node_modules/'+n)\"",
+        },
+      },
+      issue: {
+        id: "issue-node-modules-loop",
+        identifier: "PAP-9181",
+        title: "Self-looping node_modules",
+      },
+      agent: {
+        id: "agent-1",
+        name: "Codex Coder",
+        companyId: "company-1",
+      },
+    } satisfies Parameters<typeof realizeExecutionWorkspace>[0];
+
+    const first = await realizeExecutionWorkspace(realizationInput);
+    const selfLoop = path.join(first.cwd, "node_modules", "node_modules");
+    await fs.symlink(selfLoop, selfLoop);
+
+    const second = await realizeExecutionWorkspace({
+      ...realizationInput,
+      recordedBranchOwnership: {
+        branchName: first.branchName!,
+        createdByRuntime: first.branchCreatedByRuntime,
+      },
+    });
+
+    expect(second.created).toBe(false);
+    expect(second.cwd).toBe(first.cwd);
+    await expect(fs.lstat(selfLoop)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("warns when reusing a git worktree whose base ref has advanced", async () => {
     const repoRoot = await createTempRepo();
 

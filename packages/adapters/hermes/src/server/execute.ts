@@ -504,6 +504,10 @@ export async function execute(
   delete env.GSAM_API_KEY;
   // Wake context travels in the prompt; drop both inherited and configured copies.
   delete env.GSAM_WAKE_PAYLOAD_JSON;
+  // Hermes reads MCP servers only from ~/.hermes/config.yaml and gives stdio
+  // servers a filtered env, but this flag loads ./.hermes/plugins from the
+  // repo as Python code with the full run env, tokens included (GRE-7567).
+  delete env.HERMES_ENABLE_PROJECT_PLUGINS;
   if ((ctx as any).authToken) env.GSAM_API_KEY = (ctx as any).authToken;
 
   // BUG FIX: Read task context from ctx.context (wake context), not ctx.config (adapter config)

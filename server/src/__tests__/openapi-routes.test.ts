@@ -143,6 +143,7 @@ const apiPrefixes: Record<string, string> = {
   "project-tools.ts": "/api",
   "release-reauth.ts": "/api",
   "resource-memberships.ts": "/api",
+  "chat-pins.ts": "/api",
   "remote-agent-profiles.ts": "/api",
   "routines.ts": "/api",
   "run-admission-recommendation.ts": "/api",

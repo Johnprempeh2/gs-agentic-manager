@@ -61,11 +61,14 @@ describe("Messages conversations", () => {
     expect(rows.find((row) => row.key === "chat:c-ops")).toMatchObject({ unreadCount: 3, unreadForMe: 1 });
   });
 
-  it("orders Everest first, then pins in pin order, then the newest message", () => {
-    const ordered = orderConversations(build(), "agent:everest", ["chat:c-dm", "agent:mica"]);
+  it("orders pins in pin order, then the newest message", () => {
+    const ordered = orderConversations(build(), ["agent:everest", "chat:c-dm", "agent:mica"]);
     expect(keys(ordered)).toEqual(["agent:everest", "chat:c-dm", "agent:mica", "agent:flint", "chat:c-ops"]);
-    expect(keys(orderConversations(build(), "agent:everest", []))).toEqual([
-      "agent:everest", "agent:flint", "chat:c-ops", "agent:mica", "chat:c-dm",
+  });
+
+  it("puts an unpinned Everest back among the rest, by last message", () => {
+    expect(keys(orderConversations(build(), []))).toEqual([
+      "agent:flint", "chat:c-ops", "agent:mica", "chat:c-dm", "agent:everest",
     ]);
   });
 

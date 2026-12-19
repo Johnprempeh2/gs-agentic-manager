@@ -132,6 +132,40 @@ describe("money radar", () => {
       native: "deal_gone_quiet",
     });
   });
+
+  it("counts unqualified £0 Admin-owned web-form leads instead of calling them quiet deals (GRE-9211)", () => {
+    const webLead = (id: string, fields: Record<string, unknown> = {}, extra: Partial<MoneyRadarCase> = {}) =>
+      row({
+        id, caseKey: `pipedrive-${id}`, pipelineName: "Auto Generated Leads", stageName: "(4d) Web leads to qualify", lastActivityAt: daysAgo(54),
+        ...extra,
+        fields: { pipedriveDealId: id, dealValue: 0, dealOwner: "Admin", ...fields },
+      });
+    const radar = classifyMoneyRadar([
+      webLead("trial"),
+      webLead("no-owner", { dealOwner: null, dealValue: null }),
+      // Matched on the Pipedrive stage alone, in another pipeline.
+      webLead("pd-stage", { pipedriveStage: "Web leads to qualify" }, { pipelineName: "Sales", stageName: "Open" }),
+      webLead("owned", { dealOwner: "Kwame Mensah" }),
+      webLead("valued", { dealValue: 2500, dealCurrency: "GBP" }),
+      // A case made in the app keeps the current rules.
+      row({ id: "native", pipelineName: "Auto Generated Leads", stageName: "(4d) Web leads to qualify", lastActivityAt: daysAgo(20), fields: { dealOwner: "Admin" } }),
+    ], NOW);
+    const kinds = Object.fromEntries(radar.findings.map((f) => [f.caseId, f.kind]));
+    expect(kinds).toEqual({ owned: "deal_gone_quiet", valued: "deal_gone_quiet", native: "deal_gone_quiet" });
+    expect(radar.counts.lead_unqualified).toBe(3);
+    expect(radar.counts.deal_gone_quiet).toBe(3);
+  });
+
+  it("counts an imported case's quiet days from its last real activity, not the import day (GRE-9211)", () => {
+    const radar = classifyMoneyRadar([
+      row({ id: "imported", caseKey: "pipedrive-77", lastActivityAt: daysAgo(54), fields: { pipedriveDealId: "77", addedOn: "2026-05-01", pipedriveUpdatedOn: "2026-08-16" } }),
+      // A case made in the app keeps its own last activity.
+      row({ id: "native", lastActivityAt: daysAgo(20), fields: { pipedriveUpdatedOn: "2026-08-16" } }),
+    ], NOW);
+    // 2026-08-16 (end of day) to 2026-12-11 05:30 is 116 whole days, not the 54 since the import.
+    expect(radar.findings.find((f) => f.caseId === "imported")).toMatchObject({ kind: "deal_gone_quiet", quietDays: 116 });
+    expect(radar.findings.find((f) => f.caseId === "native")).toMatchObject({ kind: "deal_gone_quiet", quietDays: 20 });
+  });
 });
 
 describe("relationship radar", () => {

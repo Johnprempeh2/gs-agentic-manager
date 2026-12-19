@@ -2089,7 +2089,7 @@ export function DesignGuide() {
           <p className="max-w-prose text-sm text-muted-foreground">
             The left pane of Messages: search, then one row per conversation with avatar, name, time,
             a one-line preview and the unread count. A green dot means the agent is working, a pulsing
-            one and Typing mean it is replying here. Order comes from orderConversations: Everest, pins, newest.
+            one and Typing mean it is replying here. Order comes from orderConversations: pins (Everest by default), then newest.
           </p>
           <div className="gs-sidebar-glass h-96 max-w-sm">
             <ConversationList
@@ -2098,7 +2098,7 @@ export function DesignGuide() {
               query={conversationQuery}
               onQueryChange={setConversationQuery}
               isPinned={(row) => row.key === "chat:ops"}
-              newMessage={<Button className="h-11 gap-2 rounded-full px-4"><Plus className="size-4" aria-hidden="true" />New message</Button>}
+              newMessage={<Button className="h-11 gap-2 rounded-full px-4"><Plus className="size-4" aria-hidden="true" />New chat</Button>}
             />
           </div>
         </SubSection>

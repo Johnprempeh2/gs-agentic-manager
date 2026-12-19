@@ -7,7 +7,10 @@ import { issueService } from "./issues.js";
 // workspace, and a child inherits its parent's. When the owning task is
 // already finished, the follow-up's branch, PR and merge commit carry the old
 // task's name (GRE-789 shipped from GRE-757's branch). Row 329 part A only
-// warns; it does not change which workspace the run uses.
+// warns. Part B (GRE-9174) gives the follow-up a fresh workspace at run start
+// when it asked to reuse the finished task's workspace; the warning still
+// covers what part B does not (for example a native recovery run, which must
+// resume in its persisted workspace).
 const FINISHED_OWNER_STATUSES = new Set(["done", "cancelled"]);
 
 export function foreignWorkspaceWarningRequestId(workspaceId: string) {
@@ -37,6 +40,53 @@ export function formatForeignWorkspaceWarningComment(input: ForeignWorkspaceOwne
 }
 
 /**
+ * Returns the owner of `workspace` when it is a different task in the same
+ * company that is done or cancelled, else null.
+ */
+export async function findFinishedWorkspaceOwner(
+  db: Db,
+  input: {
+    companyId: string;
+    issueId: string;
+    workspace: { id: string; sourceIssueId: string | null; branchName: string | null };
+  },
+): Promise<ForeignWorkspaceOwner | null> {
+  const ownerIssueId = input.workspace.sourceIssueId;
+  if (!ownerIssueId || ownerIssueId === input.issueId) return null;
+  const owner = await db
+    .select({ id: issues.id, identifier: issues.identifier, status: issues.status })
+    .from(issues)
+    .where(and(eq(issues.id, ownerIssueId), eq(issues.companyId, input.companyId)))
+    .then((rows) => rows[0] ?? null);
+  if (!owner || !FINISHED_OWNER_STATUSES.has(owner.status)) return null;
+  return {
+    ownerIssueId: owner.id,
+    ownerIdentifier: owner.identifier,
+    ownerStatus: owner.status,
+    workspaceId: input.workspace.id,
+    branchName: input.workspace.branchName,
+  };
+}
+
+export function formatFinishedOwnerWorkspaceFallbackComment(input: {
+  owner: ForeignWorkspaceOwner;
+  workspace: { id: string; branchName?: string | null; cwd?: string | null };
+}) {
+  const owner = input.owner.ownerIdentifier ?? input.owner.ownerIssueId;
+  const lines = [
+    `This issue was bound to the execution workspace of ${owner}, which is already ${input.owner.ownerStatus}.`,
+    "This run started in a fresh workspace and branch for this issue instead, and the issue now uses it. The old workspace was left as it was.",
+    "",
+    `- Old workspace: \`${input.owner.workspaceId}\`${input.owner.branchName ? ` (branch \`${input.owner.branchName}\`)` : ""}`,
+    `- New workspace: \`${input.workspace.id}\``,
+  ];
+  if (input.workspace.branchName) lines.push(`- Branch: \`${input.workspace.branchName}\``);
+  if (input.workspace.cwd) lines.push(`- Worktree: \`${input.workspace.cwd}\``);
+  lines.push("", `Work that was only on ${owner}'s branch is not in the new one. Check that branch if you need it.`);
+  return lines.join("\n");
+}
+
+/**
  * Posts one warning on `issueId` when its run workspace is owned by a different
  * task that is done or cancelled. Returns the owner when the workspace is
  * foreign (whether or not a comment was posted this time), else null. The
@@ -52,21 +102,8 @@ export async function warnIfRunWorkspaceOwnedByFinishedIssue(
     workspace: { id: string; sourceIssueId: string | null; branchName: string | null };
   },
 ): Promise<(ForeignWorkspaceOwner & { posted: boolean }) | null> {
-  const ownerIssueId = input.workspace.sourceIssueId;
-  if (!ownerIssueId || ownerIssueId === input.issueId) return null;
-  const owner = await db
-    .select({ id: issues.id, identifier: issues.identifier, status: issues.status })
-    .from(issues)
-    .where(and(eq(issues.id, ownerIssueId), eq(issues.companyId, input.companyId)))
-    .then((rows) => rows[0] ?? null);
-  if (!owner || !FINISHED_OWNER_STATUSES.has(owner.status)) return null;
-  const found: ForeignWorkspaceOwner = {
-    ownerIssueId: owner.id,
-    ownerIdentifier: owner.identifier,
-    ownerStatus: owner.status,
-    workspaceId: input.workspace.id,
-    branchName: input.workspace.branchName,
-  };
+  const found = await findFinishedWorkspaceOwner(db, input);
+  if (!found) return null;
   const clientRequestId = foreignWorkspaceWarningRequestId(input.workspace.id);
   // Check and insert under the issue row lock, so two runs racing through
   // workspace setup cannot both post.

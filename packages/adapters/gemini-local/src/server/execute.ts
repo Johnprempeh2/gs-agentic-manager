@@ -57,6 +57,7 @@ import {
   DEFAULT_GSAM_CONVERSATION_PROMPT_TEMPLATE,
   runChildProcess,
 } from "@greatstone/adapter-utils/server-utils";
+import { buildGeminiAllowedMcpServerNamesArg } from "@greatstone/adapter-utils/gemini-mcp-allowlist";
 import { DEFAULT_GEMINI_LOCAL_MODEL, SANDBOX_INSTALL_COMMAND } from "../index.js";
 import {
   describeGeminiFailure,
@@ -532,6 +533,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const commandNotes = (() => {
     const notes: string[] = ["Prompt is passed to Gemini via --prompt for non-interactive execution."];
     notes.push("Added --approval-mode yolo for unattended execution.");
+    notes.push("Added --allowed-mcp-server-names so MCP servers from user, repo or extension settings do not start.");
     notes.push("Set headless terminal/browser env so Gemini fails fast instead of opening interactive auth or color prompts.");
     if (executionTargetIsRemote) {
       notes.push("Set GEMINI_CLI_TRUST_WORKSPACE=true for remote headless execution.");
@@ -605,6 +607,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (resumeSessionId) args.push("--resume", resumeSessionId);
     if (model && model !== DEFAULT_GEMINI_LOCAL_MODEL) args.push("--model", model);
     args.push("--approval-mode", "yolo");
+    // No GSAM MCP servers on the CLI engine: block every configured one.
+    args.push(buildGeminiAllowedMcpServerNamesArg([]));
     if (sandbox) {
       args.push("--sandbox");
     } else {

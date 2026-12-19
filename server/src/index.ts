@@ -43,6 +43,8 @@ import {
   inspectMigrations,
   applyPendingMigrations,
   createEmbeddedPostgresLogBuffer,
+  isSharedMemoryBlockInUseFailure,
+  startRetryingOnceWhenSharedMemoryInUse,
   prepareEmbeddedPostgresNativeRuntime,
   hasEmbeddedPostgresSocketLock,
   reconcilePendingMigrationHistory,
@@ -691,9 +693,18 @@ async function startServerWithDatabaseTeardown(
             },
             start: async (candidatePort) => {
               port = candidatePort;
-              embeddedPostgres = createEmbeddedPostgres();
-              embeddedPostgresStartLogs = [];
-              await embeddedPostgres.start();
+              await startRetryingOnceWhenSharedMemoryInUse({
+                start: async () => {
+                  embeddedPostgres = createEmbeddedPostgres();
+                  embeddedPostgresStartLogs = [];
+                  await embeddedPostgres.start();
+                },
+                isSharedMemoryInUse: (err) => isSharedMemoryBlockInUseFailure(err, embeddedPostgresStartLogs ?? []),
+                onRetry: (_err, delayMs) => logger.warn(
+                  { port: candidatePort, delayMs },
+                  "Embedded PostgreSQL found a shared memory block still in use by the previous postgres; waiting and retrying once",
+                ),
+              });
             },
             lostBindRace: () => isPortInUseFailure(embeddedPostgresStartLogs ?? []),
             onRetry: (lostPort, attempt) => logger.warn(

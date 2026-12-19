@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { projectAcpxInheritedHostEnvironment } from "./acpx-engine/execute.js";
 import {
   mergeAgentHostEnv,
   mergeRemoteAgentHostEnv,
@@ -80,6 +81,22 @@ describe("projectAgentInheritedHostEnv", () => {
       NPM_TOKEN: "npm-token",
       GSAM_API_KEY: "server-run-token",
     })).toEqual({ NPM_TOKEN: "npm-token" });
+  });
+
+  // GRE-7567: these flags make an agent CLI load MCP servers or plugins from
+  // the repo, so a run must never pick them up from the server's env.
+  it("never passes repo-trust flags from the host", () => {
+    const repoTrustFlags = {
+      KIMI_CODE_TRUST_WORKSPACE: "1",
+      HERMES_ENABLE_PROJECT_PLUGINS: "1",
+      GEMINI_CLI_TRUST_WORKSPACE: "true",
+    };
+    expect(projectAgentInheritedHostEnv({ ...repoTrustFlags, PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
+    for (const agent of ["kimi", "gemini"]) {
+      expect(projectAcpxInheritedHostEnvironment({ ...repoTrustFlags, PATH: "/usr/bin" }, agent, true)).toEqual({
+        PATH: "/usr/bin",
+      });
+    }
   });
 });
 

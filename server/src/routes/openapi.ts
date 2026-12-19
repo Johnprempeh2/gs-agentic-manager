@@ -212,6 +212,7 @@ import {
   upsertSidebarOrderPreferenceSchema,
   upsertSidebarSectionOrderSchema,
   upsertSidebarLayoutSchema,
+  setChatPinSchema,
   // Announcements
   announcementIdSchema,
   announcementSchema,
@@ -9695,6 +9696,27 @@ registry.registerPath({
     body: jsonBody(upsertSidebarOrderPreferenceSchema),
   },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/chat-pins/me",
+  tags: ["sidebar"],
+  summary: "List the current user's pinned chats in Messages (the default chat agent is pinned until unpinned)",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/chat-pins/me",
+  tags: ["sidebar"],
+  summary: "Pin or unpin one of the current user's chats",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    body: jsonBody(setChatPinSchema),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 404: r.notFound },
 });
 
 // ─── Announcements ───────────────────────────────────────────────────────────

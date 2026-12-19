@@ -125,6 +125,7 @@ import { claimFirstInstanceAdmin } from "../first-admin-claim.js";
 import { getStorageService } from "../storage/index.js";
 import { secretService } from "../services/secrets.js";
 import { hashInviteToken } from "../lib/invite-token-hash.js";
+import { parseMappedIpv4 } from "../services/remote-http-endpoint-guard.js";
 
 // The same sha256 hex digest the invite-backed sign-up gate uses to find an
 // invite, so both always agree on which invite a token names.
@@ -2411,22 +2412,11 @@ function isPrivateOrReservedIpv4(address: string) {
   return false;
 }
 
-function parseMappedIpv4Hex(address: string) {
-  const match = address.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (!match) return null;
-  const hi = Number.parseInt(match[1]!, 16);
-  const lo = Number.parseInt(match[2]!, 16);
-  if (!Number.isInteger(hi) || !Number.isInteger(lo)) return null;
-  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
-}
-
 function isPrivateOrReservedIpv6(address: string) {
   const lower = address.toLowerCase();
+  const mappedIpv4 = parseMappedIpv4(lower);
+  if (mappedIpv4) return isPrivateOrReservedIpv4(mappedIpv4);
   if (lower.startsWith("::ffff:")) {
-    const mappedIpv4 = lower.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-    if (mappedIpv4?.[1]) return isPrivateOrReservedIpv4(mappedIpv4[1]);
-    const mappedIpv4Hex = parseMappedIpv4Hex(lower);
-    if (mappedIpv4Hex) return isPrivateOrReservedIpv4(mappedIpv4Hex);
     return true;
   }
   if (lower === "::" || lower === "::1") return true;
