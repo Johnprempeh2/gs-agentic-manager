@@ -57,7 +57,7 @@ jobs:
         run: pnpm perf:issue-detail
       - name: Measure task-chat main-thread load
         env:
-          # The 2-vCPU runner reads about 94% on the reprojected case (GRE-9251), so the
+          # The 4-vCPU runner reads about 94% on the reprojected case (GRE-9251), so the
           # spec's 50% ceiling would stop the job here; the budget step below judges it.
           GSAM_TASK_CHAT_BUSY_CEILING: "100.1"
         run: pnpm perf:task-chat
@@ -66,7 +66,8 @@ jobs:
       - name: Enforce CI budgets
         run: pnpm metrics:budgets --group ci --budgets "${METRIC_BUDGETS_FILE:-tests/metrics-budgets/budgets.json}"
         env:
-          METRIC_BUDGETS_FILE: ${{ vars.METRIC_BUDGETS_FILE }}
+          # Runner calibration (GRE-9251); budgets.json is the Apple-silicon one.
+          METRIC_BUDGETS_FILE: ${{ vars.METRIC_BUDGETS_FILE || 'tests/metrics-budgets/budgets.ci-runner.json' }}
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

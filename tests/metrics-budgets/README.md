@@ -151,3 +151,12 @@ slower CI runner needs its own calibration. Record a run there, then commit
 the numbers as a separate budget file selected through the
 `METRIC_BUDGETS_FILE` repository variable. Do not widen the shared margins
 to hide the difference.
+
+`budgets.ci-runner.json` is that file for the weekly `metric-budgets.yml` run
+on `ubuntu-latest`, and the workflow uses it when the variable is unset
+(GRE-9251). It is the median of 8 manual runs of the workflow; hosted runners
+vary up to 2.4x run to run, so each margin is set from the worst run. The
+task-chat reprojected row is left out (see `omitted`): it saturates near 100 %
+on the runner, so no limit there can both pass and fail. To recalibrate, run
+`gh workflow run metric-budgets.yml --ref <branch>` about 8 times, download
+each `metric-budgets` artifact, and take the median of each measure.

@@ -1,0 +1,201 @@
+{
+  "baselineRecorded": {
+    "date": "2026-12-19",
+    "commit": "8fb19f8acb (main 41ff58713f + this branch's pnpm and task-chat ceiling fixes)",
+    "machine": "GitHub-hosted ubuntu-latest runner (linux x64, 4 cpu), the machine the weekly metric-budgets.yml run uses",
+    "host": {
+      "platform": "linux",
+      "arch": "x64",
+      "label": "GitHub ubuntu-latest runner",
+      "loadAvg1m": [
+        3,
+        7
+      ]
+    },
+    "command": "gh workflow run metric-budgets.yml --ref <branch> (x8), then the median of each measure across runs",
+    "task": "GRE-9251"
+  },
+  "reportMaxAgeHours": {
+    "weekly": 48,
+    "ci": 6
+  },
+  "reportMaxAgeNote": "A row fails when its report's measuredAt is older than this, or missing (GRE-837). Weekly: the routine collects then checks in one run, so 2 days only trips when a collect step was skipped. ci / S2: measured in the same job or merge check, so 6 hours.",
+  "inputs": {
+    "s2": "test-results/issue-detail-perf/metrics.json",
+    "taskChatTail": "test-results/task-chat-perf/metrics-tail-only.json",
+    "taskChatReprojected": "test-results/task-chat-perf/metrics-reprojected.json",
+    "lifecycle": ".lifecycle-baseline/metrics/latest.json",
+    "skillPrep": "test-results/skill-prep/metrics.json"
+  },
+  "omitted": {
+    "task-chat-busy-reprojected": "Saturated on this runner: 8 runs read 72.0, 82.0, 91.3, 92.1, 94.4, 98.9, 99.8, 99.8 % main-thread busy (Mac baseline 34.3 %). A limit at or over 100 % can never fail, and one below flakes, so the row does not guard anything here. Judge it on a local machine with budgets.json; whether the rise is the runner or a regression is GRE-9251's follow-up."
+  },
+  "budgets": [
+    {
+      "id": "s2-issue-cold-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailColdContentPaint.p95Ms",
+      "samplesPath": "s2.unthrottled.issueDetailColdContentPaint.n",
+      "minSamples": 20,
+      "baseline": 1266,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+150% (1266 ms -> 3170 ms). Median of 8 runner runs; values 830 ms, 876 ms, 941 ms, 1091 ms, 1441 ms, 1617 ms, 2346 ms, 2528 ms; worst run 2.00x baseline, 0.80x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 594.",
+      "max": 3170
+    },
+    {
+      "id": "s2-issue-warm-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmContentPaint.p95Ms",
+      "samplesPath": "s2.unthrottled.issueDetailWarmContentPaint.n",
+      "minSamples": 20,
+      "baseline": 404,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+100% (404 ms -> 810 ms). Median of 8 runner runs; values 355 ms, 374 ms, 380 ms, 381 ms, 428 ms, 507 ms, 517 ms, 676 ms; worst run 1.67x baseline, 0.83x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 209.",
+      "max": 810
+    },
+    {
+      "id": "s2-issue-early-click-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.p95Ms",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickContentPaint.n",
+      "minSamples": 20,
+      "baseline": 650,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+100% (650 ms -> 1300 ms). Median of 8 runner runs; values 519 ms, 537 ms, 564 ms, 580 ms, 721 ms, 737 ms, 783 ms, 919 ms; worst run 1.41x baseline, 0.71x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 333.",
+      "max": 1300
+    },
+    {
+      "id": "s2-board-cold-p95-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.boardColdReady.p95Ms",
+      "samplesPath": "s2.unthrottled.boardColdReady.n",
+      "minSamples": 20,
+      "baseline": 1130,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+150% (1130 ms -> 2830 ms). Median of 8 runner runs; values 833 ms, 859 ms, 866 ms, 1062 ms, 1199 ms, 1446 ms, 2290 ms, 2393 ms; worst run 2.12x baseline, 0.85x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 561.",
+      "max": 2830
+    },
+    {
+      "id": "s2-issue-cold-median-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailColdContentPaint.medianMs",
+      "samplesPath": "s2.unthrottled.issueDetailColdContentPaint.n",
+      "minSamples": 20,
+      "baseline": 1158,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+150% (1158 ms -> 2900 ms). Median of 8 runner runs; values 767 ms, 806 ms, 839 ms, 1042 ms, 1274 ms, 1391 ms, 2292 ms, 2438 ms; worst run 2.11x baseline, 0.84x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 492.",
+      "max": 2900
+    },
+    {
+      "id": "s2-issue-warm-median-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmContentPaint.medianMs",
+      "samplesPath": "s2.unthrottled.issueDetailWarmContentPaint.n",
+      "minSamples": 20,
+      "baseline": 371,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+100% (371 ms -> 750 ms). Median of 8 runner runs; values 339 ms, 351 ms, 352 ms, 356 ms, 386 ms, 452 ms, 489 ms, 567 ms; worst run 1.53x baseline, 0.76x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 167.",
+      "max": 750
+    },
+    {
+      "id": "s2-board-cold-median-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.boardColdReady.medianMs",
+      "samplesPath": "s2.unthrottled.boardColdReady.n",
+      "minSamples": 20,
+      "baseline": 981,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+200% (981 ms -> 2950 ms). Median of 8 runner runs; values 703 ms, 718 ms, 777 ms, 910 ms, 1052 ms, 1162 ms, 2207 ms, 2318 ms; worst run 2.36x baseline, 0.79x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 469.",
+      "max": 2950
+    },
+    {
+      "id": "s2-issue-warm-page-code-requests-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmPageCodeRequests.median",
+      "samplesPath": "s2.unthrottled.issueDetailWarmPageCodeRequests.n",
+      "minSamples": 20,
+      "baseline": 0,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "Unchanged from budgets.json (max 5): a count, so the runner does not change it. Runner medians: 0, 0, 0, 0, 0, 0, 0, 0.",
+      "max": 5
+    },
+    {
+      "id": "s2-issue-early-click-page-code-requests-unthrottled",
+      "number": "S2",
+      "group": "ci",
+      "input": "s2",
+      "path": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.median",
+      "samplesPath": "s2.unthrottled.issueDetailWarmEarlyClickPageCodeRequests.n",
+      "minSamples": 20,
+      "baseline": 1,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "Unchanged from budgets.json (max 5): a count, so the runner does not change it. Runner medians: 0, 1, 1, 1, 1, 1, 1, 1.",
+      "max": 5
+    },
+    {
+      "id": "task-chat-busy-tail-only",
+      "number": "S2",
+      "group": "ci",
+      "input": "taskChatTail",
+      "path": "mainThreadBusyPercent",
+      "baseline": 27.2,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+50% (27.2 % -> 41.0 %). Median of 8 runner runs; values 17.6 %, 23.6 %, 26.6 %, 27.1 %, 27.4 %, 31.3 %, 34.3 %, 34.6 %; worst run 1.27x baseline, 0.84x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 15.0.",
+      "max": 41
+    },
+    {
+      "id": "skill-prep-warm-median",
+      "number": "S1",
+      "group": "ci",
+      "input": "skillPrep",
+      "path": "skillPrep.warm.medianMs",
+      "samplesPath": "skillPrep.warm.n",
+      "minSamples": 10,
+      "baseline": 194.2,
+      "baselineSamples": 7,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+100% (194 ms -> 390 ms). Median of 7 runner runs; values 142 ms, 158 ms, 160 ms, 194 ms, 237 ms, 259 ms, 262 ms; worst run 1.35x baseline, 0.67x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 388.5.",
+      "max": 390
+    },
+    {
+      "id": "skill-prep-warm-max",
+      "number": "S1",
+      "group": "ci",
+      "input": "skillPrep",
+      "path": "skillPrep.warm.maxMs",
+      "samplesPath": "skillPrep.warm.n",
+      "minSamples": 10,
+      "baseline": 293.2,
+      "baselineSamples": 7,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
+      "margin": "+100% (293 ms -> 590 ms). Median of 7 runner runs; values 225 ms, 258 ms, 273 ms, 293 ms, 342 ms, 388 ms, 396 ms; worst run 1.35x baseline, 0.67x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 451.",
+      "max": 590
+    }
+  ]
+}
