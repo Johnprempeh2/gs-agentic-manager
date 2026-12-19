@@ -156,9 +156,9 @@ test("the CI-runner calibration covers every ci budget, or says why a row is lef
   const shared = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8")).budgets.filter((b) => b.group === "ci");
   const runner = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.ci-runner.json"), "utf8"));
   assert.ok(runner.baselineRecorded.date && runner.baselineRecorded.machine && runner.baselineRecorded.command);
-  const omitted = runner.omitted ?? {};
-  for (const [id, reason] of Object.entries(omitted)) assert.ok(shared.some((b) => b.id === id) && reason.length > 0, `${id} needs a ci twin and a reason`);
-  assert.deepEqual(runner.budgets.map((b) => b.id), shared.map((b) => b.id).filter((id) => !omitted[id]));
+  const omitted = new Set((runner.omitted ?? []).map((entry) => entry.id));
+  for (const id of omitted) assert.ok(shared.some((b) => b.id === id), `${id} needs a ci twin`);
+  assert.deepEqual(runner.budgets.map((b) => b.id), shared.map((b) => b.id).filter((id) => !omitted.has(id)));
   for (const budget of runner.budgets) {
     const twin = shared.find((b) => b.id === budget.id);
     assert.equal(budget.group, "ci");

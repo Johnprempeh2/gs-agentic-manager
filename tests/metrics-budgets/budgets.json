@@ -22,6 +22,7 @@
     "lifecycle": ".lifecycle-baseline/metrics/latest.json",
     "skillPrep": "test-results/skill-prep/metrics.json"
   },
+  "omitted": [],
   "budgets": [
     {
       "id": "s2-issue-cold-p95-unthrottled",

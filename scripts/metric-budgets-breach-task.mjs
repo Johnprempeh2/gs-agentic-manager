@@ -74,7 +74,7 @@ export function failureDetail(gh, runId) {
   try {
     failLines = gh(["run", "view", String(runId), "--log-failed"])
       .split("\n")
-      .filter((line) => /\b(FAIL|FAILED|STALE|Error)\b/.test(line))
+      .filter((line) => /\b(FAIL|FAILED|STALE|Error)\b|omitted budgets? /.test(line))
       .map((line) => line.replace(/^.*?\d{4}-\d\d-\d\dT[\d:.]+Z\s?/, "").trimEnd())
       .slice(0, MAX_FAIL_LINES);
   } catch {
