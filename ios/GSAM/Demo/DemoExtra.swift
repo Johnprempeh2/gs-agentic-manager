@@ -133,6 +133,10 @@ enum DemoExtra {
                  "authorUserId": agent ? NSNull() : "u1" as Any, "createdAt": ago(seconds), "body": body]
             }
             let rows = [
+                // APP-21: a screenshot, a PDF and an HTML page, one per message.
+                comment("f3", agent: true, 30, "And the landing page for it."),
+                comment("f2", agent: true, 50, "The numbers check is attached."),
+                comment("f1", agent: true, 80, "Here is the dashboard after the change."),
                 comment("m5", agent: false, 120, "Great. Can you add the Q4 numbers after the pricing slide?"),
                 comment("m4b", agent: true, 540, Self.richReply),
                 comment("m4", agent: true, 600, "The deck is ready. I put the **pricing** slide second."),
@@ -175,7 +179,10 @@ enum DemoExtra {
             return #"""
             [{"id":"vn1","issueCommentId":"m4","contentType":"audio/wav","byteSize":160044,"originalFilename":"voice-note.caf","contentPath":"/api/attachments/vn1/content"},
              {"id":"img1","issueCommentId":"m2","contentType":"image/png","byteSize":48210,"originalFilename":"deck-draft.png","contentPath":"/api/attachments/img1/content"},
-             {"id":"doc1","issueCommentId":"m2","contentType":"application/pdf","byteSize":284311,"originalFilename":"Innovation Day brief.pdf","contentPath":"/api/attachments/doc1/content"}]
+             {"id":"doc1","issueCommentId":"m2","contentType":"application/pdf","byteSize":284311,"originalFilename":"Innovation Day brief.pdf","contentPath":"/api/attachments/doc1/content"},
+             {"id":"img-shot1","issueCommentId":"f1","contentType":"image/png","byteSize":61204,"originalFilename":"overnight-dashboard.png","contentPath":"/api/attachments/img-shot1/content"},
+             {"id":"pdf1","issueCommentId":"f2","contentType":"application/pdf","byteSize":18342,"originalFilename":"November numbers check.pdf","contentPath":"/api/attachments/pdf1/content"},
+             {"id":"html1","issueCommentId":"f3","contentType":"text/html","byteSize":2318,"originalFilename":"innovation-day.html","contentPath":"/api/attachments/html1/content"}]
             """#
         }
         if path.hasSuffix("/attachments"), method == "POST" {

@@ -29,9 +29,10 @@ import UIKit
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
+/// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, htmlviewer
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -213,6 +214,9 @@ struct DemoTransport: HTTPTransport {
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let file = DemoFiles.content(path: path) {
+            return (file, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasPrefix("/api/attachments/img") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -365,6 +369,7 @@ struct DemoTransport: HTTPTransport {
            "recommendation":{"by":{"id":"ag1","name":"Everest"},"text":"Approve. All 412 checks passed on staging.","actionId":"approve"},
            "questions":[],"reason":"Waiting for board approval.","waiting":{"id":"ag1","name":"Everest"},
            "nextStep":"Everest ships it at 8 PM and posts the notes.","severity":"high","activityAt":"\(ago(1_800))",
+           "items":[{"sourceKind":"approval","subject":{"id":"ap9","metadata":null},"relatedIssue":null,"detail":{"kind":"approval","lastUpdate":null,"workProduct":null,"summaryExcerpt":null,"images":[{"assetId":"shot9","alt":"Release dashboard on staging"}]}}],
            "actions":[
              {"id":"approve","label":"Approve","description":"Everest ships the release.","recommended":true,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/approve","body":{}}],"href":null,"input":null},
              {"id":"reject","label":"Reject","description":"Everest stops and reads your reason.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/reject","body":{}}],"href":null,"input":{"field":"decisionNote","type":"text","label":"Why not?","required":true,"options":null}},
@@ -377,6 +382,7 @@ struct DemoTransport: HTTPTransport {
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],
            "reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"medium","activityAt":"\(ago(7_200))",
+           "items":[{"sourceKind":"issue_thread_interaction","subject":{"id":"q10","metadata":null},"relatedIssue":null,"detail":{"kind":"questions","lastUpdate":null,"workProduct":null,"summaryExcerpt":null,"images":[],"deliverables":[{"id":"html-dec10","title":"Header options","contentType":"text/html","contentPath":"/api/attachments/html-dec10/content","originalFilename":"header-options.html"}]}}],
            "actions":[
              {"id":"answer","label":"Answer","description":"Mica gets your choice.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/comments","body":{},"clientRequestId":true}],"href":null,"input":{"field":"body","type":"choice","label":"Header","required":true,"options":[{"value":"Emerald","label":"Emerald"},{"value":"Charcoal","label":"Charcoal"}]}},
              {"id":"not_now","label":"Not now","description":"Hide it for a day.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/snooze","body":{}}],"href":null,"input":null}
