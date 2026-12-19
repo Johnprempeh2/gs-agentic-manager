@@ -29,9 +29,10 @@ import UIKit
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, settings, connectors, connectorDetail, updatelog
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -94,6 +95,9 @@ struct DemoMode {
     /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
     nonisolated(unsafe) static var opensTriage = false
     nonisolated(unsafe) static var opensAnswer = false
+    /// Today's account button opens Settings, once, on these pages.
+    nonisolated(unsafe) static var opensSettings = false
+    nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
 
     let screen: Screen
 
@@ -110,6 +114,7 @@ struct DemoMode {
         case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
         case .tasks, .board, .newTask: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
+        case .settings, .connectors, .connectorDetail, .updatelog: .today
         case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
@@ -127,6 +132,13 @@ struct DemoMode {
         Self.opensFeedback = screen == .feedback
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog].contains(screen)
+        Self.settingsPage = switch screen {
+        case .connectors: [.connectors]
+        case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
+        case .updatelog: [.updateLog]
+        default: nil
+        }
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -209,6 +221,9 @@ struct DemoTransport: HTTPTransport {
         }
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

@@ -466,6 +466,12 @@ struct AccountMenu: View {
         }
         .accessibilityLabel("Settings and account")
         .sheet(isPresented: $showsSettings) { SettingsView() }
+        #if DEBUG
+        .onAppear {
+            // `-GSAMDemo settings`: open it once, from the first tab that shows.
+            if DemoMode.opensSettings { DemoMode.opensSettings = false; showsSettings = true }
+        }
+        #endif
     }
 }
 

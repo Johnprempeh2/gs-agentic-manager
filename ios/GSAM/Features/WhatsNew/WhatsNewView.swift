@@ -130,26 +130,35 @@ struct WhatsNewSettingsRow: View {
 
     var body: some View {
         NavigationLink {
-            List {
-                ForEach(WhatsNew.byBuild(), id: \.build) { group in
-                    Section("Build \(group.build)") {
-                        ForEach(group.entries) { entry in
-                            // Settings is already open: those have no Try it here.
-                            WhatsNewRow(entry: entry, onTry: entry.link == .settings ? nil : { link in
-                                guard case let .link(deepLink) = link else { return }
-                                closeSettings()
-                                NotificationRouter.shared.pendingLink = deepLink
-                            })
-                        }
+            WhatsNewList(closeSettings: closeSettings)
+        } label: {
+            SettingsLabel(title: "What's new", symbol: "wand.and.stars", subtitle: "Highlights. The update log has everything.")
+        }
+    }
+}
+
+/// Every build's highlights, newest first, with Try it.
+struct WhatsNewList: View {
+    let closeSettings: () -> Void
+
+    var body: some View {
+        SettingsScroll {
+            ForEach(WhatsNew.byBuild(), id: \.build) { group in
+                SettingsSection("Build \(group.build)") {
+                    ForEach(group.entries) { entry in
+                        // Settings is already open: those have no Try it here.
+                        WhatsNewRow(entry: entry, onTry: entry.link == .settings ? nil : { link in
+                            guard case let .link(deepLink) = link else { return }
+                            closeSettings()
+                            NotificationRouter.shared.pendingLink = deepLink
+                        })
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
-            .navigationTitle("What's new")
-            .navigationBarTitleDisplayMode(.inline)
-        } label: {
-            Label("What's new", systemImage: "wand.and.stars")
         }
+        .scrollContentBackground(.hidden)
+        .background(GS.background)
+        .navigationTitle("What's new")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
