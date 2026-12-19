@@ -236,15 +236,13 @@ struct CalendarsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Text("Calendars from any app you add to your iPhone show here — iCloud, Google, Outlook and more.")
-                        .font(GS.font(.footnote))
-                        .foregroundStyle(GS.mutedForeground)
-                        .listRowBackground(Color.clear)
-                }
+            SettingsScroll {
+                Text("Calendars from any app you add to your iPhone show here — iCloud, Google, Outlook and more.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .padding(.horizontal, 8)
                 ForEach(model.accounts, id: \.account) { group in
-                    Section(group.account) {
+                    SettingsSection(group.account) {
                         ForEach(group.calendars) { calendar in
                             Toggle(isOn: Binding(
                                 get: { !model.hidden.contains(calendar.id) },
@@ -261,30 +259,23 @@ struct CalendarsSheet: View {
                     }
                 }
                 if model.permission != .granted {
-                    Section {
+                    SettingsSection {
                         Text("Allow GSAM to see your calendar to choose calendars here.")
                             .font(GS.font(.footnote))
                             .foregroundStyle(GS.mutedForeground)
                     }
                 }
-                Section {
+                SettingsSection {
                     Toggle(isOn: $model.showsGSAM) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Tasks, routines and goals")
-                                Text("Due dates and scheduled agent work, tinted").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
-                            }
-                        } icon: {
-                            Image(systemName: "sparkles").foregroundStyle(GS.primary)
-                        }
+                        SettingsLabel(title: "Tasks, routines and goals", symbol: "sparkles", subtitle: "Due dates and scheduled agent work, tinted")
                     }
                     .tint(GS.primary)
                 } header: {
                     Text("GSAM")
                 }
                 if model.permission == .granted, !model.calendars.isEmpty {
-                    Section("New events") {
-                        Picker("Add new events to", selection: $model.newEventCalendarId) {
+                    SettingsSection("New events") {
+                        SettingsPicker("Add new events to", selection: $model.newEventCalendarId) {
                             Text("iPhone default").tag(String?.none)
                             ForEach(model.calendars.filter(\.allowsEdits)) { calendar in
                                 Text("\(calendar.title) (\(calendar.account))").tag(Optional(calendar.id))
@@ -292,21 +283,16 @@ struct CalendarsSheet: View {
                         }
                     }
                 }
-                Section {
+                SettingsSection {
                     Button { openCalendarAccounts() } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Add an account").foregroundStyle(GS.primary)
-                                Text("In Settings › Apps › Calendar › Calendar Accounts, add Google, Outlook, Yahoo or another account. Its calendars then show here.")
-                                    .font(GS.font(.caption))
-                                    .foregroundStyle(GS.mutedForeground)
-                            }
-                        } icon: {
-                            Image(systemName: "person.crop.circle.badge.plus").foregroundStyle(GS.primary)
-                        }
+                        SettingsLabel(
+                            title: "Add an account", symbol: "person.crop.circle.badge.plus",
+                            subtitle: "In Settings › Apps › Calendar › Calendar Accounts, add Google, Outlook, Yahoo or another account. Its calendars then show here."
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
-                Section {
+                SettingsSection {
                     Toggle(isOn: $shares) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -328,8 +314,8 @@ struct CalendarsSheet: View {
                     Text("Privacy")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
+            .font(GS.font(.body))
+            .tint(GS.primary)
             .navigationTitle("Calendars")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

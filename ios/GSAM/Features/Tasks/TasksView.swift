@@ -749,8 +749,8 @@ struct NewTaskSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            SettingsScroll {
+                SettingsSection {
                     TextField("What needs doing?", text: $title, axis: .vertical)
                         .font(GS.font(.body, .semibold))
                         .lineLimit(1 ... 3)
@@ -760,41 +760,41 @@ struct NewTaskSheet: View {
                         .lineLimit(3 ... 8)
                 }
                 if session.companies.count > 1 {
-                    Section("Company") {
-                        Picker("Company", selection: $companyId) {
+                    SettingsSection("Company") {
+                        SettingsPicker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
                         }
                     }
                 }
                 if let failure {
-                    Section {
+                    SettingsSection {
                         Label(failure, systemImage: "exclamationmark.triangle.fill")
                             .font(GS.font(.subheadline, .medium))
                             .foregroundStyle(GS.destructive)
                     }
                 }
-                Section {
-                    Picker("Give to", selection: $agentId) {
+                SettingsSection {
+                    SettingsPicker("Give to", selection: $agentId) {
                         Text("Nobody yet").tag("")
                         ForEach(agents) { Text($0.name).tag($0.id) }
                     }
                 } footer: {
                     Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
                 }
-                Section {
-                    Picker("Priority", selection: $priority) {
+                SettingsSection {
+                    SettingsPicker("Priority", selection: $priority) {
                         ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                             Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                         }
                     }
-                    Picker("Project", selection: $projectId) {
+                    SettingsPicker("Project", selection: $projectId) {
                         Text("None").tag("")
                         ForEach(projects) { Text($0.name).tag($0.id) }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
+            .font(GS.font(.body))
+            .tint(GS.primary)
             .navigationTitle("New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

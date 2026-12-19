@@ -7,6 +7,9 @@ struct WSPipelinesView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSPipeline>
     @State private var needsYou: [WSNeedsYou] = []
+    #if DEBUG
+    @State private var demoBoard: (WSLink<WSPipeline>, String)?
+    #endif
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
@@ -53,10 +56,25 @@ struct WSPipelinesView: View {
                 emptySymbol: "rectangle.split.3x1", emptyMessage: "Ask your lead agent to set up a pipeline to track deals here."
             )
         }
-        .task { await load() }
+        .task {
+            await load()
+            #if DEBUG
+            if let deal = DemoMode.opensDeal, let first = model.sections.first, let pipeline = first.items.first {
+                DemoMode.opensDeal = nil
+                demoBoard = (WSLink(company: first.company, item: pipeline), deal)
+            }
+            #endif
+        }
         .navigationDestination(for: WSLink<WSPipeline>.self) { link in
             WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        #if DEBUG
+        .navigationDestination(isPresented: Binding(get: { demoBoard != nil }, set: { if !$0 { demoBoard = nil } })) {
+            if let demoBoard {
+                WSPipelineBoardView(link: demoBoard.0, session: session, onSessionEnded: onSessionEnded, dealId: demoBoard.1)
+            }
+        }
+        #endif
     }
 
     private func load() async {

@@ -118,14 +118,12 @@ struct HomeView: View {
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .task { await Spotlight.indexProjects(session) }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
-        .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { _, link in
-            guard let link else { return }
-            NotificationRouter.shared.pendingLink = nil
-            open(link)
-        }
+        // Held while locked, and opened after Unlock.
+        .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }
+        .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            if let link = Spotlight.link(from: activity) { open(link) }
+            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
         }
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
         // Back from the background: what was decided or said elsewhere shows at once.
@@ -146,6 +144,10 @@ struct HomeView: View {
             webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
             signOut: { Task { await store.signOut() } }
         ))
+    }
+
+    private func openPendingLink() {
+        if let link = NotificationRouter.shared.takeLink(locked: AppLock.shared.isLocked) { open(link) }
     }
 
     @ViewBuilder

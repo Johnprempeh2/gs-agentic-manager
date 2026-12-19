@@ -531,7 +531,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
@@ -540,7 +540,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID to unlock, if you turn on the lock, and before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -568,7 +568,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
@@ -577,7 +577,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID before it approves something important.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID to unlock, if you turn on the lock, and before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -603,7 +603,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
@@ -620,7 +620,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
@@ -638,7 +638,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -663,7 +663,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -687,7 +687,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -711,7 +711,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -735,7 +735,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -759,7 +759,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 79;
+				CURRENT_PROJECT_VERSION = 81;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;

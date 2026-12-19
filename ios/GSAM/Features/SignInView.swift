@@ -7,26 +7,25 @@ struct SignInView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        // The website's branded title: the mark inline, left of the name.
-                        HStack(spacing: 10) {
-                            GreatstoneMark(height: 30)
-                            Text("GSAM")
-                                .font(GS.font(size: 32, .bold, relativeTo: .largeTitle))
-                                .foregroundStyle(GS.foreground)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isHeader)
-                        Text("Your agents, decisions and messages, on your phone.")
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(GS.mutedForeground)
+            SettingsScroll {
+                VStack(alignment: .leading, spacing: 10) {
+                    // The website's branded title: the mark inline, left of the name.
+                    HStack(spacing: 10) {
+                        GreatstoneMark(height: 30)
+                        Text("GSAM")
+                            .font(GS.font(size: 32, .bold, relativeTo: .largeTitle))
+                            .foregroundStyle(GS.foreground)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    Text("Your agents, decisions and messages, on your phone.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
                 }
-                Section {
+                .padding(.horizontal, 8)
+                .padding(.top, 24)
+
+                SettingsSection {
                     TextField("Your GSAM address", text: $store.serverAddress)
                         .font(GS.font(.body))
                         .keyboardType(.URL)
@@ -38,11 +37,10 @@ struct SignInView: View {
                     Text("Server")
                 } footer: {
                     Text("The address you open GSAM at in the browser; your admin can send it. If your company uses Tailscale, turn it on first.")
-                        .font(GS.font(.footnote))
                 }
 
                 if case let .signedOut(message?) = store.state {
-                    Section {
+                    SettingsSection {
                         Label(message, systemImage: "exclamationmark.triangle.fill")
                             .font(GS.font(.subheadline, .medium))
                             .foregroundStyle(GS.destructive)
@@ -50,7 +48,7 @@ struct SignInView: View {
                     }
                 }
 
-                Section {
+                VStack(alignment: .leading, spacing: 8) {
                     Button {
                         Task {
                             isStarting = true
@@ -67,18 +65,15 @@ struct SignInView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(GSPrimaryButtonStyle())
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .padding(.horizontal, 1)
                     .disabled(isStarting || store.serverAddress.trimmingCharacters(in: .whitespaces).isEmpty)
-                } footer: {
                     Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")
-                        .font(GS.font(.footnote))
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                        .padding(.horizontal, 8)
                 }
             }
-            .scrollContentBackground(.hidden)
+            .tint(GS.primary)
             .gsReadableWidth(560)
-            .background(GS.background)
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: approvalSheetBinding) {

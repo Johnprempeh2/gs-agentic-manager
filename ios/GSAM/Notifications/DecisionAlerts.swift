@@ -192,6 +192,14 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     /// HomeView opens it once it shows, so one picked while signing in still lands.
     var pendingLink: DeepLink?
 
+    /// Takes the waiting link, once. While GSAM is locked it stays waiting,
+    /// so it opens after Unlock and never under the lock screen.
+    func takeLink(locked: Bool) -> DeepLink? {
+        guard !locked, let link = pendingLink else { return nil }
+        pendingLink = nil
+        return link
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse

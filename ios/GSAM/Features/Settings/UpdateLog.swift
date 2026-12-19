@@ -61,6 +61,19 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 81...81, date: "2026-12-19", headline: "An optional app lock",
+              changes: [
+                  "Lock GSAM with Face ID, Touch ID or your passcode from Settings, Sign-in and devices. It is off until you turn it on.",
+                  "Choose how long the app can be away before it asks again: immediately, or after 1, 5 or 15 minutes.",
+                  "The app switcher shows a Greatstone cover instead of your screen.",
+                  "A link opened while the app is locked waits until you unlock.",
+              ], tags: [.security, .settings], tryIt: nil),
+        Build(builds: 80...80, date: "2026-12-19", headline: "Greatstone style on every sheet",
+              changes: [
+                  "New task, the new project, goal, client and deal sheets, and Edit task use the same glass cards as Settings.",
+                  "Report a problem, Notifications, the Calendars sheet, New message, the deal page and sign-in match too.",
+                  "Long project and goal names in Edit task wrap instead of being cut off.",
+              ], tags: [.settings, .tasks], tryIt: nil),
         Build(builds: 79...79, date: "2026-12-19", headline: "Projects, Calendar, files and a full Settings",
               changes: [
                   "The bottom bar is now Today, Messages, Decisions, Calendar and Projects.",

@@ -624,16 +624,46 @@ struct SettingsLink<Label: View>: View {
     @ViewBuilder var label: Label
 
     var body: some View {
-        NavigationLink(value: value) {
-            HStack(spacing: 8) {
-                label
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(GS.mutedForeground)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
+        NavigationLink(value: value) { SettingsChevron { label } }
+            .buttonStyle(.plain)
+    }
+}
+
+/// The label of a row that opens a page: the label, then the chevron. For a
+/// `NavigationLink` outside Settings' own routes, with `.buttonStyle(.plain)`.
+struct SettingsChevron<Label: View>: View {
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        HStack(spacing: 8) {
+            label
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(GS.mutedForeground)
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A choice on a settings card as a Form shows it: the title left, the menu
+/// with the current value right. (A bare Picker off a Form hides its title.)
+struct SettingsPicker<Value: Hashable, Options: View>: View {
+    let title: String
+    @Binding var selection: Value
+    @ViewBuilder var options: Options
+
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder options: () -> Options) {
+        self.title = title
+        _selection = selection
+        self.options = options()
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            Picker(title, selection: $selection) { options }
+                .labelsHidden()
+                .pickerStyle(.menu)
+        }
     }
 }

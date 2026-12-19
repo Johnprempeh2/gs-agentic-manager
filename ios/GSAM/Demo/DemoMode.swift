@@ -37,9 +37,13 @@ import UIKit
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 /// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
+/// `notifications` opens Settings on Notifications.
+/// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
+/// Both use a fake authenticator: demo mode never calls LocalAuthentication.
+/// `newProject` opens Workspace Projects with its New project sheet; `deal` opens the T&EM deal on the New business board.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -110,6 +114,10 @@ struct DemoMode {
     /// Today's account button opens Settings, once, on these pages.
     nonisolated(unsafe) static var opensSettings = false
     nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
+    /// A Workspace list opens its New sheet, once.
+    nonisolated(unsafe) static var opensNewItem = false
+    /// Pipelines opens the first board on this deal, once.
+    nonisolated(unsafe) static var opensDeal: String?
 
     let screen: Screen
 
@@ -143,7 +151,7 @@ struct DemoMode {
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .settings, .connectors, .connectorDetail, .updatelog: .today
+        case .settings, .connectors, .connectorDetail, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
@@ -160,11 +168,13 @@ struct DemoMode {
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
-        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog].contains(screen)
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
         Self.settingsPage = switch screen {
         case .connectors: [.connectors]
         case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
         case .updatelog: [.updateLog]
+        case .notifications: [.notifications]
+        case .applocksettings: [.security]
         default: nil
         }
         if screen == .outbox { Self.seedOutbox() }
@@ -203,7 +213,13 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .whatsnew ? 39 : WhatsNew.currentBuild, forKey: WhatsNew.lastSeenKey)
         // Only the tour screens show the tour, so other screenshots stay clean.
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
-        Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
+        Self.opensWorkspace = switch screen {
+        case .timeline, .newProject: .projects
+        case .deal: .pipelines
+        default: WorkspaceDestination(rawValue: screen.rawValue)
+        }
+        Self.opensNewItem = screen == .newProject
+        Self.opensDeal = screen == .deal ? "d2" : nil
         Self.timelineDemo = screen == .timeline
         Self.meetingsDemo = screen == .meetings || screen == .calendar
         Self.calendarDemo = screen == .calendar
@@ -228,6 +244,20 @@ struct DemoMode {
         )
     }
 
+    /// The app lock for a demo run: its own defaults, a fake authenticator
+    /// that says yes, and Face ID named without asking LocalAuthentication.
+    /// On only for the app lock screens; `applock` stays locked for its
+    /// screenshot (Unlock opens it), `applocksettings` unlocks on launch.
+    @MainActor
+    func makeAppLock() -> AppLock {
+        let suite = "gsam.demo.applock"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(screen == .applock || screen == .applocksettings, forKey: AppLock.enabledKey)
+        return AppLock(defaults: defaults, gate: SensitiveGate(authenticator: DemoAuthenticator()), method: .faceID,
+                       promptsOnReturn: screen == .applocksettings)
+    }
+
     /// A demo outbox for Everest's chat: one waiting, one refused.
     @MainActor
     private static func seedOutbox() {
@@ -243,6 +273,11 @@ struct DemoMode {
         try? outbox.add(id: "demo-waiting", conversation: everest, body: "Great. Ship it tonight after the checks pass.", files: [])
         Outbox.shared = outbox
     }
+}
+
+/// Says yes at once. Demo mode's only authenticator: never LocalAuthentication.
+struct DemoAuthenticator: DeviceAuthenticator {
+    func authenticate(reason: String) async -> DeviceAuthResult { .approved }
 }
 
 struct DemoTransport: HTTPTransport {

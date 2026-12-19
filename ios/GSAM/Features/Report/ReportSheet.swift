@@ -88,8 +88,8 @@ struct ProblemSheet: View {
             .animation(.default, value: sender.state)
             .animation(.default, value: kind)
             .animation(.default, value: emailed)
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
+            .background { AuroraBackground().ignoresSafeArea() }
+            .tint(GS.primary)
             .navigationTitle("Report a problem")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -181,8 +181,8 @@ struct ProblemSheet: View {
     // MARK: Form
 
     private func form(_ kind: ReportKind) -> some View {
-        Form {
-            Section {
+        SettingsScroll {
+            SettingsSection {
                 HStack(spacing: 12) {
                     Image(systemName: kind.symbol)
                         .foregroundStyle(GS.primary)
@@ -203,8 +203,8 @@ struct ProblemSheet: View {
             }
 
             if kind == .agent {
-                Section("The agent") {
-                    Picker("Which agent?", selection: $aboutId) {
+                SettingsSection("The agent") {
+                    SettingsPicker("Which agent?", selection: $aboutId) {
                         Text("Not sure").tag(String?.none)
                         ForEach(agents.filter { $0.status != "terminated" }) { agent in
                             Text(agent.name).tag(Optional(agent.id))
@@ -216,7 +216,7 @@ struct ProblemSheet: View {
             }
 
             if let screenshot = capturedScreenshot {
-                Section {
+                SettingsSection {
                     Toggle("Include screenshot", isOn: Binding(get: { includesScreenshot }, set: { screenshotChoice = $0 }))
                     if includesScreenshot {
                         Image(uiImage: screenshot)
@@ -240,7 +240,7 @@ struct ProblemSheet: View {
             if toVendor {
                 vendorPreview
             } else {
-                Section {
+                SettingsSection {
                     DisclosureGroup("Details sent") {
                         ForEach(details.lines, id: \.label) { line in
                             LabeledContent(line.label, value: line.value)
@@ -253,7 +253,7 @@ struct ProblemSheet: View {
             }
 
             if case let .failed(message) = sender.state {
-                Section {
+                SettingsSection {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.subheadline, .medium))
                         .foregroundStyle(GS.destructive)
@@ -267,7 +267,7 @@ struct ProblemSheet: View {
 
     /// For a customer: the email, word for word, before it leaves.
     private var vendorPreview: some View {
-        Section {
+        SettingsSection {
             LabeledContent("To", value: VendorSupport.address)
             LabeledContent("Subject", value: email.subject)
             Text(email.body)

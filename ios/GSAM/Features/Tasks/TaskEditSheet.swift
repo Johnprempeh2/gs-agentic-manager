@@ -41,7 +41,9 @@ struct TaskEditSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(GS.background)
+            .background { AuroraBackground().ignoresSafeArea() }
+            .font(GS.font(.body))
+            .tint(GS.primary)
             .navigationTitle("Edit task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -66,45 +68,45 @@ struct TaskEditSheet: View {
     }
 
     private var form: some View {
-        Form {
+        SettingsScroll {
             if let conflict {
-                Section {
+                SettingsSection {
                     Label(conflict, systemImage: "arrow.triangle.2.circlepath")
                         .font(GS.font(.subheadline, .medium))
                         .foregroundStyle(GS.foreground)
                 }
             }
             if let saveError {
-                Section {
+                SettingsSection {
                     Label(saveError, systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.subheadline, .medium))
                         .foregroundStyle(GS.destructive)
                 }
             }
-            Section("Title") {
+            SettingsSection("Title") {
                 TextField("Title", text: $draft.title, axis: .vertical)
                     .font(GS.font(.body, .semibold))
                     .lineLimit(1 ... 4)
                     .accessibilityLabel("Title")
             }
-            Section("Description") {
+            SettingsSection("Description") {
                 TextField("Add details", text: $draft.description, axis: .vertical)
                     .font(GS.font(.body))
                     .lineLimit(4 ... 14)
                     .accessibilityLabel("Description")
             }
-            Section {
-                Picker("Status", selection: $draft.status) {
+            SettingsSection {
+                SettingsPicker("Status", selection: $draft.status) {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
                     }
                 }
-                Picker("Priority", selection: $draft.priority) {
+                SettingsPicker("Priority", selection: $draft.priority) {
                     ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                         Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                     }
                 }
-                Picker("Assignee", selection: $draft.assignee) {
+                SettingsPicker("Assignee", selection: $draft.assignee) {
                     Text("Nobody").tag("")
                     Text("Me").tag("user:\(me)")
                     Section("Agents") {
@@ -121,23 +123,26 @@ struct TaskEditSheet: View {
                     }
                 }
             }
-            Section {
-                Picker("Project", selection: $draft.projectId) {
+            SettingsSection {
+                SettingsPicker("Project", selection: $draft.projectId) {
                     Text("None").tag("")
                     ForEach(projects) { Text($0.name).tag($0.id) }
                     unknownOption(draft.projectId, known: projects.map(\.id), name: "Current project")
                 }
-                Picker("Goal", selection: $draft.goalId) {
+                SettingsPicker("Goal", selection: $draft.goalId) {
                     Text("None").tag("")
                     ForEach(goals) { Text($0.title).tag($0.id) }
                     unknownOption(draft.goalId, known: goals.map(\.id), name: "Current goal")
                 }
-                Picker("Parent task", selection: $draft.parentId) {
-                    Text("None").tag("")
-                    ForEach(tasks) { Text(taskName($0)).tag($0.id) }
-                    unknownOption(draft.parentId, known: tasks.map(\.id), name: parentName)
+                SettingsChevron {
+                    Picker("Parent task", selection: $draft.parentId) {
+                        Text("None").tag("")
+                        ForEach(tasks) { Text(taskName($0)).tag($0.id) }
+                        unknownOption(draft.parentId, known: tasks.map(\.id), name: parentName)
+                    }
+                    .pickerStyle(.navigationLink)
+                    .buttonStyle(.plain)
                 }
-                .pickerStyle(.navigationLink)
                 Toggle("Due date", isOn: Binding(
                     get: { !draft.dueDate.isEmpty },
                     set: { draft.dueDate = $0 ? (draft.dueDate.isEmpty ? Self.day(.now) : draft.dueDate) : "" }
@@ -148,20 +153,25 @@ struct TaskEditSheet: View {
             } footer: {
                 Text("A due date is only kept on a task under a plan goal.")
             }
-            Section {
+            SettingsSection {
                 NavigationLink {
                     TaskMultiPick(title: "Labels", options: labels.map { ($0.id, $0.name) }, selection: $draft.labelIds)
                 } label: {
-                    LabeledContent("Labels", value: summary(draft.labelIds, names: Dictionary(labels.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })))
+                    SettingsChevron {
+                        LabeledContent("Labels", value: summary(draft.labelIds, names: Dictionary(labels.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })))
+                    }
                 }
+                .buttonStyle(.plain)
                 NavigationLink {
                     TaskMultiPick(title: "Blocked by", options: blockerOptions, selection: $draft.blockedByIds)
                 } label: {
-                    LabeledContent("Blocked by", value: summary(draft.blockedByIds, names: Dictionary(blockerOptions, uniquingKeysWith: { a, _ in a })))
+                    SettingsChevron {
+                        LabeledContent("Blocked by", value: summary(draft.blockedByIds, names: Dictionary(blockerOptions, uniquingKeysWith: { a, _ in a })))
+                    }
                 }
+                .buttonStyle(.plain)
             }
         }
-        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder
@@ -315,7 +325,7 @@ struct TaskMultiPick: View {
         }
         .searchable(text: $search)
         .scrollContentBackground(.hidden)
-        .background(GS.background)
+        .background { AuroraBackground().ignoresSafeArea() }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

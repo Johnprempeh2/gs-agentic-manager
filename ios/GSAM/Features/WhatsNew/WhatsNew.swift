@@ -56,6 +56,10 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 81, symbol: "faceid", title: "Lock GSAM with Face ID",
+              detail: "Turn it on in Settings, Sign-in and devices. The app switcher now hides your screen.", link: nil),
+        Entry(build: 80, symbol: "paintbrush.fill", title: "Greatstone style everywhere",
+              detail: "New task, Edit task, Report a problem, calendars and sign-in now match Settings.", link: nil),
         Entry(build: 79, symbol: "folder.fill", title: "Projects, with a task map",
               detail: "See every project's progress and what's coming up, then open its task map to find what holds it up.", link: .link(.projects)),
         Entry(build: 79, symbol: "calendar", title: "Your calendar, in the app",
