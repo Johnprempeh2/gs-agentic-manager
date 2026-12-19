@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 82...82, date: "2026-12-19", headline: "A Projects widget",
+              changes: [
+                  "Add the Projects widget to see your pinned projects with progress rings and how many tasks are done.",
+                  "Each project shows what is holding it up, in red when it is waiting on you.",
+                  "Lock Screen widgets show progress for your top project, with names hidden while the phone is locked.",
+                  "Tap a project to open it, or tap the blocker to open that task.",
+              ], tags: [.widgets, .tasks], tryIt: .projects),
         Build(builds: 81...81, date: "2026-12-19", headline: "An optional app lock",
               changes: [
                   "Lock GSAM with Face ID, Touch ID or your passcode from Settings, Sign-in and devices. It is off until you turn it on.",
