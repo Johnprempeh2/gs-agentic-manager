@@ -23,9 +23,14 @@ import {
   CLIENT_SURVEY_REPO,
   FLINT_AGENT_ID,
   KEYSTONE_AGENT_ID,
+  LINTEL_AGENT_ID,
+  PLATFORM_REPO,
 } from "../services/github-agent-policy.ts";
+import { WEBSITE_REPO } from "../services/website/deploy-changes.ts";
 
 const prototypeRepo = CLIENT_PROTOTYPE_REPO.toLowerCase();
+const platformRepo = PLATFORM_REPO.toLowerCase();
+const websiteRepo = WEBSITE_REPO.toLowerCase();
 const surveyRepo = CLIENT_SURVEY_REPO.toLowerCase();
 
 const toolAccess = vi.hoisted(() => ({ refreshManagedGitHubGrantAccess: vi.fn() }));
@@ -480,7 +485,7 @@ describe("agentGitHubPolicy", () => {
         prototypeRepo,
         surveyRepo,
       ],
-      branchOnlyRepositories: [prototypeRepo, surveyRepo],
+      branchOnlyRepositories: [platformRepo, websiteRepo, prototypeRepo, surveyRepo],
       mergeRepositories: [],
       mergePullRequests: [],
       allowTagPush: false,
@@ -512,7 +517,7 @@ describe("agentGitHubPolicy", () => {
 
   // GRE-7990: Keystone merges on the survey repository; Flint merges only the
   // pull requests Keystone's runs recorded; the prototype repository stays John's.
-  it("lets Keystone, and Flint for Keystone's pull requests, merge on the survey repository only", () => {
+  it("lets Keystone, and Flint for Keystone's pull requests, merge on the survey repository", () => {
     const keystonePullRequests = [
       `https://github.com/${CLIENT_SURVEY_REPO}/pull/40`,
       `https://github.com/${CLIENT_SURVEY_REPO}/pull/40/files`,
@@ -521,13 +526,11 @@ describe("agentGitHubPolicy", () => {
       "not a url",
     ];
     expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, {}, { keystonePullRequests })).toMatchObject({
-      branchOnlyRepositories: [prototypeRepo, surveyRepo],
-      mergeRepositories: [surveyRepo],
+      mergeRepositories: [platformRepo, websiteRepo, surveyRepo],
       mergePullRequests: [],
     });
     expect(agentGitHubPolicy(FLINT_AGENT_ID, {}, { keystonePullRequests })).toMatchObject({
-      branchOnlyRepositories: [prototypeRepo, surveyRepo],
-      mergeRepositories: [],
+      mergeRepositories: [platformRepo, websiteRepo],
       mergePullRequests: [`${surveyRepo}#40`],
       allowTagPush: false,
     });
@@ -537,6 +540,21 @@ describe("agentGitHubPolicy", () => {
     });
     // No survey repository on the list means nothing to merge there.
     expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, { GSAM_GITHUB_AGENT_REPOSITORIES: "owner/one" }).mergeRepositories).toEqual([]);
+  });
+
+  // GRE-6580: the pre-push hook can be skipped with --no-verify, so the
+  // launcher keeps the platform and website branch-only for every agent.
+  it("makes the platform and website branch-only for every agent, with merge rights for Keystone, Flint and Lintel", () => {
+    for (const agentId of ["some-agent", KEYSTONE_AGENT_ID, FLINT_AGENT_ID, LINTEL_AGENT_ID, "constructor"]) {
+      expect(agentGitHubPolicy(agentId, {}).branchOnlyRepositories, agentId)
+        .toEqual(expect.arrayContaining([platformRepo, websiteRepo]));
+    }
+    expect(agentGitHubPolicy("some-agent", {}).mergeRepositories).toEqual([]);
+    expect(agentGitHubPolicy("constructor", {}).mergeRepositories).toEqual([]);
+    expect(agentGitHubPolicy(LINTEL_AGENT_ID, {})).toMatchObject({ mergeRepositories: [websiteRepo], mergePullRequests: [] });
+    // An override that drops a repository drops its merge right too.
+    expect(agentGitHubPolicy(KEYSTONE_AGENT_ID, { GSAM_GITHUB_AGENT_REPOSITORIES: PLATFORM_REPO }))
+      .toMatchObject({ branchOnlyRepositories: [platformRepo], mergeRepositories: [platformRepo] });
   });
 
   // GRE-7909: the default policy, fed through the run's git launcher, lets
@@ -556,6 +574,8 @@ require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(['gh', 
 const fs = require('node:fs'), a = process.argv.slice(2);
 while (a[0] === '-C') a.splice(0, 2);
 const remotes = { survey: ${JSON.stringify(`https://github.com/${CLIENT_SURVEY_REPO}.git`)},
+  platform: ${JSON.stringify(`https://github.com/${PLATFORM_REPO}.git`)},
+  website: ${JSON.stringify(`git@github.com:${WEBSITE_REPO}.git`)},
   other: 'https://github.com/Johnprempeh2/client-portal.git' };
 if (a[0] === 'remote' && a[1] === 'get-url') { const u = remotes[a[a.length - 1]]; if (!u) process.exit(2); console.log(u); process.exit(0); }
 if (a[0] === 'ls-remote') { console.log(a[a.length - 1]); process.exit(0); }
@@ -643,6 +663,60 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
       } finally {
         await flint.cleanup();
         await other.cleanup();
+      }
+    });
+
+    // GRE-6580: what `git push --no-verify` would get past the pre-push hook.
+    it.each([["platform", PLATFORM_REPO], ["website", WEBSITE_REPO]])(
+      "refuses another agent's push to main, force-push, branch delete and merge on the %s repository",
+      async (remote, repo) => {
+        const { push, gh, ran, cleanup } = await setup();
+        try {
+          expect(await push("--no-verify", "-u", remote, "GRE-6580-branch")).toEqual({ code: 0, stderr: "" });
+          expect(await ran()).toHaveLength(1);
+          refused(await push("--no-verify", remote, "HEAD:main"), "git push to main is not allowed");
+          refused(await push(remote, "HEAD:refs/heads/master"), "git push to master is not allowed");
+          refused(await push("--force-with-lease", remote, "GRE-6580-branch"), "force-pushes");
+          refused(await push(remote, ":GRE-6580-branch"), "deletes a branch");
+          refused(await gh("pr", "merge", "1600", "-R", repo, "--merge"), `gh pr merge on ${repo.toLowerCase()} #1600 is not allowed`);
+          refused(await gh("pr", "merge", `https://github.com/${repo}/pull/1600`), "is not allowed for this agent");
+          refused(await gh("api", "-X", "PUT", `repos/${repo}/pulls/1600/merge`), "changes branches or merges");
+          expect(await ran()).toHaveLength(1);
+        } finally {
+          await cleanup();
+        }
+      },
+    );
+
+    it("lets Keystone and Flint merge platform and website pull requests, and Lintel website ones only", async () => {
+      const keystone = await setup(KEYSTONE_AGENT_ID);
+      const flint = await setup(FLINT_AGENT_ID);
+      const lintel = await setup(LINTEL_AGENT_ID);
+      try {
+        for (const args of [
+          // Keystone's usual form (run logs, Dec 2026).
+          ["pr", "merge", "1600", "-R", PLATFORM_REPO, "--merge", "--match-head-commit", "3016ced9e3"],
+          ["pr", "merge", "412", "-R", WEBSITE_REPO, "--squash", "--match-head-commit", "3016ced9e3"],
+        ]) expect(await keystone.gh(...args), args.join(" ")).toEqual({ code: 0, stderr: "" });
+        refused(await keystone.gh("pr", "merge", "1600", "-R", PLATFORM_REPO, "--delete-branch"), "deletes a branch");
+        refused(await keystone.push("platform", "HEAD:main"), "git push to main is not allowed");
+        refused(await keystone.push("--force", "website", "feature"), "force-pushes");
+        expect(await keystone.ran()).toHaveLength(2);
+
+        expect(await flint.gh("pr", "merge", "1533", "--repo", PLATFORM_REPO, "--merge", "--delete-branch=false"))
+          .toEqual({ code: 0, stderr: "" });
+        expect(await flint.gh("pr", "merge", "334", "-R", WEBSITE_REPO, "--merge")).toEqual({ code: 0, stderr: "" });
+        refused(await flint.gh("pr", "merge", "41", "-R", CLIENT_SURVEY_REPO), "is not allowed");
+        expect(await flint.ran()).toHaveLength(2);
+
+        expect(await lintel.gh("pr", "merge", "412", "--repo", WEBSITE_REPO, "--squash")).toEqual({ code: 0, stderr: "" });
+        refused(await lintel.gh("pr", "merge", "1600", "-R", PLATFORM_REPO), `gh pr merge on ${platformRepo} #1600 is not allowed`);
+        refused(await lintel.push("website", "HEAD:main"), "git push to main is not allowed");
+        expect(await lintel.ran()).toHaveLength(1);
+      } finally {
+        await keystone.cleanup();
+        await flint.cleanup();
+        await lintel.cleanup();
       }
     });
 
