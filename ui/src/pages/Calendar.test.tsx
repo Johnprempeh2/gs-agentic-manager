@@ -31,6 +31,8 @@ function item(overrides: Partial<CalendarItem>): CalendarItem {
     status: "todo",
     closed: false,
     agentName: null,
+    assigneeUserId: null,
+    assigneeAgentId: null,
     goalTitle: null,
     times: [],
     runCount: 0,
