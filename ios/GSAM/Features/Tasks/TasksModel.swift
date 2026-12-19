@@ -296,6 +296,11 @@ final class TasksModel: FreshLoading {
         return false
     }
 
+    /// Puts a task edited elsewhere (the Edit sheet) into the list.
+    func replace(_ row: TaskRow) {
+        update(row.id) { $0 = row }
+    }
+
     func row(id: String) -> TaskRow? {
         guard case let .loaded(rows) = state else { return nil }
         return rows.first { $0.id == id }

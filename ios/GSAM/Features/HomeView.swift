@@ -2,13 +2,64 @@ import CoreSpotlight
 import SwiftUI
 
 struct HomeView: View {
-    enum Tab: String {
-        case today, messages, needsYou, inbox, tasks, agents
+    /// The tab bar, in order. The one place the tabs are defined (the iPad
+    /// sidebar reads the same list). Tasks (with Updates, once the Inbox tab)
+    /// lives in Projects › My tasks.
+    enum Tab: String, CaseIterable, Identifiable {
+        case today, messages, needsYou, calendar, projects
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .today: "Today"
+            case .messages: "Messages"
+            case .needsYou: "Decisions"
+            case .calendar: "Calendar"
+            case .projects: "Projects"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .today: "sun.horizon"
+            case .messages: "bubble.left.and.bubble.right"
+            case .needsYou: "checklist"
+            case .calendar: "calendar"
+            case .projects: "folder"
+            }
+        }
+    }
+
+    /// Where a link lands: a tab and, in Projects, a segment (and Tasks' segment).
+    struct Route: Equatable {
+        var tab: Tab
+        var projects: ProjectsHome.Segment? = nil
+        var tasks: TasksSection? = nil
+    }
+
+    /// `tasks` and `new-task` open Projects › My tasks; `inbox` opens its
+    /// Updates segment; `projects` and project pages open Projects.
+    static func route(_ link: DeepLink, from current: Tab) -> Route {
+        switch link {
+        case .tasks, .newTask: Route(tab: .projects, projects: .myTasks, tasks: .tasks)
+        case .inbox: Route(tab: .projects, projects: .myTasks, tasks: .updates)
+        case .projects: Route(tab: .projects, projects: .projects)
+        case .decisions, .decision: Route(tab: .needsYou)
+        case .messages, .agent, .chat: Route(tab: .messages)
+        case .today, .briefing, .week: Route(tab: .today)
+        case .calendar: Route(tab: .calendar)
+        case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
+        }
     }
 
     let store: SessionStore
     let session: Session
     @State var tab: Tab = .needsYou
+    @State private var projectsSegment: ProjectsHome.Segment = .projects
+    /// Tasks' segment, and a counter that reopens Tasks on it.
+    @State private var tasksSection: TasksSection = .tasks
+    @State private var tasksToken = 0
     @State private var decisions: DecisionsModel
     @State private var tasks: TasksModel
     @State private var agents: AgentsModel
@@ -35,44 +86,23 @@ struct HomeView: View {
         _blocked = State(initialValue: BlockedModel(session: session, onSessionEnded: { store.sessionEnded() }))
     }
 
+    /// The Tasks button's badge: unread updates, and blocked tasks waiting on John.
+    private var tasksNeedingYou: Int {
+        inbox.unreadCount + blocked.items.filter { $0.item.owner.type == .board }.count
+    }
+
     var body: some View {
-        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar,
-        // which is where the rest of GSAM's sections will go.
+        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar.
         TabView(selection: $tab) {
-            SwiftUI.Tab(value: Tab.today) {
-                TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
-                          session: session, onSessionEnded: { store.sessionEnded() }, go: { tab = $0 })
-            } label: {
-                Label("Today", systemImage: "sun.horizon").environment(\.symbolVariants, .none)
-            }
-
-            SwiftUI.Tab(value: Tab.messages) {
-                MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
-            } label: {
-                Label("Messages", systemImage: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none)
-            }
-            .badge(messages.unreadCount)
-
-            SwiftUI.Tab(value: Tab.needsYou) {
-                NavigationStack {
-                    DecisionsView(model: decisions, session: session)
+            // SwiftUI.Tab (not .tabItem) so the iPad sidebar lists the same
+            // five destinations, in order, with the same badges.
+            ForEach(Tab.allCases) { tab in
+                SwiftUI.Tab(value: tab) {
+                    screen(tab)
+                } label: {
+                    Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none)
                 }
-            } label: {
-                Label("Decisions", systemImage: "checklist").environment(\.symbolVariants, .none)
-            }
-            .badge(decisions.count)
-
-            SwiftUI.Tab(value: Tab.inbox) {
-                InboxView(model: inbox, tasks: tasks, session: session, onSessionEnded: { store.sessionEnded() })
-            } label: {
-                Label("Inbox", systemImage: "tray").environment(\.symbolVariants, .none)
-            }
-            .badge(inbox.unreadCount)
-
-            SwiftUI.Tab(value: Tab.tasks) {
-                TasksView(model: tasks, session: session, onSessionEnded: { store.sessionEnded() })
-            } label: {
-                Label("Tasks", systemImage: "checkmark.circle").environment(\.symbolVariants, .none)
+                .badge(badge(tab))
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -118,6 +148,36 @@ struct HomeView: View {
         ))
     }
 
+    @ViewBuilder
+    private func screen(_ tab: Tab) -> some View {
+        switch tab {
+        case .today:
+            TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
+                      session: session, onSessionEnded: { store.sessionEnded() }, go: { self.tab = $0 },
+                      tasksBadge: tasksNeedingYou, openTasks: { apply(Route(tab: .projects, projects: .myTasks, tasks: $0)) })
+        case .messages:
+            MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
+        case .needsYou:
+            NavigationStack {
+                DecisionsView(model: decisions, session: session)
+            }
+        case .calendar:
+            CalendarTab(session: session, agents: agents)
+        case .projects:
+            ProjectsHome(segment: $projectsSegment, tasksSection: tasksSection, tasksToken: tasksToken,
+                         tasks: tasks, inbox: inbox, session: session, onSessionEnded: { store.sessionEnded() })
+        }
+    }
+
+    private func badge(_ tab: Tab) -> Int {
+        switch tab {
+        case .messages: messages.unreadCount
+        case .needsYou: decisions.count
+        case .projects: tasksNeedingYou
+        case .today, .calendar: 0
+        }
+    }
+
     /// Reloads quietly (no spinners): decisions, inbox and messages every
     /// time; the rest when the app comes back.
     private func refresh(full: Bool = true) async {
@@ -133,32 +193,33 @@ struct HomeView: View {
     }
 
     private func open(_ deepLink: DeepLink) {
+        apply(Self.route(deepLink, from: tab))
         switch deepLink {
-        case .decisions: tab = .needsYou
-        case .inbox: tab = .inbox
-        case .messages: tab = .messages
-        case .tasks: tab = .tasks
-        case .today: tab = .today
         case .briefing:
-            tab = .today
             BriefingPlayer.shared.start(client: session.client)
         case .week:
-            tab = .today
             WeekRecapLauncher.shared.isPresented = true
         case .newTask:
             tasks.opensNewTask = true
-            tab = .tasks
         case let .decision(id):
             NotificationRouter.shared.openCardId = id
-            tab = .needsYou
         case let .agent(id):
             messages.pendingAgentId = id
-            tab = .messages
         case let .chat(issueId):
             messages.pendingAgentId = "chat:\(issueId)"
-            tab = .messages
         case let .open(href):
             link = AppLink(href: href, server: session.client.baseURL)
+        case .decisions, .inbox, .messages, .tasks, .today, .calendar, .projects:
+            break
+        }
+    }
+
+    private func apply(_ route: Route) {
+        tab = route.tab
+        if let segment = route.projects { projectsSegment = segment }
+        if let section = route.tasks {
+            tasksSection = section
+            tasksToken += 1
         }
     }
 

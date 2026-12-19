@@ -1,0 +1,281 @@
+import SwiftUI
+
+/// Where the Projects screens go: a project, its task map (or a task's),
+/// and a task. One type, so these never clash with the destinations of the
+/// stack that holds the list.
+enum ProjectRoute: Hashable {
+    case project(WSLink<WSProject>)
+    case map(TaskMapSource)
+    case task(TaskRow)
+}
+
+/// What a task map shows: a project's tree or one task's.
+enum TaskMapSource: Hashable {
+    case project(WSLink<WSProject>)
+    case task(company: Company, id: String, title: String)
+
+    var company: Company {
+        switch self {
+        case let .project(link): link.company
+        case let .task(company, _, _): company
+        }
+    }
+
+    var title: String {
+        switch self {
+        case let .project(link): link.item.name
+        case let .task(_, _, title): title
+        }
+    }
+
+    static func == (lhs: TaskMapSource, rhs: TaskMapSource) -> Bool { lhs.key == rhs.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+    private var key: String {
+        switch self {
+        case let .project(link): "p:\(link.item.id)"
+        case let .task(_, id, _): "t:\(id)"
+        }
+    }
+}
+
+/// Every project the reader can see: pinned first, then live work. The
+/// Projects segment of the Projects tab, inside its NavigationStack.
+struct ProjectsListView: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var model: ProjectsListModel
+    @State private var tasks: TasksModel
+    @FocusState private var searchFocused: Bool
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _model = State(initialValue: ProjectsListModel(session: session, onSessionEnded: onSessionEnded))
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        List {
+            VStack(spacing: 10) {
+                SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
+                    .padding(.horizontal, 16)
+                WSChips(chips: ProjectFilter.allCases.map { filter in
+                    WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
+                }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
+            }
+            .wsHeaderRow()
+
+            if case .loading = model.state {
+                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading projects")
+            }
+            if !model.pinned.isEmpty {
+                Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
+            }
+            if !model.unpinned.isEmpty {
+                Section { rows(model.unpinned) } header: {
+                    if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(GS.background)
+        .animation(.snappy, value: model.visible.map(\.id))
+        .animation(.snappy, value: model.pinned.map(\.id))
+        .overlay { overlay }
+        .refreshable { await model.load() }
+        .task { await model.load() }
+        .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.actionError ?? "")
+        }
+        .navigationDestination(for: ProjectRoute.self) { route in
+            switch route {
+            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
+            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
+            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            }
+        }
+        .environment(\.gsamClient, session.client)
+    }
+
+    private func rows(_ cards: [ProjectCard]) -> some View {
+        ForEach(cards) { card in
+            NavigationLink(value: ProjectRoute.project(card.link)) {
+                ProjectRowView(card: card, showsCompany: session.companies.count > 1)
+            }
+            .gsHidesDisclosure()
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button { Task { await model.toggleStar(card) } } label: {
+                    Label(card.isStarred ? "Unpin" : "Pin", systemImage: card.isStarred ? "pin.slash" : "pin")
+                }
+                .tint(GS.primary)
+            }
+            .contextMenu {
+                Button { Task { await model.toggleStar(card) } } label: {
+                    Label(card.isStarred ? "Unpin" : "Pin to top", systemImage: card.isStarred ? "pin.slash" : "pin")
+                }
+                AskAboutButton(AskAbout.project(card.link))
+            }
+            .wsRow()
+            .gsTransition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        switch model.state {
+        case .loading:
+            EmptyView()
+        case let .failed(message):
+            GSEmptyState(title: "Could not load projects", symbol: "wifi.exclamationmark", message: message) {
+                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+            }
+        case .loaded:
+            if model.cards.isEmpty {
+                GSEmptyState(title: "No projects yet", symbol: "folder", message: "Ask your lead agent to start a project and it shows here.")
+            } else if model.visible.isEmpty {
+                GSEmptyState(title: "No projects match", symbol: "magnifyingglass", message: "Try another word or filter.")
+            }
+        }
+    }
+}
+
+extension Color {
+    /// A project's own colour ("#10B981"), else the brand colour.
+    init(projectHex hex: String?) {
+        guard let hex = hex?.trimmingCharacters(in: CharacterSet(charactersIn: "# ")), hex.count == 6,
+              let value = UInt32(hex, radix: 16) else { self = GS.primary; return }
+        self = Color(uiColor: UIColor(rgb: value))
+    }
+}
+
+extension TimelineItem.Status {
+    var pill: WSPill { WSPill(text: label, symbol: symbol, color: color) }
+}
+
+/// A project's colour tile, its initial on it.
+struct ProjectTile: View {
+    let project: WSProject
+    var size: CGFloat = 44
+
+    var body: some View {
+        let tint = Color(projectHex: project.color)
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .fill(tint.opacity(0.18))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).strokeBorder(tint.opacity(0.55)))
+            .overlay {
+                Text(String(project.name.prefix(1)).uppercased())
+                    .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.42))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Done over total as a thin bar.
+struct ProjectProgressBar: View {
+    let fraction: Double?
+    var tint: Color = GS.primary
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(GS.mutedForeground.opacity(0.18))
+                Capsule().fill(tint).frame(width: geo.size.width * (fraction ?? 0))
+            }
+        }
+        .frame(height: 6)
+        .animation(.smooth, value: fraction)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Up to three avatars, overlapping.
+struct AvatarStack: View {
+    let agents: [Agent]
+    var size: CGFloat = 24
+
+    var body: some View {
+        HStack(spacing: -size * 0.3) {
+            ForEach(agents) { agent in
+                Avatar(name: agent.name, imagePath: agent.avatarPath, size: size)
+                    .background(Circle().fill(GS.background).padding(-1.5))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(agents.isEmpty ? "" : "Working: " + agents.map(\.name).formatted(.list(type: .and)))
+    }
+}
+
+struct ProjectRowView: View {
+    let card: ProjectCard
+    var showsCompany = false
+
+    var body: some View {
+        let project = card.project
+        HStack(alignment: .top, spacing: 14) {
+            ProjectTile(project: project)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(project.name)
+                        .font(GS.font(size: 16, .bold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(2)
+                    if card.isStarred {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(GS.primary)
+                            .accessibilityLabel("Pinned")
+                    }
+                    Spacer(minLength: 0)
+                    if !card.working.isEmpty { AvatarStack(agents: card.working) }
+                }
+                HStack(spacing: 6) {
+                    if let health = card.health() { health.pill }
+                    if card.blocked > 0 {
+                        WSPill(text: "\(card.blocked) blocked", symbol: "hand.raised.fill", color: GS.status("blocked"))
+                    }
+                }
+                ProjectProgressBar(fraction: project.progress, tint: Color(projectHex: project.color))
+                Text(caption)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var caption: String {
+        var parts: [String] = []
+        if let total = card.project.taskCount, total > 0 { parts.append("\(card.project.doneTaskCount ?? 0) of \(total) done") }
+        else { parts.append("No tasks yet") }
+        if let next = card.next {
+            parts.append("Next: \(next.title), \(WSDay.label(date: next.due))")
+        } else if let due = WSDay.label(card.project.targetDate) {
+            parts.append("due \(due)")
+        }
+        if showsCompany { parts.append(card.company.name) }
+        return parts.joined(separator: " · ")
+    }
+
+    static var skeleton: some View {
+        HStack(alignment: .top, spacing: 14) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(GS.muted).frame(width: 170, height: 14)
+                Capsule().fill(GS.muted).frame(width: 90, height: 18)
+                Capsule().fill(GS.muted).frame(height: 6)
+                Capsule().fill(GS.muted).frame(width: 200, height: 10)
+            }
+        }
+        .padding(.vertical, 2)
+        .redacted(reason: .placeholder)
+    }
+}

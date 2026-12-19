@@ -185,7 +185,7 @@ struct TeamLiveView: View {
             Circle().fill(TeamLiveColors.emerald).frame(width: 7, height: 7)
                 .shadow(color: TeamLiveColors.emerald, radius: 4)
                 .accessibilityHidden(true)
-            Text(companies.count > 1 ? (companies.first { $0.id == (companyId ?? companies.first?.id) }?.name ?? "Team live") : "Team live")
+            Text(companies.count > 1 ? (companies.first { $0.id == (companyId ?? companies.first?.id) }?.name ?? "Team view") : "Team view")
                 .font(GS.font(.headline, .bold))
                 .foregroundStyle(GS.foreground)
                 .lineLimit(1)

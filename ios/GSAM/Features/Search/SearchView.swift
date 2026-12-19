@@ -216,9 +216,10 @@ struct SearchView: View {
             jump("Decisions", symbol: "checklist", detail: decisions.count > 0 ? "\(decisions.count) waiting" : "All clear") {
                 open(.deepLink(.decisions))
             }
-            jump("Team live", symbol: "circle.hexagongrid", detail: agents.workingCount > 0 ? "\(agents.workingCount) working" : "The live map") {
+            jump("Team view", symbol: "circle.hexagongrid", detail: agents.workingCount > 0 ? "\(agents.workingCount) working" : "The team map") {
                 showsTeamLive = true
             }
+            jump("Tasks", symbol: "checkmark.circle", detail: "Yours, and updates on them") { open(.deepLink(.tasks)) }
             jump("New task", symbol: "plus.circle", detail: "Hand work to an agent") { open(.deepLink(.newTask)) }
             jump("Your briefing", symbol: "waveform", detail: "Listen to your day") { open(.deepLink(.briefing)) }
         }

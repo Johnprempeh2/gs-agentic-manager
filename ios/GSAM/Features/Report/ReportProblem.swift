@@ -68,23 +68,47 @@ enum ProblemReport {
         }
     }
 
-    /// "App problem: " and the first line typed, cut to fit a list row.
-    static func title(_ text: String) -> String {
+    /// What the person filled in, apart from the screenshot.
+    struct Draft: Equatable {
+        var kind: ReportKind
+        var text: String
+        /// For agent behaviour: the agent it is about, and what was expected.
+        var aboutId: String? = nil
+        var expected = ""
+    }
+
+    /// The kind's name and the first line typed, cut to fit a list row.
+    static func title(_ text: String, kind: ReportKind = .app) -> String {
         let first = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? "Report from the app"
-        return "App problem: " + (first.count > 80 ? String(first.prefix(79)) + "…" : first)
+        return kind.titlePrefix + ": " + (first.count > 80 ? String(first.prefix(79)) + "…" : first)
     }
 
-    /// What was typed, then the details, in Markdown.
-    static func body(text: String, details: Details) -> String {
+    /// The agent and what was expected, for agent behaviour; empty otherwise.
+    static func context(kind: ReportKind, about: Agent?, expected: String) -> [(label: String, value: String)] {
+        guard kind == .agent else { return [] }
+        var lines: [(label: String, value: String)] = [("Type", kind.name)]
+        if let about { lines.append(("About", about.title.map { "\(about.name) (\($0))" } ?? about.name)) }
+        let expected = expected.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !expected.isEmpty { lines.append(("Expected", expected)) }
+        return lines
+    }
+
+    /// The task's description: what was typed, then the details, in Markdown.
+    static func body(text: String, details: Details, kind: ReportKind = .app, about: Agent? = nil, expected: String = "") -> String {
+        let context = Self.context(kind: kind, about: about, expected: expected)
+            .map { "**\($0.label):** \($0.value)\n" }.joined()
         let list = details.lines.map { "- **\($0.label):** \($0.value)" }.joined(separator: "\n")
-        return "\(text.trimmingCharacters(in: .whitespacesAndNewlines))\n\n---\n\n**Details sent from the iPhone app**\n\n\(list)\n"
+        return "\(text.trimmingCharacters(in: .whitespacesAndNewlines))\n\n\(context.isEmpty ? "" : context + "\n")---\n\n**Details sent from the iPhone app**\n\n\(list)\n"
     }
 
-    /// Who gets it: the company's lead, by the same rule as chat and Siri.
-    static func assignee(_ agents: [Agent], company: Company) -> Agent? {
-        agents.lead(preferring: company.defaultChatAgentId)
+    /// The email to Greatstone, in plain text: exactly what the sheet shows
+    /// before sending, and nothing else.
+    static func email(text: String, details: Details, kind: ReportKind, screenshot: Bool) -> (subject: String, body: String) {
+        let list = details.lines.map { "\($0.label): \($0.value)" }.joined(separator: "\n")
+        let body = "\(text.trimmingCharacters(in: .whitespacesAndNewlines))\n\nDetails sent\n\(list)\nScreenshot: \(screenshot ? "attached" : "not sent")\n"
+        return ("GSAM " + title(text, kind: kind), body)
     }
 }
 
@@ -95,7 +119,7 @@ enum ProblemReport {
 final class ProblemSender {
     enum State: Equatable {
         case editing, sending
-        case sent(CreatedIssue, lead: String?)
+        case sent(CreatedIssue, assignee: String?)
         case failed(String)
     }
 
@@ -105,19 +129,30 @@ final class ProblemSender {
     private var screenshotSent = false
     var onSessionEnded: () -> Void = {}
 
-    func send(session: Session?, company: Company, text: String, details: Details, screenshot: Data?) async {
+    func send(session: Session?, company: Company, draft: ProblemReport.Draft, details: Details, screenshot: Data?) async {
         guard let session else {
             state = .failed("You are signed out. Sign in, then send it again.")
             return
         }
+        let ownInstance = VendorSupport.isOwnInstance(server: session.client.baseURL, companyName: company.name)
+        // A customer's app problem goes to Greatstone by email, never into their workspace.
+        if case .vendor = ReportRouting.owner(for: draft.kind, agents: [], ownInstance: ownInstance) {
+            state = .failed("App problems go to Greatstone by email.")
+            return
+        }
         state = .sending
         do {
-            let lead = ProblemReport.assignee(try await session.client.agents(companyId: company.id), company: company)
+            let agents = try await session.client.agents(companyId: company.id)
+            let about = draft.aboutId.flatMap { id in agents.first { $0.id == id } }
+            guard case let .task(assignee) = ReportRouting.owner(
+                for: draft.kind, agents: agents, about: about,
+                ownInstance: ownInstance, preferredLead: company.defaultChatAgentId
+            ) else { return }
             let created = try await session.client.createTask(
                 companyId: company.id,
-                title: ProblemReport.title(text),
-                description: ProblemReport.body(text: text, details: details),
-                assigneeAgentId: lead?.id,
+                title: ProblemReport.title(draft.text, kind: draft.kind),
+                description: ProblemReport.body(text: draft.text, details: details, kind: draft.kind, about: about, expected: draft.expected),
+                assigneeAgentId: assignee?.id,
                 priority: "medium",
                 idempotencyKey: "app-problem:\(requestId)"
             )
@@ -133,7 +168,7 @@ final class ProblemSender {
                     return
                 }
             }
-            state = .sent(created, lead: lead?.name)
+            state = .sent(created, assignee: assignee?.name)
         } catch GSAMError.signedOut {
             state = .failed("You are signed out. Sign in, then send it again.")
             onSessionEnded()
@@ -160,8 +195,12 @@ final class ReportProblem {
     /// Set while signed in; nil means nothing can be sent.
     var session: Session?
     var onSessionEnded: () -> Void = {}
-    /// Typed in for the demo screenshot.
+    /// Filled in for the demo screenshots; cleared when the sheet opens.
     var draft = ""
+    var draftKind: ReportKind?
+    var draftExpected = ""
+    /// The agent the demo report is about, as if opened from its chat.
+    var draftAbout: String?
     @ObservationIgnored private weak var presented: UIViewController?
     @ObservationIgnored private let network = NWPathMonitor()
 
@@ -190,7 +229,8 @@ final class ReportProblem {
         while let next = top.presentedViewController { top = next }
         let sheet = ProblemSheet(
             report: self, session: session, screenshot: screenshot,
-            screen: Self.screenName(root: root, top: top), network: networkDescription
+            screen: Self.screenName(root: root, top: top), network: networkDescription,
+            chatTitle: draftAbout ?? Self.visibleTitle(root: root, top: top)
         )
         let host = UIHostingController(rootView: sheet.tint(GS.primary))
         // iPad: a centred form sheet, not one stretched across the screen; a phone is unaffected.
@@ -217,6 +257,18 @@ final class ReportProblem {
 
     private static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+
+    /// The title of the screen on top (in a chat, the agent's name): best effort from UIKit.
+    private static func visibleTitle(root: UIViewController, top: UIViewController) -> String? {
+        let base = top === root ? (firstChild(UITabBarController.self, in: root)?.selectedViewController ?? root) : top
+        return firstChild(UINavigationController.self, in: base)?.topViewController?.navigationItem.title
+    }
+
+    private static func firstChild<T: UIViewController>(_: T.Type, in controller: UIViewController) -> T? {
+        if let match = controller as? T { return match }
+        for child in controller.children { if let match = firstChild(T.self, in: child) { return match } }
+        return nil
     }
 
     /// The tab on screen and, when a sheet is open, its title: best effort from UIKit.
@@ -260,191 +312,24 @@ private struct ReportsProblems: ViewModifier {
             }
             #if DEBUG
             .task(id: session?.account.userId) {
-                guard session != nil, DemoMode.opensFeedback else { return }
-                DemoMode.opensFeedback = false
+                guard session != nil, let preset = DemoMode.opensReport else { return }
+                DemoMode.opensReport = nil
                 try? await Task.sleep(for: .seconds(5))
-                ReportProblem.shared.draft = "Tapped Done on a task and the list jumped back to the top.\nHappened twice on Today too."
-                ReportProblem.shared.open()
+                let report = ReportProblem.shared
+                switch preset {
+                case .reportagent:
+                    report.draftKind = .agent
+                    report.draft = "Mica sent the logo as a JPEG when I asked for SVG files."
+                    report.draftExpected = "SVG files, as I asked in the chat."
+                    report.draftAbout = "Mica"
+                case .report:
+                    break
+                default:
+                    report.draftKind = .app
+                    report.draft = "Tapped Done on a task and the list jumped back to the top.\nHappened twice on Today too."
+                }
+                report.open()
             }
             #endif
-    }
-}
-
-// MARK: Sheet
-
-struct ProblemSheet: View {
-    let report: ReportProblem
-    let session: Session
-    let screen: String?
-    let network: String
-    @State private var screenshot: UIImage?
-    @State private var text: String
-    @State private var companyId: String
-    @State private var sender = ProblemSender()
-    @State private var time = Date.now
-    @FocusState private var focused: Bool
-
-    init(report: ReportProblem, session: Session, screenshot: UIImage?, screen: String?, network: String) {
-        self.report = report
-        self.session = session
-        self.screen = screen
-        self.network = network
-        _screenshot = State(initialValue: screenshot)
-        _text = State(initialValue: report.draft)
-        _companyId = State(initialValue: session.companies.first?.id ?? "")
-    }
-
-    private var company: Company? { session.companies.first { $0.id == companyId } }
-    private var details: ProblemReport.Details {
-        .capture(session: session, companyId: companyId, screen: screen, network: network, now: time)
-    }
-
-    private var canSend: Bool {
-        company != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sender.state != .sending
-    }
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if case let .sent(task, lead) = sender.state {
-                    sent(task, lead: lead)
-                        .gsTransition(.move(edge: .trailing).combined(with: .opacity))
-                } else {
-                    form
-                }
-            }
-            .animation(.default, value: sender.state)
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
-            .navigationTitle("Report a problem")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if case .sent = sender.state {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { report.close() }
-                    }
-                } else {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { report.close() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if sender.state == .sending {
-                            ProgressView().accessibilityLabel("Sending")
-                        } else {
-                            Button("Send") { Task { await send() } }
-                                .disabled(!canSend)
-                                .accessibilityHint(canSend ? "Sends a task to your lead." : "Say what went wrong first.")
-                        }
-                    }
-                }
-            }
-        }
-        .onAppear {
-            focused = true
-            report.draft = ""
-        }
-        .onChange(of: sender.state) {
-            if case .sent = sender.state { focused = false }
-        }
-    }
-
-    private var form: some View {
-        Form {
-            Section {
-                TextField("What went wrong?", text: $text, axis: .vertical)
-                    .font(GS.font(.body))
-                    .lineLimit(4 ... 10)
-                    .focused($focused)
-            } footer: {
-                Text("Tap the microphone on the keyboard to say it instead.")
-            }
-
-            if let screenshot {
-                Section("Screenshot") {
-                    HStack(alignment: .top, spacing: 16) {
-                        Image(uiImage: screenshot)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(GS.mutedForeground.opacity(0.3)))
-                            .accessibilityLabel("Screenshot of the screen you were on")
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Shows the screen you were on.")
-                                .font(GS.font(.footnote))
-                                .foregroundStyle(GS.mutedForeground)
-                            Button("Remove", role: .destructive) { self.screenshot = nil }
-                                .buttonStyle(.bordered)
-                                .accessibilityLabel("Remove screenshot")
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
-            CreateCompanyPicker(session: session, companyId: $companyId)
-
-            Section {
-                DisclosureGroup("Details sent") {
-                    ForEach(details.lines, id: \.label) { line in
-                        LabeledContent(line.label, value: line.value)
-                            .font(GS.font(.footnote))
-                    }
-                }
-            } footer: {
-                Text("Goes to your lead as a task. Nothing else is sent: no sign-in details or server address.")
-            }
-
-            if case let .failed(message) = sender.state {
-                Section {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(GS.font(.subheadline, .medium))
-                        .foregroundStyle(GS.destructive)
-                    Button("Retry") { Task { await send() } }
-                        .disabled(!canSend)
-                }
-            }
-        }
-        .font(GS.font(.body))
-    }
-
-    private func sent(_ task: CreatedIssue, lead: String?) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(GS.font(size: 56, .bold, relativeTo: .largeTitle))
-                .foregroundStyle(GS.primary)
-                .accessibilityHidden(true)
-            Text("Sent")
-                .font(GS.font(.title2, .bold))
-            Text("\(task.identifier ?? "The task") is with \(lead ?? "your team").")
-                .font(GS.font(.body))
-                .foregroundStyle(GS.mutedForeground)
-                .multilineTextAlignment(.center)
-            Button {
-                let prefix = company?.issuePrefix.map { "/\($0)" } ?? ""
-                let href = "\(prefix)/issues/\(task.identifier ?? task.id)"
-                report.close { NotificationRouter.shared.pendingLink = .open(href) }
-            } label: {
-                Label("Open task", systemImage: "arrow.up.forward.square")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding(.top, 8)
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-    }
-
-    private func send() async {
-        guard let company else { return }
-        time = .now
-        sender.onSessionEnded = report.onSessionEnded
-        await sender.send(
-            // The live session, so a sign-out since the sheet opened sends nothing.
-            session: report.session, company: company, text: text, details: details,
-            screenshot: screenshot?.jpegData(compressionQuality: 0.7)
-        )
     }
 }

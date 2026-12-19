@@ -23,17 +23,29 @@ import UIKit
 /// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
 /// `smartReplies` opens Everest's chat with replies written by the fake summariser.
 /// `explain` opens Needs you with the release card explained by the fake summariser.
-/// `feedback` is Today with "Report a problem" open over it, as after a shake.
+/// `feedback` is Today with "Report a problem" open over it, as after a shake, an app problem typed.
+/// `report` opens it on the type picker; `reportagent` on Agent behaviour about Mica;
+/// `reportcustomer` on an app problem from a customer's company, bound for Greatstone by email.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
+/// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
+/// `newmessage` is Messages with New message open: people, a new group, and agents.
+/// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
+/// `projectslist`, `project` and `taskmap` are Projects: the list, Innovation Day, and its task map on what holds it up (a standalone host).
+/// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
+/// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
+/// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, chatactions
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// Messages opens New message, with people as well as agents.
+    nonisolated(unsafe) static var opensNewMessage = false
     /// Workspace screens open from Today.
     nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
     nonisolated(unsafe) static var opensBlocked = false
@@ -55,6 +67,9 @@ struct DemoMode {
     nonisolated(unsafe) static var chatDraft: String?
     /// Tasks opens the New task sheet.
     nonisolated(unsafe) static var opensNewTask = false
+    /// Tasks opens this task once it loads; with `opensTaskEdit`, its Edit sheet too.
+    nonisolated(unsafe) static var opensTask: String?
+    nonisolated(unsafe) static var opensTaskEdit = false
     /// Today starts playing the briefing.
     nonisolated(unsafe) static var playsBriefing = false
     nonisolated(unsafe) static var opensLastTourCard = false
@@ -81,15 +96,20 @@ struct DemoMode {
     nonisolated(unsafe) static var timelineDemo = false
     /// Today's meetings card reads a sample calendar.
     nonisolated(unsafe) static var meetingsDemo = false
+    /// The Calendar tab reads sample calendars, never EventKit.
+    nonisolated(unsafe) static var calendarDemo = false
     /// Catch me up uses the fake summariser, so it shows without Apple Intelligence.
     nonisolated(unsafe) static var catchUpDemo = false
     /// The first decision opens and explains itself.
     nonisolated(unsafe) static var explainDemo = false
-    /// Today opens "Report a problem", once.
-    nonisolated(unsafe) static var opensFeedback = false
+    /// Today opens "Report a problem", once, set up as this screen.
+    nonisolated(unsafe) static var opensReport: Screen?
     /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
     nonisolated(unsafe) static var opensTriage = false
     nonisolated(unsafe) static var opensAnswer = false
+    /// Today's account button opens Settings, once, on these pages.
+    nonisolated(unsafe) static var opensSettings = false
+    nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
 
     let screen: Screen
 
@@ -100,14 +120,24 @@ struct DemoMode {
         return DemoMode(screen: screen)
     }
 
+    /// Tasks is not a tab: these screens open it over Today.
+    var link: DeepLink? {
+        switch screen {
+        case .blocked, .tasks, .board, .taskdetail, .taskedit: .tasks
+        case .newTask: .newTask
+        case .inbox: .inbox
+        default: nil
+        }
+    }
+
     var tab: HomeView.Tab {
         switch screen {
-        case .blocked: .tasks
-        case .decisions, .explain, .triage, .answer: .needsYou
-        case .tasks, .board, .newTask: .tasks
+        case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
+        case .calendar: .calendar
+        case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
-        case .inbox: .inbox
+        case .settings, .connectors, .connectorDetail, .updatelog: .today
+        case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }
@@ -115,11 +145,21 @@ struct DemoMode {
     @MainActor
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
+        Self.opensNewMessage = screen == .newmessage
+        // The lead starts pinned on every demo launch.
+        UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
-        Self.opensFeedback = screen == .feedback
-        Self.opensTriage = screen == .triage || screen == .answer
-        Self.opensAnswer = screen == .answer
+        Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
+        Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
+        Self.opensAnswer = screen == .answer || screen == .answerlist
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog].contains(screen)
+        Self.settingsPage = switch screen {
+        case .connectors: [.connectors]
+        case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
+        case .updatelog: [.updateLog]
+        default: nil
+        }
         if screen == .outbox { Self.seedOutbox() }
         Self.opensBlocked = screen == .blocked
         Self.opensOrgChart = screen == .orgChart
@@ -131,6 +171,8 @@ struct DemoMode {
         Self.showsChatPresence = screen == .chat
         Self.chatDraft = screen == .chat ? UserDefaults.standard.string(forKey: "GSAMDraft") : nil
         Self.opensNewTask = screen == .newTask
+        Self.opensTask = screen == .taskdetail || screen == .taskedit ? "t1" : nil
+        Self.opensTaskEdit = screen == .taskedit
         // Board for the board screen; the list everywhere else.
         UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)
         Self.playsBriefing = screen == .briefing
@@ -156,7 +198,12 @@ struct DemoMode {
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
         Self.timelineDemo = screen == .timeline
-        Self.meetingsDemo = screen == .meetings
+        Self.meetingsDemo = screen == .meetings || screen == .calendar
+        Self.calendarDemo = screen == .calendar
+        // `-GSAMCalendarMode month` picks the view; week otherwise.
+        if screen == .calendar { UserDefaults.standard.set(UserDefaults.standard.string(forKey: "GSAMCalendarMode") ?? CalendarMode.week.rawValue, forKey: CalendarModel.modeKey) }
+        UserDefaults.standard.removeObject(forKey: CalendarModel.hiddenKey)
+        NotificationRouter.shared.pendingLink = link
         if screen == .meetings { UserDefaults.standard.set(true, forKey: MeetingsModel.showKey) }
         // Timeline for the timeline screen; the list everywhere else.
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
@@ -203,8 +250,20 @@ struct DemoTransport: HTTPTransport {
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoProjects.isMine(screen), let data = DemoProjects.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let data = DemoTaskHub.response(path: path, method: request.httpMethod ?? "GET", body: request.httpBody) {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let file = DemoFiles.content(path: path) {
+            return (file, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasPrefix("/api/attachments/img") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -222,13 +281,20 @@ struct DemoTransport: HTTPTransport {
         if screen == .review, let data = DemoReview.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if screen == .answerlist, let data = DemoAnswerList.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if screen == .triage || screen == .answer, path.hasSuffix("/interactions") {
             return (Data(Self.questionSet.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
-            body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+            // A customer's company, on a server that is not Greatstone's.
+            body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+        } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
+            body = DemoCalendarTab.gsamJSON()
         } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
@@ -241,6 +307,8 @@ struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        } else if let chats = DemoChats.body(path: path, method: request.httpMethod ?? "GET", empty: screen == .empty) {
+            body = chats
         } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
@@ -353,6 +421,7 @@ struct DemoTransport: HTTPTransport {
            "recommendation":{"by":{"id":"ag1","name":"Everest"},"text":"Approve. All 412 checks passed on staging.","actionId":"approve"},
            "questions":[],"reason":"Waiting for board approval.","waiting":{"id":"ag1","name":"Everest"},
            "nextStep":"Everest ships it at 8 PM and posts the notes.","severity":"high","activityAt":"\(ago(1_800))",
+           "items":[{"sourceKind":"approval","subject":{"id":"ap9","metadata":null},"relatedIssue":null,"detail":{"kind":"approval","lastUpdate":null,"workProduct":null,"summaryExcerpt":null,"images":[{"assetId":"shot9","alt":"Release dashboard on staging"}]}}],
            "actions":[
              {"id":"approve","label":"Approve","description":"Everest ships the release.","recommended":true,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/approve","body":{}}],"href":null,"input":null},
              {"id":"reject","label":"Reject","description":"Everest stops and reads your reason.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/approvals/ap9/reject","body":{}}],"href":null,"input":{"field":"decisionNote","type":"text","label":"Why not?","required":true,"options":null}},
@@ -365,6 +434,7 @@ struct DemoTransport: HTTPTransport {
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],
            "reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"medium","activityAt":"\(ago(7_200))",
+           "items":[{"sourceKind":"issue_thread_interaction","subject":{"id":"q10","metadata":null},"relatedIssue":null,"detail":{"kind":"questions","lastUpdate":null,"workProduct":null,"summaryExcerpt":null,"images":[],"deliverables":[{"id":"html-dec10","title":"Header options","contentType":"text/html","contentPath":"/api/attachments/html-dec10/content","originalFilename":"header-options.html"}]}}],
            "actions":[
              {"id":"answer","label":"Answer","description":"Mica gets your choice.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/comments","body":{},"clientRequestId":true}],"href":null,"input":{"field":"body","type":"choice","label":"Header","required":true,"options":[{"value":"Emerald","label":"Emerald"},{"value":"Charcoal","label":"Charcoal"}]}},
              {"id":"not_now","label":"Not now","description":"Hide it for a day.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"POST","path":"/issues/i10/snooze","body":{}}],"href":null,"input":null}
@@ -441,9 +511,11 @@ struct DemoTransport: HTTPTransport {
 
     private static var teamChats: String {
         """
-        [{"id":"tc1","identifier":"GRE-9001","kind":"group","title":"Ops room","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag3","name":"Ridge"}],
+        [{"id":"tc3","identifier":"GRE-9003","kind":"group","title":"GRE-4101","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag2","name":"Mica"}],
+          "lastMessageAt":"\(ago(5_400))","lastMessagePreview":"Option B is in the design system now.","lastMessageFromMe":false,"unreadCount":1,"muted":false},
+         {"id":"tc1","identifier":"GRE-9001","kind":"group","title":"Ops room","members":[{"type":"user","id":"u1","name":"John"},{"type":"agent","id":"ag3","name":"Ridge"}],
           "lastMessageAt":"\(ago(86_400))","lastMessagePreview":"You can deploy after six.","lastMessageFromMe":false,"unreadCount":0,"muted":false},
-         {"id":"tc2","identifier":"GRE-9002","kind":"direct","title":"Ben Carter","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"}],
+         {"id":"tc2","identifier":"GRE-9002","kind":"direct","title":"Direct message","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"}],
           "lastMessageAt":"\(ago(172_800))","lastMessagePreview":"Thanks, I will look at the deck tomorrow.","lastMessageFromMe":false,"unreadCount":0,"muted":true}]
         """
     }

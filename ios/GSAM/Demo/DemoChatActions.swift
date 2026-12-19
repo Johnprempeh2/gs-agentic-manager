@@ -25,7 +25,7 @@ enum DemoChatActions {
     static var messages: [ChatModel.Message] {
         [
             .init(id: "m0", body: "Good morning John. The SSL certificates renew tonight and need your yes.", createdAt: ago(7_200), fromMe: false, author: "Everest"),
-            .init(id: "m1", body: "The new home screen is ready. Here is how it looks on a phone.", createdAt: ago(3_300), fromMe: false, author: "Everest"),
+            .init(id: "m1", body: "The new home screen is ready, on top of GRE-4101. Here is how it looks on a phone.", createdAt: ago(3_300), fromMe: false, author: "Everest"),
             .init(id: "m2", body: "Looks sharp. Anything else before the launch?", createdAt: ago(1_500), fromMe: true, author: nil),
             .init(
                 id: "m3",

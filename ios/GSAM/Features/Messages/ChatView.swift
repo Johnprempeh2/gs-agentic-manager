@@ -61,17 +61,21 @@ struct ChatView: View {
                             .padding(.top, 12)
                     }
                 }
-                let latestReply = model.messages.last { !$0.fromMe }?.id
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
                     let previous = index > 0 ? model.messages[index - 1] : nil
                     let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
                     decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
                     if ChatTime.startsNewDay(message, after: previous) {
+                        // A small centred pill, as in WhatsApp.
                         Text(ChatTime.dayLabel(for: message.createdAt))
-                            .font(GS.font(.caption, .semibold))
+                            .font(GS.font(.caption2, .semibold))
                             .foregroundStyle(GS.mutedForeground)
-                            .padding(.top, index == 0 ? 12 : 28)
-                            .padding(.bottom, 16)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(GS.card))
+                            .overlay(Capsule().strokeBorder(GS.border))
+                            .padding(.top, index == 0 ? 8 : 16)
+                            .padding(.bottom, 8)
                             .accessibilityAddTraits(.isHeader)
                     }
                     let startsRun = ChatRun.starts(message, after: previous)
@@ -83,15 +87,13 @@ struct ChatView: View {
                         // "Seen" joins the last bubble's time, not a line of its own.
                         seen: next == nil ? model.seenLabel : nil,
                         maxWidth: ChatLayout.bubbleMaxWidth(in: width),
-                        // Copy and Share stay out under the newest reply; others on a long press.
-                        showsActions: message.id == latestReply,
                         authorAvatarPath: model.conversation.kind == .agent ? model.conversation.avatarPath : nil,
                         issuePrefixes: model.issuePrefixes,
                         onRetry: { Task { await model.retry(message) } },
                         onSendNow: { Task { await model.sendNow() } },
                         onDelete: { model.deleteQueued(message) }
                     )
-                    .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous), fromMe: message.fromMe))
+                    .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
                     .id(message.id)
                     // Yours rises from the composer, replies rise and fade in.
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
@@ -243,7 +245,7 @@ struct ChatView: View {
         if let actions {
             ForEach(actions.cards(after: after, before: before)) { decision in
                 ChatDecisionCardView(decision: decision, model: actions)
-                    .padding(.top, 16)
+                    .padding(.top, 12)
             }
         }
     }
@@ -258,7 +260,7 @@ struct ChatView: View {
             ChatLinkCardView(link: chatLink) { link = chatLink.target }
                 .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 6)
+                .padding(.top, 4)
         }
     }
 
@@ -480,10 +482,8 @@ struct MessageBubble: View {
     let endsRun: Bool
     /// "Seen 10:42" for your last message, beside its time.
     var seen: String? = nil
-    /// The widest your bubble may be; the rest of the row stays empty.
+    /// The widest a bubble may be; the rest of the row stays empty.
     var maxWidth: CGFloat = .infinity
-    /// Copy and Share under the reply (the newest one); every reply has them on a long press.
-    var showsActions = false
     /// The sender's gem beside their name (agent chats).
     var authorAvatarPath: String? = nil
     /// Company prefixes whose task ids ("GRE-12") become links.
@@ -491,9 +491,13 @@ struct MessageBubble: View {
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
-    @State private var copied = false
+    /// A reply's full height, so a long one folds (ChatLayout.folds).
+    @State private var fullHeight: CGFloat = 0
+    @State private var expanded = false
+    /// One line of a reply at the reading size; grows with Dynamic Type.
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Your bubble: 18pt corners with a 6pt tail corner.
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(cornerRadii: Self.corners(fromMe: message.fromMe, startsRun: startsRun, endsRun: endsRun), style: .continuous)
     }
@@ -509,20 +513,19 @@ struct MessageBubble: View {
     }
 
     var body: some View {
-        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 6) {
-            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 8) {
+        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 if showsAuthor, let author = message.author {
-                    HStack(spacing: 8) {
-                        Avatar(name: author, imagePath: authorAvatarPath, size: 26)
+                    // Once per run, and quiet: the bubble is what matters.
+                    HStack(spacing: 6) {
+                        Avatar(name: author, imagePath: authorAvatarPath, size: 20)
                         Text(author)
-                            .font(GS.font(.subheadline, .semibold))
-                            .foregroundStyle(GS.foreground)
+                            .font(GS.font(.caption, .semibold))
+                            .foregroundStyle(GS.mutedForeground)
                     }
+                    .padding(.leading, 2)
                 }
-                if message.fromMe { bubble } else { reply }
-                if endsRun, !showsActions, !message.status.isInOutbox, !message.status.isFailed {
-                    timeLine
-                }
+                bubble
             }
             .accessibilityElement(children: .combine)
             // Only a run's first message shows the name: say who wrote every one.
@@ -541,124 +544,140 @@ struct MessageBubble: View {
                         .frame(minHeight: 44)
                 }
                 .accessibilityHint(reason)
-            } else if showsActions {
-                actionRow
             }
         }
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
     }
 
-    /// Yours: a lime bubble on the right, as in every chat app.
+    /// The time (and "Seen") inside the bubble, as in WhatsApp; none while
+    /// the message waits in the outbox or failed, which say so underneath.
+    private var footer: String? {
+        if message.status.isInOutbox || message.status.isFailed { return nil }
+        return message.status == .sending ? "Sending…" : ChatLayout.footer(time: ChatTime.clock(message.createdAt), seen: seen)
+    }
+
+    /// WhatsApp's bubble for both sides: yours lime on the right, theirs a
+    /// card on the left, each hugging its words up to four fifths of the chat.
     private var bubble: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let note = message.voiceNote {
-                VoiceNoteRow(attachment: note, fromMe: true)
+        let fromMe = message.fromMe
+        // Replies are Markdown; yours and voice transcripts are one Text.
+        let blocks = fromMe || message.voiceNote != nil || message.body.isEmpty ? [] : RichText.blocks(message.body)
+        let endsInText = !message.body.isEmpty && (blocks.isEmpty || RichText.endsInText(blocks))
+        let folds = !fromMe && message.voiceNote == nil && ChatLayout.folds(height: fullHeight, lineHeight: lineHeight)
+        // The time sits on the last line when there is room (the text keeps
+        // a clear copy of it at its end), else on a line of its own.
+        let reserve = endsInText ? footer : nil
+        let timeOnLastLine = reserve != nil && !folds
+
+        return VStack(alignment: .trailing, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let note = message.voiceNote {
+                    VoiceNoteRow(attachment: note, fromMe: fromMe)
+                        .padding(.horizontal, 6)
+                        .padding(.top, 4)
+                }
+                if !message.files.isEmpty {
+                    // A photo fills the bubble, with a thin rim as in WhatsApp.
+                    MessageAttachments(files: message.files, fromMe: fromMe)
+                        .padding(4)
+                }
+                if !message.body.isEmpty {
+                    words(blocks: blocks, reserve: reserve, folds: folds)
+                        .padding(.horizontal, 12)
+                        .padding(.top, message.voiceNote == nil && message.files.isEmpty ? 7 : 2)
+                        .padding(.bottom, timeOnLastLine ? 7 : 2)
+                        .overlay(alignment: .bottomTrailing) {
+                            if timeOnLastLine, let footer {
+                                // VoiceOver reads the clear copy in the text.
+                                time(footer).padding(.trailing, 10).padding(.bottom, 6).accessibilityHidden(true)
+                            }
+                        }
+                }
             }
-            if !message.files.isEmpty {
-                MessageAttachments(files: message.files, fromMe: true)
-            }
-            if !message.body.isEmpty {
-                Text(Self.render(message.body, issuePrefixes: issuePrefixes))
-                    .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
-                    .lineSpacing(2)
-                    .foregroundStyle(GS.bubbleOutText)
-                    .tint(GS.bubbleOutText)
-                    .textSelection(.enabled)
-                    // Long messages and links wrap; never cut off with "…".
-                    .fixedSize(horizontal: false, vertical: true)
+            if folds {
+                foldRow(time: footer, timeSpoken: reserve == nil)
+            } else if !timeOnLastLine, let footer {
+                time(footer).padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 6)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(shape.fill(GS.bubbleOut))
+        .background(shape.fill(fromMe ? GS.bubbleOut : GS.bubbleIn))
+        .overlay { if !fromMe { shape.strokeBorder(GS.bubbleInBorder) } }
         .opacity(message.status == .sending || message.status == .queued ? 0.6 : 1)
+        .contentShape(.contextMenuPreview, shape)
         .contextMenu {
             if message.status.isInOutbox {
                 if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
                 Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
             } else {
-                copyButton
+                // Copy and Share live here, not under the reply (APP-16).
+                Button("Copy", systemImage: "doc.on.doc", action: copy)
+                ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
-        .frame(maxWidth: maxWidth, alignment: .trailing)
+        .frame(maxWidth: maxWidth, alignment: fromMe ? .trailing : .leading)
     }
 
-    /// Theirs: no bubble, full width, set like a page (Grok, ChatGPT, Claude).
-    private var reply: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let note = message.voiceNote {
-                VoiceNoteRow(attachment: note, fromMe: false)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.bubbleIn))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.bubbleInBorder))
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            if !message.files.isEmpty {
-                MessageAttachments(files: message.files, fromMe: false)
-            }
-            if message.voiceNote != nil {
-                // The transcript, quieter than a written reply.
-                Text(Self.render(message.body, issuePrefixes: issuePrefixes))
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.mutedForeground)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !message.body.isEmpty {
-                RichTextView(text: message.body, issuePrefixes: issuePrefixes)
-            }
-        }
-        .frame(maxWidth: ChatLayout.readingWidth, alignment: .leading)
-        .contentShape(Rectangle())
-        .contextMenu {
-            copyButton
-            ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }
+    /// The message's words; a long reply shows its first lines over a fade.
+    @ViewBuilder
+    private func words(blocks: [RichText.Block], reserve: String?, folds: Bool) -> some View {
+        let trailer = reserve.map { Text("  " + $0).font(GS.font(.caption2)).foregroundStyle(.clear) }
+        if message.fromMe || message.voiceNote != nil {
+            let fromMe = message.fromMe
+            (Text(Self.render(message.body, issuePrefixes: issuePrefixes)) + (trailer ?? Text("")))
+                .font(GS.font(message.voiceNote == nil ? .body : .subheadline))
+                .lineSpacing(2)
+                // A voice note's transcript is quieter than a written reply.
+                .foregroundStyle(fromMe ? GS.bubbleOutText : GS.mutedForeground)
+                .tint(fromMe ? GS.bubbleOutText : GS.primary)
+                .textSelection(.enabled)
+                // Long messages and links wrap; never cut off with "…".
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            let folded = folds && !expanded
+            RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .frame(height: folded ? ChatLayout.foldedHeight(lineHeight: lineHeight) : nil, alignment: .top)
+                .clipped()
+                .mask {
+                    LinearGradient(stops: folded ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
         }
     }
 
-    private var timeLine: some View {
-        Text(message.status == .sending ? "Sending…" : ChatLayout.footer(time: ChatTime.clock(message.createdAt), seen: seen))
+    /// "Read more" (or "Show less") with the time, under a long reply.
+    /// VoiceOver already reads the whole reply, so the link is for the eye.
+    private func foldRow(time footer: String?, timeSpoken: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Button(expanded ? "Show less" : "Read more") {
+                withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primary)
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .padding(.vertical, -10)
+            .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            if let footer { time(footer).accessibilityHidden(!timeSpoken) }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+    }
+
+    private func time(_ text: String) -> some View {
+        Text(text)
             .font(GS.font(.caption2))
-            .foregroundStyle(GS.mutedForeground)
-            .padding(.horizontal, message.fromMe ? 4 : 0)
-    }
-
-    /// Small and quiet, under the newest reply: Copy, Share and the time.
-    private var actionRow: some View {
-        HStack(spacing: 0) {
-            Button(action: copy) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(copied ? "Copied" : "Copy reply")
-            ShareLink(item: message.body) {
-                Image(systemName: "square.and.arrow.up")
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Share reply")
-            Text(ChatTime.clock(message.createdAt))
-                .font(GS.font(.caption2))
-                .padding(.leading, 6)
-        }
-        .font(GS.font(.footnote, .medium))
-        .foregroundStyle(GS.mutedForeground)
-        .buttonStyle(.plain)
-        .padding(.leading, -9)
-        .padding(.top, -6)
-        .sensoryFeedback(.success, trigger: copied) { _, new in new }
-    }
-
-    private var copyButton: some View {
-        Button("Copy", systemImage: "doc.on.doc", action: copy)
+            .foregroundStyle(message.fromMe ? GS.bubbleOutText.opacity(0.65) : GS.mutedForeground)
+            .lineLimit(1)
     }
 
     private func copy() {
         UIPasteboard.general.string = message.body
-        copied = true
-        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
     }
 
     /// Who a message is from when the screen does not say: "You", or the author.
@@ -698,11 +717,23 @@ enum ChatLayout {
         return min((width - sideMargin * 2) * 0.8, 520)
     }
 
-    /// A new speaker gets clear space; one speaker's messages sit close
-    /// (replies a little less so, having no bubble to separate them).
-    /// The day label already spaces the first message of a day.
-    static func gapAbove(startsRun: Bool, startsDay: Bool, fromMe: Bool = true) -> CGFloat {
-        startsDay ? 0 : startsRun ? 24 : fromMe ? 8 : 14
+    /// As in WhatsApp: a new speaker gets clear space, one speaker's
+    /// bubbles sit tight. The day pill already spaces a day's first message.
+    static func gapAbove(startsRun: Bool, startsDay: Bool) -> CGFloat {
+        startsDay ? 0 : startsRun ? 12 : 3
+    }
+
+    /// A reply folds to its first `foldedLines` lines with "Read more" once
+    /// it runs past `foldsPastLines`, so the fold never hides a line or two.
+    static let foldedLines: CGFloat = 12
+    static let foldsPastLines: CGFloat = 14
+
+    static func folds(height: CGFloat, lineHeight: CGFloat) -> Bool {
+        lineHeight > 0 && height > lineHeight * foldsPastLines
+    }
+
+    static func foldedHeight(lineHeight: CGFloat) -> CGFloat {
+        lineHeight * foldedLines
     }
 
     /// Half of the composer's one-line height (44pt buttons in 6pt of

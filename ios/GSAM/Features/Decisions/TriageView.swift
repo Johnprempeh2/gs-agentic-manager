@@ -461,6 +461,10 @@ private struct TriageCard: View {
                 Text(card.decision)
                     .font(GS.font(size: 18, .medium, relativeTo: .body))
                     .foregroundStyle(GS.foreground)
+                let files = card.previewAttachments
+                if !files.isEmpty {
+                    MessageAttachments(files: files, fromMe: false)
+                }
                 if let recommendation = card.recommendation, !recommendation.text.isEmpty {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "sparkles").foregroundStyle(GS.primary)

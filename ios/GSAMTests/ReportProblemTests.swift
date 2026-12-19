@@ -49,15 +49,121 @@ import Testing
         #expect(long.hasSuffix("…"))
     }
 
-    @Test func theLeadIsTheChosenAgentElseTheCEO() {
-        let agents = [
-            Agent(id: "ag1", name: "Everest", title: nil, role: "ceo", status: "idle", reportsTo: nil),
-            Agent(id: "ag2", name: "Mica", title: nil, role: "designer", status: "idle", reportsTo: "ag1"),
-        ]
-        let plain = Company(id: "c1", name: "GI", issuePrefix: "GRE")
-        #expect(ProblemReport.assignee(agents, company: plain)?.id == "ag1")
-        let chosen = Company(id: "c1", name: "GI", issuePrefix: "GRE", defaultChatAgentId: "ag2")
-        #expect(ProblemReport.assignee(agents, company: chosen)?.id == "ag2")
+    static func agent(_ id: String, _ name: String, title: String? = nil, role: String? = nil, status: String = "idle", reportsTo: String? = nil) -> Agent {
+        Agent(id: id, name: name, title: title, role: role, status: status, reportsTo: reportsTo)
+    }
+
+    static let team = [
+        agent("ag1", "Everest", title: "Lead agent", role: "ceo"),
+        agent("ag2", "Mica", title: "Designer", role: "designer", reportsTo: "ag1"),
+        agent("ag3", "Ridge", title: "Operations", role: "engineer", reportsTo: "ag1"),
+        agent("ag4", "Quill", title: "Writer", role: "general", reportsTo: "ag2"),
+    ]
+
+    private func owner(_ kind: ReportKind, _ agents: [Agent], about: Agent? = nil, own: Bool = true, preferred: String? = nil) -> Agent? {
+        guard case let .task(agent) = ReportRouting.owner(for: kind, agents: agents, about: about, ownInstance: own, preferredLead: preferred) else { return nil }
+        return agent
+    }
+
+    @Test func ideasAndOtherReportsGoToTheLead() {
+        #expect(owner(.idea, Self.team)?.id == "ag1")
+        #expect(owner(.other, Self.team)?.id == "ag1")
+        #expect(owner(.idea, Self.team, preferred: "ag2")?.id == "ag2")
+        // A customer's idea stays in their company.
+        #expect(owner(.idea, Self.team, own: false)?.id == "ag1")
+    }
+
+    @Test func agentBehaviourGoesToACoachElseTheManagerElseTheLead() {
+        let mica = Self.team[1], quill = Self.team[3]
+        let coach = Self.agent("ag9", "Tide", title: "Reflection Coach", role: "general", reportsTo: "ag1")
+        #expect(owner(.agent, Self.team + [coach], about: quill)?.id == "ag9")
+        // Matched on role as well as title, by whole words.
+        let roleCoach = Self.agent("ag8", "Pebble", title: "Helper", role: "coach")
+        #expect(owner(.agent, Self.team + [roleCoach], about: quill)?.id == "ag8")
+        // A report about the coach goes past it.
+        #expect(owner(.agent, Self.team + [coach], about: coach)?.id == "ag1")
+        // No coach: the agent's manager, else the lead.
+        #expect(owner(.agent, Self.team, about: quill)?.id == "ag2")
+        #expect(owner(.agent, Self.team, about: mica)?.id == "ag1")
+        #expect(owner(.agent, Self.team)?.id == "ag1")
+        // A terminated coach or manager is skipped.
+        let gone = Self.agent("ag7", "Old", title: "Coach", status: "terminated")
+        #expect(owner(.agent, Self.team + [gone], about: quill)?.id == "ag2")
+    }
+
+    @Test func ownAppProblemsGoToTheIOSEngineerElseTheLead() {
+        let quartz = Self.agent("ag5", "Quartz", title: "iOS Engineer", role: "engineer", reportsTo: "ag1")
+        #expect(owner(.app, Self.team + [quartz])?.id == "ag5")
+        #expect(owner(.app, Self.team)?.id == "ag1")
+        // "curious" is not iOS.
+        let curious = Self.agent("ag6", "Odd", title: "Curious engineer")
+        #expect(owner(.app, Self.team + [curious])?.id == "ag1")
+    }
+
+    @Test func customerAppProblemsGoToGreatstone() {
+        let quartz = Self.agent("ag5", "Quartz", title: "iOS Engineer", role: "engineer")
+        let routed = ReportRouting.owner(for: .app, agents: Self.team + [quartz], ownInstance: false)
+        #expect(routed == .vendor(.email(VendorSupport.address)))
+        #expect(!ReportRouting.screenshotOnByDefault(routed))
+        #expect(ReportRouting.screenshotOnByDefault(.task(nil)))
+    }
+
+    @Test func anEmptyTeamLeavesTheTaskUnassigned() {
+        for kind in ReportKind.allCases {
+            #expect(ReportRouting.owner(for: kind, agents: [], ownInstance: true) == .task(nil))
+        }
+    }
+
+    @Test func ownInstanceIsGreatstonesServerOrCompany() {
+        let own = URL(string: "https://gsam.tail83d26c.ts.net")!
+        let other = URL(string: "https://gsam.northwind.example:3100")!
+        #expect(VendorSupport.isOwnInstance(server: own, companyName: "Anything"))
+        #expect(VendorSupport.isOwnInstance(server: other, companyName: "Greatstone International"))
+        #expect(!VendorSupport.isOwnInstance(server: other, companyName: "Northwind Logistics"))
+        #expect(!VendorSupport.isOwnInstance(server: other, companyName: nil))
+        #expect(!VendorSupport.isOwnInstance(server: URL(string: "https://gsam.tail83d26c.ts.net.evil.example")!, companyName: nil))
+    }
+
+    @Test func theEmailHasWhatIsShownAndNoSecrets() {
+        let email = ProblemReport.email(text: " The list froze.\n", details: details, kind: .app, screenshot: false)
+        #expect(email.subject == "GSAM App problem: The list froze.")
+        #expect(email.body.hasPrefix("The list froze.\n"))
+        for line in details.lines { #expect(email.body.contains("\(line.label): \(line.value)")) }
+        #expect(email.body.contains("Screenshot: not sent"))
+        #expect(!email.body.contains(Self.secretToken))
+        #expect(!email.body.contains("gsam.example.ts.net"))
+        #expect(!email.body.contains("john@example.com"))
+        #expect(ProblemReport.email(text: "x", details: details, kind: .app, screenshot: true).body.contains("Screenshot: attached"))
+    }
+
+    @Test func aCustomersAppProblemNeverMakesATask() async {
+        let customer = Session(
+            client: GSAMClient(baseURL: URL(string: "https://gsam.northwind.example")!, token: Self.secretToken, transport: transport),
+            account: session.account,
+            companies: [Company(id: "c1", name: "Northwind Logistics", issuePrefix: "NWL")]
+        )
+        let sender = ProblemSender()
+        await sender.send(session: customer, company: customer.companies[0], draft: .init(kind: .app, text: "It froze"), details: details, screenshot: Data([1]))
+        #expect(transport.sent.isEmpty)
+        guard case .failed = sender.state else { Issue.record("expected no send, got \(sender.state)"); return }
+    }
+
+    @Test func anAgentReportNamesTheAgentAndGoesToTheManager() async throws {
+        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","role":"ceo","status":"idle"},{"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"idle","reportsTo":"ag1"},{"id":"ag4","name":"Quill","title":"Writer","status":"idle","reportsTo":"ag2"}]"#)
+        transport.on("POST /api/companies/c1/issues", json: #"{"id":"i9","identifier":"GRE-9","title":"Agent behaviour: Wrong file"}"#, status: 201)
+        let sender = ProblemSender()
+        await sender.send(
+            session: session, company: session.companies[0],
+            draft: .init(kind: .agent, text: "Wrong file", aboutId: "ag4", expected: "An SVG"), details: details, screenshot: nil
+        )
+        #expect(sender.state == .sent(CreatedIssue(id: "i9", identifier: "GRE-9", title: "Agent behaviour: Wrong file", deduplicated: nil), assignee: "Mica"))
+        let create = try #require(transport.sent.first { $0.httpMethod == "POST" })
+        #expect(try body(create)["assigneeAgentId"] as? String == "ag2")
+        #expect(try body(create)["title"] as? String == "Agent behaviour: Wrong file")
+        let description = try #require(try body(create)["description"] as? String)
+        #expect(description.contains("**About:** Quill (Writer)"))
+        #expect(description.contains("**Expected:** An SVG"))
+        #expect(description.contains("**Type:** Agent behaviour"))
     }
 
     @Test func aRetryReusesTheRequestId() async throws {
@@ -70,11 +176,11 @@ import Testing
         let sender = ProblemSender()
         let company = session.companies[0]
 
-        await sender.send(session: session, company: company, text: "It froze", details: details, screenshot: Data([1, 2, 3]))
+        await sender.send(session: session, company: company, draft: .init(kind: .app, text: "It froze"), details: details, screenshot: Data([1, 2, 3]))
         guard case .failed = sender.state else { Issue.record("expected a failure, got \(sender.state)"); return }
-        await sender.send(session: session, company: company, text: "It froze", details: details, screenshot: Data([1, 2, 3]))
+        await sender.send(session: session, company: company, draft: .init(kind: .app, text: "It froze"), details: details, screenshot: Data([1, 2, 3]))
 
-        #expect(sender.state == .sent(CreatedIssue(id: "i9", identifier: "GRE-9", title: "App problem: It froze", deduplicated: nil), lead: "Everest"))
+        #expect(sender.state == .sent(CreatedIssue(id: "i9", identifier: "GRE-9", title: "App problem: It froze", deduplicated: nil), assignee: "Everest"))
         let creates = transport.sent.filter { $0.httpMethod == "POST" && $0.url?.path() == "/api/companies/c1/issues" }
         #expect(creates.count == 2)
         let keys = try creates.map { try body($0)["idempotencyKey"] as? String }
@@ -88,7 +194,7 @@ import Testing
 
     @Test func nothingIsSentWhenSignedOut() async {
         let sender = ProblemSender()
-        await sender.send(session: nil, company: Company(id: "c1", name: "GI", issuePrefix: "GRE"), text: "x", details: details, screenshot: nil)
+        await sender.send(session: nil, company: Company(id: "c1", name: "GI", issuePrefix: "GRE"), draft: .init(kind: .idea, text: "x"), details: details, screenshot: nil)
         guard case .failed = sender.state else { Issue.record("expected a failure"); return }
         #expect(transport.sent.isEmpty)
     }

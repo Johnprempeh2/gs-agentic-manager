@@ -13,6 +13,10 @@ struct TodayView: View {
     let onSessionEnded: @MainActor () -> Void
     /// Switches the app to another tab.
     let go: (HomeView.Tab) -> Void
+    /// Tasks needing John (unread updates, blocked on him), on the Tasks button.
+    var tasksBadge = 0
+    /// Opens Tasks over the tabs, on a segment.
+    var openTasks: (TasksSection) -> Void = { _ in }
 
     @State private var decided = 0
     @State private var path = NavigationPath()
@@ -49,6 +53,7 @@ struct TodayView: View {
                     decideNext
                     MeetingsCard(session: session, agents: agents)
                     yourDay
+                    yourTasks
                     WeekEntryCard { week.isPresented = true }
                     pulse
                     workingNow
@@ -85,11 +90,17 @@ struct TodayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { openTasks(.tasks) } label: {
+                        Label("Tasks", systemImage: "checkmark.circle")
+                    }
+                    .accessibilityLabel(tasksBadge > 0 ? "Tasks, \(tasksBadge) need you" : "Tasks")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showsSearch = true } label: { Label("Search", systemImage: "magnifyingglass") }
                         .accessibilityHint("Searches tasks, agents, chats and clients")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsTeamLive = true } label: { Label("Team live", systemImage: "circle.hexagongrid") }
+                    Button { showsTeamLive = true } label: { Label("Team view", systemImage: "circle.hexagongrid") }
                         .accessibilityHint("Shows the team as a live map")
                 }
             }
@@ -198,6 +209,47 @@ struct TodayView: View {
             section("Your day", trailing: day.doneCount > 0 ? "\(day.doneCount) done" : nil, action: nil)
             YourDayCard(model: day) { href in openLink(href) }
         }
+    }
+
+    // MARK: Your tasks
+
+    /// Tasks used to be a tab: this row (and the toolbar button) opens it,
+    /// with what changed on the tasks John is part of.
+    private var yourTasks: some View {
+        let unread = inbox.unreadRows
+        return Button { openTasks(unread.isEmpty ? .tasks : .updates) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(GS.limeWash))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your tasks")
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(unread.isEmpty
+                         ? "Everything you're part of, and what agents are doing."
+                         : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.title)")
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                if tasksBadge > 0 { CountBadge(count: tasksBadge) }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .gsGlass(cornerRadius: 20, interactive: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Tasks")
     }
 
     // MARK: Header

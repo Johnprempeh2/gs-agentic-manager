@@ -1,0 +1,793 @@
+import Observation
+import SwiftUI
+import UIKit
+
+// APP-17: Answer on a question card opens a native checklist of every ask the
+// card holds (questions, a confirmation, suggested tasks…), answered through
+// the same endpoints the website's interaction cards use, never the chat.
+
+/// How one ask is answered. Each case is one website call (ui/src/api/issues.ts).
+enum InteractionAnswer: Equatable, Sendable {
+    /// `ask_user_questions`: POST …/respond.
+    case questions([QuestionAnswer])
+    /// Confirm, create the picked tasks, or confirm the picked options: POST …/accept.
+    case accept(selectedOptionIds: [String]? = nil, selectedClientKeys: [String]? = nil)
+    /// Decline, skip the tasks, or "I can't": POST …/reject.
+    case decline(reason: String?)
+    /// `request_item_verdicts`: POST …/verdicts.
+    case verdicts([ItemVerdict])
+}
+
+struct ItemVerdict: Equatable, Sendable {
+    let id: String
+    /// `approve`, `reject` or `defer`.
+    let verdict: String
+}
+
+extension GSAMClient {
+    /// Every ask on a task, answered or not.
+    func interactions(issueId: String) async throws -> [AgentQuestionSet] {
+        try await send("GET", "/api/issues/\(issueId)/interactions")
+    }
+
+    /// Answers one ask. The server wakes the agent.
+    func answer(_ ref: QuestionRef, with answer: InteractionAnswer) async throws {
+        let base = "/api/issues/\(ref.issueId)/interactions/\(ref.interactionId)"
+        let path: String
+        var body: [String: JSONValue] = [:]
+        switch answer {
+        case let .questions(answers):
+            return try await answerQuestions(ref, answers: answers)
+        case let .accept(optionIds, clientKeys):
+            path = base + "/accept"
+            if let optionIds { body["selectedOptionIds"] = .array(optionIds.map(JSONValue.string)) }
+            if let clientKeys { body["selectedClientKeys"] = .array(clientKeys.map(JSONValue.string)) }
+        case let .decline(reason):
+            path = base + "/reject"
+            if let reason, !reason.isEmpty { body["reason"] = .string(reason) }
+        case let .verdicts(verdicts):
+            path = base + "/verdicts"
+            body["verdicts"] = .array(verdicts.map { .object(["id": .string($0.id), "verdict": .string($0.verdict)]) })
+        }
+        let _: GSAMClient.Ignored = try await send("POST", path, rawBody: try JSONEncoder().encode(body))
+    }
+}
+
+extension AgentQuestionSet {
+    /// Still waiting, of a kind the app answers, and not one for the computer.
+    var isAnswerableHere: Bool {
+        guard status == "pending", DecisionCard.answerableKinds.contains(kind) else { return false }
+        if case .object = payload?.atDesk { return false }
+        if kind == "ask_user_questions" { return !(openQuestions ?? []).isEmpty }
+        return true
+    }
+
+    /// What it asks, in one line.
+    var headline: String {
+        let payload = payload
+        let text: String? = switch kind {
+        case "ask_user_questions":
+            (openQuestions?.count ?? 0) == 1 ? openQuestions?.first?.prompt : "Answer \(openQuestions?.count ?? 0) questions"
+        case "suggest_tasks": title ?? "Choose which suggested tasks to create"
+        case "request_draft_review": payload?.purpose
+        case "request_steps": payload?.title
+        default: payload?.prompt
+        }
+        return text ?? title ?? kindLabel
+    }
+
+    var kindLabel: String {
+        switch kind {
+        case "ask_user_questions": "Questions"
+        case "request_confirmation": "Confirm or decline"
+        case "request_checkbox_confirmation": "Choose and confirm"
+        case "suggest_tasks": "Suggested tasks"
+        case "request_item_verdicts": "Approve or reject each"
+        case "request_draft_review": "Draft to review"
+        case "request_steps": "Steps for you"
+        default: "Answer"
+        }
+    }
+
+    var symbol: String {
+        switch kind {
+        case "ask_user_questions": "questionmark.bubble"
+        case "request_confirmation": "checkmark.seal"
+        case "request_checkbox_confirmation": "checklist"
+        case "suggest_tasks": "plus.rectangle.on.rectangle"
+        case "request_item_verdicts": "hand.thumbsup"
+        case "request_draft_review": "doc.text"
+        case "request_steps": "list.number"
+        default: "questionmark.circle"
+        }
+    }
+
+    /// The agent's reasons, for "Why … is asking".
+    var whyText: String? {
+        let payload = payload
+        return [payload?.detailsMarkdown, payload?.why, payload?.toolAction?.previewMarkdown,
+                payload?.secretProposal?.justification, summary]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
+}
+
+/// Suggested tasks keep their tree: a child needs its parent (as the server checks).
+enum SuggestedTaskRules {
+    static func toggled(_ key: String, in tasks: [AgentQuestionSet.Payload.SuggestedTask], selected: Set<String>) -> Set<String> {
+        var selected = selected
+        if selected.contains(key) {
+            // Off: its children go too.
+            var drop = [key]
+            while let next = drop.popLast() {
+                selected.remove(next)
+                drop += tasks.filter { $0.parentClientKey == next }.map(\.clientKey)
+            }
+        } else {
+            // On: its parents come too.
+            var next: String? = key
+            while let current = next {
+                selected.insert(current)
+                next = tasks.first { $0.clientKey == current }?.parentClientKey
+            }
+        }
+        return selected
+    }
+
+    static func depth(_ task: AgentQuestionSet.Payload.SuggestedTask, in tasks: [AgentQuestionSet.Payload.SuggestedTask]) -> Int {
+        var depth = 0
+        var parent = task.parentClientKey
+        while let key = parent, depth < 5 {
+            depth += 1
+            parent = tasks.first { $0.clientKey == key }?.parentClientKey
+        }
+        return depth
+    }
+}
+
+/// One card's asks and which are answered. Sends go through Face ID on high
+/// and critical cards, and never while the iPhone is locked or signed out.
+@MainActor
+@Observable
+final class AnswerChecklistModel {
+    let decision: CompanyDecision
+    let client: GSAMClient
+    let gate: DecisionGate
+    @ObservationIgnored let onSessionEnded: @MainActor () -> Void
+    /// Nothing sends while the iPhone is locked. Tests replace it.
+    @ObservationIgnored var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+
+    private(set) var state: LoadState<[AgentQuestionSet]> = .loading
+    /// Interaction ids answered in this sheet: ticked off.
+    private(set) var answered: Set<String> = []
+    /// The ask being sent now.
+    private(set) var sending: String?
+    var error: String?
+    /// The send after Face ID, so tests can wait for it.
+    @ObservationIgnored private(set) var lastSend: Task<Void, Never>?
+
+    init(decision: CompanyDecision, client: GSAMClient, authenticator: any DeviceAuthenticator = SystemAuthenticator(),
+         onSessionEnded: @escaping @MainActor () -> Void = {}) {
+        self.decision = decision
+        self.client = client
+        self.gate = DecisionGate(authenticator: authenticator)
+        self.onSessionEnded = onSessionEnded
+    }
+
+    var items: [AgentQuestionSet] {
+        if case let .loaded(items) = state { return items }
+        return []
+    }
+
+    var remaining: [AgentQuestionSet] { items.filter { !answered.contains($0.id) } }
+    var allAnswered: Bool { !items.isEmpty && remaining.isEmpty }
+    var title: String { items.count == 1 ? "1 thing to answer" : "\(items.count) things to answer" }
+
+    /// The card's asks still waiting, in the card's order (one GET per task).
+    func load() async {
+        let refs = decision.card.answerRefs
+        if case .failed = state { state = .loading }
+        do {
+            var byIssue: [String: [AgentQuestionSet]] = [:]
+            for issueId in refs.map(\.issueId) where byIssue[issueId] == nil {
+                byIssue[issueId] = try await client.interactions(issueId: issueId)
+            }
+            state = .loaded(refs.compactMap { ref in
+                byIssue[ref.issueId]?.first { $0.id == ref.interactionId && $0.isAnswerableHere }
+            })
+        } catch is CancellationError {
+            return
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            state = .failed(message: error.localizedDescription)
+        }
+    }
+
+    private var refusal: String? {
+        if client.token == nil { return "Sign in again to answer." }
+        if !isUnlocked() { return "Unlock your iPhone to answer." }
+        return nil
+    }
+
+    /// Answers one ask: Face ID first on a high or critical card, then the
+    /// request. `label` is the button's words, for the "are you sure" fallback.
+    /// Returns the Face ID ask (nil when none was needed).
+    @discardableResult
+    func send(_ answer: InteractionAnswer, for item: AgentQuestionSet, label: String) -> Task<Void, Never>? {
+        guard sending == nil, !answered.contains(item.id) else { return nil }
+        if let refusal { error = refusal; return nil }
+        let action = DecisionCardAction(
+            id: "answer_\(item.kind)", label: label, description: item.headline, recommended: nil,
+            disabledReason: nil, type: "request", requests: [], href: nil, input: nil
+        )
+        return gate.ask(action, on: decision) { [weak self] in
+            self?.lastSend = Task { await self?.submit(answer, for: item) }
+        }
+    }
+
+    private func submit(_ answer: InteractionAnswer, for item: AgentQuestionSet) async {
+        // Checked again: Face ID may have taken a while.
+        if let refusal { error = refusal; return }
+        guard sending == nil, let ref = decision.card.answerRefs.first(where: { $0.interactionId == item.id }) else { return }
+        sending = item.id
+        defer { sending = nil }
+        do {
+            try await client.answer(ref, with: answer)
+            answered.insert(item.id)
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            // A retry after a lost answer: the server already has it.
+            if await isClosed(ref) {
+                answered.insert(item.id)
+            } else {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func isClosed(_ ref: QuestionRef) async -> Bool {
+        guard let all = try? await client.interactions(issueId: ref.issueId),
+              let current = all.first(where: { $0.id == ref.interactionId })
+        else { return false }
+        return current.status != "pending"
+    }
+}
+
+// MARK: The sheet
+
+/// Answer on a question card: one ask opens straight on its page; several
+/// show as a checklist ("3 things to answer"), each ticked off when answered.
+/// Closing it leaves what is not answered open. (Name kept: every screen opens this.)
+struct QuestionAnswerSheet: View {
+    let decision: CompanyDecision
+    let client: GSAMClient
+    /// With a session, the task label opens the task in the app.
+    var session: Session? = nil
+    var onSessionEnded: @MainActor () -> Void = {}
+    let onAnswered: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: AnswerChecklistModel
+    @State private var path: [String] = []
+    @State private var link: AppLink?
+
+    init(decision: CompanyDecision, client: GSAMClient, session: Session? = nil,
+         onSessionEnded: @escaping @MainActor () -> Void = {}, onAnswered: @escaping () -> Void) {
+        self.decision = decision
+        self.client = client
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        self.onAnswered = onAnswered
+        _model = State(initialValue: AnswerChecklistModel(decision: decision, client: client, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root
+                .background(GS.background)
+                .navigationTitle("Answer")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { close() } }
+                }
+                .navigationDestination(for: String.self) { id in
+                    if let item = model.items.first(where: { $0.id == id }) {
+                        page(item)
+                            .background(GS.background)
+                            .navigationTitle(item.kindLabel)
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+        }
+        .sensoryFeedback(.warning, trigger: model.error) { _, new in new != nil }
+        .sensoryFeedback(.success, trigger: model.answered.count)
+        .alert("Could not send", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(model.error ?? "") }
+        .decisionGate(model.gate)
+        .modifier(TaskLinkPresenter(link: $link, session: session, onSessionEnded: onSessionEnded))
+        .task { await model.load() }
+        .onChange(of: model.answered) {
+            if model.items.count == 1, model.allAnswered {
+                dismiss()
+                onAnswered()
+            } else {
+                // Back to the checklist, with this one ticked off.
+                path.removeAll()
+            }
+        }
+        // iPad: a form sheet; a phone is unaffected.
+        .presentationSizing(.form)
+        .presentationDetents([.large])
+    }
+
+    private func close() {
+        if model.allAnswered { onAnswered() }
+        dismiss()
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        switch model.state {
+        case .loading:
+            ProgressView("Loading what to answer…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case let .failed(message):
+            GSEmptyState(title: "Could not load the questions", symbol: "wifi.exclamationmark", message: message) {
+                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+            }
+        case let .loaded(items) where items.isEmpty:
+            GSEmptyState(title: "Already answered", symbol: "checkmark.circle", message: "This question is answered or closed.")
+        case let .loaded(items) where items.count == 1:
+            page(items[0])
+        case let .loaded(items):
+            checklist(items)
+        }
+    }
+
+    // MARK: Checklist
+
+    private func checklist(_ items: [AgentQuestionSet]) -> some View {
+        let done = items.filter { model.answered.contains($0.id) }.count
+        let agent = decision.card.waiting?.name ?? "The agent"
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 10) {
+                    AnswerProgress(filled: items.map { model.answered.contains($0.id) }, text: "\(done) of \(items.count)",
+                                   accessibilityText: "\(done) of \(items.count) answered")
+                    AnswerContextLabel(decision: decision, canOpen: session != nil, link: $link)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.title)
+                        .font(GS.font(.title3, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(model.allAnswered ? "All answered. \(agent) carries on." : "Tap each one to answer it. \(agent) carries on with each answer.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(spacing: 10) {
+                    ForEach(items) { item in
+                        let isDone = model.answered.contains(item.id)
+                        AnswerOptionCard(
+                            title: item.headline, detail: isDone ? "Answered" : item.kindLabel,
+                            symbol: isDone ? "checkmark.circle.fill" : item.symbol, picked: isDone,
+                            hint: isDone ? nil : "Opens it to answer"
+                        ) { if !isDone { path.append(item.id) } }
+                        .disabled(isDone)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            AnswerFooter {
+                if model.allAnswered {
+                    AnswerSendButton(title: "Done", sending: false) { close() }
+                } else if let next = model.remaining.first {
+                    AnswerSendButton(title: done == 0 ? "Start" : "Next", sending: false) { path.append(next.id) }
+                }
+            }
+        }
+    }
+
+    // MARK: Pages
+
+    @ViewBuilder
+    private func page(_ item: AgentQuestionSet) -> some View {
+        let shell = AnswerPageContext(decision: decision, item: item, model: model, canOpenTask: session != nil, link: $link)
+        switch item.kind {
+        case "ask_user_questions":
+            QuestionStepper(decision: decision, questions: item.openQuestions ?? [], canOpenTask: session != nil, link: $link,
+                            sending: model.sending == item.id) { answers in
+                model.send(.questions(answers), for: item, label: "Send answers")
+            }
+        case "request_confirmation": ConfirmationPage(context: shell)
+        case "request_checkbox_confirmation": CheckboxPage(context: shell)
+        case "suggest_tasks": SuggestedTasksPage(context: shell)
+        case "request_item_verdicts": VerdictsPage(context: shell)
+        case "request_draft_review": DraftReviewPage(context: shell)
+        case "request_steps": StepsPage(context: shell)
+        default: EmptyView()
+        }
+    }
+}
+
+/// What every answer page needs.
+@MainActor
+struct AnswerPageContext {
+    let decision: CompanyDecision
+    let item: AgentQuestionSet
+    let model: AnswerChecklistModel
+    let canOpenTask: Bool
+    @Binding var link: AppLink?
+
+    var payload: AgentQuestionSet.Payload { item.payload ?? AgentQuestionSet.Payload() }
+    var sending: Bool { model.sending == item.id }
+    func send(_ answer: InteractionAnswer, label: String) { model.send(answer, for: item, label: label) }
+    func openChat() { if let task = decision.card.task { link = .task(prefix: decision.company.issuePrefix, id: task.id) } }
+}
+
+/// One ask's page: the task, the prompt, the answer, the agent's reasons, and the pinned footer.
+struct AnswerPage<Content: View, Footer: View>: View {
+    let context: AnswerPageContext
+    let instruction: String
+    @ViewBuilder let content: Content
+    @ViewBuilder let footer: Footer
+    @State private var whyOpen = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                AnswerContextLabel(decision: context.decision, canOpen: context.canOpenTask, link: context.$link)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(context.item.headline)
+                        .font(GS.font(.title3, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    if !instruction.isEmpty {
+                        Text(instruction).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                content
+                AnswerWhy(points: QuestionExplanation.points(context.item.whyText),
+                          agentName: context.decision.card.waiting?.name ?? "the agent", open: $whyOpen)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) { AnswerFooter { footer } }
+    }
+}
+
+/// A text box in the sheet's style, for a note or a reason.
+struct AnswerNoteField: View {
+    let title: String
+    var placeholder = "Type, or tap the mic on the keyboard to talk"
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+            TextField(placeholder, text: $text, axis: .vertical)
+                .font(GS.font(.body))
+                .lineLimit(2 ... 6)
+                .focused($focused)
+                .accessibilityLabel(title)
+                .padding(14)
+                .background(shape.fill(GS.card))
+                .overlay(shape.strokeBorder(focused ? GS.primary : GS.border, lineWidth: focused ? 1.5 : 1))
+        }
+        .gsTransition(.opacity.combined(with: .move(edge: .top)))
+    }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// Decline from the footer: a short reason, optional unless the agent needs one.
+private struct DeclinePrompt: ViewModifier {
+    @Binding var isPresented: Bool
+    let title: String
+    let required: Bool
+    let onDecline: (String?) -> Void
+    @State private var reason = ""
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: $isPresented) {
+            TextField(required ? "Why (needed)" : "Why (optional)", text: $reason)
+            Button("Send", role: .destructive) { onDecline(reason.trimmed.isEmpty ? nil : reason.trimmed) }
+                .disabled(required && reason.trimmed.isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(required ? "Say briefly why. The agent reads it." : "The agent reads your reason, if you give one.")
+        }
+    }
+}
+
+// MARK: request_confirmation
+
+/// The prompt, Confirm or Decline as cards, and a note with a decline.
+private struct ConfirmationPage: View {
+    let context: AnswerPageContext
+    @State private var confirm: Bool?
+    @State private var note = ""
+
+    var body: some View {
+        let payload = context.payload
+        let yes = payload.acceptLabel ?? "Confirm"
+        let no = payload.rejectLabel ?? "Decline"
+        let needsReason = payload.rejectRequiresReason == true
+        let takesNote = needsReason || payload.allowDeclineReason != false
+        AnswerPage(context: context, instruction: "Choose one") {
+            VStack(spacing: 10) {
+                AnswerOptionCard(title: yes, symbol: confirm == true ? "largecircle.fill.circle" : "circle", picked: confirm == true,
+                                 hint: "Choose one") { confirm = confirm == true ? nil : true }
+                AnswerOptionCard(title: no, symbol: confirm == false ? "largecircle.fill.circle" : "circle", picked: confirm == false,
+                                 hint: "Choose one") { confirm = confirm == false ? nil : false }
+            }
+            if confirm == false, takesNote {
+                AnswerNoteField(title: payload.rejectReasonLabel ?? (needsReason ? "Why not" : "Add a note (optional)"),
+                                placeholder: payload.declineReasonPlaceholder ?? "Type, or tap the mic on the keyboard to talk", text: $note)
+            }
+        } footer: {
+            AnswerSendButton(title: confirm == false ? no : yes, sending: context.sending) {
+                if confirm == true {
+                    context.send(.accept(), label: yes)
+                } else {
+                    context.send(.decline(reason: takesNote && !note.trimmed.isEmpty ? note.trimmed : nil), label: no)
+                }
+            }
+            .disabled(confirm == nil || context.sending || confirm == false && needsReason && note.trimmed.isEmpty)
+        }
+    }
+}
+
+// MARK: request_checkbox_confirmation
+
+private struct CheckboxPage: View {
+    let context: AnswerPageContext
+    @State private var picked: Set<String>?
+    @State private var declining = false
+
+    var body: some View {
+        let payload = context.payload
+        let options = payload.options ?? []
+        let chosen = picked ?? Set(payload.defaultSelectedOptionIds ?? [])
+        let min = payload.minSelected ?? 0
+        let max = payload.maxSelected
+        let fits = chosen.count >= min && (max.map { chosen.count <= $0 } ?? true)
+        let yes = payload.acceptLabel ?? "Confirm"
+        let instruction = max == 1 ? "Choose one" : min > 0 ? "Choose at least \(min)" : "Choose any that apply"
+        AnswerPage(context: context, instruction: instruction) {
+            VStack(spacing: 10) {
+                ForEach(options) { option in
+                    let on = chosen.contains(option.id)
+                    AnswerOptionCard(title: option.label, detail: option.description, symbol: on ? "checkmark.square.fill" : "square",
+                                     picked: on, hint: instruction) {
+                        var next = chosen
+                        if on { next.remove(option.id) } else { next.insert(option.id) }
+                        picked = next
+                    }
+                }
+            }
+        } footer: {
+            Button { declining = true } label: { AnswerSecondaryLabel(text: payload.rejectLabel ?? "Decline") }
+                .buttonStyle(.plain)
+                .disabled(context.sending)
+            AnswerSendButton(title: yes, sending: context.sending) {
+                context.send(.accept(selectedOptionIds: options.map(\.id).filter(chosen.contains)), label: yes)
+            }
+            .disabled(!fits || context.sending)
+        }
+        .modifier(DeclinePrompt(isPresented: $declining, title: payload.rejectLabel ?? "Decline", required: payload.rejectRequiresReason == true) {
+            context.send(.decline(reason: $0), label: payload.rejectLabel ?? "Decline")
+        })
+    }
+}
+
+// MARK: suggest_tasks
+
+/// The agent's suggested tasks, each with a tick; "Create selected" makes the ticked ones.
+private struct SuggestedTasksPage: View {
+    let context: AnswerPageContext
+    @State private var picked: Set<String>?
+    @State private var skipping = false
+
+    var body: some View {
+        let tasks = context.payload.tasks ?? []
+        // All ticked to start, as on the website.
+        let chosen = picked ?? Set(tasks.map(\.clientKey))
+        let title = chosen.count == 1 ? "Create 1 task" : "Create \(chosen.count) tasks"
+        AnswerPage(context: context, instruction: "Untick any you do not want") {
+            VStack(spacing: 10) {
+                ForEach(tasks) { task in
+                    let on = chosen.contains(task.clientKey)
+                    AnswerOptionCard(title: task.title, detail: task.description.map { String($0.prefix(220)) },
+                                     symbol: on ? "checkmark.square.fill" : "square", picked: on, hint: "Ticked tasks are created") {
+                        picked = SuggestedTaskRules.toggled(task.clientKey, in: tasks, selected: chosen)
+                    }
+                    .accessibilityAddTraits(.isToggle)
+                    .padding(.leading, CGFloat(SuggestedTaskRules.depth(task, in: tasks)) * 20)
+                }
+            }
+        } footer: {
+            Button { skipping = true } label: { AnswerSecondaryLabel(text: "Skip all") }
+                .buttonStyle(.plain)
+                .disabled(context.sending)
+            AnswerSendButton(title: title, sending: context.sending) {
+                context.send(.accept(selectedClientKeys: tasks.map(\.clientKey).filter(chosen.contains)), label: title)
+            }
+            .disabled(chosen.isEmpty || context.sending)
+        }
+        .modifier(DeclinePrompt(isPresented: $skipping, title: "Skip all the suggested tasks?", required: false) {
+            context.send(.decline(reason: $0), label: "Skip all")
+        })
+    }
+}
+
+// MARK: request_item_verdicts
+
+private struct VerdictsPage: View {
+    let context: AnswerPageContext
+    @State private var verdicts: [String: String] = [:]
+
+    private static let choices = [("approve", "Approve"), ("reject", "Reject"), ("defer", "Later")]
+
+    var body: some View {
+        let items = context.payload.items ?? []
+        let chosen = items.compactMap { item in verdicts[item.id].map { ItemVerdict(id: item.id, verdict: $0) } }
+        AnswerPage(context: context, instruction: "Approve, reject or leave each for later") {
+            VStack(spacing: 10) {
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(item.label).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                        if let description = item.description, !description.isEmpty {
+                            Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(Self.choices, id: \.0) { value, label in
+                                let on = verdicts[item.id] == value
+                                Button { verdicts[item.id] = on ? nil : value } label: {
+                                    Text(label)
+                                        .font(GS.font(.subheadline, .semibold))
+                                        .foregroundStyle(on ? GS.primaryForeground : GS.foreground)
+                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                        .background(Capsule().fill(on ? GS.primary : GS.muted))
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(label) \(item.label)")
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+                }
+            }
+        } footer: {
+            let title = chosen.count == 1 ? "Send 1 answer" : "Send \(chosen.count) answers"
+            AnswerSendButton(title: title, sending: context.sending) { context.send(.verdicts(chosen), label: title) }
+                .disabled(chosen.isEmpty || context.sending)
+        }
+    }
+}
+
+// MARK: request_draft_review
+
+/// The draft as written; edits stay on the website.
+private struct DraftReviewPage: View {
+    let context: AnswerPageContext
+    @State private var declining = false
+
+    var body: some View {
+        let payload = context.payload
+        let to = (payload.recipients ?? []).joined(separator: ", ")
+        AnswerPage(context: context, instruction: "Approve it as written, or decline. To edit it, open the task on the computer.") {
+            VStack(alignment: .leading, spacing: 8) {
+                if !to.isEmpty {
+                    Text("To: \(to)").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                }
+                if let subject = payload.subject, !subject.isEmpty {
+                    Text(subject).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                }
+                Text(payload.body ?? "")
+                    .font(GS.font(.body))
+                    .foregroundStyle(GS.foreground)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+        } footer: {
+            Button { declining = true } label: { AnswerSecondaryLabel(text: "Decline") }
+                .buttonStyle(.plain)
+                .disabled(context.sending)
+            AnswerSendButton(title: "Approve as written", sending: context.sending) { context.send(.accept(), label: "Approve") }
+                .disabled(context.sending)
+        }
+        .modifier(DeclinePrompt(isPresented: $declining, title: "Decline the draft?", required: false) {
+            context.send(.decline(reason: $0), label: "Decline")
+        })
+    }
+}
+
+// MARK: request_steps
+
+/// Steps for John, ticked as he goes; Done tells the agent. A step that needs
+/// a secret typed in opens the chat instead (the website takes secrets).
+private struct StepsPage: View {
+    let context: AnswerPageContext
+    @State private var ticked: Set<Int> = []
+    @State private var cannot = false
+
+    var body: some View {
+        let payload = context.payload
+        let steps = payload.steps ?? []
+        let needsSecret = payload.secret.map { $0 != .null } ?? false
+        let minutes = payload.minutes.map { "About \(Int($0.rounded())) min" }
+        AnswerPage(context: context, instruction: [minutes, needsSecret ? "It needs a secret typed on the computer" : nil]
+            .compactMap(\.self).joined(separator: " · ")) {
+            VStack(spacing: 10) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    let on = ticked.contains(index)
+                    VStack(alignment: .leading, spacing: 8) {
+                        AnswerOptionCard(title: "\(index + 1). \(step.text)", detail: step.expect,
+                                         symbol: on ? "checkmark.square.fill" : "square", picked: on, hint: "Ticks the step") {
+                            if on { ticked.remove(index) } else { ticked.insert(index) }
+                        }
+                        ForEach(step.copy ?? [], id: \.self) { text in
+                            Button { UIPasteboard.general.string = text } label: {
+                                Label(text, systemImage: "doc.on.doc")
+                                    .font(GS.font(.footnote, .medium).monospaced())
+                                    .foregroundStyle(GS.foreground)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .background(Capsule().fill(GS.muted))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Copies it")
+                        }
+                        if let link = step.link, let url = URL(string: link.url) {
+                            Link(destination: url) {
+                                Label(link.label, systemImage: "arrow.up.right.square")
+                                    .font(GS.font(.subheadline, .semibold))
+                                    .foregroundStyle(GS.primary)
+                                    .frame(minHeight: 36)
+                            }
+                        }
+                    }
+                }
+            }
+        } footer: {
+            if needsSecret {
+                AnswerSendButton(title: "Open chat", sending: false) { context.openChat() }
+            } else {
+                Button { cannot = true } label: { AnswerSecondaryLabel(text: "I can't") }
+                    .buttonStyle(.plain)
+                    .disabled(context.sending)
+                AnswerSendButton(title: "Done", sending: context.sending) { context.send(.accept(), label: "Done") }
+                    .disabled(context.sending)
+            }
+        }
+        .modifier(DeclinePrompt(isPresented: $cannot, title: "Can't do these steps?", required: true) {
+            context.send(.decline(reason: $0), label: "I can't")
+        })
+    }
+}

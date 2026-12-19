@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// An agent's open question set (`ask_user_questions` interaction), as the website reads it.
-struct AgentQuestionSet: Decodable, Equatable, Sendable {
+/// An agent's open ask on a task (`GET /api/issues/:id/interactions`), as the website reads it:
+/// a question set (`ask_user_questions`) or any other kind the app answers (APP-17).
+/// Payload fields follow packages/shared/src/validators/issue.ts; each kind fills its own.
+struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
     struct Question: Decodable, Equatable, Identifiable, Sendable {
         struct Option: Decodable, Equatable, Identifiable, Sendable {
             let id: String
@@ -24,12 +26,86 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable {
     }
 
     struct Payload: Decodable, Equatable, Sendable {
+        /// A checkbox option (`request_checkbox_confirmation`).
+        struct Choice: Decodable, Equatable, Identifiable, Sendable {
+            let id: String
+            let label: String
+            var description: String? = nil
+        }
+        /// A task the agent suggests creating (`suggest_tasks`).
+        struct SuggestedTask: Decodable, Equatable, Identifiable, Sendable {
+            let clientKey: String
+            var parentClientKey: String? = nil
+            let title: String
+            var description: String? = nil
+            var priority: String? = nil
+            var id: String { clientKey }
+        }
+        /// One thing to approve, reject or defer (`request_item_verdicts`).
+        struct VerdictItem: Decodable, Equatable, Identifiable, Sendable {
+            let id: String
+            let label: String
+            var description: String? = nil
+        }
+        /// One step for John to do (`request_steps`).
+        struct Step: Decodable, Equatable, Sendable {
+            struct Link: Decodable, Equatable, Sendable {
+                let label: String
+                let url: String
+            }
+            let text: String
+            var copy: [String]? = nil
+            var link: Link? = nil
+            var expect: String? = nil
+        }
+        struct ToolAction: Decodable, Equatable, Sendable {
+            var previewMarkdown: String? = nil
+        }
+        struct SecretProposal: Decodable, Equatable, Sendable {
+            var justification: String? = nil
+        }
+
         var questions: [Question]? = nil
+        // request_confirmation, request_checkbox_confirmation, request_item_verdicts
+        var prompt: String? = nil
+        var detailsMarkdown: String? = nil
+        var acceptLabel: String? = nil
+        var rejectLabel: String? = nil
+        var rejectRequiresReason: Bool? = nil
+        var rejectReasonLabel: String? = nil
+        var allowDeclineReason: Bool? = nil
+        var declineReasonPlaceholder: String? = nil
+        var toolAction: ToolAction? = nil
+        var secretProposal: SecretProposal? = nil
+        /// Set when it needs John at the computer (a command): never answered here.
+        var atDesk: JSONValue? = nil
+        var options: [Choice]? = nil
+        var defaultSelectedOptionIds: [String]? = nil
+        var minSelected: Int? = nil
+        var maxSelected: Int? = nil
+        // suggest_tasks
+        var tasks: [SuggestedTask]? = nil
+        // request_item_verdicts
+        var items: [VerdictItem]? = nil
+        // request_draft_review
+        var purpose: String? = nil
+        var body: String? = nil
+        var subject: String? = nil
+        var recipients: [String]? = nil
+        // request_steps
+        var title: String? = nil
+        var why: String? = nil
+        var minutes: Double? = nil
+        var steps: [Step]? = nil
+        /// A secret John must type in: the website takes it, the phone does not.
+        var secret: JSONValue? = nil
     }
 
     let id: String
     let kind: String
     let status: String
+    var title: String? = nil
+    var summary: String? = nil
     var payload: Payload? = nil
 
     var openQuestions: [Question]? {
@@ -199,27 +275,23 @@ enum QuestionExplanation {
     }
 }
 
-/// Answers a question card in the app: one question at a time, then sends all
-/// answers together. It never cancels or tables the task; closing it leaves the question open.
-struct QuestionAnswerSheet: View {
-    let decision: CompanyDecision
-    let client: GSAMClient
-    /// With a session, the task label opens the task in the app.
-    var session: Session? = nil
-    var onSessionEnded: @MainActor () -> Void = {}
-    let onAnswered: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var state: LoadState<[AgentQuestionSet.Question]> = .loading
+/// An agent's question set, one question at a time, then all answers sent
+/// together (the build 66 sheet). It never cancels or tables the task.
+struct QuestionStepper: View {
+    let decision: CompanyDecision
+    let questions: [AgentQuestionSet.Question]
+    let canOpenTask: Bool
+    @Binding var link: AppLink?
+    let sending: Bool
+    let onSend: ([QuestionAnswer]) -> Void
+
     @State private var index = 0
     @State private var drafts: [String: QuestionDraft] = [:]
-    @State private var sending = false
-    @State private var error: String?
     /// The explanation, open past its first point.
     @State private var whyOpen = false
     /// Questions whose "own words" row is open.
     @State private var writing: Set<String> = []
-    @State private var link: AppLink?
     @FocusState private var noteFocused: Bool
     /// Moves VoiceOver to the new prompt after Next or Back.
     @AccessibilityFocusState private var promptFocused: Bool
@@ -227,43 +299,6 @@ struct QuestionAnswerSheet: View {
     private var agentName: String { decision.card.waiting?.name ?? "the agent" }
 
     var body: some View {
-        NavigationStack {
-            content
-                .background(GS.background)
-                .navigationTitle("Answer")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                }
-                .sensoryFeedback(.warning, trigger: error) { _, new in new != nil }
-                .alert("Could not send", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: { Text(error ?? "") }
-        }
-        .modifier(TaskLinkPresenter(link: $link, session: session, onSessionEnded: onSessionEnded))
-        .task { await load() }
-        // iPad: a form sheet; a phone is unaffected.
-        .presentationSizing(.form)
-        .presentationDetents([.large])
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch state {
-        case .loading:
-            ProgressView("Loading the questions…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        case let .failed(message):
-            GSEmptyState(title: "Could not load the questions", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
-            }
-        case let .loaded(questions) where questions.isEmpty:
-            GSEmptyState(title: "Already answered", symbol: "checkmark.circle", message: "This question is answered or closed.")
-        case let .loaded(questions):
-            stepper(questions)
-        }
-    }
-
-    private func stepper(_ questions: [AgentQuestionSet.Question]) -> some View {
         let position = min(index, questions.count - 1)
         let question = questions[position]
         return ScrollViewReader { proxy in
@@ -281,10 +316,11 @@ struct QuestionAnswerSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .gsReadableWidth(600)
             // The footer rides above the home indicator and the keyboard, so it is never cut off.
-            .safeAreaInset(edge: .bottom, spacing: 0) { footer(questions, position: position) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer(position: position) }
             #if DEBUG
             .task {
                 guard DemoQuestions.opensWhy else { return }
+                whyOpen = true
                 try? await Task.sleep(for: .seconds(1))
                 withAnimation { proxy.scrollTo("why", anchor: .bottom) }
             }
@@ -298,56 +334,13 @@ struct QuestionAnswerSheet: View {
         }
     }
 
-    // MARK: Header
-
     private func header(_ position: Int, of count: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if count > 1 {
-                HStack(spacing: 12) {
-                    HStack(spacing: 4) {
-                        ForEach(0 ..< count, id: \.self) { step in
-                            Capsule()
-                                .fill(step <= position ? GS.primary : GS.mutedForeground.opacity(0.22))
-                                .frame(height: 4)
-                        }
-                    }
-                    Text("\(position + 1) of \(count)")
-                        .font(GS.font(.footnote, .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(GS.mutedForeground)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Question \(position + 1) of \(count)")
+                AnswerProgress(filled: (0 ..< count).map { $0 <= position }, text: "\(position + 1) of \(count)",
+                               accessibilityText: "Question \(position + 1) of \(count)")
             }
-            contextLabel
-        }
-    }
-
-    /// The task this is about: a quiet link to it, not a box.
-    private var contextLabel: some View {
-        let task = decision.card.task
-        let title = task?.title ?? decision.card.title
-        let label = HStack(spacing: 6) {
-            Image(systemName: "checklist").font(.caption.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-            if let key = task?.identifier {
-                Text(key).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
-            }
-            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).lineLimit(1)
-            if task != nil, session != nil {
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-            }
-        }
-        .frame(minHeight: 32)
-        .contentShape(Rectangle())
-        return Group {
-            if let task, session != nil {
-                Button { link = .task(prefix: decision.company.issuePrefix, id: task.id) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel([task.identifier, title].compactMap(\.self).joined(separator: ", "))
-                    .accessibilityHint("Opens the task")
-            } else {
-                label.accessibilityElement(children: .combine)
-            }
+            AnswerContextLabel(decision: decision, canOpen: canOpenTask, link: $link)
         }
     }
 
@@ -377,51 +370,17 @@ struct QuestionAnswerSheet: View {
             if !question.options.isEmpty {
                 VStack(spacing: 10) {
                     ForEach(question.options) { option in
-                        optionRow(option, in: question, recommended: option.id == recommended)
+                        AnswerOptionCard(
+                            title: option.label, detail: option.description, symbol: symbol(option, in: question),
+                            picked: isPicked(option, in: question), recommended: option.id == recommended,
+                            hint: question.isMulti ? "Choose any that apply" : "Choose one"
+                        ) { toggle(option, in: question) }
                     }
                 }
             }
             ownWords(question)
-            why(QuestionExplanation.points(question.helpText))
+            AnswerWhy(points: QuestionExplanation.points(question.helpText), agentName: agentName, open: $whyOpen)
         }
-    }
-
-    private func optionRow(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question, recommended: Bool) -> some View {
-        let picked = isPicked(option, in: question)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return Button { toggle(option, in: question) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: symbol(option, in: question))
-                    .font(.title3)
-                    .foregroundStyle(picked ? GS.primary : GS.mutedForeground.opacity(0.7))
-                    // The Selected trait says it; "circle" would not.
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(option.label)
-                        .font(GS.font(.body, picked ? .semibold : .medium))
-                        .foregroundStyle(GS.foreground)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let description = option.description, !description.isEmpty {
-                        Text(description)
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(GS.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if recommended { RecommendedTag().padding(.top, 4) }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(shape.fill(picked ? GS.limeWash : GS.card))
-            .overlay(shape.strokeBorder(picked ? GS.primary : GS.border, lineWidth: picked ? 1.5 : 1))
-            .contentShape(shape)
-            .animation(.easeOut(duration: 0.15), value: picked)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(picked ? .isSelected : [])
-        .accessibilityHint(question.isMulti ? "Choose any that apply" : "Choose one")
     }
 
     // MARK: Own words
@@ -470,27 +429,195 @@ struct QuestionAnswerSheet: View {
         }
     }
 
-    // MARK: Why
+    // MARK: Footer
 
-    @ViewBuilder
-    private func why(_ points: [ExplanationPoint]) -> some View {
+    private func footer(position: Int) -> some View {
+        let question = questions[position]
+        let isLast = position >= questions.count - 1
+        let canMoveOn = question.required != true || QuestionRules.answered(question, drafts[question.id])
+        let allRequired = questions.allSatisfy { $0.required != true || QuestionRules.answered($0, drafts[$0.id]) }
+        let answers = QuestionRules.answers(questions, drafts)
+        return AnswerFooter {
+            if position > 0 {
+                Button { withAnimation(.snappy) { index -= 1 } } label: { AnswerSecondaryLabel(text: "Back") }
+                    .buttonStyle(.plain)
+            }
+            if isLast {
+                AnswerSendButton(title: "Send answers", sending: sending) { onSend(answers) }
+                    .disabled(sending || !allRequired || answers.isEmpty)
+            } else {
+                Button { withAnimation(.snappy) { index += 1 } } label: {
+                    Text("Next").frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+                .disabled(!canMoveOn)
+            }
+        }
+    }
+
+    // MARK: Drafts
+
+    private func isPicked(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) -> Bool {
+        drafts[question.id]?.optionIds.contains(option.id) == true
+    }
+
+    private func symbol(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) -> String {
+        let picked = isPicked(option, in: question)
+        return question.isMulti ? (picked ? "checkmark.square.fill" : "square") : (picked ? "largecircle.fill.circle" : "circle")
+    }
+
+    private func toggle(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) {
+        var draft = drafts[question.id] ?? QuestionDraft()
+        if question.isMulti {
+            if let at = draft.optionIds.firstIndex(of: option.id) { draft.optionIds.remove(at: at) } else { draft.optionIds.append(option.id) }
+        } else {
+            draft.optionIds = draft.optionIds == [option.id] ? [] : [option.id]
+        }
+        drafts[question.id] = draft
+    }
+
+    private func noteBinding(_ question: AgentQuestionSet.Question) -> Binding<String> {
+        Binding(
+            get: { drafts[question.id]?.note ?? "" },
+            set: { drafts[question.id, default: QuestionDraft()].note = $0 }
+        )
+    }
+}
+
+// MARK: The answer sheets' shared pieces (build 66 style)
+
+/// Progress capsules and a count, such as "2 of 6".
+struct AnswerProgress: View {
+    let filled: [Bool]
+    let text: String
+    let accessibilityText: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 4) {
+                ForEach(Array(filled.enumerated()), id: \.offset) { _, on in
+                    Capsule()
+                        .fill(on ? GS.primary : GS.mutedForeground.opacity(0.22))
+                        .frame(height: 4)
+                }
+            }
+            Text(text)
+                .font(GS.font(.footnote, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(GS.mutedForeground)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+}
+
+/// The task this is about: a quiet link to it, not a box.
+struct AnswerContextLabel: View {
+    let decision: CompanyDecision
+    /// With a session, the label opens the task in the app.
+    let canOpen: Bool
+    @Binding var link: AppLink?
+
+    var body: some View {
+        let task = decision.card.task
+        let title = task?.title ?? decision.card.title
+        let label = HStack(spacing: 6) {
+            Image(systemName: "checklist").font(.caption.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+            if let key = task?.identifier {
+                Text(key).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
+            }
+            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).lineLimit(1)
+            if task != nil, canOpen {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .frame(minHeight: 32)
+        .contentShape(Rectangle())
+        Group {
+            if let task, canOpen {
+                Button { link = .task(prefix: decision.company.issuePrefix, id: task.id) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel([task.identifier, title].compactMap(\.self).joined(separator: ", "))
+                    .accessibilityHint("Opens the task")
+            } else {
+                label.accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// One choice as a card: the symbol, the label, a line under it, and the Recommended tag.
+struct AnswerOptionCard: View {
+    let title: String
+    var detail: String? = nil
+    let symbol: String
+    let picked: Bool
+    var recommended = false
+    var hint: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .foregroundStyle(picked ? GS.primary : GS.mutedForeground.opacity(0.7))
+                    // The Selected trait says it; "circle" would not.
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(GS.font(.body, picked ? .semibold : .medium))
+                        .foregroundStyle(GS.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if recommended { RecommendedTag().padding(.top, 4) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(shape.fill(picked ? GS.limeWash : GS.card))
+            .overlay(shape.strokeBorder(picked ? GS.primary : GS.border, lineWidth: picked ? 1.5 : 1))
+            .contentShape(shape)
+            .animation(.easeOut(duration: 0.15), value: picked)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityHint(hint ?? "")
+    }
+}
+
+/// "Why Everest is asking": the agent's explanation, folded past its first point.
+struct AnswerWhy: View {
+    let points: [ExplanationPoint]
+    let agentName: String
+    @Binding var open: Bool
+
+    var body: some View {
         if !points.isEmpty {
             let folds = points.count > 1 || points[0].text.count > 140
-            let shown = whyOpen || !folds ? points : Array(points.prefix(1))
+            let shown = open || !folds ? points : Array(points.prefix(1))
             VStack(alignment: .leading, spacing: 14) {
                 Label("Why \(agentName) is asking", systemImage: "lightbulb")
                     .font(GS.font(.footnote, .semibold))
                     .foregroundStyle(GS.mutedForeground)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, point in
-                    pointRow(point, clipped: folds && !whyOpen)
+                    pointRow(point, clipped: folds && !open)
                 }
                 if folds {
-                    Button(whyOpen ? "Less" : "More") { withAnimation(.snappy) { whyOpen.toggle() } }
+                    Button(open ? "Less" : "More") { withAnimation(.snappy) { open.toggle() } }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
                         .frame(minHeight: 32)
-                        .accessibilityLabel(whyOpen ? "Show less" : "Show the full explanation")
+                        .accessibilityLabel(open ? "Show less" : "Show the full explanation")
                 }
             }
             .padding(16)
@@ -522,115 +649,61 @@ struct QuestionAnswerSheet: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
 
-    // MARK: Footer
+/// The pinned footer row: secondary on the left, the one primary on the right.
+struct AnswerFooter<Content: View>: View {
+    @ViewBuilder let content: Content
 
-    private func footer(_ questions: [AgentQuestionSet.Question], position: Int) -> some View {
-        let question = questions[position]
-        let isLast = position >= questions.count - 1
-        let canMoveOn = question.required != true || QuestionRules.answered(question, drafts[question.id])
-        let allRequired = questions.allSatisfy { $0.required != true || QuestionRules.answered($0, drafts[$0.id]) }
-        let answers = QuestionRules.answers(questions, drafts)
-        return HStack(spacing: 12) {
-            if position > 0 {
-                Button { withAnimation(.snappy) { index -= 1 } } label: {
-                    Text("Back")
-                        .font(GS.font(.body, .semibold))
-                        .foregroundStyle(GS.foreground)
-                        .padding(.horizontal, 22)
-                        .frame(minHeight: 50)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+    var body: some View {
+        HStack(spacing: 12) { content }
+            .padding(.horizontal, 20)
+            // iPad: the buttons keep the sheet's 600pt column; a phone is narrower.
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .background {
+                GS.background
+                    .overlay(alignment: .top) { Rectangle().fill(GS.border).frame(height: 1) }
+                    .ignoresSafeArea(edges: .bottom)
             }
-            if isLast {
-                Button {
-                    Task { await send(answers) }
-                } label: {
-                    HStack { if sending { ProgressView().tint(GS.primaryForeground) }; Text("Send answers") }
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                }
-                .buttonStyle(GSPrimaryButtonStyle())
-                .disabled(sending || !allRequired || answers.isEmpty)
-            } else {
-                Button { withAnimation(.snappy) { index += 1 } } label: {
-                    Text("Next").frame(maxWidth: .infinity, minHeight: 50)
-                }
-                .buttonStyle(GSPrimaryButtonStyle())
-                .disabled(!canMoveOn)
-            }
+    }
+}
+
+/// The footer's outlined secondary button (Back, Decline, Skip all).
+struct AnswerSecondaryLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(GS.font(.body, .semibold))
+            .foregroundStyle(GS.foreground)
+            .padding(.horizontal, 22)
+            .frame(minHeight: 50)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+            .contentShape(Rectangle())
+    }
+}
+
+/// The footer's filled button, with a spinner while it sends.
+struct AnswerSendButton: View {
+    let title: String
+    let sending: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack { if sending { ProgressView().tint(GS.primaryForeground) }; Text(title) }
+                .frame(maxWidth: .infinity, minHeight: 50)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background {
-            GS.background
-                .overlay(alignment: .top) { Rectangle().fill(GS.border).frame(height: 1) }
-                .ignoresSafeArea(edges: .bottom)
-        }
-    }
-
-    // MARK: Drafts
-
-    private func isPicked(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) -> Bool {
-        drafts[question.id]?.optionIds.contains(option.id) == true
-    }
-
-    private func symbol(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) -> String {
-        let picked = isPicked(option, in: question)
-        return question.isMulti ? (picked ? "checkmark.square.fill" : "square") : (picked ? "largecircle.fill.circle" : "circle")
-    }
-
-    private func toggle(_ option: AgentQuestionSet.Question.Option, in question: AgentQuestionSet.Question) {
-        var draft = drafts[question.id] ?? QuestionDraft()
-        if question.isMulti {
-            if let at = draft.optionIds.firstIndex(of: option.id) { draft.optionIds.remove(at: at) } else { draft.optionIds.append(option.id) }
-        } else {
-            draft.optionIds = draft.optionIds == [option.id] ? [] : [option.id]
-        }
-        drafts[question.id] = draft
-    }
-
-    private func noteBinding(_ question: AgentQuestionSet.Question) -> Binding<String> {
-        Binding(
-            get: { drafts[question.id]?.note ?? "" },
-            set: { drafts[question.id, default: QuestionDraft()].note = $0 }
-        )
-    }
-
-    private func load() async {
-        guard let ref = decision.card.questionRef else { state = .loaded([]); return }
-        state = .loading
-        do {
-            state = .loaded(try await client.questionSet(ref)?.openQuestions ?? [])
-            #if DEBUG
-            if DemoQuestions.opensWhy { whyOpen = true }
-            #endif
-        } catch {
-            state = .failed(message: error.localizedDescription)
-        }
-    }
-
-    private func send(_ answers: [QuestionAnswer]) async {
-        guard let ref = decision.card.questionRef else { return }
-        sending = true
-        defer { sending = false }
-        do {
-            try await client.answerQuestions(ref, answers: answers)
-            dismiss()
-            onAnswered()
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .buttonStyle(GSPrimaryButtonStyle())
     }
 }
 
 /// The small tag on the option the agent recommends. It is never pre-picked.
-private struct RecommendedTag: View {
+struct RecommendedTag: View {
     var body: some View {
         Label("Recommended", systemImage: "sparkle")
             .font(GS.font(.caption2, .semibold))
@@ -643,7 +716,7 @@ private struct RecommendedTag: View {
 }
 
 /// Opens the task link when the sheet has a session to open it with.
-private struct TaskLinkPresenter: ViewModifier {
+struct TaskLinkPresenter: ViewModifier {
     @Binding var link: AppLink?
     let session: Session?
     let onSessionEnded: @MainActor () -> Void

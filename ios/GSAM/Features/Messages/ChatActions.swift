@@ -223,8 +223,19 @@ struct ChatLink: Equatable, Identifiable {
     let title: String
     let subtitle: String
     let target: AppLink
+    /// A task link with no words of its own: the id or identifier whose title the card shows once known.
+    var taskRef: String? = nil
 
     var id: String { target.id }
+
+    /// The card's lines: a task's title first and "Task · GRE-4241" under it,
+    /// never the bare id as the title (APP-18). The link's own words win.
+    func shown(_ known: TaskTitles.Entry?) -> (title: String, subtitle: String) {
+        guard taskRef != nil else { return (title, subtitle) }
+        let identifier = known?.identifier ?? subtitle
+        guard let known, !known.title.isEmpty else { return (title, identifier) }
+        return (known.title, identifier.isEmpty ? "Task" : "Task · \(identifier)")
+    }
 
     var symbol: String {
         switch kind {
@@ -281,7 +292,12 @@ enum ChatLinkCards {
         let target = AppLink(href: href, server: server)
         switch target {
         case let .task(_, id):
-            return ChatLink(kind: .task, title: label ?? id, subtitle: label == nil || label == id ? "Task" : "Task \(id)", target: target)
+            // An identifier reads as one; a raw uuid does not.
+            let identifier = id.range(of: #"^[A-Z][A-Z0-9]*-\d+$"#, options: .regularExpression) == nil ? "" : id
+            if let label, label != id {
+                return ChatLink(kind: .task, title: label, subtitle: identifier.isEmpty ? "Task" : "Task · \(identifier)", target: target)
+            }
+            return ChatLink(kind: .task, title: "Task", subtitle: identifier, target: target, taskRef: id)
         case .deliverable:
             return ChatLink(kind: .deliverable, title: label ?? "Deliverable", subtitle: "Deliverable · review it here", target: target)
         case .project:

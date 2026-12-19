@@ -366,6 +366,9 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var completedAt: Date? = nil
     /// A plan action's deadline, "YYYY-MM-DD"; most tasks have none.
     var dueDate: String? = nil
+    /// Its project and parent task; the compact list sends both.
+    var projectId: String? = nil
+    var parentId: String? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
 }

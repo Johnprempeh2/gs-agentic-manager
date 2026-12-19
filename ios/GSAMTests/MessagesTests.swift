@@ -42,9 +42,9 @@ import Testing
             Issue.record("Expected loaded, got \(model.state)")
             return
         }
-        #expect(rows.map(\.name) == ["Ops room", "Mica", "Everest"])
-        #expect(rows[1].subtitle == "You: Logo files?")
-        #expect(rows[2].subtitle == "Start a chat")
+        #expect(rows.map(\.name) == ["Everest", "Ops room", "Mica"]) // the lead is pinned by default (APP-19)
+        #expect(rows[2].subtitle == "You: Logo files?")
+        #expect(rows[0].subtitle == "Start a chat")
         #expect(model.unreadCount == 3)
         #expect(model.agents.first?.agents.map(\.name) == ["Everest", "Mica"])
     }

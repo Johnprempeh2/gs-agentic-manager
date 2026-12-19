@@ -1,0 +1,210 @@
+import Foundation
+
+/// Where a settings row goes inside the app.
+enum SettingsRoute: Hashable {
+    case profile, notifications, appearance, problems, whatsNew
+    case company, agents, budgets, security, about, updateLog
+    case connectors, connectorCatalog
+    case connector(Connector)
+}
+
+
+/// Things a row does instead of opening a page.
+enum SettingsAction: Hashable {
+    case reportProblem, tour, defaultLead, openWebsite
+}
+
+/// One setting, searchable. The groups and rows of Settings come from this
+/// list, so search finds everything the screen shows and nothing it hides.
+struct SettingsItem: Identifiable, Hashable {
+    enum Group: String, CaseIterable {
+        case you = "You"
+        case company = "Company"
+        case agents = "Agents"
+        case connectors = "Connectors"
+        case budgets = "Budgets and usage"
+        case security = "Security"
+        case server = "Server"
+        case about = "About"
+    }
+
+    /// Who may see the row: the server refuses the rest anyway.
+    enum Needs: Hashable {
+        case anyone
+        /// Not a viewer.
+        case write
+        /// Owner, admin or the instance's operator.
+        case manager
+        case instanceAdmin
+    }
+
+    enum Destination: Hashable {
+        case page(SettingsRoute)
+        /// A website path; `{p}` is the company's prefix.
+        case web(String)
+        case action(SettingsAction)
+    }
+
+    let id: String
+    let group: Group
+    let title: String
+    let symbol: String
+    var subtitle: String? = nil
+    var keywords: [String] = []
+    var needs: Needs = .anyone
+    /// The `hiddenSettings` key the hosting operator can hide it with.
+    var hiddenKey: String? = nil
+    let destination: Destination
+
+    var opensOnWeb: Bool {
+        if case .web = destination { true } else { false }
+    }
+
+    func webPath(prefix: String?) -> String? {
+        guard case let .web(path) = destination else { return nil }
+        guard path.contains("{p}") else { return path }
+        guard let prefix, !prefix.isEmpty else { return nil }
+        return path.replacingOccurrences(of: "{p}", with: prefix)
+    }
+
+    /// Every word of `query` in the title, subtitle, keywords or group.
+    func matches(_ query: String) -> Bool {
+        let haystack = ([title, subtitle ?? "", group.rawValue] + keywords).joined(separator: " ").lowercased()
+        return query.lowercased().split(separator: " ").allSatisfy { haystack.contains($0) }
+    }
+}
+
+enum SettingsCatalog {
+    /// The rows this person sees in this company, in screen order.
+    static func visible(
+        _ items: [SettingsItem] = all, access: SettingsAccess, companyId: String?, hidden: Set<String> = []
+    ) -> [SettingsItem] {
+        items.filter { item in
+            if let key = item.hiddenKey, hidden.contains(key) { return false }
+            switch item.needs {
+            case .anyone: return true
+            case .write: return companyId.map(access.canWrite) ?? false
+            case .manager: return companyId.map(access.canManageCompany) ?? false
+            case .instanceAdmin: return access.instanceAdmin
+            }
+        }
+    }
+
+    static func search(_ query: String, in items: [SettingsItem]) -> [SettingsItem] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return items }
+        return items.filter { $0.matches(query) }
+    }
+
+    static let all: [SettingsItem] = [
+        // You
+        SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
+                     keywords: ["name", "email", "account"], hiddenKey: "instance.profile", destination: .page(.profile)),
+        SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
+                     keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
+                     destination: .page(.notifications)),
+        SettingsItem(id: "appearance", group: .you, title: "Appearance", symbol: "circle.lefthalf.filled",
+                     keywords: ["theme", "dark", "light", "system", "meetings", "today", "calendar"], destination: .page(.appearance)),
+        SettingsItem(id: "report", group: .you, title: "Report a problem", symbol: "ladybug",
+                     keywords: ["bug", "feedback", "screenshot", "help"], destination: .action(.reportProblem)),
+        SettingsItem(id: "shake", group: .you, title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right",
+                     keywords: ["bug", "feedback", "shake"], destination: .page(.problems)),
+        SettingsItem(id: "whatsnew", group: .you, title: "What's new", symbol: "wand.and.stars",
+                     keywords: ["features", "highlights", "update"], destination: .page(.whatsNew)),
+        SettingsItem(id: "tour", group: .you, title: "Show the tour", symbol: "sparkles",
+                     keywords: ["intro", "welcome", "help"], destination: .action(.tour)),
+
+        // Company
+        SettingsItem(id: "company", group: .company, title: "Company", symbol: "building.2",
+                     subtitle: "Name, description, hiring approval",
+                     keywords: ["organisation", "organization", "rename", "approval", "hire"], destination: .page(.company)),
+        SettingsItem(id: "lead", group: .company, title: "Default lead", symbol: "star.circle",
+                     keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .action(.defaultLead)),
+        SettingsItem(id: "members", group: .company, title: "Members and roles", symbol: "person.2",
+                     keywords: ["people", "team", "users", "permissions", "access", "owner", "admin", "viewer", "join requests"],
+                     needs: .manager, hiddenKey: "company.members", destination: .web("/{p}/company/settings/members")),
+        SettingsItem(id: "invites", group: .company, title: "Invite someone", symbol: "person.badge.plus",
+                     keywords: ["invite", "add person", "join link"], needs: .manager, hiddenKey: "company.invites",
+                     destination: .web("/{p}/company/settings/members?tab=invites")),
+        SettingsItem(id: "secrets", group: .company, title: "Secrets", symbol: "key",
+                     keywords: ["vault", "passwords", "tokens", "environment variables"], needs: .manager, hiddenKey: "company.secrets",
+                     destination: .web("/{p}/company/settings/secrets")),
+        SettingsItem(id: "integrations", group: .company, title: "Integrations", symbol: "point.3.connected.trianglepath.dotted",
+                     keywords: ["webhooks", "calendar feed", "inbound", "hooks"], destination: .web("/{p}/company/settings/integrations")),
+        SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
+                     keywords: ["skill studio", "instructions"], destination: .web("/{p}/skills")),
+        SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
+                     keywords: ["danger", "stop everything", "archive", "delete", "resume"], needs: .manager,
+                     destination: .web("/{p}/company/settings")),
+        SettingsItem(id: "export", group: .company, title: "Export the company", symbol: "square.and.arrow.up.on.square",
+                     keywords: ["backup", "package", "download"], needs: .manager, hiddenKey: "company.export",
+                     destination: .web("/{p}/company/export")),
+        SettingsItem(id: "import", group: .company, title: "Import a company", symbol: "square.and.arrow.down.on.square",
+                     keywords: ["package", "upload", "restore"], needs: .manager, hiddenKey: "company.import",
+                     destination: .web("/{p}/company/import")),
+
+        // Agents
+        SettingsItem(id: "agents", group: .agents, title: "Agents", symbol: "person.3.sequence",
+                     subtitle: "Each agent's profile and settings",
+                     keywords: ["team", "pause", "resume", "instructions", "runtime", "model"], destination: .page(.agents)),
+        SettingsItem(id: "hire", group: .agents, title: "Hire an agent", symbol: "person.crop.circle.badge.plus",
+                     keywords: ["new agent", "create", "add agent"], needs: .manager, destination: .web("/{p}/agents/new")),
+
+        // Connectors
+        SettingsItem(id: "connectors", group: .connectors, title: "Connectors", symbol: "app.connected.to.app.below.fill",
+                     subtitle: "Apps your agents use",
+                     keywords: ["apps", "connections", "integrations", "oauth", "api key", "gmail", "slack", "notion", "github", "microsoft", "reconnect", "tools"],
+                     destination: .page(.connectors)),
+        SettingsItem(id: "addConnector", group: .connectors, title: "Add a connector", symbol: "plus.app",
+                     keywords: ["connect", "new app", "catalog", "install"], needs: .write, destination: .page(.connectorCatalog)),
+        SettingsItem(id: "mailboxes", group: .connectors, title: "Mailboxes", symbol: "envelope.badge",
+                     keywords: ["email", "inbox", "drafts"], needs: .manager, destination: .web("/{p}/apps/mailboxes")),
+        SettingsItem(id: "agentAccess", group: .connectors, title: "Agent access to apps", symbol: "lock.square.stack",
+                     keywords: ["permissions", "tools", "profiles", "policies", "ask first"], destination: .web("/{p}/apps/access")),
+
+        // Budgets and usage
+        SettingsItem(id: "budgets", group: .budgets, title: "Budgets and spend", symbol: "chart.pie",
+                     keywords: ["money", "cost", "limit", "monthly", "spend"], destination: .page(.budgets)),
+        SettingsItem(id: "costs", group: .budgets, title: "Costs and incidents", symbol: "chart.bar.doc.horizontal",
+                     keywords: ["usage", "tokens", "top-up", "policies"], destination: .web("/{p}/activity/costs")),
+        SettingsItem(id: "billing", group: .budgets, title: "Billing", symbol: "creditcard",
+                     keywords: ["invoice", "plan", "subscription", "payment"], destination: .web("/{p}/billing")),
+
+        // Security
+        SettingsItem(id: "security", group: .security, title: "Sign-in and devices", symbol: "lock.shield",
+                     subtitle: "Two-step sign-in, devices, API keys",
+                     keywords: ["2fa", "two-factor", "two step", "sessions", "devices", "sign out everywhere", "api keys", "tokens", "password"],
+                     destination: .page(.security)),
+        SettingsItem(id: "signInHistory", group: .security, title: "Sign-in history", symbol: "clock.arrow.circlepath",
+                     keywords: ["login", "attempts", "audit"], hiddenKey: "instance.profile",
+                     destination: .web("/{p}/company/settings/instance/profile")),
+
+        // Server (the instance's operators only)
+        SettingsItem(id: "instanceAccess", group: .server, title: "Instance access", symbol: "person.badge.key",
+                     keywords: ["instance admin", "users", "promote"], needs: .instanceAdmin, hiddenKey: "instance.access",
+                     destination: .web("/{p}/company/settings/instance/access")),
+        SettingsItem(id: "environments", group: .server, title: "Environments", symbol: "server.rack",
+                     keywords: ["sandbox", "runtime", "docker"], needs: .instanceAdmin, hiddenKey: "instance.environments",
+                     destination: .web("/{p}/company/settings/instance/environments")),
+        SettingsItem(id: "plugins", group: .server, title: "Plugins", symbol: "puzzlepiece.extension",
+                     keywords: ["extensions", "install"], needs: .instanceAdmin, hiddenKey: "instance.plugins",
+                     destination: .web("/{p}/company/settings/instance/plugins")),
+        SettingsItem(id: "adapters", group: .server, title: "Adapters", symbol: "cpu",
+                     keywords: ["claude", "codex", "cursor", "runtimes"], needs: .instanceAdmin, hiddenKey: "instance.adapters",
+                     destination: .web("/{p}/company/settings/instance/adapters")),
+        SettingsItem(id: "experimental", group: .server, title: "Experimental", symbol: "flask",
+                     keywords: ["labs", "beta", "flags"], needs: .instanceAdmin, hiddenKey: "instance.experimental",
+                     destination: .web("/{p}/company/settings/instance/experimental")),
+
+        // About
+        SettingsItem(id: "updateLog", group: .about, title: "Update log", symbol: "list.bullet.rectangle.portrait",
+                     subtitle: "Every build and what it added",
+                     keywords: ["changelog", "feature log", "history", "releases", "builds", "testflight", "version"], destination: .page(.updateLog)),
+        SettingsItem(id: "about", group: .about, title: "About GSAM", symbol: "info.circle",
+                     keywords: ["version", "build", "server", "support"], destination: .page(.about)),
+        SettingsItem(id: "support", group: .about, title: "Greatstone support", symbol: "lifepreserver",
+                     keywords: ["help", "ticket", "contact"], destination: .web("/{p}/company/settings/get-help")),
+        SettingsItem(id: "website", group: .about, title: "Open GSAM on the web", symbol: "safari",
+                     keywords: ["website", "browser", "admin"], destination: .action(.openWebsite)),
+    ]
+}

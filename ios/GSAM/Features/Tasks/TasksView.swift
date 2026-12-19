@@ -7,6 +7,9 @@ struct TasksView: View {
     @Bindable var model: TasksModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// Updates (what was the Inbox tab), as a second segment; nil hides it.
+    var inbox: InboxModel? = nil
+    @State var section: TasksSection = .tasks
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
@@ -20,7 +23,7 @@ struct TasksView: View {
 
     /// The list beside its task on a wide screen. The board always takes the
     /// full width, so its columns sit side by side, and a card pushes its task.
-    private var split: Bool { sizeClass == .regular && model.layout == .list }
+    private var split: Bool { sizeClass == .regular && model.layout == .list && section == .tasks }
 
     var body: some View {
         Group {
@@ -55,7 +58,7 @@ struct TasksView: View {
             if newValue {
                 if let open = path.last { selection = open }
                 path = []
-            } else if let open = selection {
+            } else if section == .tasks, let open = selection {
                 path = [open]
                 selection = nil
             }
@@ -66,11 +69,21 @@ struct TasksView: View {
             if opens { model.opensNewTask = false; showingNewTask = true }
         }
         .sensoryFeedback(.success, trigger: statusChanges)
+        #if DEBUG
+        .onChange(of: model.visible.map(\.id)) { _, ids in
+            if let id = DemoMode.opensTask, ids.contains(id), let row = model.row(id: id) {
+                DemoMode.opensTask = nil
+                open(row)
+            }
+        }
+        #endif
     }
 
     @ViewBuilder
     private var main: some View {
-        if model.layout == .board {
+        if section == .updates, let inbox {
+            InboxList(model: inbox, session: session)
+        } else if model.layout == .board {
             TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
         } else {
             list(selection: nil)
@@ -104,18 +117,27 @@ struct TasksView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                if inbox != nil {
+                    ToolbarItem(placement: .principal) {
+                        Picker("Show", selection: $section) {
+                            ForEach(TasksSection.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
                 // New task is the button by the thumb; no second one up here.
-                ToolbarItem(placement: .topBarTrailing) {
+                if section == .tasks { ToolbarItem(placement: .topBarTrailing) {
                     layoutMenu
                         #if DEBUG
                         .onAppear {
                             if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
                         }
                         #endif
-                }
+                } }
             }
             .overlay(alignment: .bottomTrailing) {
-                if model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
+                if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
             }
             .sheet(isPresented: $showingNewTask) {
                 NewTaskSheet(model: model, session: session) { row in
@@ -397,6 +419,9 @@ struct TaskDetailView: View {
     @State private var changes = 0
     @State private var nudge: NudgeState = .ready
     @State private var nudgeFailures = 0
+    @State private var deliverables: TaskDeliverablesModel
+    @State private var editing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum NudgeState { case ready, sending, sent }
 
@@ -406,40 +431,83 @@ struct TaskDetailView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _chat = State(initialValue: ChatModel(conversation: Self.conversation(for: row), session: session, onSessionEnded: onSessionEnded))
+        _deliverables = State(initialValue: TaskDeliverablesModel(issueId: row.id, session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
         let current = local ?? model.row(id: row.id) ?? row
-        return ChatView(
-            model: chat,
-            showsCompany: session.companies.count > 1,
-            header: AnyView(TaskCard(
-                row: current,
-                agents: model.agents(for: row.company),
-                me: (session.account.userId, session.account.user?.name ?? "Me"),
-                nudge: current.canNudge ? nudge : nil,
-                onStatus: { status in
-                    var edited = current
-                    edited.task.status = status
-                    change(to: edited) { await model.setStatus(status, for: current) }
-                },
-                onPriority: { priority in
-                    var edited = current
-                    edited.task.priority = priority
-                    change(to: edited) { await model.setPriority(priority, for: current) }
-                },
-                onAssign: { agent, userId in
-                    change(to: current.assigned(agent: agent, userId: userId)) {
-                        await model.assign(current, agent: agent, userId: userId)
-                    }
-                },
-                onNudge: { Task { await sendNudge(current) } }
-            )),
-            composerPrompt: "Comment"
-        )
+        let agents = model.agents(for: row.company)
+        return ScrollViewReader { proxy in
+            ChatView(
+                model: chat,
+                showsCompany: session.companies.count > 1,
+                header: AnyView(VStack(spacing: 12) {
+                    TaskCard(
+                        row: current,
+                        agents: agents,
+                        me: (session.account.userId, session.account.user?.name ?? "Me"),
+                        nudge: current.canNudge ? nudge : nil,
+                        deliverablesCount: deliverables.isLoading ? nil : deliverables.items.count,
+                        onStatus: { status in
+                            var edited = current
+                            edited.task.status = status
+                            change(to: edited) { await model.setStatus(status, for: current) }
+                        },
+                        onPriority: { priority in
+                            var edited = current
+                            edited.task.priority = priority
+                            change(to: edited) { await model.setPriority(priority, for: current) }
+                        },
+                        onAssign: { agent, userId in
+                            change(to: current.assigned(agent: agent, userId: userId)) {
+                                await model.assign(current, agent: agent, userId: userId)
+                            }
+                        },
+                        onNudge: { Task { await sendNudge(current) } },
+                        onDeliverables: {
+                            withAnimation(reduceMotion ? nil : .snappy) {
+                                proxy.scrollTo(TaskDeliverablesSection.anchor, anchor: .top)
+                            }
+                        }
+                    )
+                    TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
+                }),
+                composerPrompt: "Comment"
+            )
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") { editing = true }
+                    .accessibilityHint("Edits every field of the task")
+            }
+        }
+        .sheet(isPresented: $editing) {
+            TaskEditSheet(row: current, session: session, agents: agents, onSessionEnded: onSessionEnded) { task in
+                var edited = current
+                edited.task = task
+                edited.agent = agents.first { $0.id == task.assigneeAgentId }
+                local = edited
+                model.replace(edited)
+                changes += 1
+            }
+        }
         .sensoryFeedback(.success, trigger: changes)
         .sensoryFeedback(.error, trigger: nudgeFailures)
         .task { await model.loadAgents(for: row.company) }
+        .task {
+            await deliverables.load()
+            #if DEBUG
+            if DemoMode.opensTaskEdit { DemoMode.opensTaskEdit = false; editing = true }
+            #endif
+        }
+    }
+
+    /// Who made each deliverable: the company's agents and the signed-in user.
+    private func names(_ agents: [Agent]) -> [String: String] {
+        var names = row.names
+        for agent in agents { names[agent.id] = agent.name }
+        names[session.account.userId] = "You"
+        return names
     }
 
     /// Shows the change at once; puts the card back if the server says no
@@ -492,10 +560,13 @@ struct TaskCard: View {
     var me: (id: String, name: String)? = nil
     /// Nudge's state when an agent holds the task and is not on it; nil hides it.
     var nudge: TaskDetailView.NudgeState? = nil
+    /// The task's deliverables, once counted; nil hides the chip.
+    var deliverablesCount: Int? = nil
     let onStatus: (String) -> Void
     var onPriority: (String) -> Void = { _ in }
     var onAssign: (Agent?, String?) -> Void = { _, _ in }
     var onNudge: () -> Void = {}
+    var onDeliverables: () -> Void = {}
     @State private var expanded = false
 
     var body: some View {
@@ -539,6 +610,22 @@ struct TaskCard: View {
                 }
                 .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
                 Spacer(minLength: 0)
+            }
+
+            if let deliverablesCount {
+                Button(action: onDeliverables) {
+                    Label("Deliverables · \(deliverablesCount)", systemImage: "shippingbox")
+                        .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+                        .foregroundStyle(GS.foreground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(GS.muted))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Deliverables, \(deliverablesCount)")
+                .accessibilityHint("Jumps to the task's deliverables")
             }
 
             HStack(spacing: 8) {
