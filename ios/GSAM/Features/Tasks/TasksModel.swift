@@ -71,7 +71,8 @@ final class TasksModel: FreshLoading {
     /// Set by gsam://new-task; TasksView opens New task and clears it.
     var opensNewTask = false
     var layout: Layout {
-        didSet { defaults.set(layout.rawValue, forKey: Self.layoutKey) }
+        // Only a real change: this also runs in init (see CalendarModel.mode).
+        didSet { if defaults.string(forKey: Self.layoutKey) != layout.rawValue { defaults.set(layout.rawValue, forKey: Self.layoutKey) } }
     }
     /// The last move, while Undo shows.
     var lastMove: Move?

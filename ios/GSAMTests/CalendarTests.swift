@@ -85,6 +85,24 @@ import Testing
         #expect(CalendarLayers.merge(events: events, gsam: [], hidden: ["personal", "work"], showsGSAM: true).map(\.title) == ["none"])
     }
 
+    /// Home builds these models on every redraw. Writing settings in init
+    /// redrew every @AppStorage view, which rebuilt Home: the "Signing in" hang.
+    @Test @MainActor func makingModelsWritesNoSettings() {
+        let defaults = UserDefaults(suiteName: "calendar-tests-\(UUID())")!
+        defaults.set(["work"], forKey: CalendarModel.hiddenKey)
+        var writes = 0
+        let watch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in writes += 1 }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        for _ in 0 ..< 3 {
+            _ = CalendarModel(source: FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar)
+            _ = TasksModel(session: TaskBoardTests().session, defaults: defaults)
+        }
+        #expect(writes == 0)
+        let model = CalendarModel(source: FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar)
+        model.showsGSAM = false
+        #expect(writes == 1)
+    }
+
     @Test @MainActor func modelKeepsHiddenCalendarsAcrossLaunches() {
         let defaults = UserDefaults(suiteName: "calendar-tests-\(UUID())")!
         let model = CalendarModel(source: FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar)

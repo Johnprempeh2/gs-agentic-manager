@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 85...85, date: "2026-12-19", headline: "Task details fit large text",
+              changes: [
+                  "On a task, the status, priority and owner now stack neatly at the largest text sizes instead of squeezing together.",
+              ], tags: [.accessibility, .tasks], tryIt: nil),
         Build(builds: 84...84, date: "2026-12-19", headline: "Accessibility on the new screens",
               changes: [
                   "Projects, the task map, Calendar, Settings and connectors fit the largest text sizes without cutting words off.",

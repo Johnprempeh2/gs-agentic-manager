@@ -297,11 +297,15 @@ final class CalendarModel {
 
     private(set) var permission: Permission = .notAsked
     var selected: Date
-    var mode: CalendarMode { didSet { defaults.set(mode.rawValue, forKey: Self.modeKey) } }
+    // Each setter writes only a real change. The setters also run in init,
+    // and a write there posts a defaults change, which redraws every view
+    // that reads @AppStorage, which makes Home build this model again: a loop
+    // that left the app stuck on "Signing in".
+    var mode: CalendarMode { didSet { if defaults.string(forKey: Self.modeKey) != mode.rawValue { defaults.set(mode.rawValue, forKey: Self.modeKey) } } }
     private(set) var calendars: [DeviceCalendar] = []
-    var hidden: Set<String> { didSet { defaults.set(Array(hidden).sorted(), forKey: Self.hiddenKey) } }
-    var showsGSAM: Bool { didSet { defaults.set(showsGSAM, forKey: Self.gsamKey) } }
-    var newEventCalendarId: String? { didSet { defaults.set(newEventCalendarId, forKey: Self.newEventKey) } }
+    var hidden: Set<String> { didSet { if Set(defaults.stringArray(forKey: Self.hiddenKey) ?? []) != hidden { defaults.set(Array(hidden).sorted(), forKey: Self.hiddenKey) } } }
+    var showsGSAM: Bool { didSet { if defaults.object(forKey: Self.gsamKey) as? Bool != showsGSAM { defaults.set(showsGSAM, forKey: Self.gsamKey) } } }
+    var newEventCalendarId: String? { didSet { if defaults.string(forKey: Self.newEventKey) != newEventCalendarId { defaults.set(newEventCalendarId, forKey: Self.newEventKey) } } }
     private(set) var events: [Meeting] = []
     private(set) var gsam: [CalendarEntry] = []
     private(set) var gsamFailed = false
