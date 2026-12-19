@@ -120,6 +120,10 @@ struct HomeView: View {
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: tab, initial: true) { opened.insert(tab) }
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
+        // A focus session (a push, a link, Today, Search) opens inside Projects, on its project.
+        .onChange(of: NotificationRouter.shared.openSession) { _, link in
+            if link != nil { apply(Route(tab: .projects, projects: .projects)) }
+        }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }

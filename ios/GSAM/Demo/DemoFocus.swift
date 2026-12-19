@@ -68,6 +68,20 @@ enum DemoFocus {
     ]}
     """
 
+    /// `focustoday`, `focusnew` and `search`: Today's Pick up card (the two
+    /// open sessions) and New focus session's projects, over the usual Today.
+    static func coversToday(_ screen: DemoMode.Screen) -> Bool { [.focustoday, .focusnew, .search].contains(screen) }
+
+    static func todayResponse(path: String, query: String) -> Data? {
+        switch path {
+        case "/api/companies/c1/issues" where query.contains("touchedByUserId"):
+            return Data(("[" + sessions.prefix(2).joined(separator: ",") + "]").utf8)
+        case "/api/companies/c1/projects": return Data(DemoProjects.projects.utf8)
+        case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1","pr3"],"projectMemberships":{}}"#.utf8)
+        default: return path.hasPrefix("/api/issues/") ? response(path: path, query: query) : nil
+        }
+    }
+
     static func response(path: String, query: String) -> Data? {
         if path == "/api/companies/c1/decisions-feed" { return Data(decisions.utf8) }
         let parts = path.split(separator: "/").map(String.init)

@@ -62,6 +62,23 @@ enum ProjectFocus {
         task.parentId == nil && task.createdByUserId == me && (task.originKind ?? "manual") == "manual"
     }
 
+    /// A link to `task` opens it as a session in its project, not as the task screen.
+    static func opensAsSession(_ task: TaskItem, me: String) -> Bool {
+        task.projectId != nil && isSession(task, me: me)
+    }
+
+    /// The projects a new session can go in: pinned first, then active ones,
+    /// each by name. Archived, completed and cancelled projects stay out unless pinned.
+    static func projectChoices(_ projects: [WSLink<WSProject>], pinned: Set<String>) -> [WSLink<WSProject>] {
+        let live = projects.filter { $0.item.archivedAt == nil }
+        func byName(_ list: [WSLink<WSProject>]) -> [WSLink<WSProject>] {
+            list.sorted { $0.item.name.localizedCaseInsensitiveCompare($1.item.name) == .orderedAscending }
+        }
+        let first = byName(live.filter { pinned.contains($0.id) })
+        let rest = byName(live.filter { !pinned.contains($0.id) && !["completed", "cancelled"].contains($0.item.status ?? "") })
+        return first + rest
+    }
+
     /// Open sessions first, each part newest activity first.
     static func ordered(_ sessions: [FocusSession]) -> [FocusSession] {
         sessions.sorted { a, b in
@@ -138,6 +155,28 @@ extension GSAMClient {
                              assigneeAgentId: leadId, projectId: projectId, idempotencyKey: UUID().uuidString)
     }
 
+    /// Starts a session: the task, then John's words as its first message.
+    /// Answers the task as far as the app knows it, and whether the words went.
+    func startFocusSession(companyId: String, projectId: String, leadId: String, me: String, text: String) async throws -> (task: TaskItem, sent: Bool) {
+        let created = try await createFocusTask(companyId: companyId, projectId: projectId, leadId: leadId, text: text)
+        var task = TaskItem.stub(id: created.id, companyId: companyId, identifier: created.identifier,
+                                 title: created.title, status: "todo", agentId: leadId)
+        task.projectId = projectId
+        task.createdByUserId = me
+        let sent = (try? await postComment(issueId: created.id, body: text, clientRequestId: UUID().uuidString)) != nil
+        return (task, sent)
+    }
+
+    /// The reader's open hand-made tasks, newest first: their sessions and a
+    /// few others for the caller to filter out. The server has no "created by"
+    /// filter; "touched by me" covers every task the reader made.
+    func sessionCandidates(companyId: String, limit: Int = 50) async throws -> [TaskItem] {
+        try await send("GET", "/api/companies/\(companyId)/issues", query: [
+            "view": "compact", "status": TaskItem.openStatuses.joined(separator: ","), "touchedByUserId": "me",
+            "originKind": "manual", "sortField": "updated", "sortDir": "desc", "limit": String(limit),
+        ])
+    }
+
     /// The tasks a task waits on now (`blockedBy` on the full task).
     func blockerIds(issueId: String) async throws -> [String] {
         struct Full: Decodable {
@@ -161,6 +200,14 @@ extension GSAMClient {
         }
         _ = try await postComment(issueId: sessionId, body: link.note(for: task), clientRequestId: UUID().uuidString)
     }
+}
+
+/// A session asked for from outside its project (a push, a link, Today,
+/// Search): Projects opens its project, then the session. `draft` goes in
+/// the composer (a first message that did not send).
+struct SessionLink: Hashable {
+    var task: TaskItem
+    var draft = ""
 }
 
 /// What opens a session: the session's task with its project and what the

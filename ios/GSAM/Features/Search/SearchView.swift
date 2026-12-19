@@ -10,6 +10,8 @@ struct SearchView: View {
     let tasks: TasksModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// John's open focus sessions, found by title.
+    let sessions: [PickUpModel.Row]
 
     @State private var query: String
     @State private var model: SearchModel
@@ -17,6 +19,7 @@ struct SearchView: View {
     @State private var path = NavigationPath()
     @State private var link: AppLink?
     @State private var showsTeamLive = false
+    @State private var showsNewSession = false
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -26,8 +29,9 @@ struct SearchView: View {
 
     init(
         agents: AgentsModel, decisions: DecisionsModel, messages: ConversationsModel, tasks: TasksModel,
-        session: Session, onSessionEnded: @escaping @MainActor () -> Void, query: String = ""
+        session: Session, onSessionEnded: @escaping @MainActor () -> Void, query: String = "", sessions: [PickUpModel.Row] = []
     ) {
+        self.sessions = sessions
         self.agents = agents
         self.decisions = decisions
         self.messages = messages
@@ -45,7 +49,7 @@ struct SearchView: View {
         let rows: [AgentRow] = if case let .loaded(rows) = agents.state { rows } else { [] }
         let cards: [CompanyDecision] = if case let .loaded(cards) = decisions.state { cards } else { [] }
         let chats: [Conversation] = if case let .loaded(chats) = messages.state { chats } else { [] }
-        return SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats)
+        return SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
     }
 
     private var hits: [SearchHit] {
@@ -86,6 +90,13 @@ struct SearchView: View {
             .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
         }
         .environment(\.gsamClient, session.client)
+        .sheet(isPresented: $showsNewSession) {
+            NewSessionSheet(session: session, preferredProjectId: PickUpModel.pickUp(sessions).first?.project.id,
+                            onSessionEnded: onSessionEnded) { link in
+                showsNewSession = false
+                open(.session(link))
+            }
+        }
         .fullScreenCover(isPresented: $showsTeamLive) {
             TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
         }
@@ -219,6 +230,9 @@ struct SearchView: View {
             jump("Team view", symbol: "circle.hexagongrid", detail: agents.workingCount > 0 ? "\(agents.workingCount) working" : "The team map") {
                 showsTeamLive = true
             }
+            jump("New session", symbol: "bubble.left.and.text.bubble.right", detail: "A goal, worked on with your lead") {
+                showsNewSession = true
+            }
             jump("Tasks", symbol: "checkmark.circle", detail: "Yours, and updates on them") { open(.deepLink(.tasks)) }
             jump("New task", symbol: "plus.circle", detail: "Hand work to an agent") { open(.deepLink(.newTask)) }
             jump("Your briefing", symbol: "waveform", detail: "Listen to your day") { open(.deepLink(.briefing)) }
@@ -340,6 +354,10 @@ struct SearchView: View {
         switch target {
         case let .screen(link): self.link = link
         case let .chat(conversation): path.append(conversation)
+        case let .session(link):
+            // Sessions live in Projects: Search closes and Home opens it there.
+            dismiss()
+            NotificationRouter.shared.openSession = link
         case let .deepLink(deepLink):
             dismiss()
             openURL(deepLink.url)
@@ -368,6 +386,7 @@ struct SearchHitRow: View {
                     .font(GS.font(size: 15, .semibold, relativeTo: .subheadline))
                     .foregroundStyle(GS.foreground)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                if let project = hit.project { ProjectChip(project: project) }
                 if let detail {
                     Text(Self.highlighted(detail, query: query, bold: GS.font(size: 13, .bold, relativeTo: .footnote)))
                         .font(GS.font(size: 13, relativeTo: .footnote))
@@ -386,7 +405,8 @@ struct SearchHitRow: View {
         .frame(minHeight: 56)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([hit.kind == .other ? nil : String(hit.kind.title.dropLast()), hit.title, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([hit.kind == .other ? nil : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
+            .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
 

@@ -50,7 +50,7 @@ struct ProjectsListView: View {
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
     /// A project a link (the Projects widget) opened.
-    @State private var linked: WSLink<WSProject>?
+    @State private var linked: Linked?
     @State private var showsNewProject = false
     @FocusState private var searchFocused: Bool
 
@@ -84,15 +84,18 @@ struct ProjectsListView: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .navigationDestination(item: $linked) { ProjectView(link: $0, session: session, onSessionEnded: onSessionEnded) }
+        .navigationDestination(item: $linked) {
+            ProjectView(link: $0.project, session: session, onSessionEnded: onSessionEnded, opening: $0.session).id($0)
+        }
         .sheet(isPresented: $showsNewProject) {
             NewProjectSheet(session: session) { created in
                 showsNewProject = false
-                linked = created
+                linked = Linked(project: created)
                 Task { await model.load() }
             }
         }
         .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
+        .onChange(of: NotificationRouter.shared.openSession, initial: true) { openLinked() }
         .onChange(of: model.cards.map(\.id)) { openLinked() }
         .environment(\.gsamClient, session.client)
     }
@@ -123,10 +126,19 @@ struct ProjectsListView: View {
         }
     }
 
+    /// A project a link opened, and the session in it to open; another session is another page.
+    private struct Linked: Hashable {
+        var project: WSLink<WSProject>
+        var session: SessionLink?
+    }
+
     private func openLinked() {
-        guard let link = model.takeLinkedProject() else { return }
-        // Side by side, a linked project opens in the detail column.
-        if let selection { selection.wrappedValue = .project(link) } else { linked = link }
+        if let (project, session) = model.takeLinkedSession() {
+            linked = Linked(project: project, session: session)
+        } else if let link = model.takeLinkedProject() {
+            // Side by side, a linked project opens in the detail column.
+            if let selection { selection.wrappedValue = .project(link) } else { linked = Linked(project: link) }
+        }
     }
 
     private func rows(_ cards: [ProjectCard]) -> some View {

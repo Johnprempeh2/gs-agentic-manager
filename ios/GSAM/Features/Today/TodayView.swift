@@ -35,12 +35,15 @@ struct TodayView: View {
     @State private var day: YourDayModel?
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
-    @State private var showsSearch = false
-    /// Typed in when search opens (the demo's "deck").
-    @State private var searchQuery = ""
+    /// Search, open with what is typed in it first (the demo's "deck").
+    @State private var search: TypedRequest?
     /// "Get started", for a brand-new company.
     @State private var firstRun: FirstRunModel?
     @State private var showsNewProject = false
+    /// John's open focus sessions ("Pick up where you left off"); made on first load, not in init.
+    @State private var pickUp: PickUpModel?
+    /// New focus session, open with what is typed in it first (the demo's goal).
+    @State private var newSession: TypedRequest?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -62,6 +65,7 @@ struct TodayView: View {
                     BriefingCard(session: session, agents: agents)
                     // What needs a thumb first, above everything else.
                     decideNext
+                    pickUpCard
                     MeetingsCard(session: session, agents: agents)
                     yourDay
                     yourTasks
@@ -108,7 +112,7 @@ struct TodayView: View {
                     .accessibilityLabel(tasksBadge > 0 ? "Tasks, \(tasksBadge) need you" : "Tasks")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsSearch = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                    Button { search = TypedRequest() } label: { Label("Search", systemImage: "magnifyingglass") }
                         .accessibilityHint("Searches tasks, agents, chats and clients")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -119,8 +123,9 @@ struct TodayView: View {
             .fullScreenCover(isPresented: $week.isPresented) {
                 WeekRecapView(session: session, messages: messages, onSessionEnded: onSessionEnded)
             }
-            .fullScreenCover(isPresented: $showsSearch) {
-                SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded, query: searchQuery)
+            .fullScreenCover(item: $search) { request in
+                SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded,
+                           query: request.text, sessions: pickUp?.all ?? [])
             }
             .fullScreenCover(isPresented: $showsTeamLive) {
                 TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
@@ -153,6 +158,14 @@ struct TodayView: View {
                 Task { await decisions.load() }
             }
             .reviewToast($toast)
+            .sheet(item: $newSession) { request in
+                NewSessionSheet(session: session, preferredProjectId: pickUp?.shown.first?.project.id, text: request.text,
+                                onSessionEnded: onSessionEnded) { link in
+                    newSession = nil
+                    openSession(link)
+                    if let pickUp { Task { await pickUp.load() } }
+                }
+            }
             .sheet(isPresented: $showsNewProject, onDismiss: reloadFirstRun) {
                 NewProjectSheet(session: session) { _ in showsNewProject = false }
             }
@@ -186,13 +199,17 @@ struct TodayView: View {
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
             if DemoMode.opensOrgChart || DemoMode.opensAgents, path.isEmpty { DemoMode.opensAgents = false; path.append(TodayRoute.agents) }
-            if let query = DemoMode.opensSearch { DemoMode.opensSearch = nil; searchQuery = query; showsSearch = true }
             if DemoMode.opensTeamLive { DemoMode.opensTeamLive = false; showsTeamLive = true }
             if DemoMode.opensWeek { DemoMode.opensWeek = false; week.isPresented = true }
             if DemoMode.opensAgentProfile { DemoMode.opensAgentProfile = false; link = .agent(prefix: nil, id: "ag1") }
             if DemoMode.opensReview { DemoMode.opensReview = false; link = .deliverable(prefix: "GRE", id: "w8") }
             #endif
             await loadAll()
+            #if DEBUG
+            // After the load, as a person would: Search has the sessions, New session the latest one's project.
+            if let query = DemoMode.opensSearch { DemoMode.opensSearch = nil; search = TypedRequest(text: query) }
+            if let goal = DemoMode.opensNewSession { DemoMode.opensNewSession = nil; newSession = TypedRequest(text: goal) }
+            #endif
         }
         .sensoryFeedback(.success, trigger: decided)
         #if DEBUG
@@ -220,7 +237,10 @@ struct TodayView: View {
         let firstRun = firstRun ?? FirstRunModel(session: session)
         self.firstRun = firstRun
         async let g: Void = firstRun.load(force: force)
-        _ = await (a, b, c, d, e, f, g)
+        let pickUp = pickUp ?? PickUpModel(session: session, onSessionEnded: onSessionEnded)
+        self.pickUp = pickUp
+        async let h: Void = load(pickUp)
+        _ = await (a, b, c, d, e, f, g, h)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
@@ -245,6 +265,32 @@ struct TodayView: View {
     private func reloadFirstRun() {
         guard let firstRun, firstRun.phase != .hidden else { return }
         Task { await firstRun.load() }
+    }
+
+    // MARK: Pick up where you left off
+
+    /// John's latest open focus sessions; nothing at all when he has none.
+    @ViewBuilder
+    private var pickUpCard: some View {
+        if let pickUp, !pickUp.shown.isEmpty {
+            PickUpCard(model: pickUp, leadName: leadName) { row in
+                pickUp.markRead(row.id)
+                openSession(SessionLink(task: row.session.task))
+            } newSession: {
+                newSession = TypedRequest()
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func leadName(_ task: TaskItem) -> String {
+        guard case let .loaded(rows) = agents.state, let id = task.assigneeAgentId else { return "The lead" }
+        return rows.first { $0.agent.id == id }?.agent.name ?? "The lead"
+    }
+
+    /// A session opens inside Projects, on its project (HomeView switches tabs).
+    private func openSession(_ link: SessionLink) {
+        NotificationRouter.shared.openSession = link
     }
 
     // MARK: Your day
@@ -711,6 +757,12 @@ struct TodayView: View {
 }
 
 struct FocusedDecision: Identifiable { let id: String }
+
+/// A sheet asked for (Search, New focus session), with what goes in its field.
+struct TypedRequest: Identifiable {
+    let id = UUID()
+    var text = ""
+}
 
 enum TodayRoute: Hashable {
     case agents

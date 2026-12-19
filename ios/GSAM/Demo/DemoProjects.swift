@@ -51,7 +51,7 @@ enum DemoProjects {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    private static var projects: String {
+    static var projects: String {
         func project(_ id: String, _ name: String, _ description: String, status: String, started: Int, due: Int?, done: Int, of total: Int,
                      lead: String, color: String) -> String {
             let target = due.map { #""targetDate":"\#(day($0))","# } ?? ""
