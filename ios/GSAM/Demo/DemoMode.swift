@@ -34,6 +34,8 @@ import UserNotifications
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
 /// `projectslist`, `project` and `taskmap` are Projects: the list, Innovation Day, and its task map on what holds it up (a standalone host).
+/// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
+/// `focussession` opens the opening-deck session with its thread and two deliverables.
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
@@ -47,7 +49,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, focusproject, focussession, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder
     }
 
     /// The chat screen opens the first conversation once Messages loads.

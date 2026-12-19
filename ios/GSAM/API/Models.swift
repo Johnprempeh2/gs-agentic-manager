@@ -361,7 +361,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let executionRunId: String?
     let updatedAt: Date
     let lastActivityAt: Date?
-    let isUnreadForMe: Bool?
+    var isUnreadForMe: Bool?
     /// When it was marked done; nil on servers that leave it out.
     var completedAt: Date? = nil
     /// A plan action's deadline, "YYYY-MM-DD"; most tasks have none.
@@ -369,6 +369,9 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Its project and parent task; the compact list sends both.
     var projectId: String? = nil
     var parentId: String? = nil
+    /// Who made it and how: a focus session is a top-level task John made himself.
+    var createdByUserId: String? = nil
+    var originKind: String? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
 }

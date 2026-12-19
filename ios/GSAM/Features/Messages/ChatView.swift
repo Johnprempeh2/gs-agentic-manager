@@ -190,7 +190,7 @@ struct ChatView: View {
                 }
                 .accessibilityLabel("Find in chat")
             }
-            if model.conversation.kind == .agent, !isTask {
+            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
                 ToolbarItem(placement: .topBarTrailing) {
                     VoiceCallButton(session: model.session, conversation: model.conversation)
                 }
@@ -427,6 +427,10 @@ struct ChatView: View {
 
     private var headerSubtitle: String {
         if isTask { return model.conversation.isWorking ? "Task · being worked on" : "Task" }
+        if model.conversation.isFocus {
+            let lead = model.conversation.agentId.flatMap { model.conversation.names[$0] } ?? "the lead"
+            return model.conversation.isWorking ? "\(lead) is working…" : "Focus session with \(lead)"
+        }
         let what: String = switch model.conversation.kind {
         case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
         case .direct: "Direct message"

@@ -106,7 +106,7 @@ final class ChatModel {
     /// An agent chat's live dot and current task, from the team rows Team live
     /// draws (agents from `AgentsStore`, the same open-tasks GET, shared while in flight).
     func refreshAgent() async {
-        guard conversation.kind == .agent, !conversation.id.hasPrefix("task:"),
+        guard conversation.kind == .agent, !conversation.id.hasPrefix("task:"), !conversation.isFocus,
               let agentId = conversation.agentId, !agentFreshness.isFresh() else { return }
         agentFreshness.mark()
         guard let rows = try? await AgentsModel.rows(
