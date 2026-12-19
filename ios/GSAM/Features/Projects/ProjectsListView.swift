@@ -241,14 +241,14 @@ struct ProjectRowView: View {
 
     var body: some View {
         let project = card.project
-        HStack(alignment: .top, spacing: 14) {
+        GSAdaptiveStack(horizontal: .top, spacing: 14) {
             ProjectTile(project: project)
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(project.name)
                         .font(GS.font(size: 16, .bold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
-                        .lineLimit(2)
+                        .gsLineLimit(2)
                     if card.isStarred {
                         Image(systemName: "pin.fill")
                             .font(.caption2.weight(.bold))
@@ -258,7 +258,7 @@ struct ProjectRowView: View {
                     Spacer(minLength: 0)
                     if !card.working.isEmpty { AvatarStack(agents: card.working) }
                 }
-                HStack(spacing: 6) {
+                GSAdaptiveStack(spacing: 6) {
                     if let health = card.health() { health.pill }
                     if card.blocked > 0 {
                         WSPill(text: "\(card.blocked) blocked", symbol: "hand.raised.fill", color: GS.status("blocked"))
@@ -268,7 +268,7 @@ struct ProjectRowView: View {
                 Text(caption)
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2)
+                    .gsLineLimit(2)
             }
         }
         .padding(.vertical, 2)

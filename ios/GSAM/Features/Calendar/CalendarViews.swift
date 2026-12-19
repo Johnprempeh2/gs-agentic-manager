@@ -42,6 +42,7 @@ struct TimelineGrid: View {
     let open: (CalendarEntry) -> Void
     @ScaledMetric(relativeTo: .body) private var hourHeight: CGFloat = 52
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 46
+    @ScaledMetric(relativeTo: .subheadline) private var dayCircle: CGFloat = 30
 
     private var calendar: Calendar { model.calendar }
     private var isWeek: Bool { days.count > 1 }
@@ -51,7 +52,7 @@ struct TimelineGrid: View {
             if isWeek { weekHeader }
             allDayRow
             Divider().overlay(GS.border)
-                        ScrollViewReader { proxy in
+            ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
                         hourLines
@@ -96,7 +97,7 @@ struct TimelineGrid: View {
                             .font(GS.font(.subheadline, today || selected ? .bold : .medium))
                             .monospacedDigit()
                             .foregroundStyle(today ? GS.primaryForeground : GS.foreground)
-                            .frame(width: 30, height: 30)
+                            .frame(width: dayCircle, height: dayCircle)
                             .background(Circle().fill(today ? GS.primary : selected ? GS.muted : Color.clear))
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -104,7 +105,9 @@ struct TimelineGrid: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .accessibilityValue(Spoken.count(model.entries(on: day).count, "event"))
                 .accessibilityHint("Opens the day")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(.trailing, 8)
@@ -134,6 +137,7 @@ struct TimelineGrid: View {
                             Text("+\(entries.count - (isWeek ? 2 : 4))")
                                 .font(GS.font(.caption2, .semibold))
                                 .foregroundStyle(GS.mutedForeground)
+                                .accessibilityLabel("\(entries.count - (isWeek ? 2 : 4)) more")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -320,12 +324,14 @@ struct MonthView: View {
                     .accessibilityHidden(true)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
                         ForEach(grid, id: \.self) { day in
-                            cell(day, inMonth: calendar.component(.month, from: day) == month)
+                            MonthCell(day: day, inMonth: calendar.component(.month, from: day) == month, model: model, select: select)
                         }
                     }
                 }
                 .padding(10)
                 .gsGlass(cornerRadius: 22)
+                // Seven columns cannot hold the accessibility sizes; the day's list below keeps growing.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.horizontal, 16)
 
                 DayList(day: model.selected, model: model, open: open)
@@ -336,7 +342,17 @@ struct MonthView: View {
         .scrollIndicators(.hidden)
     }
 
-    private func cell(_ day: Date, inMonth: Bool) -> some View {
+}
+
+/// A day in the month grid. Its own view, so its scaled circle reads the grid's capped text size.
+private struct MonthCell: View {
+    let day: Date
+    let inMonth: Bool
+    let model: CalendarModel
+    let select: (Date) -> Void
+    @ScaledMetric(relativeTo: .callout) private var dayCircle: CGFloat = 34
+
+    var body: some View {
         let calendar = model.calendar
         let selected = calendar.isDate(day, inSameDayAs: model.selected)
         let today = calendar.isDateInToday(day)
@@ -346,8 +362,9 @@ struct MonthView: View {
                 Text(day.formatted(.dateTime.day()))
                     .font(GS.font(.callout, today || selected ? .bold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(selected ? GS.primaryForeground : today ? GS.primary : inMonth ? GS.foreground : GS.mutedForeground.opacity(0.6))
-                    .frame(width: 34, height: 34)
+                    // Other months' days in muted ink, not faded: at 60% they fell to 2.7:1.
+                    .foregroundStyle(selected ? GS.primaryForeground : today ? GS.primary : inMonth ? GS.foreground : GS.mutedForeground)
+                    .frame(width: dayCircle, height: dayCircle)
                     .background(Circle().fill(selected ? GS.primary : Color.clear))
                 HStack(spacing: 2) {
                     ForEach(entries.prefix(3)) { entry in
@@ -361,7 +378,7 @@ struct MonthView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-        .accessibilityValue(entries.isEmpty ? "No events" : "\(entries.count) \(entries.count == 1 ? "event" : "events")")
+        .accessibilityValue(entries.isEmpty ? "No events" : Spoken.count(entries.count, "event"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -404,11 +421,36 @@ struct DayList: View {
 struct EntryRow: View {
     let entry: CalendarEntry
     let model: CalendarModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let color = EntryStyle.color(entry, model: model)
-        HStack(spacing: 12) {
-            VStack(alignment: .trailing, spacing: 2) {
+        // At the accessibility sizes the time goes above, so the title has the width.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                time(alignment: .leading)
+                HStack(spacing: 12) { bar; titles }
+            }
+            .modifier(EntryRowCard(entry: entry))
+        } else {
+            HStack(spacing: 12) {
+                time(alignment: .trailing).frame(minWidth: 54, alignment: .trailing)
+                bar
+                titles
+                Spacer(minLength: 0)
+                if entry.meeting?.meetingLink != nil {
+                    Image(systemName: "video.fill").font(.caption).foregroundStyle(GS.primary).accessibilityHidden(true)
+                }
+            }
+            .modifier(EntryRowCard(entry: entry))
+        }
+    }
+
+    private var bar: some View {
+        RoundedRectangle(cornerRadius: 2).fill(EntryStyle.color(entry, model: model)).frame(width: 4)
+    }
+
+    private func time(alignment: HorizontalAlignment) -> some View {
+            VStack(alignment: alignment, spacing: 2) {
                 if entry.isAllDay || entry.kind == .task {
                     Text(entry.kind == .task ? "Due" : "All day")
                 } else {
@@ -421,31 +463,24 @@ struct EntryRow: View {
             .font(GS.font(.caption, .semibold))
             .monospacedDigit()
             .foregroundStyle(GS.foreground)
-            .frame(minWidth: 54, alignment: .trailing)
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4)
+    }
+
+    private var titles: some View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     if entry.isGSAM { Image(systemName: entry.symbol).foregroundStyle(GS.primary) }
                     Text(entry.title)
                         .strikethrough(entry.item?.closed == true)
-                        .lineLimit(2)
+                        .gsLineLimit(2)
                 }
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.foreground)
                 Text(subtitle)
                     .font(GS.font(.caption))
                     .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(1)
+                    .gsLineLimit(1)
             }
-            Spacer(minLength: 0)
-            if entry.meeting?.meetingLink != nil {
-                Image(systemName: "video.fill").font(.caption).foregroundStyle(GS.primary).accessibilityHidden(true)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(entry.isGSAM ? GS.limeWash : GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
-        .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var subtitle: String {
@@ -453,6 +488,18 @@ struct EntryRow: View {
             return [entry.kindLabel, entry.item?.identifier, entry.item?.agentName].compactMap { $0 }.joined(separator: " · ")
         }
         return [EntryStyle.calendarName(entry, model: model), entry.meeting?.place].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private struct EntryRowCard: ViewModifier {
+    let entry: CalendarEntry
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(entry.isGSAM ? GS.limeWash : GS.card))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
+            .contentShape(Rectangle())
     }
 }
 

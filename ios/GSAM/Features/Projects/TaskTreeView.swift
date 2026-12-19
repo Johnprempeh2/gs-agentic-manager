@@ -73,6 +73,7 @@ struct TaskTreeView: View {
     /// The summary folded to one line; kept for the session.
     @State private var collapsed = TaskMapSummary.collapsedThisSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let pins = TaskPins.shared
 
     init(source: TaskMapSource, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -80,7 +81,8 @@ struct TaskTreeView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: TaskTreeModel(source: source, session: session, onSessionEnded: onSessionEnded))
-        _outline = State(initialValue: UIAccessibility.isVoiceOverRunning)
+        // The outline for VoiceOver and the largest text sizes: map cards are fixed-size.
+        _outline = State(initialValue: UIAccessibility.isVoiceOverRunning || UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory)
     }
 
     var body: some View {
@@ -103,7 +105,7 @@ struct TaskTreeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    withAnimation(.snappy) { outline.toggle() }
+                    withAnimation(reduceMotion ? nil : .snappy) { outline.toggle() }
                 } label: {
                     Label(outline ? "Map" : "Outline", systemImage: outline ? "point.3.connected.trianglepath.dotted" : "list.bullet.indent")
                 }
@@ -121,25 +123,36 @@ struct TaskTreeView: View {
         let visible = map.visibleChildren(showFinished: showFinished)
         let path = map.criticalPath
         let hold = map.holdUp
-        TaskMapSummary(title: source.title, map: map, hold: hold, agentNames: model.agentNames, me: session.account.userId,
-                       showFinished: $showFinished, collapsed: collapsed, onCollapse: setCollapsed) { id in
+        let empty = map.nodes.count <= (map.isProjectRoot ? 1 : 0)
+        let summary = TaskMapSummary(title: source.title, map: map, hold: hold, agentNames: model.agentNames, me: session.account.userId,
+                                     showFinished: $showFinished, collapsed: collapsed, onCollapse: setCollapsed) { id in
             if let hold, hold.isOutside, id == hold.holderId { opened = model.row(id) ?? outsideRow(map, id) }
             else if outline { opened = model.row(id) }
             else { focus = TaskMapFocus(id: id) }
         }
-        if map.nodes.count <= (map.isProjectRoot ? 1 : 0) {
+        if empty {
+            summary
             GSEmptyState(title: "No tasks in this project", symbol: "checklist", message: "Once the lead plans the work, the map shows how it fits together.")
                 .frame(maxHeight: .infinity)
         } else if outline {
+            // The summary scrolls with the outline, so large text never pushes the list off screen.
             TaskMapOutline(map: map, children: visible.children, hidden: visible.hidden, path: Set(path), agents: model.agents,
-                           companyId: source.company.id, pins: pins) { opened = model.row($0) }
+                           companyId: source.company.id, pins: pins, header: summary) { opened = model.row($0) }
                 .gsTransition(.opacity)
+        } else if typeSize.isAccessibilitySize {
+            ScrollView { summary }.frame(maxHeight: 320)
+            canvas(map, visible: visible, path: path)
         } else {
+            summary
+            canvas(map, visible: visible, path: path)
+        }
+    }
+
+    private func canvas(_ map: TaskMap, visible: (children: [String: [String]], hidden: [String: Int]), path: [String]) -> some View {
             TaskMapCanvas(map: map, children: visible.children, hidden: visible.hidden, path: path, agents: model.agents,
                           companyId: source.company.id, pins: pins, focus: focus, onInteract: { if !collapsed { setCollapsed(true) } }) { opened = model.row($0) }
                 .gsTransition(.opacity)
                 .sensoryFeedback(.selection, trigger: focus)
-        }
     }
 
     /// Folds or unfolds the summary; no animation under Reduce Motion.
@@ -177,6 +190,7 @@ private struct TaskMapSummary: View {
 
     /// Folded or not, for as long as the app runs.
     nonisolated(unsafe) static var collapsedThisSession = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if collapsed { line } else { full }
@@ -186,7 +200,7 @@ private struct TaskMapSummary: View {
     /// unfolds the summary; the red count jumps to what holds it up.
     private var line: some View {
         let progress = map.progress
-        return HStack(spacing: 10) {
+        return GSAdaptiveStack(spacing: 10) {
             Button { onCollapse(false) } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -201,16 +215,18 @@ private struct TaskMapSummary: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(progress.done) of \(progress.total) done")
+            .accessibilityLabel(Spoken.progress(progress))
             .accessibilityHint("Shows the summary")
             if progress.blocked > 0, let hold {
                 Button { onJump(hold.holderId) } label: {
                     Label("\(progress.blocked) blocked", systemImage: "hand.raised.fill")
                         .font(GS.font(.subheadline, .bold))
                         .foregroundStyle(GS.status("blocked"))
+                        .fixedSize()
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
-                        .background(Capsule().fill(GS.status("blocked").opacity(0.12)))
+                        // 0.07: red text on a stronger wash falls under 4.5:1.
+                        .background(Capsule().fill(GS.status("blocked").opacity(0.07)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows what is holding this up")
@@ -224,6 +240,7 @@ private struct TaskMapSummary: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Show the summary")
+            .accessibilityInputLabels(["Show the summary", "Unfold"])
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
@@ -249,10 +266,11 @@ private struct TaskMapSummary: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Fold the summary")
+                .accessibilityInputLabels(["Fold the summary", "Fold"])
             }
             TaskProgressSummary(progress: map.progress)
             if let hold { holdCard(hold) }
-            Toggle(isOn: $showFinished.animation(.snappy)) {
+            Toggle(isOn: $showFinished.animation(reduceMotion ? nil : .snappy)) {
                 Text("Show finished work").font(GS.font(.subheadline, .medium)).foregroundStyle(GS.foreground)
             }
             .tint(GS.primary)
@@ -276,10 +294,12 @@ private struct TaskMapSummary: View {
                     .foregroundStyle(GS.status("blocked"))
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(GS.status("blocked").opacity(0.14)))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("What is holding this up")
                         .font(GS.font(.caption, .bold))
                         .foregroundStyle(GS.status("blocked"))
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(sentence(blocked: blocked, holder: holder, same: hold.blockedId == hold.holderId))
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
@@ -289,7 +309,7 @@ private struct TaskMapSummary: View {
                         Text("Waiting on \(who)" + (action.map { ": \($0)" } ?? ""))
                             .font(GS.font(.caption))
                             .foregroundStyle(GS.mutedForeground)
-                            .lineLimit(2)
+                            .gsLineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
@@ -297,6 +317,7 @@ private struct TaskMapSummary: View {
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.top, 8)
+                    .accessibilityHidden(true)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.status("blocked").opacity(0.07)))
@@ -440,7 +461,9 @@ private struct TaskMapCanvas: View {
     private func card(_ node: TaskMap.Node, detailed: Bool, onPath: Bool) -> some View {
         let isRoot = node.id == map.rootId
         let pinned = pins.isPinned(node.id, in: companyId)
-        let label = TaskMapCard.label(node, agent: node.agentId.flatMap { agents[$0]?.name }, kids: children[node.id]?.count ?? 0, onPath: onPath, pinned: pinned)
+        let label = isRoot && map.isProjectRoot
+            ? "Project, \(node.title), \(Spoken.progress(map.progress))"
+            : node.spokenLabel(agent: node.agentId.flatMap { agents[$0]?.name }, kids: children[node.id]?.count ?? 0, onPath: onPath, pinned: pinned)
         if detailed {
             Button { if !(isRoot && map.isProjectRoot) { onOpen(node.id) } } label: {
                 TaskMapCard(node: node, agent: node.agentId.flatMap { agents[$0] }, isProjectRoot: isRoot && map.isProjectRoot,
@@ -635,7 +658,7 @@ private struct TaskMapCard: View {
                         .font(.custom(GS.Weight.bold.rawValue, fixedSize: 10))
                         .foregroundStyle(GS.status("blocked"))
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(GS.status("blocked").opacity(0.14)))
+                        .background(Capsule().fill(GS.status("blocked").opacity(0.07)))
                 } else if hiddenDone > 0 {
                     Text("+\(hiddenDone) done").font(.custom(GS.Weight.medium.rawValue, fixedSize: 10)).foregroundStyle(GS.status("done"))
                 }
@@ -665,14 +688,7 @@ private struct TaskMapCard: View {
         return GS.border
     }
 
-    static func label(_ node: TaskMap.Node, agent: String?, kids: Int, onPath: Bool, pinned: Bool) -> String {
-        var parts = [node.identifier, node.title, TaskItem.statusLabel(node.status)].compactMap { $0 }
-        if let agent { parts.append("\(agent) has it") }
-        if kids > 0 { parts.append("\(kids) sub-task\(kids == 1 ? "" : "s")") }
-        if onPath { parts.append("on the critical path") }
-        if pinned { parts.append("pinned") }
-        return parts.joined(separator: ", ")
-    }
+
 }
 
 /// A branch, summarised at screen size while the map is too small to read.
@@ -715,7 +731,7 @@ private struct TaskMapBranchBadge: View {
 // MARK: Outline
 
 /// The same tree as a nested list: each task indented under its parent.
-private struct TaskMapOutline: View {
+private struct TaskMapOutline<Header: View>: View {
     let map: TaskMap
     let children: [String: [String]]
     let hidden: [String: Int]
@@ -723,6 +739,7 @@ private struct TaskMapOutline: View {
     let agents: [String: Agent]
     let companyId: String
     let pins: TaskPins
+    let header: Header
     let onOpen: (String) -> Void
 
     private var rows: [(id: String, depth: Int)] {
@@ -736,7 +753,12 @@ private struct TaskMapOutline: View {
     }
 
     var body: some View {
-        List(rows, id: \.id) { row in
+        List {
+            header
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+            ForEach(rows, id: \.id) { row in
             if let node = map.nodes[row.id] {
                 let isProject = map.isProjectRoot && row.id == map.rootId
                 let pinned = pins.isPinned(row.id, in: companyId)
@@ -770,10 +792,13 @@ private struct TaskMapOutline: View {
                         Button { pins.toggle(row.id, in: companyId) } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
                     }
                 }
-                .accessibilityLabel(TaskMapCard.label(node, agent: node.agentId.flatMap { agents[$0]?.name }, kids: children[row.id]?.count ?? 0,
-                                                      onPath: path.contains(row.id) && !isProject, pinned: pinned)
+                .accessibilityLabel((isProject ? "Project, \(node.title), \(Spoken.progress(map.progress))"
+                    : node.spokenLabel(agent: node.agentId.flatMap { agents[$0]?.name }, kids: children[row.id]?.count ?? 0,
+                                       onPath: path.contains(row.id), pinned: pinned))
                     + (row.depth > 0 ? ", level \(row.depth)" : ""))
+                .accessibilityRemoveTraits(isProject ? .isButton : [])
                 .listRowBackground(GS.background)
+            }
             }
         }
         .listStyle(.plain)

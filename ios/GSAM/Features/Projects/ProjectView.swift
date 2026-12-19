@@ -126,6 +126,7 @@ struct ProjectView: View {
     /// A task whose own map is open.
     @State private var mapTask: TaskRow?
     private let pins = TaskPins.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(link: WSLink<WSProject>, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.link = link
@@ -157,7 +158,7 @@ struct ProjectView: View {
         .navigationDestination(item: $mapTask) { row in
             TaskTreeView(source: .task(company: row.company, id: row.id, title: row.task.title), session: session, onSessionEnded: onSessionEnded)
         }
-        .animation(.snappy, value: model.rows.map(\.task.status))
+        .animation(reduceMotion ? nil : .snappy, value: model.rows.map(\.task.status))
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -170,14 +171,14 @@ struct ProjectView: View {
     private var header: some View {
         let progress = model.progress
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
+            GSAdaptiveStack(horizontal: .top, spacing: 12) {
                 ProjectTile(project: project, size: 52)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(project.name)
                         .font(GS.font(.title2, .bold))
                         .foregroundStyle(GS.foreground)
                         .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 6) {
+                    GSAdaptiveStack(spacing: 6) {
                         if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
                         WSPill(text: project.statusParts.label, symbol: project.statusParts.symbol, color: project.statusParts.color)
                     }
@@ -187,10 +188,11 @@ struct ProjectView: View {
                 Text(description)
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.foreground)
-                    .lineLimit(5)
+                    .gsLineLimit(5)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             TaskProgressSummary(progress: progress)
-            HStack(spacing: 16) {
+            GSAdaptiveStack(spacing: 16) {
                 if let lead = model.lead {
                     HStack(spacing: 8) {
                         Avatar(name: lead.name, imagePath: lead.avatarPath, size: 28)
@@ -228,15 +230,16 @@ struct ProjectView: View {
                 .font(.system(size: 22, weight: .semibold))
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(GS.primaryForeground.opacity(0.14)))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Task map").font(GS.font(.headline, .bold))
                 Text("How every task leads to the finish, and what holds it up")
                     .font(GS.font(.caption))
                     .opacity(0.85)
-                    .lineLimit(2)
+                    .gsLineLimit(2)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote.weight(.bold))
+            Image(systemName: "chevron.right").font(.footnote.weight(.bold)).accessibilityHidden(true)
         }
         .foregroundStyle(GS.primaryForeground)
         .padding(14)
@@ -319,7 +322,7 @@ struct ProjectView: View {
                     } header: {
                         if isDone {
                             Button {
-                                withAnimation(.snappy) { showsDone.toggle() }
+                                withAnimation(reduceMotion ? nil : .snappy) { showsDone.toggle() }
                             } label: {
                                 HStack {
                                     WSSectionHeader(title: "\(TaskItem.statusLabel(group.status)) · \(group.rows.count)")
@@ -330,6 +333,11 @@ struct ProjectView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(TaskItem.statusLabel(group.status)), \(Spoken.count(group.rows.count, "task"))")
+                            .accessibilityValue(showsDone ? "Shown" : "Hidden")
+                            .accessibilityHint(showsDone ? "Hides them" : "Shows them")
+                            .accessibilityAddTraits([.isHeader, .isButton])
                         } else {
                             WSSectionHeader(title: "\(TaskItem.statusLabel(group.status)) · \(group.rows.count)")
                         }
@@ -430,7 +438,7 @@ struct TaskProgressSummary: View {
             .frame(height: 8)
             .background(Capsule().fill(GS.mutedForeground.opacity(0.15)))
             .animation(.smooth, value: progress)
-            HStack(spacing: 12) {
+            GSAdaptiveStack(spacing: 12) {
                 ForEach(parts.filter { $0.count > 0 }, id: \.label) { part in
                     HStack(spacing: 4) {
                         Circle().fill(part.color).frame(width: 7, height: 7)
@@ -442,7 +450,6 @@ struct TaskProgressSummary: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(progress.total == 0 ? "No tasks yet"
-            : "\(progress.done) of \(progress.total) done. " + parts.filter { $0.count > 0 }.map { "\($0.count) \($0.label.lowercased())" }.joined(separator: ", "))
+        .accessibilityLabel(Spoken.progress(progress))
     }
 }

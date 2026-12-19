@@ -145,7 +145,8 @@ struct WSPill: View {
         .foregroundStyle(color)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Capsule().fill(color.opacity(0.14)))
+        // 0.07: status text on a stronger wash falls under 4.5:1 on the stone background.
+        .background(Capsule().fill(color.opacity(0.07)))
         .overlay(Capsule().strokeBorder(color.opacity(0.45)))
         .fixedSize()
     }

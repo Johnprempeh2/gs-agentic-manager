@@ -107,12 +107,12 @@ struct TaskDeliverableButton: View {
                 Text(item.title)
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.foreground)
-                    .lineLimit(2)
+                    .gsLineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(subtitle)
                     .font(GS.font(.caption))
                     .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2)
+                    .gsLineLimit(2)
             }
             Spacer(minLength: 0)
             if opening {

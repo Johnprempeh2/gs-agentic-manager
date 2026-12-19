@@ -47,7 +47,7 @@ struct FirstRunCard: View {
             }
             Spacer(minLength: 4)
             Menu {
-                Button("Dismiss", systemImage: "xmark") { withAnimation { model.dismiss() } }
+                Button("Dismiss", systemImage: "xmark") { withAnimation(reduceMotion ? nil : .default) { model.dismiss() } }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -58,6 +58,7 @@ struct FirstRunCard: View {
             .padding(.top, -10)
             .padding(.trailing, -10)
             .accessibilityLabel("More for Get started")
+            .accessibilityInputLabels(["More", "More for Get started"])
         }
     }
 
@@ -118,6 +119,8 @@ struct FirstRunCard: View {
         .allowsHitTesting(!done)
         .accessibilityElement(children: .combine)
         .accessibilityValue(done ? "Done" : "Not done")
+        // A done step does nothing: not announced as a button.
+        .accessibilityRemoveTraits(done ? .isButton : [])
         .accessibilityHint(done ? "" : step.action(liveAgents: agents) == .hireAgent ? "Opens on the web" : "Opens it")
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Words VoiceOver reads, built from what the screen shows.
 enum Spoken {
@@ -35,4 +36,65 @@ extension DecisionCard {
         }
         return parts.joined(separator: ". ")
     }
+}
+
+extension Spoken {
+    /// "1 event", "3 events": a count with its noun, singular for one.
+    static func count(_ n: Int, _ noun: String, plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? noun : plural ?? noun + "s")"
+    }
+
+    /// "7 of 17 done. 5 in progress, 3 blocked, 2 not started": a progress bar or ring read out.
+    static func progress(_ progress: TaskMap.Progress) -> String {
+        guard progress.total > 0 else { return "No tasks yet" }
+        let parts = [(progress.done, "done"), (progress.active, "in progress"), (progress.blocked, "blocked"), (progress.notStarted, "not started")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return "\(progress.done) of \(progress.total) done. " + parts.joined(separator: ", ")
+    }
+}
+
+extension TaskMap.Node {
+    /// A task map card read out: key, title, status, owner, what it waits on.
+    /// "GRE-12, Book the venue, Blocked, Everest has it, waiting on 2 tasks, on the critical path".
+    func spokenLabel(agent: String?, kids: Int = 0, onPath: Bool = false, pinned: Bool = false) -> String {
+        var parts = [identifier, title, TaskItem.statusLabel(status)].compactMap { $0 }
+        if let agent { parts.append("\(agent) has it") }
+        else if userId != nil { parts.append("a person has it") }
+        else { parts.append("no one has it yet") }
+        if !isFinished, !blockedBy.isEmpty { parts.append("waiting on \(Spoken.count(blockedBy.count, "task"))") }
+        if kids > 0 { parts.append(Spoken.count(kids, "sub-task")) }
+        if onPath { parts.append("on the critical path") }
+        if pinned { parts.append("pinned") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A row at normal text sizes; a column at the accessibility sizes, so
+/// nothing is squeezed or cut at the largest text.
+struct GSAdaptiveStack<Content: View>: View {
+    var horizontal: VerticalAlignment = .center
+    var vertical: HorizontalAlignment = .leading
+    var spacing: CGFloat? = nil
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: vertical, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: horizontal, spacing: spacing))
+        layout { content }
+    }
+}
+
+private struct GSLineLimit: ViewModifier {
+    let lines: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+    func body(content: Content) -> some View {
+        content.lineLimit(typeSize.isAccessibilitySize ? nil : lines)
+    }
+}
+
+extension View {
+    /// `.lineLimit(_:)` that lifts at the accessibility text sizes, so the words wrap instead of being cut.
+    func gsLineLimit(_ lines: Int) -> some View { modifier(GSLineLimit(lines: lines)) }
 }
