@@ -31,6 +31,8 @@ struct GSAMApp: App {
                     HTMLFileViewer(page: DemoFiles.htmlPage)
                 } else if DemoMode.fromLaunchArguments()?.screen == .chatactions {
                     DemoChatActions.Host(store: store)
+                } else if let screen = DemoMode.fromLaunchArguments()?.screen, DemoProjects.isMine(screen) {
+                    DemoProjects.Host(store: store, screen: screen)
                 } else {
                     RootView(store: store, startTab: startTab)
                         .modifier(DemoQuestions.Presenter(store: store))
