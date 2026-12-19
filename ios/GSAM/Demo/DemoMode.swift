@@ -28,10 +28,12 @@ import UIKit
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
+/// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
+/// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, calendar
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -85,6 +87,8 @@ struct DemoMode {
     nonisolated(unsafe) static var timelineDemo = false
     /// Today's meetings card reads a sample calendar.
     nonisolated(unsafe) static var meetingsDemo = false
+    /// The Calendar tab reads sample calendars, never EventKit.
+    nonisolated(unsafe) static var calendarDemo = false
     /// Catch me up uses the fake summariser, so it shows without Apple Intelligence.
     nonisolated(unsafe) static var catchUpDemo = false
     /// The first decision opens and explains itself.
@@ -104,14 +108,23 @@ struct DemoMode {
         return DemoMode(screen: screen)
     }
 
+    /// Tasks is not a tab: these screens open it over Today.
+    var link: DeepLink? {
+        switch screen {
+        case .blocked, .tasks, .board: .tasks
+        case .newTask: .newTask
+        case .inbox: .inbox
+        default: nil
+        }
+    }
+
     var tab: HomeView.Tab {
         switch screen {
-        case .blocked: .tasks
         case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
-        case .tasks, .board, .newTask: .tasks
+        case .calendar: .calendar
+        case .blocked, .tasks, .board, .newTask, .inbox: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
-        case .inbox: .inbox
         default: .messages
         }
     }
@@ -163,7 +176,12 @@ struct DemoMode {
         UserDefaults.standard.set(screen != .tour && screen != .tourLast, forKey: Tour.seenKey)
         Self.opensWorkspace = screen == .timeline ? .projects : WorkspaceDestination(rawValue: screen.rawValue)
         Self.timelineDemo = screen == .timeline
-        Self.meetingsDemo = screen == .meetings
+        Self.meetingsDemo = screen == .meetings || screen == .calendar
+        Self.calendarDemo = screen == .calendar
+        // `-GSAMCalendarMode month` picks the view; week otherwise.
+        if screen == .calendar { UserDefaults.standard.set(UserDefaults.standard.string(forKey: "GSAMCalendarMode") ?? CalendarMode.week.rawValue, forKey: CalendarModel.modeKey) }
+        UserDefaults.standard.removeObject(forKey: CalendarModel.hiddenKey)
+        NotificationRouter.shared.pendingLink = link
         if screen == .meetings { UserDefaults.standard.set(true, forKey: MeetingsModel.showKey) }
         // Timeline for the timeline screen; the list everywhere else.
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
@@ -239,6 +257,8 @@ struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+        } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
+            body = DemoCalendarTab.gsamJSON()
         } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {

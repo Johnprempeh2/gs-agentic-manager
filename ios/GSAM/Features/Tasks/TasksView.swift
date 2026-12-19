@@ -7,6 +7,9 @@ struct TasksView: View {
     @Bindable var model: TasksModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// Updates (what was the Inbox tab), as a second segment; nil hides it.
+    var inbox: InboxModel? = nil
+    @State var section: TasksSection = .tasks
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
@@ -16,7 +19,9 @@ struct TasksView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if model.layout == .board {
+                if section == .updates, let inbox {
+                    InboxList(model: inbox, session: session)
+                } else if model.layout == .board {
                     TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
                 } else {
                     content
@@ -34,21 +39,30 @@ struct TasksView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                    if inbox != nil {
+                        ToolbarItem(placement: .principal) {
+                            Picker("Show", selection: $section) {
+                                ForEach(TasksSection.allCases) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                        }
+                    }
                     // New task is the button by the thumb; no second one up here.
-                    ToolbarItem(placement: .topBarTrailing) {
+                    if section == .tasks { ToolbarItem(placement: .topBarTrailing) {
                         layoutMenu
                             #if DEBUG
                             .onAppear {
                                 if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
                             }
                             #endif
-                    }
+                    } }
                 }
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
+                    if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
                 }
                 .sheet(isPresented: $showingNewTask) {
                     NewTaskSheet(model: model, session: session) { row in

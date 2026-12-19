@@ -10,7 +10,8 @@ import Security
 /// The links widgets open: `gsam://decisions`, `gsam://agent/<id>`…
 /// `gsam://agent/lead` means the lead agent, whoever it is.
 enum DeepLink: Equatable, Sendable {
-    case decisions, inbox, messages, tasks, today
+    /// `inbox` opens Tasks on Updates (the Inbox tab became that segment).
+    case decisions, inbox, messages, tasks, today, calendar, projects
     /// Today, playing "Your briefing".
     case briefing
     /// Tasks, with New task open.
@@ -33,6 +34,8 @@ enum DeepLink: Equatable, Sendable {
         case "inbox": self = .inbox
         case "messages": self = .messages
         case "tasks": self = .tasks
+        case "calendar": self = .calendar
+        case "projects": self = .projects
         case "briefing": self = .briefing
         case "new-task": self = .newTask
         case "week": self = .week
@@ -60,6 +63,8 @@ enum DeepLink: Equatable, Sendable {
         case .inbox: URL(string: "gsam://inbox")!
         case .messages: URL(string: "gsam://messages")!
         case .tasks: URL(string: "gsam://tasks")!
+        case .calendar: URL(string: "gsam://calendar")!
+        case .projects: URL(string: "gsam://projects")!
         case .today: URL(string: "gsam://today")!
         case .briefing: URL(string: "gsam://briefing")!
         case .newTask: URL(string: "gsam://new-task")!

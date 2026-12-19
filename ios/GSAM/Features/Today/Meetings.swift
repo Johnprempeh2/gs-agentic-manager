@@ -18,6 +18,8 @@ struct Meeting: Identifiable, Equatable, Sendable {
     var notes: String?
     /// The other people invited: names, or emails when there is no name.
     var attendees: [String] = []
+    /// The phone calendar it is in (EventKit's calendar identifier).
+    var calendarId: String? = nil
 
     /// How many meetings Today shows, and how far ahead it looks.
     static let shown = 3
@@ -93,26 +95,51 @@ struct Meeting: Identifiable, Equatable, Sendable {
 
 // MARK: Calendar source
 
-enum CalendarAccess: Sendable { case notAsked, granted, denied }
+/// `writeOnly`: GSAM may add events but not read them (iOS 17's add-only access).
+enum CalendarAccess: Sendable { case notAsked, granted, denied, writeOnly }
 
 /// Where meetings come from: EventKit on the phone, or a fake in tests and demos.
 protocol CalendarSource: Sendable {
     var access: CalendarAccess { get }
     func requestAccess() async -> Bool
     func events(from: Date, to: Date) -> [Meeting]
+    /// Every calendar on the phone, from every account (iCloud, Google, Exchange…).
+    func calendars() -> [DeviceCalendar]
+    /// Where iOS puts new events unless John picks another calendar.
+    var defaultCalendarId: String? { get }
+}
+
+extension CalendarSource {
+    func calendars() -> [DeviceCalendar] { [] }
+    var defaultCalendarId: String? { nil }
 }
 
 struct EventKitCalendar: CalendarSource {
     // EKEventStore is thread-safe for reads; one store for the app.
-    nonisolated(unsafe) private static let store = EKEventStore()
+    nonisolated(unsafe) static let store = EKEventStore()
 
     var access: CalendarAccess {
         switch EKEventStore.authorizationStatus(for: .event) {
         case .notDetermined: .notAsked
         case .fullAccess: .granted
+        case .writeOnly: .writeOnly
         default: .denied
         }
     }
+
+    func calendars() -> [DeviceCalendar] {
+        Self.store.calendars(for: .event).map { calendar in
+            DeviceCalendar(
+                id: calendar.calendarIdentifier,
+                title: calendar.title,
+                account: calendar.source?.title ?? "On My iPhone",
+                rgb: DeviceCalendar.rgb(calendar.cgColor),
+                allowsEdits: calendar.allowsContentModifications
+            )
+        }
+    }
+
+    var defaultCalendarId: String? { Self.store.defaultCalendarForNewEvents?.calendarIdentifier }
 
     func requestAccess() async -> Bool {
         (try? await Self.store.requestFullAccessToEvents()) ?? false
@@ -136,7 +163,8 @@ struct EventKitCalendar: CalendarSource {
                     if let name = person.name, !name.isEmpty { return name }
                     let address = person.url.absoluteString
                     return address.hasPrefix("mailto:") ? String(address.dropFirst(7)) : address
-                }
+                },
+                calendarId: event.calendar?.calendarIdentifier
             )
         }
     }
@@ -163,7 +191,7 @@ final class MeetingsModel {
     func refresh(now: Date = .now) {
         switch source.access {
         case .notAsked: state = .notAsked
-        case .denied: state = .denied
+        case .denied, .writeOnly: state = .denied
         case .granted: load(now: now)
         }
     }
@@ -347,7 +375,7 @@ struct MeetingsCard: View {
 }
 
 /// Shows exactly what Prep sends, editable, before any calendar detail leaves the phone.
-private struct PrepSheet: View {
+struct PrepSheet: View {
     @State var text: String
     let lead: String
     let send: (String) async -> Bool
