@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 80...80, date: "2026-12-19", headline: "Greatstone style on every sheet",
+              changes: [
+                  "New task, the new project, goal, client and deal sheets, and Edit task use the same glass cards as Settings.",
+                  "Report a problem, Notifications, the Calendars sheet, New message, the deal page and sign-in match too.",
+                  "Long project and goal names in Edit task wrap instead of being cut off.",
+              ], tags: [.settings, .tasks], tryIt: nil),
         Build(builds: 79...79, date: "2026-12-19", headline: "Projects, Calendar, files and a full Settings",
               changes: [
                   "The bottom bar is now Today, Messages, Decisions, Calendar and Projects.",
