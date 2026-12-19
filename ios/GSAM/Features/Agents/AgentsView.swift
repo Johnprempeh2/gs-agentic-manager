@@ -72,7 +72,7 @@ struct AgentsView: View {
             Button {
                 showsTeamLive = true
             } label: {
-                Label("Team live", systemImage: "circle.hexagongrid")
+                Label("Team view", systemImage: "circle.hexagongrid")
             }
             .accessibilityHint("Shows the team as a live map")
             Button {

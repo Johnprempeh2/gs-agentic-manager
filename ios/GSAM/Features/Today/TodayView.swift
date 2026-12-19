@@ -87,7 +87,7 @@ struct TodayView: View {
                         .accessibilityHint("Searches tasks, agents, chats and clients")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsTeamLive = true } label: { Label("Team live", systemImage: "circle.hexagongrid") }
+                    Button { showsTeamLive = true } label: { Label("Team view", systemImage: "circle.hexagongrid") }
                         .accessibilityHint("Shows the team as a live map")
                 }
             }

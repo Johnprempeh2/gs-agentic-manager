@@ -55,7 +55,7 @@ enum DemoTeam {
         ("ag2", "4230", "Build the new board header"),
         ("ag4", "4231", "Verify the December release"),
         ("ag6", "4232", "Preview check for v2026.12.2"),
-        ("ag8", "4233", "Spread out the Team live map"),
+        ("ag8", "4233", "Spread out the Team view map"),
         ("ag16", "4234", "Northwind proposal"),
         ("ag24", "4235", "Launch visuals for the dashboard"),
         ("ag28", "4236", "Ghana fintech market scan"),
