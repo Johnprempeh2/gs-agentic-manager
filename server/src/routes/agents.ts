@@ -101,6 +101,7 @@ import {
   assertNoAgentHostWorkspaceCommandMutation,
   collectAgentAdapterWorkspaceCommandPaths,
 } from "./workspace-command-authz.js";
+import { AGENT_LAUNCH_ARG_KEYS, assertNoAgentLaunchArgInjection } from "./agent-launch-args-authz.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 import { environmentService } from "../services/environments.js";
 import { resolveEnvironmentExecutionTarget } from "../services/environment-execution-target.js";
@@ -2948,6 +2949,7 @@ export function agentRoutes(
     path = "adapterConfig",
   ) {
     assertNoAgentInstructionsConfigMutation(req, adapterConfig, path);
+    assertNoAgentLaunchArgInjection(req, adapterConfig, path);
     assertNoAgentHostWorkspaceCommandMutation(
       req,
       collectAgentAdapterWorkspaceCommandPaths(adapterConfig, path),
@@ -3014,8 +3016,24 @@ export function agentRoutes(
         sandboxSettingValue(nextAdapterType, nextConfig, key),
       ),
     );
-    if (changedKeys.length === 0) return;
-    throw forbidden(`Only an operator can change sandbox and permission settings (${changedKeys.join(", ")}).`);
+    if (changedKeys.length > 0) {
+      throw forbidden(`Only an operator can change sandbox and permission settings (${changedKeys.join(", ")}).`);
+    }
+    // The CLI command and its arguments can load MCP servers or bypass the
+    // sandbox keys above, so they are operator-only too (GRE-7177).
+    const changedLaunchKeys = AGENT_PROTECTED_LAUNCH_KEYS.filter((key) =>
+      !isDeepStrictEqual(launchSettingValue(existingConfig[key]), launchSettingValue(nextConfig[key])),
+    );
+    if (changedLaunchKeys.length === 0) return;
+    throw forbidden(`Only an operator can change the CLI command or arguments of this agent (${changedLaunchKeys.join(", ")}).`);
+  }
+
+  const AGENT_PROTECTED_LAUNCH_KEYS = ["command", ...AGENT_LAUNCH_ARG_KEYS] as const;
+
+  // null, "", [] and missing all mean "no value".
+  function launchSettingValue(value: unknown) {
+    if (value === null || value === "" || (Array.isArray(value) && value.length === 0)) return undefined;
+    return value;
   }
 
   function summarizeAgentUpdateDetails(patch: Record<string, unknown>) {
@@ -4629,6 +4647,7 @@ export function agentRoutes(
     }
     const rollbackAdapterConfig = asRecord(rollbackConfig.adapterConfig) ?? {};
     assertNoAgentSelfSandboxChange(req, existing, rollbackAdapterType, rollbackAdapterConfig);
+    assertNoAgentLaunchArgInjection(req, rollbackAdapterConfig);
     assertExternalInstructionsAdmin(req, existing);
     assertExternalInstructionsAdmin(req, {
       ...existing,
