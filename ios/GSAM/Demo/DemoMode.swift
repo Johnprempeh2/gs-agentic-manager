@@ -27,14 +27,17 @@ import UIKit
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
+/// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// Messages opens New message, with people as well as agents.
+    nonisolated(unsafe) static var opensNewMessage = false
     /// Workspace screens open from Today.
     nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
     nonisolated(unsafe) static var opensBlocked = false
@@ -116,6 +119,9 @@ struct DemoMode {
     @MainActor
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
+        Self.opensNewMessage = screen == .newmessage
+        // The lead starts pinned on every demo launch.
+        UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
         Self.opensFeedback = screen == .feedback
@@ -245,6 +251,8 @@ struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        } else if let chats = DemoChats.body(path: path, method: request.httpMethod ?? "GET", empty: screen == .empty) {
+            body = chats
         } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {

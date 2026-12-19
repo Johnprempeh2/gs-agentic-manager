@@ -30,6 +30,9 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var avatarPath: String? = nil
     /// The agent is running right now: the live dot.
     var isWorking = false
+    /// The company's lead agent chat (Everest): pinned until unpinned.
+    var isLead = false
+    var isPinned = false
 
     var subtitle: String {
         guard let preview = lastMessagePreview, !preview.isEmpty else {
@@ -57,6 +60,11 @@ final class ConversationsModel: FreshLoading {
     private(set) var state: LoadState<[Conversation]> = .loading
     /// Agents that can be messaged, per company, for New message.
     private(set) var agents: [CompanyAgents] = []
+    /// People to message, per company, once New message asks for them.
+    private(set) var people: [CompanyPeople] = []
+    private(set) var pins = ChatPins()
+    /// A pin that did not save, for an alert.
+    var pinError: String?
     var search = ""
     /// An agent chat to open next, from a widget's `gsam://agent/<id>`
     /// ("lead" for the lead agent), or a team chat's row id (`chat:<issueId>`).
@@ -66,11 +74,14 @@ final class ConversationsModel: FreshLoading {
     /// The session's companies, with any lead changed here since sign-in.
     @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    @ObservationIgnored private let defaults: UserDefaults
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, defaults: UserDefaults = .standard, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         companies = session.companies
+        self.defaults = defaults
         self.onSessionEnded = onSessionEnded
+        pins.leadUnpinned = ChatPins.loadLeadUnpinned(defaults)
     }
 
     /// A company changed here (its lead); reloads so chats and Ask follow it.
@@ -102,12 +113,15 @@ final class ConversationsModel: FreshLoading {
         let me = session.account.userId
         client.taskTitles.know(companies)
         do {
-            let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent]).self) { group in
+            // Pins are extra: a server without them still lists every chat.
+            async let layout = try? client.sidebarLayout()
+            let perCompany = try await withThrowingTaskGroup(of: (Int, [Conversation], [Agent], [String]).self) { group in
                 for (index, company) in companies.enumerated() {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
                         async let agentChats = client.agentChats(companyId: company.id)
                         async let teamChats = client.teamChats(companyId: company.id)
+                        async let starred = (try? client.starredAgentIds(companyId: company.id)) ?? []
                         // Chats named after a task ("GRE-4241") show its title: one list call, cached.
                         let refs = Set(try await teamChats.compactMap { ChatName.taskReference($0.title, prefix: company.issuePrefix)?.id })
                         let rows = try await Self.build(
@@ -116,19 +130,22 @@ final class ConversationsModel: FreshLoading {
                             agentChats: agentChats,
                             teamChats: teamChats,
                             me: me,
-                            titles: refs.isEmpty ? [:] : client.taskTitles(refs)
+                            titles: refs.isEmpty ? [:] : client.taskTitles(refs),
+                            starred: Set(await starred)
                         )
-                        return (index, rows, try await agents)
+                        return (index, rows, try await agents, await starred)
                     }
                 }
-                var results: [(Int, [Conversation], [Agent])] = []
+                var results: [(Int, [Conversation], [Agent], [String])] = []
                 for try await result in group { results.append(result) }
                 return results.sorted { $0.0 < $1.0 }
             }
             agents = perCompany.map { result in
                 CompanyAgents(company: companies[result.0], agents: result.2.filter { $0.status != "terminated" })
             }
-            state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+            pins.starred = perCompany.flatMap { $0.3.map { "agent:\($0)" } }
+            pins.chats = (await layout)?.pinnedChats ?? []
+            state = .loaded(pins.arrange(perCompany.flatMap(\.1)))
             freshness.mark()
             Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
         } catch is CancellationError {
@@ -153,6 +170,109 @@ final class ConversationsModel: FreshLoading {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[index].unreadCount = 0
         state = .loaded(rows)
+    }
+
+    // MARK: Pins
+
+    var pinnedCount: Int {
+        guard case let .loaded(rows) = state else { return 0 }
+        return rows.filter(\.isPinned).count
+    }
+
+    /// Pin only up to the cap; unpinning is always allowed.
+    func canTogglePin(_ conversation: Conversation) -> Bool {
+        conversation.isPinned || pinnedCount < ChatPins.cap
+    }
+
+    /// Pins or unpins a chat at once, then saves it; a failed save puts it back.
+    func togglePin(_ conversation: Conversation) async {
+        guard canTogglePin(conversation) else { return }
+        let pin = !conversation.isPinned
+        let before = pins
+        let key = conversation.id
+        let company = conversation.company.id
+        if conversation.isLead {
+            if pin { pins.leadUnpinned.remove(company) } else { pins.leadUnpinned.insert(company) }
+            ChatPins.saveLeadUnpinned(pins.leadUnpinned, defaults)
+        }
+        if !pin || !conversation.isLead {
+            if conversation.kind == .agent {
+                pins.starred.removeAll { $0 == key }
+                if pin { pins.starred.insert(key, at: 0) }
+            } else {
+                pins.chats.removeAll { $0 == key }
+                if pin { pins.chats.append(key) }
+            }
+        }
+        rearrange()
+        do {
+            let client = session.client
+            if conversation.kind == .agent, let agentId = conversation.agentId {
+                // The lead is pinned by default, not by a star: only unstar it.
+                if !conversation.isLead || before.starred.contains(key) {
+                    try await client.setAgentStarred(companyId: company, agentId: agentId, starred: pin)
+                }
+            } else if conversation.kind != .agent {
+                // Read the layout afresh, so a change made on the website meanwhile is kept.
+                var layout = try await client.sidebarLayout()
+                var chats = layout.pinnedChats.filter { $0 != key }
+                if pin { chats.append(key) }
+                layout["pinnedChats"] = .array(chats.map(JSONValue.string))
+                try await client.saveSidebarLayout(layout)
+            }
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            pins = before
+            ChatPins.saveLeadUnpinned(pins.leadUnpinned, defaults)
+            rearrange()
+            pinError = pin ? "Could not pin \(conversation.name). Try again in a moment." : "Could not unpin \(conversation.name). Try again in a moment."
+        }
+    }
+
+    private func rearrange() {
+        guard case let .loaded(rows) = state else { return }
+        state = .loaded(pins.arrange(rows))
+    }
+
+    // MARK: People
+
+    /// People per company for New message; a company that fails is left out.
+    func loadPeople() async {
+        let client = session.client
+        let me = session.account.userId
+        var result: [CompanyPeople] = []
+        for company in companies {
+            if let people = try? await client.people(companyId: company.id, except: me) {
+                result.append(CompanyPeople(company: company, people: people))
+            }
+        }
+        people = result
+    }
+
+    /// The direct chat with a person, made on first use.
+    func startDirect(with person: CompanyPerson, in company: Company) async throws -> Conversation {
+        let chat = try await session.client.startDirectChat(companyId: company.id, userId: person.id)
+        return added(Self.row(for: chat, company: company, me: session.account.userId))
+    }
+
+    func startGroup(title: String, people: [CompanyPerson], agents: [Agent], in company: Company) async throws -> Conversation {
+        let chat = try await session.client.createGroupChat(
+            companyId: company.id,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            userIds: people.map(\.id),
+            agentIds: agents.map(\.id)
+        )
+        return added(Self.row(for: chat, company: company, me: session.account.userId))
+    }
+
+    /// A new chat shows in the list straight away, before the next load.
+    private func added(_ row: Conversation) -> Conversation {
+        guard case var .loaded(rows) = state else { return row }
+        if let existing = rows.first(where: { $0.id == row.id }) { return existing }
+        rows.append(row)
+        state = .loaded(pins.arrange(rows))
+        return row
     }
 
     /// The chat `pendingAgentId` asks for, once agents are loaded; clears it.
@@ -188,14 +308,16 @@ final class ConversationsModel: FreshLoading {
         agentChats: [AgentChatSummary],
         teamChats: [TeamChatSummary],
         me: String? = nil,
-        titles: [String: TaskTitles.Entry] = [:]
+        titles: [String: TaskTitles.Entry] = [:],
+        starred: Set<String> = []
     ) -> [Conversation] {
         let chatsByAgent = Dictionary(agentChats.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         // The lead: the live agent nobody else manages (Everest on Greatstone).
         let live = agents.filter { $0.status != "terminated" }
         let leadId = live.lead(preferring: company.defaultChatAgentId)?.id
         let agentRows = live
-            .filter { chatsByAgent[$0.id] != nil || $0.id == leadId }
+            // A starred (pinned) agent is listed before its first message, like the website.
+            .filter { chatsByAgent[$0.id] != nil || $0.id == leadId || starred.contains($0.id) }
             .map { agent -> Conversation in
                 let chat = chatsByAgent[agent.id]
                 return Conversation(
@@ -203,19 +325,23 @@ final class ConversationsModel: FreshLoading {
                     issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
                     lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
                     unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name],
-                    avatarPath: agent.avatarPath, isWorking: agent.isWorking
+                    avatarPath: agent.avatarPath, isWorking: agent.isWorking, isLead: agent.id == leadId
                 )
             }
-        let teamRows = teamChats.map { chat -> Conversation in
-            Conversation(
-                id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
-                name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
-                lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
-                unreadCount: chat.unreadCount, muted: chat.muted,
-                names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            )
-        }
+        let teamRows = teamChats.map { row(for: $0, company: company, me: me, titles: titles) }
         return agentRows + teamRows
+    }
+
+    nonisolated static func row(
+        for chat: TeamChatSummary, company: Company, me: String?, titles: [String: TaskTitles.Entry] = [:]
+    ) -> Conversation {
+        Conversation(
+            id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
+            name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
+            lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
+            unreadCount: chat.unreadCount, muted: chat.muted,
+            names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        )
     }
 
     /// Newest message first; chats with no message yet at the end, by name.

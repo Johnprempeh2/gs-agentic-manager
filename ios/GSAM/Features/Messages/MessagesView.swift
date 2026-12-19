@@ -10,6 +10,7 @@ struct MessagesView: View {
     @State private var showingNewMessage = false
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -40,6 +41,11 @@ struct MessagesView: View {
                 }
         }
         .onChange(of: model.pendingAgentId) { openPendingChat() }
+        .alert("Pin not saved", isPresented: Binding(get: { model.pinError != nil }, set: { if !$0 { model.pinError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.pinError ?? "")
+        }
         .task {
             await model.loadIfStale()
             openPendingChat()
@@ -47,6 +53,10 @@ struct MessagesView: View {
             if DemoMode.opensFirstChat, let first = model.visible.first {
                 DemoMode.opensFirstChat = false
                 path.append(first)
+            }
+            if DemoMode.opensNewMessage {
+                DemoMode.opensNewMessage = false
+                showingNewMessage = true
             }
             #endif
         }
@@ -66,24 +76,23 @@ struct MessagesView: View {
                 .listRowBackground(GS.background)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
-            ForEach(model.visible) { conversation in
-                NavigationLink(value: conversation) {
-                    ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+            // Pinned chats on top (the lead first), then the rest; one list while searching.
+            let rows = model.visible
+            let pinned = model.search.isEmpty ? rows.filter(\.isPinned) : []
+            let others = pinned.isEmpty ? rows : rows.filter { !$0.isPinned }
+            if !pinned.isEmpty {
+                Section {
+                    ForEach(pinned, content: row)
+                } header: {
+                    sectionHeader("Pinned", symbol: "pin.fill")
                 }
-                .gsHidesDisclosure()
-                .listRowSeparator(.hidden)
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if conversation.unreadCount > 0 {
-                        Button {
-                            Task { await model.markRead(conversation) }
-                        } label: {
-                            Label("Read", systemImage: "envelope.open")
-                        }
-                        .tint(GS.primary)
-                    }
+                Section {
+                    ForEach(others, content: row)
+                } header: {
+                    if !others.isEmpty { sectionHeader("All chats", symbol: nil) }
                 }
-                .listRowBackground(GS.background)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            } else {
+                ForEach(others, content: row)
             }
             // Room so the last row clears the New message button.
             Color.clear.frame(height: buttonClearance)
@@ -92,8 +101,65 @@ struct MessagesView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
         .refreshable { await model.load() }
         .overlay { stateOverlay }
+    }
+
+    private func row(_ conversation: Conversation) -> some View {
+        NavigationLink(value: conversation) {
+            ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+        }
+        .gsHidesDisclosure()
+        .listRowSeparator(.hidden)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if conversation.unreadCount > 0 {
+                Button {
+                    Task { await model.markRead(conversation) }
+                } label: {
+                    Label("Read", systemImage: "envelope.open")
+                }
+                .tint(GS.primary)
+            }
+            if model.canTogglePin(conversation) {
+                pinButton(conversation).tint(GS.live)
+            }
+        }
+        .contextMenu {
+            pinButton(conversation).disabled(!model.canTogglePin(conversation))
+        }
+        .accessibilityActions {
+            if model.canTogglePin(conversation) { pinButton(conversation) }
+        }
+        .gsTransition(.move(edge: .top).combined(with: .opacity))
+        .listRowBackground(GS.background)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+    }
+
+    private func pinButton(_ conversation: Conversation) -> some View {
+        Button {
+            Task { await model.togglePin(conversation) }
+        } label: {
+            if conversation.isPinned {
+                Label("Unpin", systemImage: "pin.slash")
+            } else if model.canTogglePin(conversation) {
+                Label("Pin", systemImage: "pin")
+            } else {
+                Label("Pin (up to \(ChatPins.cap))", systemImage: "pin")
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String, symbol: String?) -> some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(title)
+        }
+        .font(GS.font(.footnote, .semibold))
+        .foregroundStyle(GS.mutedForeground)
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -174,9 +240,12 @@ struct ConversationRow: View {
                 }
                 OutboxClock(conversationId: conversation.id)
             }
-            Text(conversation.name)
-                .font(GS.font(.body, .bold))
-                .foregroundStyle(GS.foreground)
+            HStack(spacing: 6) {
+                Text(conversation.name)
+                    .font(GS.font(.body, .bold))
+                    .foregroundStyle(GS.foreground)
+                if conversation.isPinned { PinMark() }
+            }
             Text(conversation.subtitle)
                 .font(GS.font(.subheadline))
                 .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
@@ -206,6 +275,7 @@ struct ConversationRow: View {
                         .font(GS.font(size: 15, conversation.unreadCount > 0 ? .bold : .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                         .lineLimit(1)
+                    if conversation.isPinned { PinMark() }
                     Spacer(minLength: 8)
                     if let at = conversation.lastMessageAt {
                         Text(ChatTime.listLabel(for: at))
@@ -245,6 +315,16 @@ struct ConversationRow: View {
     }
 }
 
+/// The small pin by a pinned chat's name; VoiceOver reads "Pinned".
+private struct PinMark: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(GS.font(size: 10, relativeTo: .caption2))
+            .foregroundStyle(GS.mutedForeground)
+            .accessibilityLabel("Pinned")
+    }
+}
+
 /// "Working…" under a chat whose agent is busy right now.
 private struct WorkingCaption: View {
     @Environment(\.motion) private var motion
@@ -260,63 +340,6 @@ private struct WorkingCaption: View {
         .font(GS.font(size: 12, .semibold, relativeTo: .caption))
         .foregroundStyle(GS.primary)
         .accessibilityLabel("Working now")
-    }
-}
-
-struct NewMessageSheet: View {
-    let model: ConversationsModel
-    let onPick: (Conversation) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(model.agents) { entry in
-                    Section(model.agents.count > 1 ? entry.company.name : "Agents") {
-                        ForEach(filtered(entry.agents)) { agent in
-                            Button {
-                                onPick(model.conversation(for: agent, in: entry.company))
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(agent.name)
-                                            .font(GS.font(.body, .semibold))
-                                            .foregroundStyle(GS.foreground)
-                                        if let title = agent.title, !title.isEmpty {
-                                            Text(title)
-                                                .font(GS.font(.footnote))
-                                                .foregroundStyle(GS.mutedForeground)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                }
-                            }
-                            .listRowBackground(GS.card)
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(GS.background)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents")
-            .navigationTitle("New message")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func filtered(_ agents: [Agent]) -> [Agent] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        let sorted = agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        guard !query.isEmpty else { return sorted }
-        return sorted.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 }
 
