@@ -76,9 +76,7 @@ struct AskLeadSheet: View {
     let focused: Bool
 
     init(conversation: Conversation, session: Session, onSessionEnded: @escaping @MainActor () -> Void, draft: String = "", listening: Bool = false, focused: Bool = false) {
-        let model = ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded)
-        model.draft = draft
-        _model = State(initialValue: model)
+        _model = State(initialValue: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded, draft: draft))
         showsCompany = session.companies.count > 1
         self.listening = listening
         self.focused = focused

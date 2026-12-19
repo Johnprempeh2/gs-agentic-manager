@@ -95,6 +95,9 @@ struct HomeView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = LaunchProbe.homeBody()
+        #endif
         TabView(selection: $tab) {
             ForEach(Tab.allCases) { tab in
                 Group {
