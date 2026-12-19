@@ -182,18 +182,25 @@ struct RichTextView: View {
     /// Joins the end of the last line: the bubble's time in clear, so the
     /// time drawn over that corner never covers a word.
     var trailer: Text? = nil
+    /// Find in chat's words, marked where they appear.
+    var highlight: ChatFind.Highlight? = nil
     @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            let anchorAt = highlight?.anchor == nil ? nil : ChatFind.block(holding: highlight?.term ?? "", in: blocks)
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                view(for: block, trailer: index == blocks.count - 1 ? trailer : nil)
+                if index == anchorAt, let anchor = highlight?.anchor {
+                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil).id(anchor)
+                } else {
+                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil)
+                }
             }
         }
     }
 
     private func inline(_ text: String) -> Text {
-        Text(RichText.inline(text, issuePrefixes: issuePrefixes))
+        Text(ChatFind.highlighted(RichText.inline(text, issuePrefixes: issuePrefixes), highlight))
     }
 
     @ViewBuilder

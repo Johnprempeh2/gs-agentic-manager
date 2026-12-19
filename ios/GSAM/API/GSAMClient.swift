@@ -235,11 +235,17 @@ struct GSAMClient: Sendable {
 
     /// Messages in a chat. With `after`, only newer ones, oldest first;
     /// without, the newest `limit`, newest first.
-    func comments(issueId: String, after: String? = nil, limit: Int = 50) async throws -> [ChatComment] {
+    /// The newest `limit` comments, newest first; with `after`, the ones after
+    /// it, oldest first; with `before`, the `limit` before it, newest first.
+    func comments(issueId: String, after: String? = nil, before: String? = nil, limit: Int = 50) async throws -> [ChatComment] {
         var query = ["limit": String(limit)]
         if let after {
             query["after"] = after
             query["order"] = "asc"
+        } else if let before {
+            // The server's cursor reads "after" in its own (newest first) order.
+            query["after"] = before
+            query["order"] = "desc"
         }
         return try await send("GET", "/api/issues/\(issueId)/comments", query: query)
     }

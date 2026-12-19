@@ -39,6 +39,8 @@ final class ChatModel {
     private(set) var conversation: Conversation
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
+    /// The last page was full, so there may be older messages (Find in chat loads them).
+    private(set) var mayHaveOlder = false
     private(set) var loadError: String?
     var draft = "" {
         didSet { noteTyping() }
@@ -150,8 +152,9 @@ final class ChatModel {
             return
         }
         do {
-            let comments = try await session.client.comments(issueId: issueId, limit: 50)
+            let comments = try await session.client.comments(issueId: issueId, limit: Self.pageSize)
             messages = comments.reversed().compactMap(message(from:))
+            mayHaveOlder = comments.count >= Self.pageSize
             loadError = nil
             isLoading = false
             syncOutbox()
@@ -166,6 +169,24 @@ final class ChatModel {
             loadError = error.localizedDescription
             syncOutbox()
         }
+    }
+
+    static let pageSize = 50
+
+    /// One page of messages older than the oldest loaded, put first; answers how many came.
+    @discardableResult
+    func loadOlder(limit: Int = 100) async throws -> Int {
+        guard let issueId = conversation.issueId, let oldest = messages.first(where: { $0.status == .sent }) else {
+            mayHaveOlder = false
+            return 0
+        }
+        let comments = try await session.client.comments(issueId: issueId, before: oldest.id, limit: limit)
+        mayHaveOlder = comments.count >= limit
+        let known = Set(messages.map(\.id))
+        let older = comments.reversed().compactMap(message(from:)).filter { !known.contains($0.id) }
+        messages = older + messages
+        if !older.isEmpty { await attachFiles(issueId: issueId) }
+        return older.count
     }
 
     func loadNewer() async {
