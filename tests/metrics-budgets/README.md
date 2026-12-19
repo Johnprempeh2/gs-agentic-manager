@@ -156,7 +156,9 @@ to hide the difference.
 on `ubuntu-latest`, and the workflow uses it when the variable is unset
 (GRE-9251). It is the median of 8 manual runs of the workflow; hosted runners
 vary up to 2.4x run to run, so each margin is set from the worst run. The
-task-chat reprojected row is left out (see `omitted`): it saturates near 100 %
-on the runner, so no limit there can both pass and fail. To recalibrate, run
+task-chat reprojected row was left out until the GRE-9262 fix, because it
+saturated near 100 % on the runner; it came back at a median of 59.7 % and was
+re-added from its own 8 runs (GRE-9263). A row can be left out with a reason
+under `omitted`. To recalibrate, run
 `gh workflow run metric-budgets.yml --ref <branch>` about 8 times, download
 each `metric-budgets` artifact, and take the median of each measure.

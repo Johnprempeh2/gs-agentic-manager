@@ -57,7 +57,7 @@ jobs:
         run: pnpm perf:issue-detail
       - name: Measure task-chat main-thread load
         env:
-          # The 4-vCPU runner reads about 94% on the reprojected case (GRE-9251), so the
+          # The 4-vCPU runner reads 49-77% on the reprojected case (GRE-9263), so the
           # spec's 50% ceiling would stop the job here; the budget step below judges it.
           GSAM_TASK_CHAT_BUSY_CEILING: "100.1"
         run: pnpm perf:task-chat

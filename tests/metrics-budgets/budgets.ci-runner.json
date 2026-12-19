@@ -27,9 +27,6 @@
     "lifecycle": ".lifecycle-baseline/metrics/latest.json",
     "skillPrep": "test-results/skill-prep/metrics.json"
   },
-  "omitted": {
-    "task-chat-busy-reprojected": "Saturated on this runner: 8 runs read 72.0, 82.0, 91.3, 92.1, 94.4, 98.9, 99.8, 99.8 % main-thread busy (Mac baseline 34.3 %). A limit at or over 100 % can never fail, and one below flakes, so the row does not guard anything here. Judge it on a local machine with budgets.json; whether the rise is the runner or a regression is GRE-9251's follow-up."
-  },
   "budgets": [
     {
       "id": "s2-issue-cold-p95-unthrottled",
@@ -168,6 +165,18 @@
       "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest`, 2026-12-19 10:13-10:47 UTC, GitHub-hosted runner, linux x64, 4 cpu, load 3.2-6.4 (GRE-9251). Runs: 50474065836, 50475260585, 50475267471, 50475274079, 50476929922, 50476938287, 50476945744, 50476953283.",
       "margin": "+50% (27.2 % -> 41.0 %). Median of 8 runner runs; values 17.6 %, 23.6 %, 26.6 %, 27.1 %, 27.4 %, 31.3 %, 34.3 %, 34.6 %; worst run 1.27x baseline, 0.84x the limit. Hosted runners vary run to run far more than one machine, so the margin is set from the worst run, not from the Mac margin. Mac baseline 15.0.",
       "max": 41
+    },
+    {
+      "id": "task-chat-busy-reprojected",
+      "number": "S2",
+      "group": "ci",
+      "input": "taskChatReprojected",
+      "path": "mainThreadBusyPercent",
+      "baseline": 59.7,
+      "baselineSamples": 8,
+      "baselineWindow": "8 manual runs of `metric-budgets.yml` (ui-budgets job) on `ubuntu-latest` at main 88a83b5d96 (after the GRE-9262 avatar fix), 2026-12-19 13:04-13:19 UTC, GitHub-hosted runner, linux x64, 4 cpu (GRE-9263). Runs: 50490809273, 50490815803, 50490822775, 50490829468, 50490836518, 50490843648, 50490850608, 50490857442.",
+      "margin": "+50% (59.7 % -> 90 %). Median of 8 runner runs; values 49.2 %, 57.2 %, 58.5 %, 59.2 %, 60.3 %, 60.6 %, 72.2 %, 76.5 %; worst run 1.28x baseline, 0.85x the limit. Same margin as tail-only. Left out until GRE-9262 because the runner saturated (8 runs 72.0-99.8 %, median 93.3 %); 6 of those 8 would fail this limit, so a return of that regression is caught most weeks. Mac baseline 34.3.",
+      "max": 90
     },
     {
       "id": "skill-prep-warm-median",
