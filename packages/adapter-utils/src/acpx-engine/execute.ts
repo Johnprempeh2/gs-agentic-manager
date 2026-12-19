@@ -80,6 +80,7 @@ import {
 import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { wrapWithAgentSecretShield } from "../local-process-sandbox.js";
 import { stripCodexMcpServers } from "../codex-mcp-config.js";
+import { buildGeminiAllowedMcpServerNamesArg } from "../gemini-mcp-allowlist.js";
 import { redactDiagnosticText } from "../command-redaction.js";
 import { collectRunSecretValues, redactRunSecretValues } from "../run-secret-values.js";
 import { createEphemeralSessionEnvironmentStore } from "./ephemeral-session-environment.js";
@@ -943,6 +944,17 @@ function geminiAcpCommandTokens(commandShell: string): string[] | null {
   if (path.basename(bin) !== "gemini") return null;
   if (!tokens.includes("--acp")) return null;
   return tokens;
+}
+
+/**
+ * Only the servers GSAM sends in session/new may start: Gemini otherwise also
+ * starts the user's, the repo's and extension servers with this run's env
+ * (GRE-7567). Custom wrapper commands are left alone; their flags are unknown.
+ */
+export function appendGeminiMcpAllowlist(commandShell: string, gsamServerNames: readonly string[]): string {
+  const bin = commandShell.trim().split(/\s+/)[0];
+  if (!bin || bin.startsWith("'") || bin.startsWith('"') || path.basename(bin) !== "gemini") return commandShell;
+  return `${commandShell.trim()} ${buildGeminiAllowedMcpServerNamesArg(gsamServerNames)}`;
 }
 
 async function normalizeGeminiAcpCommandShell(commandShell: string, env: NodeJS.ProcessEnv): Promise<string> {
@@ -2233,6 +2245,11 @@ async function buildRuntime(input: {
     executionTarget.transport === "sandbox" &&
     Boolean(executionTarget.runner) &&
     Boolean(agentCommandShell);
+  if (acpxAgent === "gemini" && agentCommandShell) {
+    const withAllowlist = appendGeminiMcpAllowlist(agentCommandShell, mcpServers.map((server) => server.name));
+    agentCommandShell = withAllowlist;
+    agentCommand = withAllowlist;
+  }
   if (acpxAgent === "gemini" && agentCommandShell) {
     const normalized = await normalizeGeminiAcpCommandShell(
       agentCommandShell,

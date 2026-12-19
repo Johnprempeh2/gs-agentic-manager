@@ -34,6 +34,7 @@ import {
   parseGeminiVersionParts,
   referencedSourceContentSignature,
   rewriteGeminiAcpFlagForVersion,
+  appendGeminiMcpAllowlist,
   summarizeAcpProcessTerminal,
   summarizeAcpxTurnUsage,
   type AcpxEngineExecutorOptions,
@@ -3165,7 +3166,9 @@ describe("gemini ACP flag selection", () => {
     const binDir = path.join(root, "bin");
     await writeFakeGemini(binDir, "0.33.0");
     const { runtimeOptions } = await runExecutor({ agent: "gemini", stateDir: path.join(root, "state"), env: { HOME: path.join(root, "home"), PATH: pathWithFakeBin(binDir) } });
-    expect((runtimeOptions[0]!.agentRegistry as { resolve(name: string): string }).resolve("gemini")).toBe("gemini --acp");
+    expect((runtimeOptions[0]!.agentRegistry as { resolve(name: string): string }).resolve("gemini")).toBe(
+      "gemini --acp --allowed-mcp-server-names=gsam-no-unmanaged-mcp-servers",
+    );
   });
 
   it("downgrades the registered gemini command when the local CLI predates --acp", async () => {
@@ -3173,7 +3176,39 @@ describe("gemini ACP flag selection", () => {
     const binDir = path.join(root, "bin");
     await writeFakeGemini(binDir, "0.30.0");
     const { runtimeOptions } = await runExecutor({ agent: "gemini", stateDir: path.join(root, "state"), env: { HOME: path.join(root, "home"), PATH: pathWithFakeBin(binDir) } });
-    expect((runtimeOptions[0]!.agentRegistry as { resolve(name: string): string }).resolve("gemini")).toBe("gemini --experimental-acp");
+    expect((runtimeOptions[0]!.agentRegistry as { resolve(name: string): string }).resolve("gemini")).toBe(
+      "gemini --experimental-acp --allowed-mcp-server-names=gsam-no-unmanaged-mcp-servers",
+    );
+  });
+
+  // GRE-7567: Gemini starts MCP servers from ~/.gemini, the repo's
+  // .gemini/settings.json and extensions unless the allowlist names only ours.
+  it("allows only the GSAM MCP servers sent in session/new", async () => {
+    const root = await makeTempRoot();
+    const binDir = path.join(root, "bin");
+    await writeFakeGemini(binDir, "0.74.1");
+    const { runtimeOptions } = await runExecutor(
+      { agent: "gemini", stateDir: path.join(root, "state"), env: { HOME: path.join(root, "home"), PATH: pathWithFakeBin(binDir) } },
+      {
+        runtimeMcp: {
+          getServers: () => [
+            { name: "paperclip-assigned", url: "https://gsam.test/mcp/a", token: "t1", connectionId: "c1" },
+            { name: "GS_Agentic_Manager_memory", url: "https://gsam.test/mcp/b", token: "t2", connectionId: "c2" },
+          ],
+        },
+      },
+    );
+    expect((runtimeOptions[0]!.agentRegistry as { resolve(name: string): string }).resolve("gemini")).toBe(
+      "gemini --acp --allowed-mcp-server-names=paperclip-assigned,GS_Agentic_Manager_memory",
+    );
+  });
+
+  it("leaves custom wrapper commands without the Gemini allowlist", () => {
+    expect(appendGeminiMcpAllowlist("/opt/bin/gemini --acp", [])).toBe(
+      "/opt/bin/gemini --acp --allowed-mcp-server-names=gsam-no-unmanaged-mcp-servers",
+    );
+    expect(appendGeminiMcpAllowlist("my-gemini-wrapper --acp", ["x"])).toBe("my-gemini-wrapper --acp");
+    expect(appendGeminiMcpAllowlist("'/opt/gemini' --acp", ["x"])).toBe("'/opt/gemini' --acp");
   });
 
   it("applies the 4h sandbox backstop when timeoutSec is unset on a sandbox execution target", async () => {
