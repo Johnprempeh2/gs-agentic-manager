@@ -57,7 +57,7 @@ struct ConnectorsView: View {
     private func summary(_ all: [Connector]) -> some View {
         let counts = Dictionary(grouping: all, by: \.state).mapValues(\.count)
         if !all.isEmpty {
-            HStack(spacing: 10) {
+            GSAdaptiveStack(spacing: 10) {
                 ForEach([Connector.State.connected, .needsAttention, .off], id: \.self) { state in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(counts[state] ?? 0)").font(GS.font(size: 24, .bold, relativeTo: .title2)).foregroundStyle(ConnectorRow.color(state))
@@ -80,17 +80,18 @@ struct ConnectorRow: View {
     static func color(_ state: Connector.State) -> Color {
         switch state {
         case .connected: GS.primary
-        case .needsAttention: .orange
+        // The amber status token: system orange is 2:1 on the light background.
+        case .needsAttention: GS.status("todo")
         case .off: GS.mutedForeground
         }
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        GSAdaptiveStack(spacing: 12) {
             ConnectorTile(name: connector.name)
             VStack(alignment: .leading, spacing: 2) {
                 Text(connector.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
-                Text(connector.detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).lineLimit(2)
+                Text(connector.detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
             }
             Spacer(minLength: 4)
             Image(systemName: connector.state.symbol)
@@ -313,13 +314,14 @@ struct ConnectorCatalogView: View {
                             ConnectorTile(name: app.name)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
-                                Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).lineLimit(2)
+                                Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
                             }
                             Spacer()
-                            Image(systemName: "plus.circle.fill").foregroundStyle(GS.primary)
+                            Image(systemName: "plus.circle.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
                         }
                     }
                     .disabled(!app.available)
+                    .accessibilityHint("Connects it")
                 }
             }
         }
@@ -344,6 +346,7 @@ struct ConnectorCatalogView: View {
                 .font(GS.font(.subheadline, .semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
+                .frame(minHeight: 44)
                 .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
                 .background(selected ? AnyShapeStyle(GS.primary) : AnyShapeStyle(GS.card), in: Capsule())
                 .overlay(Capsule().strokeBorder(GS.border))
@@ -376,7 +379,7 @@ struct ConnectSheet: View {
                         ConnectorTile(name: app.name, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.name).font(GS.font(.headline, .bold))
-                            Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).lineLimit(3)
+                            Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(3)
                         }
                     }
                 }

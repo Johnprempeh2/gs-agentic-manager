@@ -58,6 +58,9 @@ struct CalendarTab: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .clipped()
                     .simultaneousGesture(swipe)
+                    // The swipe, for VoiceOver and Voice Control.
+                    .accessibilityAction(named: Text(pageName(1))) { page(1) }
+                    .accessibilityAction(named: Text(pageName(-1))) { page(-1) }
             }
             .background(GS.background)
             .navigationTitle(model.selected.formatted(.dateTime.month(.wide).year()))
@@ -126,6 +129,8 @@ struct CalendarTab: View {
             .controlSize(.large)
             if model.mode == .day || model.mode == .list {
                 DateStrip(model: model) { date in go(to: date) }
+                    // Seven days in a row cannot hold the accessibility sizes.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             if model.gsamFailed, model.showsGSAM {
                 Label("GSAM tasks and routines could not load.", systemImage: "wifi.exclamationmark")
@@ -143,10 +148,14 @@ struct CalendarTab: View {
     @ViewBuilder
     private var content: some View {
         switch model.mode {
+        // A timeline of columns cannot hold the accessibility sizes: it stops
+        // at xxxLarge; List and the event sheet keep growing.
         case .day:
             TimelineGrid(days: [model.selected], model: model, open: { opened = $0 })
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         case .week:
             TimelineGrid(days: CalendarMath.week(of: model.selected, calendar: calendar), model: model, open: { opened = $0 })
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         case .month:
             MonthView(model: model, select: { go(to: $0) }, open: { opened = $0 })
         case .list:
@@ -161,6 +170,16 @@ struct CalendarTab: View {
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
                 page(dx < 0 ? 1 : -1)
             }
+    }
+
+    /// "Next week", "Previous month".
+    private func pageName(_ n: Int) -> String {
+        let unit = switch model.mode {
+        case .day: "day"
+        case .week, .list: "week"
+        case .month: "month"
+        }
+        return "\(n > 0 ? "Next" : "Previous") \(unit)"
     }
 
     private func page(_ n: Int) {
@@ -188,6 +207,7 @@ struct CalendarTab: View {
 private struct DateStrip: View {
     let model: CalendarModel
     let select: (Date) -> Void
+    @ScaledMetric(relativeTo: .callout) private var dayCircle: CGFloat = 34
 
     var body: some View {
         let calendar = model.calendar
@@ -205,7 +225,7 @@ private struct DateStrip: View {
                             .font(GS.font(.callout, isSelected || isToday ? .bold : .medium))
                             .monospacedDigit()
                             .foregroundStyle(isSelected ? GS.primaryForeground : isToday ? GS.primary : GS.foreground)
-                            .frame(width: 34, height: 34)
+                            .frame(width: dayCircle, height: dayCircle)
                             .background(Circle().fill(isSelected ? GS.primary : Color.clear))
                         HStack(spacing: 2) {
                             ForEach(dots) { entry in
@@ -219,7 +239,7 @@ private struct DateStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                .accessibilityValue(dots.isEmpty ? "No events" : "\(model.entries(on: day).count) events")
+                .accessibilityValue(dots.isEmpty ? "No events" : Spoken.count(model.entries(on: day).count, "event"))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -257,6 +277,11 @@ enum EntryStyle {
     static func accessibilityLabel(_ entry: CalendarEntry, model: CalendarModel) -> String {
         let day = entry.start.formatted(.dateTime.weekday(.wide).day().month(.wide))
         let when = entry.isAllDay || entry.kind == .task ? "\(time(entry)), \(day)" : "\(day), \(time(entry))"
-        return "\(entry.title). \(entry.kindLabel == "Event" ? "" : entry.kindLabel + ". ")\(when). \(calendarName(entry, model: model))"
+        return spoken(title: entry.title, kind: entry.kindLabel, when: when, calendar: calendarName(entry, model: model), closed: entry.item?.closed == true)
+    }
+
+    /// "Design review. Friday 18 December, 9:00 to 9:45. Work": title, time, calendar; done items say so.
+    static func spoken(title: String, kind: String, when: String, calendar: String, closed: Bool) -> String {
+        "\(title). \(kind == "Event" ? "" : kind + ". ")\(closed ? "Done. " : "")\(when). \(calendar)"
     }
 }

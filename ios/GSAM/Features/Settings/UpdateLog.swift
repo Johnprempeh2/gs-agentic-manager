@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 84...84, date: "2026-12-19", headline: "Accessibility on the new screens",
+              changes: [
+                  "Projects, the task map, Calendar, Settings and connectors fit the largest text sizes without cutting words off.",
+                  "With large text, the task map opens as an outline you can read.",
+                  "VoiceOver reads progress, task cards and calendar events in full, and you can move between days, weeks and months without swiping.",
+                  "Status labels, blocked counts and the widget's blocker line have stronger contrast.",
+              ], tags: [.accessibility], tryIt: nil),
         Build(builds: 83...83, date: "2026-12-19", headline: "Getting started for new companies",
               changes: [
                   "A new company sees a Get started card on Today: choose a lead agent, connect an app, start a project and turn on decision alerts.",

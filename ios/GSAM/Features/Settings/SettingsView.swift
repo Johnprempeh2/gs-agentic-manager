@@ -150,6 +150,9 @@ struct SettingsView: View {
                         .font(GS.font(.caption2, .bold))
                         .tracking(2.4)
                         .foregroundStyle(GS.primary)
+                        // A wordmark: it shrinks rather than break mid-word (VoiceOver reads the label below).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                     Text("Agentic Manager")
                         .font(GS.font(.caption, .medium))
                         .foregroundStyle(GS.mutedForeground)
@@ -160,7 +163,7 @@ struct SettingsView: View {
             .accessibilityLabel("Greatstone Agentic Manager")
 
             SettingsLink(value: SettingsRoute.profile) {
-                HStack(spacing: 14) {
+                GSAdaptiveStack(spacing: 14) {
                     Avatar(name: access.user?.name ?? account.name ?? "?", size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(access.user?.name ?? account.name ?? "Signed in")
@@ -183,7 +186,7 @@ struct SettingsView: View {
             .accessibilityHint("Opens your profile")
 
             if let company = context.company {
-                HStack {
+                GSAdaptiveStack {
                     Label(company.name, systemImage: "building.2")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
@@ -206,6 +209,7 @@ struct SettingsView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                         }
                         .accessibilityLabel("Switch company")
+                        .accessibilityInputLabels(["Switch company", "Company"])
                     }
                 }
             }

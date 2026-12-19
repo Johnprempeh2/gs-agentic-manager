@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 84, symbol: "accessibility", title: "Easier to read and hear",
+              detail: "New screens work better with large text, VoiceOver and Voice Control, with stronger contrast.", link: nil),
         Entry(build: 83, symbol: "checklist", title: "Set up a new company in four steps",
               detail: "New companies get a Get started card on Today, and empty screens show what to do next.", link: .link(.today)),
         Entry(build: 82, symbol: "square.grid.2x2.fill", title: "A Projects widget",

@@ -193,6 +193,7 @@ struct ProblemSheet: View {
                     Button("Change") { self.kind = nil }
                         .font(GS.font(.subheadline, .medium))
                         .accessibilityLabel("Change type, now \(kind.name)")
+                        .accessibilityInputLabels(["Change", "Change type"])
                 }
                 TextField(kind.prompt, text: $text, axis: .vertical)
                     .font(GS.font(.body))
@@ -293,6 +294,7 @@ struct ProblemSheet: View {
             GreatstoneMark(height: 44)
             Text(title)
                 .font(GS.font(.title2, .bold))
+                .accessibilityAddTraits(.isHeader)
             Text(line)
                 .font(GS.font(.body))
                 .foregroundStyle(GS.mutedForeground)

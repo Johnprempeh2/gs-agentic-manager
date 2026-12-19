@@ -250,11 +250,11 @@ struct ProjectsWidgetView: View {
     private func blockerLine(_ blocker: ProjectsSnapshot.Blocker, lines: Int) -> some View {
         Link(destination: blocker.url) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: "hand.raised.fill").font(.system(size: 9, weight: .bold))
+                Image(systemName: "hand.raised.fill").font(.system(size: 9, weight: .bold)).accessibilityHidden(true)
                 Text(blocker.line).font(W.font(11, "Montserrat-SemiBold")).lineLimit(lines).multilineTextAlignment(.leading)
                     .privacySensitive()
             }
-            .foregroundStyle(blocker.isYou ? Color.red : Color.secondary)
+            .foregroundStyle(blocker.isYou ? W.blocked : Color.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -308,8 +308,8 @@ struct HealthDot: View {
 
     private func color(_ health: String) -> Color {
         switch health {
-        case "late": .red
-        case "at_risk": .orange
+        case "late": W.blocked
+        case "at_risk": W.amber
         case "done": .secondary
         default: accent
         }

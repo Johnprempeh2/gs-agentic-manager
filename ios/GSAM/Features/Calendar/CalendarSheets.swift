@@ -123,7 +123,7 @@ struct CalendarEntrySheet: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Circle().fill(EntryStyle.color(entry, model: model)).frame(width: 10, height: 10)
+                Circle().fill(EntryStyle.color(entry, model: model)).frame(width: 10, height: 10).accessibilityHidden(true)
                 Text(EntryStyle.calendarName(entry, model: model).uppercased())
                     .font(GS.font(.caption2, .bold))
                     .kerning(0.8)
@@ -151,7 +151,7 @@ struct CalendarEntrySheet: View {
 
     @ViewBuilder
     private func event(_ meeting: Meeting) -> some View {
-        HStack(spacing: 10) {
+        GSAdaptiveStack(spacing: 10) {
             if let link = meeting.meetingLink {
                 Button { openURL(link.url) } label: {
                     Label("Join on \(link.service.rawValue)", systemImage: "video.fill").frame(maxWidth: .infinity, minHeight: 44)
@@ -299,7 +299,7 @@ struct CalendarsSheet: View {
                 SettingsSection {
                     Toggle(isOn: $shares) {
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                            GSAdaptiveStack(spacing: 6) {
                                 Text("Let my agents see my calendar")
                                 Text("Coming soon")
                                     .font(GS.font(.caption2, .bold))
