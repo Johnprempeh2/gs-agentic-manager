@@ -125,7 +125,7 @@ function harnessMeasureKeys() {
 test("every unthrottled S2 measure has a budget in both files or a diagnostic-only reason", () => {
   const keys = harnessMeasureKeys();
   assert.ok(keys.includes("issueDetailWarmEarlyClickPageCodeRequests") && keys.length >= 8, `read ${keys.join(", ")}`);
-  for (const file of ["budgets.json", "budgets.keystone-host.json"]) {
+  for (const file of ["budgets.json", "budgets.keystone-host.json", "budgets.ci-runner.json"]) {
     const read = new Set(s2Budgets(JSON.parse(readFileSync(resolve(import.meta.dirname, file), "utf8"))).budgets
       .map((b) => b.path.match(/^s2\.unthrottled\.(\w+)\./)?.[1]));
     const unbudgeted = keys.filter((key) => !read.has(key) && !diagnosticOnly[key]);
@@ -150,4 +150,21 @@ test("the Keystone host calibration covers the same S2 budgets with written marg
     assert.ok(budget.max > budget.baseline, `${budget.id} limit sits above its baseline`);
   }
   assert.ok(matchS2Path("tests/metrics-budgets/budgets.keystone-host.json"));
+});
+
+test("the CI-runner calibration covers every ci budget, or says why a row is left out (GRE-9251)", () => {
+  const shared = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8")).budgets.filter((b) => b.group === "ci");
+  const runner = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.ci-runner.json"), "utf8"));
+  assert.ok(runner.baselineRecorded.date && runner.baselineRecorded.machine && runner.baselineRecorded.command);
+  const omitted = runner.omitted ?? {};
+  for (const [id, reason] of Object.entries(omitted)) assert.ok(shared.some((b) => b.id === id) && reason.length > 0, `${id} needs a ci twin and a reason`);
+  assert.deepEqual(runner.budgets.map((b) => b.id), shared.map((b) => b.id).filter((id) => !omitted[id]));
+  for (const budget of runner.budgets) {
+    const twin = shared.find((b) => b.id === budget.id);
+    assert.equal(budget.group, "ci");
+    assert.equal(budget.path, twin.path, `${budget.id} measures the same thing`);
+    assert.equal(budget.minSamples, twin.minSamples, `${budget.id} needs the same sample size`);
+    assert.ok(budget.margin && budget.baselineWindow, `${budget.id} margin and runs are written down`);
+    assert.ok(budget.max > budget.baseline, `${budget.id} limit sits above its baseline`);
+  }
 });

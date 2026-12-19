@@ -267,7 +267,8 @@ test("a watch row does not change the exit code", () => {
 
 test("both committed budget files fail weekly reports after 2 days and ci / S2 reports after 6 hours (GRE-837)", () => {
   const host = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.keystone-host.json"), "utf8"));
-  for (const file of [config, host]) assert.deepEqual(file.reportMaxAgeHours, { weekly: 48, ci: 6 });
+  const runner = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.ci-runner.json"), "utf8"));
+  for (const file of [config, host, runner]) assert.deepEqual(file.reportMaxAgeHours, { weekly: 48, ci: 6 });
 });
 
 test("a fresh report passes; an old or undated report fails with its age and limit (GRE-837)", () => {
