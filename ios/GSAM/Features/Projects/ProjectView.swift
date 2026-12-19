@@ -112,23 +112,9 @@ final class ProjectModel {
 
     /// Each session's last message, for its row. A failure leaves the row without one.
     private func loadPreviews() async {
-        let client = session.client
         // ponytail: one comments call per session, newest 12 only; a project with more shows the rest without a preview.
-        let ids = sessions.prefix(12).map(\.id)
-        let latest = await withTaskGroup(of: (String, ChatComment?).self) { group in
-            for id in ids { group.addTask { (id, try? await client.comments(issueId: id, limit: 1).first) } }
-            var out: [String: ChatComment] = [:]
-            for await (id, comment) in group { if let comment { out[id] = comment } }
-            return out
-        }
-        sessions = ProjectFocus.ordered(sessions.map { row in
-            guard let comment = latest[row.id], comment.deletedAt == nil else { return row }
-            var row = row
-            row.lastMessage = comment.body
-            row.lastMessageAt = comment.createdAt
-            row.lastMessageFromMe = comment.authorType == "user" && comment.authorUserId == me
-            return row
-        })
+        let latest = await ProjectFocus.latestComments(sessions.prefix(12).map(\.id), client: session.client)
+        sessions = ProjectFocus.ordered(sessions.map { $0.with(latest: latest[$0.id], me: me) })
     }
 
     /// The sessions' deliverables (theirs and their sub-tasks') first, then
@@ -185,14 +171,9 @@ final class ProjectModel {
         }
         creating = true
         defer { creating = false }
-        let client = session.client
         do {
-            let created = try await client.createFocusTask(companyId: link.company.id, projectId: link.item.id, leadId: lead.id, text: words)
-            var task = TaskItem.stub(id: created.id, companyId: link.company.id, identifier: created.identifier,
-                                     title: created.title, status: "todo", agentId: lead.id)
-            task.projectId = link.item.id
-            task.createdByUserId = me
-            let sent = (try? await client.postComment(issueId: created.id, body: words, clientRequestId: UUID().uuidString)) != nil
+            let (task, sent) = try await session.client.startFocusSession(
+                companyId: link.company.id, projectId: link.item.id, leadId: lead.id, me: me, text: words)
             var row = FocusSession(task: task)
             if sent { (row.lastMessage, row.lastMessageAt, row.lastMessageFromMe) = (words, Date(), true) }
             if !tasks.contains(where: { $0.id == task.id }) {
@@ -253,14 +234,17 @@ struct ProjectView: View {
     /// The session open now.
     @State private var opened: FocusRoute?
     @State private var link_: AppLink?
+    /// A session a link asked for, opened once the project loads.
+    @State private var opening: SessionLink?
     private let pins = TaskPins.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(link: WSLink<WSProject>, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    init(link: WSLink<WSProject>, session: Session, onSessionEnded: @escaping @MainActor () -> Void, opening: SessionLink? = nil) {
         self.link = link
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: ProjectModel(link: link, session: session, onSessionEnded: onSessionEnded))
+        _opening = State(initialValue: opening)
     }
 
     private var project: WSProject { link.item }
@@ -294,7 +278,12 @@ struct ProjectView: View {
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            openLinkedSession()
+        }
+        // A linked session opens as soon as the tasks are in, not after the deliverables.
+        .onChange(of: model.tasks.map(\.id)) { openLinkedSession() }
         .task {
             #if DEBUG
             if let draft = DemoProjects.newSessionDraft { DemoProjects.newSessionDraft = nil; newSession = draft; newSessionFocused = true }
@@ -315,6 +304,16 @@ struct ProjectView: View {
         } message: {
             Text(model.actionError ?? "")
         }
+    }
+
+    /// The linked session, as the project knows it now (its sub-tasks, lead);
+    /// the link's own copy when the list has not caught up with a new one.
+    private func openLinkedSession() {
+        guard let link = opening, link.task.projectId == project.id, case .loaded = model.state else { return }
+        opening = nil
+        let task = model.tasks.first { $0.id == link.task.id } ?? link.task
+        model.markRead(task.id)
+        opened = model.route(for: task, draft: link.draft)
     }
 
     // MARK: Header
@@ -660,6 +659,8 @@ struct ProjectView: View {
 struct FocusSessionRow: View {
     let session: FocusSession
     let leadName: String
+    /// Its project, shown as a chip where the row stands outside it (Today).
+    var project: WSProject? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -695,8 +696,9 @@ struct FocusSessionRow: View {
                         .gsLineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
-                if session.isWorking || session.deliverables > 0 || session.isDone {
+                if project != nil || session.isWorking || session.deliverables > 0 || session.isDone {
                     HStack(spacing: 10) {
+                        if let project { ProjectChip(project: project) }
                         if session.isWorking {
                             HStack(spacing: 4) {
                                 Circle().fill(GS.live).frame(width: 6, height: 6)
@@ -732,6 +734,7 @@ struct FocusSessionRow: View {
 
     private var spoken: String {
         var parts = [session.task.title]
+        if let project { parts.append("in \(project.name)") }
         if session.isUnread { parts.append("unread") }
         if let preview = session.preview { parts.append(preview) }
         if session.isWorking { parts.append("\(leadName) is working") }

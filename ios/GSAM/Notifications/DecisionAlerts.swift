@@ -190,6 +190,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var openCardId: String?
     /// The project a widget opened; the Projects list opens it once loaded and clears it.
     var openProjectId: String?
+    /// A focus session to open: Home switches to Projects, whose list opens its project, then it. Cleared there.
+    var openSession: SessionLink?
     /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
     var decided = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;

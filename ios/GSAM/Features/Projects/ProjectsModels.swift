@@ -287,6 +287,16 @@ final class ProjectsListModel {
         return cards.first { $0.id == id }?.link
     }
 
+    /// A focus session a link, Today or Search asked for, with its project,
+    /// taken once the list has loaded. Nil while loading; one whose project
+    /// the list does not have (archived, or gone) is dropped and the list stays.
+    func takeLinkedSession(router: NotificationRouter = .shared) -> (project: WSLink<WSProject>, session: SessionLink)? {
+        guard let link = router.openSession, case .loaded = state else { return nil }
+        router.openSession = nil
+        guard let project = cards.first(where: { $0.id == link.task.projectId })?.link else { return nil }
+        return (project, link)
+    }
+
     /// Writes the Projects widget's snapshot: each pick's tree gives its
     /// progress and what holds it up. A tree that fails to load keeps the
     /// list's counts and shows no blocker.

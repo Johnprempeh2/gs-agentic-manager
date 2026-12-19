@@ -44,11 +44,12 @@ extension GSAMClient {
 /// One row in Search, from the server or from what the app already loaded.
 struct SearchHit: Identifiable, Equatable {
     enum Kind: Int, CaseIterable, Comparable {
-        case decision, chat, agent, task, project, deliverable, file, client, other
+        case decision, session, chat, agent, task, project, deliverable, file, client, other
 
         var title: String {
             switch self {
             case .decision: "Decisions"
+            case .session: "Sessions"
             case .chat: "Messages"
             case .agent: "Agents"
             case .task: "Tasks"
@@ -63,6 +64,7 @@ struct SearchHit: Identifiable, Equatable {
         var symbol: String {
             switch self {
             case .decision: "checklist"
+            case .session: "bubble.left.and.text.bubble.right"
             case .chat: "bubble.left.and.bubble.right"
             case .agent: "sparkles"
             case .task: "circle"
@@ -85,6 +87,8 @@ struct SearchHit: Identifiable, Equatable {
         case chat(Conversation)
         /// A tab or card through the app's own `gsam://` link.
         case deepLink(DeepLink)
+        /// A focus session, inside Projects on its project.
+        case session(SessionLink)
     }
 
     /// The same thing found twice (by the phone and the server) shares this.
@@ -99,6 +103,8 @@ struct SearchHit: Identifiable, Equatable {
     /// An agent's gem.
     var avatarPath: String? = nil
     var isWorking = false
+    /// A session's project, for its chip.
+    var project: WSProject? = nil
 }
 
 enum SearchText {
@@ -157,9 +163,20 @@ extension SearchHit {
         )
     }
 
-    /// Matches in what the phone already has: agents, open decisions and chats.
-    static func local(_ query: String, agents: [AgentRow], decisions: [CompanyDecision], chats: [Conversation]) -> [SearchHit] {
+    /// Matches in what the phone already has: open decisions, John's focus
+    /// sessions (by title), chats and agents. A session is its task, so the
+    /// server's task row for it merges into this one.
+    static func local(_ query: String, agents: [AgentRow], decisions: [CompanyDecision], chats: [Conversation],
+                      sessions: [PickUpModel.Row] = []) -> [SearchHit] {
         guard !SearchText.words(query).isEmpty else { return [] }
+        let sessionHits = sessions
+            .filter { SearchText.matches(query, [$0.session.task.title]) }
+            .map { row in
+                SearchHit(
+                    id: "task:\(row.id)", kind: .session, title: row.session.task.title, subtitle: row.session.preview,
+                    company: row.project.company, target: .session(SessionLink(task: row.session.task)), project: row.project.item
+                )
+            }
         let decisionHits = decisions
             .filter { SearchText.matches(query, [$0.card.title, $0.card.decision, $0.card.waiting?.name, $0.card.task?.identifier]) }
             .map { decision in
@@ -188,7 +205,7 @@ extension SearchHit {
                     avatarPath: row.agent.avatarPath, isWorking: row.agent.isWorking
                 )
             }
-        return decisionHits + chatHits + agentHits
+        return decisionHits + sessionHits + chatHits + agentHits
     }
 
     /// Local matches first (they show at once), then the server's new ones;

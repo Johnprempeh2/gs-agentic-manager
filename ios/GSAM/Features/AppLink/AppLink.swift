@@ -134,6 +134,7 @@ struct AppLinkView: View {
     @State private var tasks: TasksModel
     @State private var agents: AgentsModel
     @State private var messages: ConversationsModel
+    @Environment(\.dismiss) private var dismiss
 
     enum Screen: Equatable {
         case task(TaskRow)
@@ -202,16 +203,28 @@ struct AppLinkView: View {
         return company
     }
 
+    /// A task link's screen, from one fetch of the task. A focus session
+    /// opens in Projects instead: it goes to `router` and nil comes back.
+    static func taskScreen(id: String, session: Session, router: NotificationRouter = .shared) async throws -> Screen? {
+        let task = try await session.client.task(id: id)
+        if ProjectFocus.opensAsSession(task, me: session.account.userId) {
+            router.openSession = SessionLink(task: task)
+            return nil
+        }
+        guard let company = session.companies.first(where: { $0.id == task.companyId }) else { throw NotFound() }
+        let agents = try await session.client.agents(companyId: company.id)
+        return .task(TaskRow(company: company, task: task, agents: agents, account: session.account))
+    }
+
     private func load() async {
         state = .loading
         let client = session.client
         do {
             switch link {
             case let .task(_, id):
-                let task = try await client.task(id: id)
-                guard let company = session.companies.first(where: { $0.id == task.companyId }) else { throw NotFound() }
-                let agents = try await client.agents(companyId: company.id)
-                state = .loaded(.task(TaskRow(company: company, task: task, agents: agents, account: session.account)))
+                // A focus session opens in Projects instead: this screen steps aside.
+                guard let screen = try await Self.taskScreen(id: id, session: session) else { dismiss(); return }
+                state = .loaded(screen)
             case let .project(prefix, id):
                 let company = try self.company(for: prefix)
                 guard let project = try await client.wsProjects(companyId: company.id).first(where: { $0.id == id || $0.urlKey == id })

@@ -51,7 +51,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -106,6 +106,8 @@ struct DemoMode {
     nonisolated(unsafe) static var weekHold = false
     /// Today opens Search with this typed, once.
     nonisolated(unsafe) static var opensSearch: String?
+    /// Today opens New focus session with this goal typed in (`focusnew`).
+    nonisolated(unsafe) static var opensNewSession: String?
     /// Today opens the review screen on the sample brief, once.
     nonisolated(unsafe) static var opensReview = false
     /// Projects come back as the timeline's fuller sample.
@@ -164,6 +166,7 @@ struct DemoMode {
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
+        case .focustoday, .focusnew: .today
         case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
@@ -222,6 +225,7 @@ struct DemoMode {
         Self.weekHold = screen == .week && UserDefaults.standard.object(forKey: "GSAMWeekCard") != nil
         Self.opensReview = screen == .review
         Self.opensSearch = screen == .search ? "deck" : screen == .searchEmpty ? "" : nil
+        Self.opensNewSession = screen == .focusnew ? "Line up three sponsors for next year" : nil
         if screen == .search || screen == .searchEmpty {
             RecentSearches().clear()
             ["Mica", "pricing slide", "Northwind", "Innovation Day"].forEach(RecentSearches().add)
@@ -334,6 +338,9 @@ struct DemoTransport: HTTPTransport {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoFocus.coversToday(screen), let data = DemoFocus.todayResponse(path: path, query: request.url?.query() ?? "") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if DemoProjects.isMine(screen), let data = DemoProjects.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
