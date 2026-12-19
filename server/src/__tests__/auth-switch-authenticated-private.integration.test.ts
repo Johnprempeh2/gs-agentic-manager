@@ -26,6 +26,7 @@ import {
   companies,
   companyMemberships,
   createDb,
+  heartbeatRuns,
   instanceUserRoles,
 } from "@greatstone/db";
 import {
@@ -171,7 +172,13 @@ describeEmbeddedPostgres("switching a local_trusted install to authenticated + p
       keyHash: createHash("sha256").update(agentKey).digest("hex"),
       responsibleUserId: "local-board",
     });
-    runTokenFromBeforeTheSwitch = createLocalAgentJwt(agentId, companyId, "process", randomUUID(), "local-board")!;
+    // A run token only works while its run is live (GRE-7176).
+    const run = await db
+      .insert(heartbeatRuns)
+      .values({ companyId, agentId, status: "running" })
+      .returning()
+      .then((rows) => rows[0]!);
+    runTokenFromBeforeTheSwitch = createLocalAgentJwt(agentId, companyId, "process", run.id, "local-board")!;
     expect(runTokenFromBeforeTheSwitch).toBeTruthy();
 
     // The switch, as `gsam auth mode authenticated` writes it: a new Better

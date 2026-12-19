@@ -34,7 +34,8 @@ function createDbState(input: {
   agent: { id: string; companyId: string; status?: string };
   agentKey?: { id: string; agentId: string; companyId: string; keyHash: string; responsibleUserId?: string | null };
   run?: { id: string; companyId: string; agentId: string; responsibleUserId?: string | null;
-    status?: string; contextSnapshot?: Record<string, unknown>; resultJson?: Record<string, unknown> };
+    status?: string; contextSnapshot?: Record<string, unknown>; resultJson?: Record<string, unknown>;
+    finishedAt?: Date | null };
 }) {
   const activity: Array<Record<string, unknown>> = [];
   const agentRow = {
@@ -62,6 +63,8 @@ function createDbState(input: {
         status: input.run.status ?? "running",
         contextSnapshot: input.run.contextSnapshot ?? {},
         resultJson: input.run.resultJson ?? {},
+        finishedAt: input.run.finishedAt ?? null,
+        updatedAt: null,
       }
     : null;
 
@@ -208,6 +211,67 @@ describe("agent auth middleware", () => {
     const read = await request(client).get(endpoint).set("Authorization", `Bearer ${token}`);
     expect(read.status).toBe(200);
     expect(read.body.readable).toBe(true);
+  });
+
+  // GRE-7176: the JWT lives 48 hours, so a token copied out of a finished run
+  // must stop working when the run ends, not when the JWT expires.
+  it.each(["succeeded", "failed", "timed_out", "interrupted"])(
+    "refuses reads and writes once the run has %s",
+    async (status) => {
+      const agentId = randomUUID();
+      const companyId = randomUUID();
+      const runId = randomUUID();
+      const { db } = createDbState({ agent: { id: agentId, companyId }, run: {
+        id: runId, companyId, agentId, status, finishedAt: new Date(),
+      } });
+      const token = createLocalAgentJwt(agentId, companyId, "claude_local", runId, null);
+      const client = createApp(db);
+      const endpoint = `/companies/${companyId}/issues/${randomUUID()}`;
+      const write = await request(client).patch(endpoint).set("Authorization", `Bearer ${token}`).send({ status: "done" });
+      expect(write.status).toBe(401);
+      expect(write.body.code).toBe("agent_run_ended");
+      const read = await request(client).get(endpoint).set("Authorization", `Bearer ${token}`);
+      expect(read.status).toBe(401);
+      expect(read.body.code).toBe("agent_run_ended");
+    },
+  );
+
+  it.each(["queued", "scheduled_retry", "running"])("keeps a %s run's token working", async (status) => {
+    const agentId = randomUUID();
+    const companyId = randomUUID();
+    const runId = randomUUID();
+    const { db } = createDbState({ agent: { id: agentId, companyId }, run: { id: runId, companyId, agentId, status } });
+    const token = createLocalAgentJwt(agentId, companyId, "claude_local", runId, null);
+    const write = await request(createApp(db))
+      .patch(`/companies/${companyId}/issues/${randomUUID()}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ status: "done" });
+    expect(write.status).toBe(200);
+  });
+
+  it("ends a cancelled run's diagnostic reads after the grace period", async () => {
+    const agentId = randomUUID();
+    const companyId = randomUUID();
+    const runId = randomUUID();
+    const { db } = createDbState({ agent: { id: agentId, companyId }, run: {
+      id: runId, companyId, agentId, status: "cancelled", finishedAt: new Date(Date.now() - 6 * 60 * 1000),
+    } });
+    const token = createLocalAgentJwt(agentId, companyId, "claude_local", runId, null);
+    const read = await request(createApp(db))
+      .get(`/companies/${companyId}/issues/${randomUUID()}`)
+      .set("Authorization", `Bearer ${token}`);
+    expect(read.status).toBe(401);
+    expect(read.body.code).toBe("agent_run_ended");
+  });
+
+  it("refuses a run token whose run row does not exist", async () => {
+    const agentId = randomUUID();
+    const companyId = randomUUID();
+    const { db } = createDbState({ agent: { id: agentId, companyId } });
+    const token = createLocalAgentJwt(agentId, companyId, "claude_local", randomUUID(), null);
+    const res = await request(createApp(db)).get("/actor").set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("agent_run_ended");
   });
 
   // GRE-36 self-handoff with upstream run write authority (GRE-85): the run that
