@@ -60,13 +60,13 @@ import Testing
     @Test func theRealListCoversFortyToSixtyNewestFirstWithShortCopy() {
         let builds = WhatsNew.all.map(\.build)
         #expect(builds == builds.sorted(by: >))
-        #expect(builds.allSatisfy { (40...77).contains($0) })
+        #expect(builds.allSatisfy { (40...78).contains($0) })
         #expect(Set(WhatsNew.all.map(\.id)).count == WhatsNew.all.count)
         for entry in WhatsNew.all {
             #expect(entry.title.count <= 40, "\(entry.title)")
             #expect(entry.detail.count <= 100, "\(entry.detail)")
         }
-        let groups = WhatsNew.byBuild(upTo: 77)
+        let groups = WhatsNew.byBuild(upTo: 78)
         #expect(groups.map(\.build) == groups.map(\.build).sorted(by: >))
         #expect(groups.flatMap(\.entries).count == WhatsNew.all.count)
     }
