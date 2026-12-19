@@ -33,6 +33,10 @@ struct ChatView: View {
     @State private var width: CGFloat = 0
     /// Approvals and questions from this chat's agent, shown in the thread (APP-9).
     @State private var actions: ChatActionsModel?
+    /// Why the reply is slow: queued, starting or the latest step.
+    @State private var replyStatus = ReplyStatusModel()
+    /// Opens the lead's chat with a draft ("Ask Everest instead").
+    @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     var body: some View {
         ScrollView {
@@ -100,7 +104,13 @@ struct ChatView: View {
                     actionCards(for: message)
                 }
                 decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
-                ChatPresenceRows(model: model)
+                // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
+                if replyStatus.status == .unknown { ChatPresenceRows(model: model) }
+                if let pending = awaitingReply {
+                    ReplyStatusRow(status: replyStatus.status, sentAt: pending.createdAt, leadName: leadOffer?.name) {
+                        askAbout?.askLeadInstead(pending.body, from: model.conversation)
+                    }
+                }
             }
             .padding(.horizontal, ChatLayout.sideMargin)
             .padding(.bottom, 8)
@@ -232,6 +242,17 @@ struct ChatView: View {
             actions = cards
             await cards.run()
         }
+        // Only while John's message waits for a reply; a reply or closing the chat stops it.
+        .task(id: awaitingReply?.id) {
+            guard let pending = awaitingReply, let issueId = model.conversation.issueId else { return }
+            await replyStatus.watch(client: model.session.client, issueId: issueId, sentAt: pending.createdAt) {
+                awaitingReply?.id == pending.id
+            }
+        }
+        // Once per change of status, not on every step or minute.
+        .onChange(of: replyStatus.status.kind) {
+            if let text = replyStatus.status.announcement { AccessibilityNotification.Announcement(text).post() }
+        }
         // A new message often comes with a new card.
         .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
     }
@@ -260,6 +281,11 @@ struct ChatView: View {
                 .padding(.top, 4)
         }
     }
+
+    /// John's last message, while the agent has not answered it.
+    private var awaitingReply: ChatModel.Message? { ReplyStatus.awaiting(model.messages, conversation: model.conversation) }
+
+    private var leadOffer: Agent? { askAbout?.leadOffer(for: model.conversation) }
 
     /// A task's conversation (opened from Tasks), not a chat.
     private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
