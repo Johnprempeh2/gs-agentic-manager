@@ -44,7 +44,7 @@ struct HomeView: View {
         switch link {
         case .tasks, .newTask: Route(tab: .projects, projects: .myTasks, tasks: .tasks)
         case .inbox: Route(tab: .projects, projects: .myTasks, tasks: .updates)
-        case .projects: Route(tab: .projects, projects: .projects)
+        case .projects, .project: Route(tab: .projects, projects: .projects)
         case .decisions, .decision: Route(tab: .needsYou)
         case .messages, .agent, .chat: Route(tab: .messages)
         case .today, .briefing, .week: Route(tab: .today)
@@ -205,6 +205,8 @@ struct HomeView: View {
             tasks.opensNewTask = true
         case let .decision(id):
             NotificationRouter.shared.openCardId = id
+        case let .project(id):
+            NotificationRouter.shared.openProjectId = id
         case let .agent(id):
             messages.pendingAgentId = id
         case let .chat(issueId):

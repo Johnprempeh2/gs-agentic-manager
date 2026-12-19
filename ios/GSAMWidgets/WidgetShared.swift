@@ -12,6 +12,8 @@ import Security
 enum DeepLink: Equatable, Sendable {
     /// `inbox` opens Tasks on Updates (the Inbox tab became that segment).
     case decisions, inbox, messages, tasks, today, calendar, projects
+    /// Projects, opened on one project (`gsam://projects/<id>`).
+    case project(String)
     /// Today, playing "Your briefing".
     case briefing
     /// Tasks, with New task open.
@@ -35,7 +37,9 @@ enum DeepLink: Equatable, Sendable {
         case "messages": self = .messages
         case "tasks": self = .tasks
         case "calendar": self = .calendar
-        case "projects": self = .projects
+        case "projects":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .project($0) } ?? .projects
         case "briefing": self = .briefing
         case "new-task": self = .newTask
         case "week": self = .week
@@ -69,6 +73,8 @@ enum DeepLink: Equatable, Sendable {
         case .briefing: URL(string: "gsam://briefing")!
         case .newTask: URL(string: "gsam://new-task")!
         case .week: URL(string: "gsam://week")!
+        case let .project(id):
+            URL(string: "gsam://projects/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
         case let .decision(id):
             URL(string: "gsam://decision/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
         case let .agent(id):
@@ -97,9 +103,14 @@ enum LockText {
     /// The top decision's title and "N waiting", or "Nothing needs you".
     static func rectangular(count: Int, top: String?) -> (title: String, detail: String?) {
         guard count > 0 else { return ("Nothing needs you", nil) }
-        let title = top?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
-        let short = title.count > 80 ? title.prefix(79).trimmingCharacters(in: .whitespaces) + "…" : title
+        let short = oneLine(top ?? "")
         return (short.isEmpty ? "Decisions" : short, "\(count) waiting")
+    }
+
+    /// Whitespace collapsed to single spaces, cut to `limit` characters with "…".
+    static func oneLine(_ text: String, limit: Int = 80) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > limit ? line.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 }
 
@@ -395,6 +406,14 @@ struct WidgetCredential: Codable, Sendable {
     static let service = "com.greatstone.gsam.widget"
 
     static func read() -> WidgetCredential? {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode(WidgetCredential.self, from: $0) }
+    }
+}
+
+/// The Keychain group the app shares with its extensions. Before the first
+/// unlock after a restart it reads nothing, so every widget shows signed out.
+enum SharedKeychain {
+    static func read(_ service: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -402,7 +421,76 @@ struct WidgetCredential: Codable, Sendable {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(WidgetCredential.self, from: data)
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+}
+
+// MARK: Projects widget
+
+/// What the Projects widget shows: up to four projects the app picked when
+/// Projects last loaded (pins first, then the busiest). Names, counts and one
+/// blocker line only: no server address, no token. The app keeps it in the
+/// shared Keychain group beside the sign-in (WidgetBridge), readable after
+/// first unlock, and removes it on sign out. The widget never goes online for it.
+struct ProjectsSnapshot: Codable, Equatable, Sendable {
+    struct Project: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        /// "#RRGGBB", as the server keeps it.
+        var color: String? = nil
+        let done: Int
+        let total: Int
+        /// on_track, at_risk, late or done; nil for a cancelled project.
+        var health: String? = nil
+        /// The soonest open task's due date, else the project's target date.
+        var due: Date? = nil
+        var blocker: Blocker? = nil
+
+        var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
+        var doneText: String { total == 0 ? "No tasks yet" : "\(done) of \(total) done" }
+    }
+
+    /// What holds a project up: the task to open and who must act.
+    struct Blocker: Codable, Equatable, Sendable {
+        /// The task's title on one line.
+        let text: String
+        let taskId: String
+        /// "you", or the agent's name ("a person", "an agent" when unknown).
+        var waitingOn: String? = nil
+
+        var isYou: Bool { waitingOn == "you" }
+
+        /// "Waiting on you: Approve the copy", or the title alone when nobody is named.
+        var line: String { waitingOn.map { "Waiting on \($0): \(text)" } ?? text }
+
+        /// The task screen, through the app's own task link.
+        var url: URL { DeepLink.open("/issues/\(taskId)").url }
+    }
+
+    var projects: [Project]
+
+    static let service = "com.greatstone.gsam.widget.projects"
+    static let limit = 4
+
+    static func read() -> ProjectsSnapshot? {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode(ProjectsSnapshot.self, from: $0) }
+    }
+}
+
+/// What the Projects widget shows, from the sign-in and the snapshot.
+enum ProjectsWidgetState: Equatable, Sendable {
+    case signedOut, empty
+    case projects([ProjectsSnapshot.Project])
+
+    static func make(signedIn: Bool, snapshot: ProjectsSnapshot?) -> ProjectsWidgetState {
+        guard signedIn else { return .signedOut }
+        guard let projects = snapshot?.projects, !projects.isEmpty else { return .empty }
+        return .projects(Array(projects.prefix(ProjectsSnapshot.limit)))
+    }
+
+    /// Read on the device: the timeline provider's one source.
+    static func load() -> ProjectsWidgetState {
+        make(signedIn: WidgetCredential.read() != nil, snapshot: ProjectsSnapshot.read())
     }
 }

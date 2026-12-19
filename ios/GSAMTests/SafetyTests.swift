@@ -77,6 +77,8 @@ import Testing
         RecentSearches(defaults: defaults).add("payroll")
         defaults.set(["card1"], forKey: DecisionAlerts.seenKey)
         DailyRhythm.save(.init(decisions: 3, at: .now), defaults: defaults)
+        WidgetBridge.publishProjects(.sample)
+        #expect(ProjectsSnapshot.read() == .sample)
 
         store.sessionEnded()
 
@@ -88,6 +90,7 @@ import Testing
         #expect(defaults.object(forKey: DecisionAlerts.seenKey) == nil)
         #expect(defaults.object(forKey: DailyRhythm.countsKey) == nil)
         #expect(WidgetCredential.read() == nil)
+        #expect(ProjectsSnapshot.read() == nil)
     }
 
     // MARK: Nothing fires twice

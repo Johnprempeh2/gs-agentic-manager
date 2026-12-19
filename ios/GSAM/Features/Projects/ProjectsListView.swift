@@ -48,6 +48,8 @@ struct ProjectsListView: View {
     var selection: Binding<ProjectRoute?>? = nil
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
+    /// A project a link (the Projects widget) opened.
+    @State private var linked: WSLink<WSProject>?
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, selection: Binding<ProjectRoute?>? = nil) {
@@ -80,6 +82,9 @@ struct ProjectsListView: View {
         } message: {
             Text(model.actionError ?? "")
         }
+        .navigationDestination(item: $linked) { ProjectView(link: $0, session: session, onSessionEnded: onSessionEnded) }
+        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
+        .onChange(of: model.cards.map(\.id)) { openLinked() }
         .environment(\.gsamClient, session.client)
     }
 
@@ -107,6 +112,12 @@ struct ProjectsListView: View {
                 if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
             }
         }
+    }
+
+    private func openLinked() {
+        guard let link = model.takeLinkedProject() else { return }
+        // Side by side, a linked project opens in the detail column.
+        if let selection { selection.wrappedValue = .project(link) } else { linked = link }
     }
 
     private func rows(_ cards: [ProjectCard]) -> some View {
