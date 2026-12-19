@@ -186,6 +186,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var openDecisions = 0
     /// The card a tapped notification is about; Decisions opens it (a question in its Answer sheet) and clears it.
     var openCardId: String?
+    /// The project a widget opened; the Projects list opens it once loaded and clears it.
+    var openProjectId: String?
     /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
     var decided = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;

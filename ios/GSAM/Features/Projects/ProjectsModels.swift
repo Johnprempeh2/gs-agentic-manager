@@ -170,6 +170,12 @@ final class ProjectsListModel {
 
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
+    /// Where the Projects widget's snapshot goes; the tests catch it here.
+    @ObservationIgnored var publishWidget: @MainActor (ProjectsSnapshot) -> Void = { WidgetBridge.publishProjects($0) }
+    /// The widget's snapshot on its way (trees loading), so the tests can wait for it.
+    @ObservationIgnored private(set) var widgetJob: Task<Void, Never>?
+    /// Every company's agents by id, for who a blocker waits on.
+    @ObservationIgnored private var agentNames: [String: String] = [:]
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
@@ -197,7 +203,7 @@ final class ProjectsListModel {
         let client = session.client
         let me = session.account.userId
         do {
-            let perCompany = try await withThrowingTaskGroup(of: (Int, [ProjectCard]).self) { group in
+            let perCompany = try await withThrowingTaskGroup(of: (Int, [ProjectCard], [Agent]).self) { group in
                 for (index, company) in session.companies.enumerated() {
                     group.addTask {
                         async let projects = client.wsProjects(companyId: company.id)
@@ -217,14 +223,16 @@ final class ProjectsListModel {
                                 starred: starred.contains(project.id), joined: marks?.projectMemberships?[project.id] == "joined"
                             )
                         }
-                        return (index, cards)
+                        return (index, cards, team)
                     }
                 }
-                var results: [(Int, [ProjectCard])] = []
+                var results: [(Int, [ProjectCard], [Agent])] = []
                 for try await result in group { results.append(result) }
-                return results.sorted { $0.0 < $1.0 }.flatMap(\.1)
+                return results.sorted { $0.0 < $1.0 }
             }
-            state = .loaded(Self.ordered(perCompany))
+            agentNames = Dictionary(perCompany.flatMap(\.2).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+            updateWidget()
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -252,6 +260,7 @@ final class ProjectsListModel {
         set(card.id, starred: starred)
         do {
             try await session.client.setProjectStarred(companyId: card.company.id, projectId: card.id, starred: starred)
+            updateWidget()
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
@@ -260,11 +269,92 @@ final class ProjectsListModel {
         }
     }
 
+    /// The project a link (the Projects widget) asked for, taken once the list
+    /// has loaded. Nil while loading, and for one the list does not have
+    /// (archived, or gone): the list stays showing.
+    func takeLinkedProject(router: NotificationRouter = .shared) -> WSLink<WSProject>? {
+        guard let id = router.openProjectId, case .loaded = state else { return nil }
+        router.openProjectId = nil
+        return cards.first { $0.id == id }?.link
+    }
+
+    /// Writes the Projects widget's snapshot: each pick's tree gives its
+    /// progress and what holds it up. A tree that fails to load keeps the
+    /// list's counts and shows no blocker.
+    func updateWidget() {
+        let picks = ProjectsSnapshot.picks(cards)
+        let (client, names, me) = (session.client, agentNames, session.account.userId)
+        widgetJob?.cancel()
+        widgetJob = Task {
+            var maps: [String: TaskMap] = [:]
+            await withTaskGroup(of: (String, TaskMap?).self) { group in
+                for card in picks {
+                    group.addTask {
+                        let tree = try? await client.projectTree(id: card.id)
+                        return (card.id, tree.map { TaskMap.build($0, project: (card.id, card.project.name)) })
+                    }
+                }
+                for await (id, map) in group { maps[id] = map }
+            }
+            guard !Task.isCancelled else { return }
+            publishWidget(ProjectsSnapshot(projects: picks.map { .make($0, map: maps[$0.id], agentNames: names, me: me) }))
+        }
+    }
+
     private func set(_ id: String, starred: Bool) {
         guard case var .loaded(cards) = state, let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].isStarred = starred
         if starred { cards[index].isMine = true }
         state = .loaded(cards)
+    }
+}
+
+// MARK: Projects widget
+
+extension ProjectsSnapshot {
+    /// Pins first, then the busiest live projects (most agents on them, then
+    /// the latest change), four at most.
+    static func picks(_ cards: [ProjectCard]) -> [ProjectCard] {
+        let busiest = cards.enumerated()
+            .filter { !$0.element.isStarred && ProjectFilter.active.keeps($0.element) }
+            .sorted { a, b in
+                let (wa, wb) = (a.element.working.count, b.element.working.count)
+                if wa != wb { return wa > wb }
+                let (ua, ub) = (a.element.project.updatedAt ?? .distantPast, b.element.project.updatedAt ?? .distantPast)
+                return ua != ub ? ua > ub : a.offset < b.offset
+            }
+            .map(\.element)
+        return Array((cards.filter(\.isStarred) + busiest).prefix(limit))
+    }
+
+    static func health(_ status: TimelineItem.Status?) -> String? {
+        switch status {
+        case .onTrack: "on_track"
+        case .atRisk: "at_risk"
+        case .late: "late"
+        case .done: "done"
+        case nil: nil
+        }
+    }
+}
+
+extension ProjectsSnapshot.Project {
+    /// A widget entry from a list card and, when it loaded, the project's tree.
+    static func make(_ card: ProjectCard, map: TaskMap?, agentNames: [String: String], me: String, now: Date = Date()) -> Self {
+        let progress = map?.progress
+        var blocker: ProjectsSnapshot.Blocker?
+        if let map, let hold = map.holdUp, let holder = map.node(hold.holderId) {
+            blocker = .init(text: LockText.oneLine(holder.title), taskId: holder.id,
+                            waitingOn: map.waitingOn(hold.holderId, agentNames: agentNames, me: me))
+        }
+        return .init(
+            id: card.id, name: card.project.name, color: card.project.color,
+            done: progress?.done ?? card.project.doneTaskCount ?? 0,
+            total: progress?.total ?? card.project.taskCount ?? 0,
+            health: ProjectsSnapshot.health(card.health(now: now)),
+            due: card.next?.due ?? card.project.targetDate.flatMap(WSDay.date),
+            blocker: blocker
+        )
     }
 }
 

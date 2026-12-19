@@ -72,7 +72,9 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AgentActivityAttributes.swift,
+				ProjectsWidgetView.swift,
 				WidgetShared.swift,
+				WidgetStyle.swift,
 			);
 			target = 6A5A00000000000000000010 /* GSAM */;
 		};

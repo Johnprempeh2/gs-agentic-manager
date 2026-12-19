@@ -45,6 +45,8 @@ struct ProjectsListView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
+    /// A project a link (the Projects widget) opened.
+    @State private var linked: WSLink<WSProject>?
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
@@ -99,7 +101,14 @@ struct ProjectsListView: View {
             case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
             }
         }
+        .navigationDestination(item: $linked) { ProjectView(link: $0, session: session, onSessionEnded: onSessionEnded) }
+        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
+        .onChange(of: model.cards.map(\.id)) { openLinked() }
         .environment(\.gsamClient, session.client)
+    }
+
+    private func openLinked() {
+        if let link = model.takeLinkedProject() { linked = link }
     }
 
     private func rows(_ cards: [ProjectCard]) -> some View {
