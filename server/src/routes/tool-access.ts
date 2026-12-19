@@ -95,6 +95,8 @@ const COMPANY_INSTALL_DENIAL_REASON =
   "Only someone who can configure this connection can choose this.";
 const ORGANIZATION_GRANT_DENIAL_REASON =
   "Only a company owner, administrator, or connection manager can share this credential with the organization.";
+const SHARED_CONNECTION_ENABLE_DENIAL_REASON =
+  "Only a company owner, administrator, or connection manager can turn on a connection shared with the organization. Save it as a draft and ask a manager to turn it on.";
 type Heartbeat = ReturnType<typeof heartbeatService>;
 
 /** Allowlist (e.g. Google Sheets allowed spreadsheet ids) lives in connection config. */
@@ -896,6 +898,44 @@ function connectorEnrollmentPrincipal(req: Request): string {
     activeToolMembership(req, companyId);
   }
 
+  // GRE-7178: any active member may draft a connection, but turning one on
+  // for the whole organization is a manager action, as on /apps/connect.
+  async function assertCanTurnOnSharedConnection(req: Request, companyId: string) {
+    if (await isToolConnectionManagerQuiet(req, companyId)) return;
+    throw forbidden(SHARED_CONNECTION_ENABLE_DENIAL_REASON);
+  }
+
+  async function hasOrganizationGrant(connection: { id: string; companyId: string }) {
+    const [grant] = await db
+      .select({ id: connectionGrants.id })
+      .from(connectionGrants)
+      .where(and(
+        eq(connectionGrants.companyId, connection.companyId),
+        eq(connectionGrants.connectionId, connection.id),
+        eq(connectionGrants.kind, "organization"),
+      ))
+      .limit(1);
+    return Boolean(grant);
+  }
+
+  // Reconnect and shared OAuth completion set the connection active and
+  // enabled, so they are a way to turn on an off shared connection too.
+  async function assertCanTurnOnExistingConnection(
+    req: Request,
+    connection: { id: string; companyId: string; enabled: boolean; status?: string },
+  ) {
+    if (connection.enabled && connection.status === "active") return;
+    if (!await hasOrganizationGrant(connection)) return;
+    await assertCanTurnOnSharedConnection(req, connection.companyId);
+  }
+
+  // Profiles and policies decide which tools every agent may call.
+  async function assertToolPolicyWriteAccess(req: Request, companyId: string) {
+    const membership = activeToolMembership(req, companyId);
+    if (!membership || membership.membershipRole === "owner" || membership.membershipRole === "admin") return;
+    await assertToolsAdmin(req, companyId);
+  }
+
   router.get("/companies/:companyId/tools/gallery", async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
@@ -1082,6 +1122,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       activeToolMembership(req, existing.companyId);
     } else {
       await assertToolConnectionConfigureAccess(req, existing);
+      await assertCanTurnOnExistingConnection(req, existing);
     }
     const result = await svc.startOAuth(existing.companyId, existing.id, {
       redirectUri: oauthRedirectUri(req),
@@ -1748,6 +1789,11 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/companies/:companyId/tools/connections", validate(createToolConnectionSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertToolAppMutationAccess(req, companyId);
+    // The service always adds an organization grant, so a connection created
+    // on is live for the whole company at once.
+    if (req.body.enabled === true || req.body.status === "active") {
+      await assertCanTurnOnSharedConnection(req, companyId);
+    }
     try {
       const connection = await svc.createConnection(companyId, req.body, getActorInfo(req));
       await logActivity(db, {
@@ -2188,6 +2234,11 @@ function connectorEnrollmentPrincipal(req: Request): string {
     const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
     if (!existing) return;
     await assertToolConnectionConfigureAccess(req, existing);
+    const turnsOn = (req.body.enabled === true && !existing.enabled)
+      || (req.body.status === "active" && existing.status !== "active");
+    if (turnsOn && await hasOrganizationGrant(existing)) {
+      await assertCanTurnOnSharedConnection(req, existing.companyId);
+    }
     const connection = await svc.updateConnection(existing.id, req.body);
     const lifecycleChanges = classifyConnectionUpdate(
       { enabled: existing.enabled, config: existing.config },
@@ -2305,6 +2356,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
       if (!existing) return;
       await assertToolConnectionConfigureAccess(req, existing);
+      await assertCanTurnOnExistingConnection(req, existing);
       const result = await svc.reconnectGalleryApp(
         existing.id,
         existing.companyId,
@@ -2377,7 +2429,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/profiles", validate(createToolProfileWithEntriesSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const profile = await svc.createProfile(companyId, req.body);
       await logActivity(db, {
@@ -2405,7 +2457,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.patch("/tool-profiles/:profileId", validate(updateToolProfileWithEntriesSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     try {
       const profile = await svc.updateProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2426,7 +2478,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/duplicate", validate(duplicateToolProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     try {
       const profile = await svc.duplicateProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2452,7 +2504,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.delete("/tool-profiles/:profileId", validate(deleteToolProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const result = await svc.deleteProfile(existing.id, req.body);
     await logActivity(db, {
       companyId: existing.companyId,
@@ -2474,7 +2526,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/new-tools/review", validate(reviewToolProfileNewToolsSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const result = await svc.reviewProfileNewTools(existing.id, req.body, getActorInfo(req));
     await logActivity(db, {
       companyId: existing.companyId,
@@ -2495,7 +2547,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/entries", validate(createToolProfileEntryForProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.addProfileEntry(existing.id, req.body);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2512,7 +2564,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.patch("/tool-profile-entries/:entryId", validate(updateToolProfileEntrySchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfileEntry(req.params.entryId as string), "Tool profile entry not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.updateProfileEntry(existing.id, req.body);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2529,7 +2581,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.delete("/tool-profile-entries/:entryId", async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfileEntry(req.params.entryId as string), "Tool profile entry not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.deleteProfileEntry(existing.id);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2548,7 +2600,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     validate(createToolProfileBindingForProfileSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
-      assertToolAppMutationAccess(req, companyId);
+      await assertToolPolicyWriteAccess(req, companyId);
       const existing = await svc.getProfile(req.params.profileId as string, companyId);
       try {
         const binding = await svc.bindProfile(existing.id, req.body, getActorInfo(req));
@@ -2573,7 +2625,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     validate(unbindToolProfileBindingSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
-      assertToolAppMutationAccess(req, companyId);
+      await assertToolPolicyWriteAccess(req, companyId);
       const existing = await svc.getProfile(req.params.profileId as string, companyId);
       const result = await svc.unbindProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2639,7 +2691,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   // capability -> riskLevel, app -> applicationId, actions -> toolNames.
   router.post("/companies/:companyId/tools/policies/reorder", validate(reorderToolPoliciesSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const policies = await policySvc.reorderPolicies(companyId, req.body);
     await logActivity(db, {
       companyId,
@@ -2658,7 +2710,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/policies", validate(createToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.createPolicy(companyId, req.body, { userId: req.actor.userId ?? null });
       await logActivity(db, {
@@ -2678,7 +2730,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/policies/:policyId/duplicate", validate(duplicateToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.duplicatePolicy({
         companyId,
@@ -2708,7 +2760,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.patch("/companies/:companyId/tools/policies/:policyId", validate(updateToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.updatePolicy({
         companyId,
@@ -2732,7 +2784,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.delete("/companies/:companyId/tools/policies/:policyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const policy = await policySvc.deletePolicy({
       companyId,
       policyId: req.params.policyId as string,

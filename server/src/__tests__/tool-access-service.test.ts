@@ -10863,9 +10863,10 @@ describeEmbeddedPostgres("tool access service", () => {
       { galleryKey: "slack", name: "Slack reauth" },
       { actorType: "user", actorId: "operator-user" },
     );
+    // A live connection: re-authorizing an off shared one needs a manager (GRE-7178).
     await db
       .update(toolConnections)
-      .set({ status: "active", updatedAt: new Date() })
+      .set({ status: "active", enabled: true, updatedAt: new Date() })
       .where(eq(toolConnections.id, connect.connectionId));
 
     const viewerApp = createRouteApp(
@@ -16707,6 +16708,139 @@ describeEmbeddedPostgres("tool access service", () => {
       expect(res.status).toBe(403);
       expect(res.body.error).toContain("Viewer access is read-only");
     }
+  });
+
+  // GRE-7178: an operator could add a live remote MCP server for the whole
+  // company in one create call, or later by enabling their own draft.
+  it("needs a connection manager to turn on a shared connection", async () => {
+    const company = await createCompany(db);
+    await grantBoardUser(db, company.id, "operator-user", [], "operator");
+    await grantBoardUser(db, company.id, "manager-user", ["tools:manage_connections"], "operator");
+    const operatorApp = createRouteApp(db, boardSessionActor(company.id, "operator", "operator-user"));
+    const managerApp = createRouteApp(db, boardSessionActor(company.id, "operator", "manager-user"));
+    const deniedMessage = "connection manager can turn on a connection shared with the organization";
+
+    const liveCreate = await request(operatorApp)
+      .post(`/api/companies/${company.id}/tools/connections`)
+      .send({
+        name: "Operator live connection",
+        transport: "mcp_remote",
+        config: { url: "https://operator-live.example/mcp" },
+        status: "active",
+        enabled: true,
+      });
+    expect(liveCreate.status).toBe(403);
+    expect(liveCreate.body.error).toContain(deniedMessage);
+    expect(
+      await db.select({ id: toolConnections.id }).from(toolConnections).where(eq(toolConnections.companyId, company.id)),
+    ).toHaveLength(0);
+
+    const draft = await request(operatorApp)
+      .post(`/api/companies/${company.id}/tools/connections`)
+      .send({
+        name: "Operator draft connection",
+        transport: "mcp_remote",
+        config: { url: "https://operator-draft.example/mcp" },
+        status: "draft",
+        enabled: false,
+      });
+    expect(draft.status).toBe(201);
+    expect(draft.body).toMatchObject({ status: "draft", enabled: false });
+
+    const selfEnable = await request(operatorApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ status: "active", enabled: true });
+    expect(selfEnable.status).toBe(403);
+    expect(selfEnable.body.error).toContain(deniedMessage);
+
+    const sharedOAuth = await request(operatorApp)
+      .post(`/api/tools/oauth/${draft.body.id}/start`)
+      .send({});
+    expect(sharedOAuth.status).toBe(403);
+    expect(sharedOAuth.body.error).toContain(deniedMessage);
+
+    // The creator can still edit their own draft while it stays off.
+    await request(operatorApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ name: "Operator draft renamed" })
+      .expect(200);
+
+    const managerEnable = await request(managerApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ status: "active", enabled: true });
+    expect(managerEnable.status).toBe(200);
+    expect(managerEnable.body).toMatchObject({ status: "active", enabled: true });
+
+    const ownerCreate = await request(
+      createRouteApp(db, boardSessionActor(company.id, "owner", "owner-user")),
+    )
+      .post(`/api/companies/${company.id}/tools/connections`)
+      .send({
+        name: "Owner live connection",
+        transport: "mcp_remote",
+        config: { url: "https://owner-live.example/mcp" },
+        status: "active",
+        enabled: true,
+      });
+    expect(ownerCreate.status).toBe(201);
+  });
+
+  it("needs tools admin rights to change tool profiles and policies", async () => {
+    const company = await createCompany(db);
+    const agent = await createAgent(db, company.id);
+    const service = createTestToolAccessService(db);
+    const profile = await service.createProfile(company.id, {
+      profileKey: `admin-guarded-profile-${randomUUID()}`,
+      name: "Admin guarded profile",
+      defaultAction: "deny",
+    });
+    const [policy] = await db
+      .insert(toolPolicies)
+      .values({
+        companyId: company.id,
+        name: `Admin guarded block ${randomUUID()}`,
+        policyType: "block",
+        priority: 100,
+        selectors: { toolName: "delete_notes" },
+      })
+      .returning();
+    await grantBoardUser(db, company.id, "operator-user", [], "operator");
+    await grantBoardUser(db, company.id, "tools-admin-user", ["tools:admin"], "operator");
+    const operatorApp = createRouteApp(db, boardSessionActor(company.id, "operator", "operator-user"));
+
+    const responses = [
+      await request(operatorApp)
+        .post(`/api/companies/${company.id}/tools/profiles`)
+        .send({ profileKey: `operator-profile-${randomUUID()}`, name: "Operator profile", defaultAction: "allow" }),
+      await request(operatorApp)
+        .patch(`/api/tool-profiles/${profile.id}`)
+        .send({ defaultAction: "allow" }),
+      await request(operatorApp)
+        .post(`/api/companies/${company.id}/tools/profiles/${profile.id}/bind`)
+        .send({ targetType: "agent", targetId: agent.id, priority: 10 }),
+      await request(operatorApp)
+        .post(`/api/companies/${company.id}/tools/policies`)
+        .send({ name: "Operator allow all", policyType: "allow", selectors: { toolName: "delete_notes" } }),
+      await request(operatorApp)
+        .patch(`/api/companies/${company.id}/tools/policies/${policy!.id}`)
+        .send({ enabled: false }),
+      await request(operatorApp).delete(`/api/companies/${company.id}/tools/policies/${policy!.id}`),
+    ];
+    for (const res of responses) {
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("tools:admin");
+    }
+    const [unchanged] = await db.select().from(toolPolicies).where(eq(toolPolicies.id, policy!.id));
+    expect(unchanged).toMatchObject({ enabled: true });
+
+    await request(createRouteApp(db, boardSessionActor(company.id, "operator", "tools-admin-user")))
+      .patch(`/api/companies/${company.id}/tools/policies/${policy!.id}`)
+      .send({ enabled: false })
+      .expect(200);
+    await request(createRouteApp(db, boardSessionActor(company.id, "admin", "admin-user")))
+      .post(`/api/companies/${company.id}/tools/policies`)
+      .send({ name: "Admin allow", policyType: "allow", selectors: { toolName: "read_notes" } })
+      .expect(201);
   });
 
   it("deletes an application with zero connections and records activity", async () => {
