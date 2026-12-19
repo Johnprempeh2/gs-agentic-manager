@@ -351,7 +351,8 @@ export type DurableWakeAdmissionReceipt = {
   requestedAt: Date;
 };
 
-export type CoalescedDeferredAdmissionReceipt = DurableWakeAdmissionReceipt & {
+/** A chat follow-up has no durable receipt yet, so the database assigns its id and time. */
+export type CoalescedDeferredAdmissionReceipt = Partial<DurableWakeAdmissionReceipt> & {
   agentId: string;
   source: string;
   triggerDetail: string | null;
@@ -437,6 +438,11 @@ export interface WakeAdmissionReader {
       agentId: string;
       issueId: string;
       durableActor?: { type: string | null; id: string | null };
+      /**
+       * Find the newest deferred wake, and only when it is a plain chat
+       * message wake (not a /new reset) that a chat follow-up may join.
+       */
+      conversationFollowup?: boolean;
     },
   ): Promise<ExistingDeferredWake | null>;
 }

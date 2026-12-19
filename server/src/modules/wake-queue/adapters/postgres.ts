@@ -1,7 +1,7 @@
 import { isAcknowledgedNativeReassignmentStop, isAcknowledgedNativeStop } from "../../../services/acknowledged-native-stop.js";
-import { currentConversationCommentCondition } from "../../../services/agent-conversations.js";
+import { CONVERSATION_COMMENT_WAKE_KEY_PREFIX, currentConversationCommentCondition } from "../../../services/agent-conversations.js";
 import { getExecutionBlocker } from "../../../services/execution-blocker.js";
-import { and, asc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { extractIssueReferenceIdentifiers } from "@greatstone/shared";
 import {
@@ -963,7 +963,7 @@ export function createWakeAdmissionReader(): WakeAdmissionReader {
 
     async findExistingDeferredWake(
       scope,
-      { companyId, agentId, issueId, durableActor },
+      { companyId, agentId, issueId, durableActor, conversationFollowup },
     ) {
       const tx = requireAdmissionTx(scope, companyId);
       const row = await tx
@@ -993,11 +993,17 @@ export function createWakeAdmissionReader(): WakeAdmissionReader {
               : []),
           ),
         )
-        .orderBy(asc(agentWakeupRequests.requestedAt))
+        // A chat message only joins the newest waiting message, so the
+        // queue never answers it ahead of an earlier /new or other wake.
+        .orderBy(conversationFollowup ? desc(agentWakeupRequests.requestedAt) : asc(agentWakeupRequests.requestedAt))
         .limit(1)
         .then((rows) => rows[0] ?? null);
       if (!row) return null;
       const payload = parseObject(row.payload);
+      if (conversationFollowup && (
+        !row.idempotencyKey?.startsWith(CONVERSATION_COMMENT_WAKE_KEY_PREFIX) ||
+        payload.conversationReset === true
+      )) return null;
       return {
         id: row.id,
         runId: row.runId,

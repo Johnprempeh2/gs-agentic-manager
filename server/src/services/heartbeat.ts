@@ -15,7 +15,7 @@ import { readQueuedInteractionResponse } from "./queued-interaction-response.js"
 import { assistantPlaybookNoteFor } from "./assistant-playbook.js";
 import { TEAM_CHAT_DIRECTIVE, TEAM_CHAT_LISTEN_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
 import { missionChatNoteFor } from "./missions.js";
-import { AGENT_CHAT_DIRECTIVE, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
+import { AGENT_CHAT_DIRECTIVE, CONVERSATION_COMMENT_WAKE_KEY_PREFIX, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
 import { PROCESS_IDENTITY_RECORDED, recordNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasAcknowledgedNativeReassignmentStopIntent, hasAcknowledgedNativeStopIntent, isAcknowledgedNativeStop, acknowledgedNativeStopExecutionHasStopped } from "./acknowledged-native-stop.js";
 import { legacyControllerBootId, legacyControllerClaim, renewLegacyControllerLease, hasLiveLegacyController, revokeExpiredLegacyController, watchLegacyControllerLease } from "./legacy-controller-lease.js";
@@ -31178,6 +31178,11 @@ export function heartbeatService(
                   wakeupRequestId: activeExecutionRun.wakeupRequestId,
                 },
                 allowRunCoalescing: isConversation(issue) ? false : opts.allowRunCoalescing,
+                // Chat follow-ups sent during a turn wait as one queue, so the
+                // next turn (or an interrupt) answers them together (GRE-9244).
+                mergeConversationFollowup: isConversation(issue) && !durableRequest &&
+                  opts.idempotencyKey?.startsWith(CONVERSATION_COMMENT_WAKE_KEY_PREFIX) === true &&
+                  payload?.conversationReset !== true,
                 durableReceipt: durableRequest
                   ? {
                       id: durableRequest.id,
