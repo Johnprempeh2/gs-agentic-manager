@@ -78,6 +78,7 @@ struct TodayView: View {
                 .padding(.bottom, 32)
             }
             .contentMargins(.bottom, 24, for: .scrollContent)
+            .gsReadableWidth()
             .scrollIndicators(.hidden)
             // Ask the lead agent, by the thumb; on this screen only, so it
             // never sits under a chat's own composer. A bar, not a plain
@@ -87,6 +88,7 @@ struct TodayView: View {
                     .frame(minHeight: 48)
                     .fixedSize(horizontal: false, vertical: true)
                     .gsGlass(cornerRadius: 24, interactive: true)
+                    .frame(maxWidth: Adaptive.readableWidth - 32)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
             }

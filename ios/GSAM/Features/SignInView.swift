@@ -73,6 +73,7 @@ struct SignInView: View {
                 }
             }
             .tint(GS.primary)
+            .gsReadableWidth(560)
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: approvalSheetBinding) {

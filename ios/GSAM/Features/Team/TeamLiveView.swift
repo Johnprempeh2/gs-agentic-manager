@@ -17,6 +17,10 @@ struct TeamLiveView: View {
     @State private var showsList = false
     @State private var path = NavigationPath()
     @Environment(\.dismiss) private var dismiss
+    /// On a wide iPad the card sits beside the map instead of over its bottom.
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    private var cardBeside: Bool { sizeClass == .regular && width >= 1000 }
 
     init(agents: AgentsModel, tasks: TasksModel, messages: ConversationsModel, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.agents = agents
@@ -73,16 +77,19 @@ struct TeamLiveView: View {
                             }
                         }
                         .padding(.top, 96)
-                        .padding(.bottom, selected == nil ? 24 : 220)
+                        .padding(.bottom, selected == nil || cardBeside ? 24 : 220)
+                        .padding(.trailing, selected != nil && cardBeside ? Self.panelWidth + 24 : 0)
                 }
             }
             .overlay(alignment: .top) { header(nodes) }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: cardBeside ? .topTrailing : .bottom) {
                 if let node = nodes.first(where: { $0.id == selected }) {
                     TeamLiveCard(node: node, messages: messages) { selected = nil }
-                        .padding(.horizontal, 12)
+                        .frame(maxWidth: cardBeside ? Self.panelWidth : 560)
+                        .padding(.horizontal, cardBeside ? 16 : 12)
+                        .padding(.top, cardBeside ? 76 : 0)
                         .padding(.bottom, 8)
-                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+                        .gsTransition(.move(edge: cardBeside ? .trailing : .bottom).combined(with: .opacity))
                         .id(node.id)
                 }
             }
@@ -102,6 +109,7 @@ struct TeamLiveView: View {
                 }
             }
             .animation(.smooth(duration: 0.45), value: selected)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: TaskRow.self) { row in
                 TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
@@ -130,6 +138,8 @@ struct TeamLiveView: View {
             }
         }
     }
+
+    private static let panelWidth: CGFloat = 380
 
     private func header(_ nodes: [TeamLiveNode]) -> some View {
         HStack(spacing: 10) {
@@ -231,6 +241,9 @@ private struct TeamLiveMap: View {
     @State private var badges: [TeamLive.Crew: CGPoint] = [:]
     @State private var viewport: CGSize = .zero
     @ScaledMetric(relativeTo: .caption) private var spacing: CGFloat = 104
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// On iPad the rings open out to use the space; fit still shrinks it if needed.
+    private var layoutSpacing: CGFloat { sizeClass == .regular ? spacing * 1.5 : spacing }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the layout depends on.
@@ -256,7 +269,7 @@ private struct TeamLiveMap: View {
             let showsNames = TeamLive.showsNames(at: scale)
             let showsTasks = TeamLive.showsTasks(at: scale)
             ZStack {
-                TeamLiveLinks(nodes: nodes, links: TeamLive.shown(links, in: layout, selected: selected), layout: layout, spacing: spacing, selected: selected)
+                TeamLiveLinks(nodes: nodes, links: TeamLive.shown(links, in: layout, selected: selected), layout: layout, spacing: layoutSpacing, selected: selected)
                 ForEach(nodes) { node in
                     if let point = layout.points[node.id] {
                         TeamLiveStar(node: node, isLead: node.id == leadId, isSelected: selected == node.id, showsName: showsNames, showsTask: showsTasks) {
@@ -304,7 +317,7 @@ private struct TeamLiveMap: View {
                 }
             }
             .onTapGesture { selected = nil }
-            .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, links: links, size: geo.size, spacing: spacing), initial: true) { _, key in
+            .onChange(of: LayoutKey(agents: nodes.map(\.row.agent), leadId: leadId, links: links, size: geo.size, spacing: layoutSpacing), initial: true) { _, key in
                 // The first map shows at once, already fitted; later changes glide.
                 let first = layout.points.isEmpty
                 var transaction = Transaction()
@@ -331,7 +344,7 @@ private struct TeamLiveMap: View {
 
     /// Zooms to a crew, names at full size.
     private func focus(_ cluster: TeamLive.Cluster) {
-        let target = TeamLive.focus(cluster, in: layout, spacing: spacing, viewport: viewport, fit: fitScale(viewport))
+        let target = TeamLive.focus(cluster, in: layout, spacing: layoutSpacing, viewport: viewport, fit: fitScale(viewport))
         move { zoom = target.zoom; pan = target.pan }
     }
 }

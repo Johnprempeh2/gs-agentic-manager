@@ -318,6 +318,8 @@ struct QuestionAnswerSheet: View {
                 path.removeAll()
             }
         }
+        // iPad: a form sheet; a phone is unaffected.
+        .presentationSizing(.form)
         .presentationDetents([.large])
     }
 

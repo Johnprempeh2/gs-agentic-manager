@@ -33,6 +33,8 @@ struct TourView: View {
                 TabView(selection: $page) {
                     ForEach(Tour.pages) { item in
                         TourCard(page: item, isCurrent: page == item.id)
+                            // A phone-sized card on iPad, not one stretched edge to edge.
+                            .frame(maxWidth: 520, maxHeight: 760)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 16)
                             .tag(item.id)
@@ -44,6 +46,7 @@ struct TourView: View {
                     .padding(.bottom, 20)
 
                 footer
+                    .frame(maxWidth: 520)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 12)
             }

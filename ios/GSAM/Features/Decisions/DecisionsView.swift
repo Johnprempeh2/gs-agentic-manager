@@ -51,6 +51,7 @@ struct DecisionsView: View {
 
     var body: some View {
         content
+            .gsReadableWidth()
             .background(GS.background)
             .navigationTitle("Desk")
             .navigationBarTitleDisplayMode(.large)

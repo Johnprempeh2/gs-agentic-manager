@@ -314,6 +314,7 @@ struct QuestionStepper: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            .gsReadableWidth(600)
             // The footer rides above the home indicator and the keyboard, so it is never cut off.
             .safeAreaInset(edge: .bottom, spacing: 0) { footer(position: position) }
             #if DEBUG
@@ -657,6 +658,9 @@ struct AnswerFooter<Content: View>: View {
     var body: some View {
         HStack(spacing: 12) { content }
             .padding(.horizontal, 20)
+            // iPad: the buttons keep the sheet's 600pt column; a phone is narrower.
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
             .padding(.top, 12)
             .padding(.bottom, 8)
             .background {

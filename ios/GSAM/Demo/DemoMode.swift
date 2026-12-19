@@ -139,6 +139,13 @@ struct DemoMode {
 
     let screen: Screen
 
+    /// `-GSAMLandscape`: turns the window to landscape, for CI's landscape screenshots.
+    @MainActor static func turnsLandscapeIfAsked() {
+        guard ProcessInfo.processInfo.arguments.contains("-GSAMLandscape"),
+              let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
+    }
+
     static func fromLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) -> DemoMode? {
         guard let index = arguments.firstIndex(of: "-GSAMDemo"), arguments.indices.contains(index + 1),
               let screen = Screen(rawValue: arguments[index + 1])

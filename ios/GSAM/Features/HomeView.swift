@@ -98,16 +98,23 @@ struct HomeView: View {
         #if DEBUG
         let _ = LaunchProbe.homeBody()
         #endif
+        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar.
         TabView(selection: $tab) {
+            // SwiftUI.Tab (not .tabItem) so the iPad sidebar lists the same
+            // five destinations, in order, with the same badges.
             ForEach(Tab.allCases) { tab in
-                Group {
+                SwiftUI.Tab(value: tab) {
                     if opened.contains(tab) || tab == self.tab { screen(tab) } else { Color.clear }
+                } label: {
+                    Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none)
                 }
-                    .tabItem { Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none) }
-                    .badge(badge(tab))
-                    .tag(tab)
+                .badge(badge(tab))
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        // Outline tab icons from the first frame, as on the website (explicit
+        // ".fill" names inside screens are unaffected).
+        .environment(\.symbolVariants, .none)
         .tint(GS.primary)
         .gsMinimizesTabBar()
         .sensoryFeedback(.selection, trigger: tab)

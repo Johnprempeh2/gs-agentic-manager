@@ -48,6 +48,7 @@ struct AgentDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
+        .gsReadableWidth()
         .background(alignment: .top) {
             AuroraBackground()
                 .frame(height: 380)

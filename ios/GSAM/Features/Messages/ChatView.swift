@@ -94,6 +94,8 @@ struct ChatView: View {
         // The newest message stays in view as the keyboard rises or the composer grows.
         .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // A centred column on iPad: a full reply (680pt) plus the side margins.
+        .gsReadableWidth(ChatLayout.columnWidth)
         .scrollDismissesKeyboard(.interactively)
         .background(GS.background)
         .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -149,7 +151,8 @@ struct ChatView: View {
             }
             .animation(reduceMotion ? nil : .snappy, value: unseenReply)
         }
-        .safeAreaInset(edge: .bottom) { composer }
+        // The composer sits in the thread's centred column; a phone is narrower, so no change there.
+        .safeAreaInset(edge: .bottom) { composer.frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity) }
         .chatCatchUp(model)
         .navigationTitle(model.conversation.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -829,6 +832,12 @@ struct MessageBubble: View {
 enum ChatLayout {
     /// The thread's side margins.
     static let sideMargin: CGFloat = 16
+
+    /// A reply never runs wider than a comfortable line on a big screen.
+    static let readingWidth: CGFloat = 680
+
+    /// The thread's column on iPad: a full-width reply and its margins, centred.
+    static let columnWidth: CGFloat = readingWidth + sideMargin * 2
 
     /// About four fifths of the chat, as in Messages, and no wider than a
     /// comfortable line on a big screen. Unknown width (first layout): no cap.

@@ -66,6 +66,8 @@ struct WhatsNewSheet: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        // iPad: a form sheet, its column capped; a phone is unaffected.
+        .gsReadableWidth(560)
         .gsBottomBar {
             Button { close(nil) } label: {
                 Text("Continue").frame(maxWidth: .infinity)
@@ -73,8 +75,10 @@ struct WhatsNewSheet: View {
             .buttonStyle(GSPrimaryButtonStyle())
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
+            .frame(maxWidth: 560)
         }
         .background { AuroraBackground().ignoresSafeArea() }
+        .presentationSizing(.form)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }

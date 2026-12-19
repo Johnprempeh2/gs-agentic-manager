@@ -38,6 +38,7 @@ struct RunWatchView: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        .gsReadableWidth()
         // A short run sits under the header, not at the foot of the screen.
         .defaultScrollAnchor(.top, for: .alignment)
         .onScrollPhaseChange { _, phase in
@@ -188,6 +189,9 @@ struct RunWatchView: View {
         }
         .padding(10)
         .gsGlass(cornerRadius: 22)
+        // Lines up with the timeline's readable column on a wide screen.
+        .frame(maxWidth: Adaptive.readableWidth)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }

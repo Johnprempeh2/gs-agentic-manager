@@ -44,6 +44,9 @@ struct GSAMApp: App {
                 RootView(store: store, startTab: startTab)
                 #endif
             }
+                #if DEBUG
+                .task { DemoMode.turnsLandscapeIfAsked() }
+                #endif
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
                 // The lock and the app switcher cover, in a window above every sheet.

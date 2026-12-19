@@ -559,6 +559,9 @@ struct SettingsScroll<Content: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) { content }
                 .padding(.horizontal, 16)
+                // iPad: a readable column (the chat's 712pt), centred; a phone is narrower.
+                .frame(maxWidth: ChatLayout.columnWidth)
+                .frame(maxWidth: .infinity)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
         }

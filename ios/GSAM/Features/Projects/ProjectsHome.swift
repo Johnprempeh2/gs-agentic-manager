@@ -23,6 +23,7 @@ struct ProjectsHome: View {
     let inbox: InboxModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    @State private var projectsPath: [ProjectRoute] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,9 +38,7 @@ struct ProjectsHome: View {
 
             switch segment {
             case .projects:
-                NavigationStack {
-                    ProjectsListView(session: session, onSessionEnded: onSessionEnded)
-                }
+                ProjectsNavigator(session: session, onSessionEnded: onSessionEnded, path: $projectsPath)
             case .myTasks:
                 TasksView(model: tasks, session: session, onSessionEnded: onSessionEnded, inbox: inbox, section: tasksSection)
                     .id(tasksToken)
