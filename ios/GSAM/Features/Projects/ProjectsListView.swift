@@ -47,6 +47,7 @@ struct ProjectsListView: View {
     @State private var tasks: TasksModel
     /// A project a link (the Projects widget) opened.
     @State private var linked: WSLink<WSProject>?
+    @State private var showsNewProject = false
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
@@ -102,6 +103,13 @@ struct ProjectsListView: View {
             }
         }
         .navigationDestination(item: $linked) { ProjectView(link: $0, session: session, onSessionEnded: onSessionEnded) }
+        .sheet(isPresented: $showsNewProject) {
+            NewProjectSheet(session: session) { created in
+                showsNewProject = false
+                linked = created
+                Task { await model.load() }
+            }
+        }
         .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
         .onChange(of: model.cards.map(\.id)) { openLinked() }
         .environment(\.gsamClient, session.client)
@@ -145,7 +153,13 @@ struct ProjectsListView: View {
             }
         case .loaded:
             if model.cards.isEmpty {
-                GSEmptyState(title: "No projects yet", symbol: "folder", message: "Ask your lead agent to start a project and it shows here.")
+                GSEmptyState(
+                    title: "Start your first project", symbol: "folder.badge.plus",
+                    message: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
+                ) {
+                    Button("New project") { showsNewProject = true }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                }
             } else if model.visible.isEmpty {
                 GSEmptyState(title: "No projects match", symbol: "magnifyingglass", message: "Try another word or filter.")
             }
