@@ -56,6 +56,14 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 79, symbol: "folder.fill", title: "Projects, with a task map",
+              detail: "See every project's progress and what's coming up, then open its task map to find what holds it up.", link: .link(.projects)),
+        Entry(build: 79, symbol: "calendar", title: "Your calendar, in the app",
+              detail: "All your calendars with your agents' due dates, by day, week, month or list.", link: .link(.calendar)),
+        Entry(build: 79, symbol: "doc.richtext", title: "Files in chats and decisions",
+              detail: "Screenshots, PDFs, documents and web pages open right where your agents share them.", link: .link(.messages)),
+        Entry(build: 79, symbol: "gearshape.2.fill", title: "Everything in Settings",
+              detail: "Company, connectors, budgets and security, plus an update log of every build.", link: nil),
         Entry(build: 78, symbol: "pin.fill", title: "Pin the chats you use most",
               detail: "Your lead is pinned at the top. Swipe any chat to pin it, or message a person.", link: .link(.messages)),
         Entry(build: 77, symbol: "bubble.left.and.bubble.right.fill", title: "A neater chat",

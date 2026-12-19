@@ -197,7 +197,7 @@ import Testing
     @Test func searchAndTagFilter() {
         #expect(UpdateLog.filtered("", tag: nil).count == UpdateLog.all.count)
         let pinned = UpdateLog.filtered("pin", tag: nil)
-        #expect(pinned.first?.builds == 78...78)
+        #expect(pinned.contains { $0.builds == 78...78 })
         let voice = UpdateLog.filtered("", tag: .voice)
         #expect(!voice.isEmpty)
         #expect(voice.allSatisfy { $0.tags.contains(.voice) })
@@ -208,6 +208,6 @@ import Testing
 
     @Test func earlyBuildsReadAsARange() {
         #expect(UpdateLog.all.last?.label == "Builds 1–8")
-        #expect(UpdateLog.all[0].label == "Build 78")
+        #expect(UpdateLog.all[0].label == "Build 79")
     }
 }

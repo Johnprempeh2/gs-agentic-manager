@@ -61,6 +61,18 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 79...79, date: "2026-12-19", headline: "Projects, Calendar, files and a full Settings",
+              changes: [
+                  "The bottom bar is now Today, Messages, Decisions, Calendar and Projects.",
+                  "Projects shows each project's health, progress and next deliverable. My tasks and Updates (the old Inbox) live there too.",
+                  "A project's page lists what's coming up, pinned tasks and tasks by status, and opens a task map that traces what holds it up.",
+                  "Calendar shows every calendar on your phone with your agents' due dates and routines, by day, week, month or list.",
+                  "Each task shows its deliverables and can be edited: title, status, owner, dates, labels and more.",
+                  "Screenshots, PDFs, documents and web pages show in chats and decision cards. Web pages open safely with scripts off.",
+                  "Report a problem asks what kind of problem it is and sends it to the right agent.",
+                  "Settings now covers your company, connectors, budgets and security, with this update log.",
+                  "Team live is now called Team view.",
+              ], tags: [.tasks, .today, .chat, .settings], tryIt: .projects),
         Build(builds: 78...78, date: "2026-12-19", headline: "Pin your favourite chats and message people",
               changes: [
                   "Your lead's chat is pinned at the top.",
