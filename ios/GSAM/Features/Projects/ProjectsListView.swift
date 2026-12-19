@@ -43,40 +43,28 @@ enum TaskMapSource: Hashable {
 struct ProjectsListView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// Side by side (iPad): a row selects its project for the detail column
+    /// instead of pushing it. Nil on a phone.
+    var selection: Binding<ProjectRoute?>? = nil
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
     @FocusState private var searchFocused: Bool
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, selection: Binding<ProjectRoute?>? = nil) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        self.selection = selection
         _model = State(initialValue: ProjectsListModel(session: session, onSessionEnded: onSessionEnded))
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
-        List {
-            VStack(spacing: 10) {
-                SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
-                    .padding(.horizontal, 16)
-                WSChips(chips: ProjectFilter.allCases.map { filter in
-                    WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
-                }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
-            }
-            .wsHeaderRow()
-
-            if case .loading = model.state {
-                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Loading projects")
-            }
-            if !model.pinned.isEmpty {
-                Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
-            }
-            if !model.unpinned.isEmpty {
-                Section { rows(model.unpinned) } header: {
-                    if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
-                }
+        Group {
+            if let selection {
+                List(selection: selection) { content }
+            } else {
+                List { content }
+                    .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
             }
         }
         .listStyle(.plain)
@@ -92,14 +80,33 @@ struct ProjectsListView: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .navigationDestination(for: ProjectRoute.self) { route in
-            switch route {
-            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
-            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
-            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+        .environment(\.gsamClient, session.client)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        VStack(spacing: 10) {
+            SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
+                .padding(.horizontal, 16)
+            WSChips(chips: ProjectFilter.allCases.map { filter in
+                WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
+            }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
+        }
+        .wsHeaderRow()
+
+        if case .loading = model.state {
+            ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading projects")
+        }
+        if !model.pinned.isEmpty {
+            Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
+        }
+        if !model.unpinned.isEmpty {
+            Section { rows(model.unpinned) } header: {
+                if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
             }
         }
-        .environment(\.gsamClient, session.client)
     }
 
     private func rows(_ cards: [ProjectCard]) -> some View {
@@ -277,5 +284,84 @@ struct ProjectRowView: View {
         }
         .padding(.vertical, 2)
         .redacted(reason: .placeholder)
+    }
+}
+
+/// Where a ProjectRoute goes, for whichever stack holds the Projects screens.
+struct ProjectRoutes: ViewModifier {
+    let session: Session
+    let tasks: TasksModel
+    let onSessionEnded: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.navigationDestination(for: ProjectRoute.self) { route in
+            switch route {
+            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
+            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
+            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            }
+        }
+    }
+}
+
+/// The Projects screens. A phone pushes list → project → task map in one
+/// stack. A wide screen (iPad) keeps the list on the left and the open
+/// project, its map and its tasks in the detail column. One path either way
+/// (its first entry is the open project), so resizing keeps what is open.
+struct ProjectsNavigator: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @Binding var path: [ProjectRoute]
+    /// The list's large title; the Projects tab shows its segments instead.
+    var title: String? = nil
+    @State private var tasks: TasksModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void, path: Binding<[ProjectRoute]>, title: String? = nil) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _path = path
+        self.title = title
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, selection: Binding(
+                        get: { path.first },
+                        set: { path = $0.map { [$0] } ?? [] }
+                    )))
+                } detail: {
+                    NavigationStack(path: Binding(get: { Array(path.dropFirst()) }, set: { path = Array(path.prefix(1)) + $0 })) {
+                        Group {
+                            if case let .project(link) = path.first {
+                                ProjectView(link: link, session: session, onSessionEnded: onSessionEnded).id(link.item.id)
+                            } else {
+                                GSEmptyState(title: "Pick a project", symbol: "folder", message: "Choose a project on the left to see its tasks and its map.")
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(GS.background)
+                            }
+                        }
+                        .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
+                    }
+                }
+            } else {
+                NavigationStack(path: $path) {
+                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded))
+                }
+            }
+        }
+        .environment(\.gsamClient, session.client)
+    }
+
+    @ViewBuilder
+    private func titled(_ list: ProjectsListView) -> some View {
+        if let title {
+            list.navigationTitle(title).navigationBarTitleDisplayMode(.large)
+        } else {
+            list
+        }
     }
 }

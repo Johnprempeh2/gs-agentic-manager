@@ -42,9 +42,12 @@ struct TimelineGrid: View {
     let open: (CalendarEntry) -> Void
     @ScaledMetric(relativeTo: .body) private var hourHeight: CGFloat = 52
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 46
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var calendar: Calendar { model.calendar }
     private var isWeek: Bool { days.count > 1 }
+    /// Narrow week columns show titles only; iPad's wide ones have room for times too.
+    private var compact: Bool { isWeek && sizeClass != .regular }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -194,7 +197,7 @@ struct TimelineGrid: View {
                     let top = max(0, offset(entry.start, from: start))
                     let bottom = min(24 * hourHeight, offset(entry.end, from: start))
                     Button { open(entry) } label: {
-                        EventBlock(entry: entry, model: model, compact: isWeek)
+                        EventBlock(entry: entry, model: model, compact: compact)
                     }
                     .buttonStyle(.plain)
                     .frame(width: max(0, width - 2), height: max(hourHeight / 3, bottom - top - 2))
@@ -301,6 +304,7 @@ struct MonthView: View {
     let model: CalendarModel
     let select: (Date) -> Void
     let open: (CalendarEntry) -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let calendar = model.calendar
@@ -356,7 +360,8 @@ struct MonthView: View {
                 }
                 .frame(height: 5)
             }
-            .frame(maxWidth: .infinity, minHeight: 50)
+            // iPad: taller days, so the month fills the wide screen rather than a strip.
+            .frame(maxWidth: .infinity, minHeight: sizeClass == .regular ? 72 : 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

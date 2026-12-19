@@ -201,11 +201,7 @@ enum DemoProjects {
         var body: some View {
             Group {
                 if case let .signedIn(session) = store.state {
-                    NavigationStack(path: $path) {
-                        ProjectsListView(session: session)
-                            .navigationTitle("Projects")
-                            .navigationBarTitleDisplayMode(.large)
-                    }
+                    ProjectsNavigator(session: session, onSessionEnded: {}, path: $path, title: "Projects")
                     .task {
                         guard path.isEmpty, screen != .projectslist,
                               let list = try? await session.client.wsProjects(companyId: "c1"),
