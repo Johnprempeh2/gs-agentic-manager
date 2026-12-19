@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 87...87, date: "2026-12-19", headline: "See why a reply is slow",
+              changes: [
+                  "When an agent hasn't answered yet, the chat says whether your message is waiting for a free slot, starting, or what the agent is doing now.",
+                  "Your agents share a limit on how many can work at once; the info button explains it.",
+                  "After two minutes of waiting you can ask your lead instead, with your message ready to send.",
+              ], tags: [.chat], tryIt: .messages),
         Build(builds: 86...86, date: "2026-12-19", headline: "Fixes the app sticking on \u{201C}Signing in\u{201D}",
               changes: [
                   "Since build 79 the app could stay on \u{201C}Signing in\u{201D} at launch. It now opens straight to Today.",

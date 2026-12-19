@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 87, symbol: "hourglass", title: "See why a reply is slow",
+              detail: "Chats say when your message is waiting for a free slot, and offer to ask your lead instead.", link: .link(.messages)),
         Entry(build: 84, symbol: "accessibility", title: "Easier to read and hear",
               detail: "New screens work better with large text, VoiceOver and Voice Control, with stronger contrast.", link: nil),
         Entry(build: 83, symbol: "checklist", title: "Set up a new company in four steps",

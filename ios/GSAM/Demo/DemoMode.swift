@@ -15,6 +15,7 @@ import UserNotifications
 /// `watchlive` is the same on the current runtime (acpx engine), whose steps come from the run's log.
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `chat` opens Everest's chat; add `-GSAMDraft "text"` to start with it typed.
+/// `chatqueued` opens Mica's chat with John's message queued for 2 min and "Ask Everest instead"; `chatstarting` has its run starting.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
@@ -46,11 +47,13 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// Messages opens this agent's chat once it loads.
+    nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
     nonisolated(unsafe) static var opensNewMessage = false
     /// Workspace screens open from Today.
@@ -169,6 +172,7 @@ struct DemoMode {
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
         Self.opensNewMessage = screen == .newmessage
+        Self.opensAgentChat = DemoReplyStatus.covers(screen) ? "ag2" : nil
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
@@ -313,6 +317,9 @@ struct DemoTransport: HTTPTransport {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let data = DemoReplyStatus.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {

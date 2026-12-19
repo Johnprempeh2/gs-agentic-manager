@@ -70,6 +70,11 @@ struct MessagesView: View {
                 DemoMode.opensFirstChat = false
                 open(first)
             }
+            if let id = DemoMode.opensAgentChat {
+                DemoMode.opensAgentChat = nil
+                model.pendingAgentId = id
+                openPendingChat()
+            }
             if DemoMode.opensNewMessage {
                 DemoMode.opensNewMessage = false
                 showingNewMessage = true

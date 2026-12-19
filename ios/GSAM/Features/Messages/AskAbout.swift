@@ -64,6 +64,19 @@ final class AskAboutPresenter {
         return nil
     }
 
+    /// The chat's company lead, for "Ask <lead> instead"; nil in the lead's own chat.
+    func leadOffer(for conversation: Conversation) -> Agent? {
+        guard let (lead, company) = lead(companyId: conversation.company.id),
+              company.id == conversation.company.id, lead.id != conversation.agentId else { return nil }
+        return lead
+    }
+
+    /// Opens the lead's chat with John's waiting message in the composer; nothing is sent.
+    func askLeadInstead(_ body: String, from conversation: Conversation) {
+        guard leadOffer(for: conversation) != nil else { return }
+        ask(AskAbout.Item(companyId: conversation.company.id, draft: body))
+    }
+
     func ask(_ item: AskAbout.Item) {
         guard let (agent, company) = lead(companyId: item.companyId) else { return }
         request = Request(conversation: messages.conversation(for: agent, in: company), draft: item.draft)

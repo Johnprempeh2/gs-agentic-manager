@@ -20,7 +20,6 @@ struct TypingBubble: View {
     let names: [String]
     /// In group chats say who; an agent chat has only the agent.
     var showsNames = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var label: String {
         "\(names.joined(separator: ", ")) \(names.count > 1 ? "are" : "is") typing"
@@ -34,7 +33,7 @@ struct TypingBubble: View {
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.horizontal, 4)
             }
-            dots
+            TypingDots()
                 .padding(.horizontal, 14)
                 .frame(height: 32)
                 .background(Capsule().fill(GS.muted))
@@ -43,13 +42,19 @@ struct TypingBubble: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
+}
 
-    @ViewBuilder
-    private var dots: some View {
+/// Three dots in a wave, still under Reduce Motion; `MotionTimeline` stops
+/// them off screen, in the background and in Low Power Mode.
+struct TypingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         if reduceMotion {
             HStack(spacing: 5) {
                 ForEach(0 ..< 3, id: \.self) { _ in dot(opacity: 0.6) }
             }
+            .accessibilityHidden(true)
         } else {
             MotionTimeline(fps: 30) { date in
                 let time = date.timeIntervalSinceReferenceDate
@@ -61,6 +66,7 @@ struct TypingBubble: View {
                     }
                 }
             }
+            .accessibilityHidden(true)
         }
     }
 
