@@ -19,7 +19,7 @@ enum QuickAction: String, CaseIterable {
         switch self {
         case .askLead: "Ask \(lead ?? "your lead")"
         case .briefing: "Your briefing"
-        case .decisions: "Decisions"
+        case .decisions: "Desk"
         case .newTask: "New task"
         }
     }
@@ -28,7 +28,7 @@ enum QuickAction: String, CaseIterable {
         switch self {
         case .askLead: "bubble.left.and.text.bubble.right"
         case .briefing: "waveform"
-        case .decisions: "checklist"
+        case .decisions: "tray.full"
         case .newTask: "plus.circle"
         }
     }

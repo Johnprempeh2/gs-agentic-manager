@@ -14,7 +14,7 @@ struct HomeView: View {
             switch self {
             case .today: "Today"
             case .messages: "Messages"
-            case .needsYou: "Decisions"
+            case .needsYou: "Desk"
             case .calendar: "Calendar"
             case .projects: "Projects"
             }
@@ -24,7 +24,7 @@ struct HomeView: View {
             switch self {
             case .today: "sun.horizon"
             case .messages: "bubble.left.and.bubble.right"
-            case .needsYou: "checklist"
+            case .needsYou: "tray.full"
             case .calendar: "calendar"
             case .projects: "folder"
             }
@@ -161,7 +161,7 @@ struct HomeView: View {
             MessagesView(model: messages, session: session, onSessionEnded: { store.sessionEnded() })
         case .needsYou:
             NavigationStack {
-                DecisionsView(model: decisions, session: session)
+                DecisionsView(model: decisions, session: session, tasks: tasks)
             }
         case .calendar:
             CalendarTab(session: session, agents: agents)

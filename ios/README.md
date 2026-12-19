@@ -143,8 +143,9 @@ networking, so TestFlight does not ask the export-compliance question.
 ## Demo mode (screenshots)
 
 Debug builds take `-GSAMDemo <screen>` (`signIn`, `messages`, `chat`, `decisions`, `tasks`, `agents`, `blocked`,
-`empty`, `error`, `tour`, `tourLast`, `share`) and show sample data with no server. `tour` shows the
-first-run tour; `tourLast` opens it on the last card. CI uses it for the light
+`empty`, `error`, `tour`, `tourLast`, `share`, `desk`, `deskdeliverables`) and show sample data with no server. `tour` shows the
+first-run tour; `tourLast` opens it on the last card. `desk` is the Desk tab (once Decisions) with project
+chips; `deskdeliverables` opens its Deliverables. `gsam://decisions` and `gsam://decision/<id>` still open Desk. CI uses it for the light
 and dark screenshots it uploads as the `ios-screenshots` artifact.
 
 Launch with `xcrun simctl launch --terminate-running-process <udid> com.greatstone.gsam -GSAMDemo today`.

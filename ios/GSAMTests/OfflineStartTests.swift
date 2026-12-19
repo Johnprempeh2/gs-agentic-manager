@@ -151,7 +151,7 @@ import Testing
     }
 
     @Test func fourCardsAndOnlyTheLastAsksForAlerts() {
-        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Decisions", "Messages", "Make it yours"])
+        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Desk", "Messages", "Make it yours"])
         #expect(Tour.pages.map(\.asksForAlerts) == [false, false, false, true])
         #expect(Tour.pages[3].message.contains("Brief me in GSAM"))
         #expect(Tour.pages[3].message.contains("Tell an agent in GSAM"))

@@ -77,6 +77,8 @@ struct WSChips: View {
         let label: String
         var count: Int?
         var symbol: String?
+        /// A dot in this colour before the label (a project's own colour).
+        var dot: Color?
     }
 
     let chips: [Chip]
@@ -91,6 +93,10 @@ struct WSChips: View {
                         withAnimation(.snappy) { selection = chip.id }
                     } label: {
                         HStack(spacing: 5) {
+                            if let dot = chip.dot {
+                                Circle().fill(dot).frame(width: 8, height: 8)
+                                    .overlay(Circle().strokeBorder(GS.border))
+                            }
                             if let symbol = chip.symbol {
                                 Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
                             }

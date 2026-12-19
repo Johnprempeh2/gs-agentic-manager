@@ -319,10 +319,17 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
             var images: [ImageRef]? = nil
             var deliverables: [DeliverableRef]? = nil
         }
+        /// The task's project (`AttentionProjectRef`); older servers leave it out.
+        struct ProjectRef: Decodable, Equatable, Hashable, Sendable {
+            let id: String
+            let name: String
+            var color: String? = nil
+        }
         let sourceKind: String
         let subject: ItemSubject
         let relatedIssue: Related?
         var detail: Detail? = nil
+        var project: ProjectRef? = nil
     }
 }
 

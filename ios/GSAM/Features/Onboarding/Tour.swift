@@ -33,7 +33,7 @@ enum Tour {
              title: "Your day at a glance",
              message: "See what moved, what waits on you, and listen to a one-minute briefing.",
              chips: [.init(symbol: "sun.max", label: "Your day"), .init(symbol: "waveform", label: "Briefing")]),
-        Page(id: 1, eyebrow: "Decisions", symbol: "checkmark.seal.fill",
+        Page(id: 1, eyebrow: "Desk", symbol: "checkmark.seal.fill",
              title: "Decide in a tap",
              message: "Answer a question, approve the work, or swipe through the cards. Your agents carry on at once.",
              chips: [.init(symbol: "text.bubble", label: "Answer"), .init(symbol: "checkmark", label: "Approve"),

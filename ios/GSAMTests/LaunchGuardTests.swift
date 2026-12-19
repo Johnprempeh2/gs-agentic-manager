@@ -69,6 +69,7 @@ import UIKit
             _ = ProjectsListView(session: session)
             _ = CalendarTab(session: session, agents: agents)
             _ = MessagesView(model: messages, session: session, onSessionEnded: {})
+            _ = DecisionsView(model: decisions, session: session, tasks: tasks)
         }
         #expect(writes == 0)
         #expect(await requestsAfterInits() == 0)

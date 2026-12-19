@@ -130,7 +130,7 @@ struct FirstRunCard: View {
                 .font(.title2)
                 .foregroundStyle(GS.primary)
                 .accessibilityHidden(true)
-            Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and in Decisions.")
+            Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and on your Desk.")
                 .font(GS.font(.subheadline))
                 .foregroundStyle(GS.mutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
