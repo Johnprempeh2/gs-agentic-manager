@@ -23,7 +23,9 @@ import UIKit
 /// `catchup` opens Everest's chat with 18 unread, summarised by the fake summariser.
 /// `smartReplies` opens Everest's chat with replies written by the fake summariser.
 /// `explain` opens Needs you with the release card explained by the fake summariser.
-/// `feedback` is Today with "Report a problem" open over it, as after a shake.
+/// `feedback` is Today with "Report a problem" open over it, as after a shake, an app problem typed.
+/// `report` opens it on the type picker; `reportagent` on Agent behaviour about Mica;
+/// `reportcustomer` on an app problem from a customer's company, bound for Greatstone by email.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
 /// `triage` opens Decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
@@ -33,7 +35,7 @@ import UIKit
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -94,8 +96,8 @@ struct DemoMode {
     nonisolated(unsafe) static var catchUpDemo = false
     /// The first decision opens and explains itself.
     nonisolated(unsafe) static var explainDemo = false
-    /// Today opens "Report a problem", once.
-    nonisolated(unsafe) static var opensFeedback = false
+    /// Today opens "Report a problem", once, set up as this screen.
+    nonisolated(unsafe) static var opensReport: Screen?
     /// Decisions opens one at a time on a question card; with `opensAnswer`, its answers open too.
     nonisolated(unsafe) static var opensTriage = false
     nonisolated(unsafe) static var opensAnswer = false
@@ -115,7 +117,7 @@ struct DemoMode {
         case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
         case .tasks, .board, .newTask, .taskdetail, .taskedit: .tasks
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .today, .feedback, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         case .inbox: .inbox
         default: .messages
         }
@@ -129,7 +131,7 @@ struct DemoMode {
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
         Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
         Self.explainDemo = screen == .explain
-        Self.opensFeedback = screen == .feedback
+        Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
         if screen == .outbox { Self.seedOutbox() }
@@ -251,7 +253,9 @@ struct DemoTransport: HTTPTransport {
         if path.hasSuffix("/cli-auth/me") {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
-            body = #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+            // A customer's company, on a server that is not Greatstone's.
+            body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
