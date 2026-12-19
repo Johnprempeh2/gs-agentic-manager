@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 91, symbol: "arrow.uturn.forward.circle", title: "Pick up where you left off",
+              detail: "Today shows your latest focus sessions, and you can start a new one from Today or Search.", link: .link(.today)),
         Entry(build: 90, symbol: "scope", title: "Focus sessions in your projects",
               detail: "Start a session on what you want done and work it through with your lead, deliverables included.", link: .link(.projects)),
         Entry(build: 90, symbol: "tray.full", title: "Decisions is now your Desk",

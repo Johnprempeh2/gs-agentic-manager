@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 91...91, date: "2026-12-19", headline: "Pick up where you left off",
+              changes: [
+                  "Today shows your most recent open focus sessions, with what your lead said last.",
+                  "Start a new session from Today or Search and pick its project, pinned ones first.",
+                  "Links and notifications about a session open the conversation, not the task page.",
+                  "Search finds your sessions by name.",
+              ], tags: [.today, .tasks], tryIt: .today),
         Build(builds: 90...90, date: "2026-12-19", headline: "Focus sessions and your Desk",
               changes: [
                   "A project opens on its focus sessions: a back-and-forth with your lead about one thing you want done.",
