@@ -59,6 +59,21 @@ struct SettingsView: View {
     @State private var webPage: WebPage?
     @State private var confirmingSignOut = false
     @State private var showsTour = false
+    /// Pages to open once the company is known (a `gsam://settings/…` link).
+    private let startPath: [SettingsRoute]
+
+    init(startPath: [SettingsRoute] = []) {
+        self.startPath = startPath
+    }
+
+    /// The pages a settings link's section opens.
+    static func path(forSection section: String?) -> [SettingsRoute] {
+        switch section {
+        case FirstRun.addConnectorSection: [.connectors, .connectorCatalog]
+        case "connectors": [.connectors]
+        default: []
+        }
+    }
 
     private var context: SettingsContext {
         SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access)
@@ -405,6 +420,7 @@ struct SettingsView: View {
         self.access = await access ?? .none
         self.hidden = await hidden
         if companyId == nil { companyId = self.companies.first?.id }
+        if !startPath.isEmpty, path.isEmpty { path = startPath }
         #if DEBUG
         if let page = DemoMode.settingsPage {
             DemoMode.settingsPage = nil

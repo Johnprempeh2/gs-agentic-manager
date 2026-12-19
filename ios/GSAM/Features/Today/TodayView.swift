@@ -38,6 +38,10 @@ struct TodayView: View {
     @State private var showsSearch = false
     /// Typed in when search opens (the demo's "deck").
     @State private var searchQuery = ""
+    /// "Get started", for a brand-new company.
+    @State private var firstRun: FirstRunModel?
+    @State private var showsNewProject = false
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.account) private var account
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,6 +52,10 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     // At accessibility sizes the tiles say it all; the sentence would fill the screen.
                     if !typeSize.isAccessibilitySize { header }
+                    if let firstRun, firstRun.phase != .hidden {
+                        FirstRunCard(model: firstRun) { perform($0) }
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
                     BriefingCard(session: session, agents: agents)
                     // What needs a thumb first, above everything else.
                     decideNext
@@ -57,7 +65,8 @@ struct TodayView: View {
                     WeekEntryCard { week.isPresented = true }
                     pulse
                     workingNow
-                    if askAlerts { alertsPrompt }
+                    // The Get started card asks for alerts itself.
+                    if askAlerts, firstRun?.phase != .steps { alertsPrompt }
                     unread
                     workspace
                     spend
@@ -141,6 +150,9 @@ struct TodayView: View {
                 Task { await decisions.load() }
             }
             .reviewToast($toast)
+            .sheet(isPresented: $showsNewProject, onDismiss: reloadFirstRun) {
+                NewProjectSheet(session: session) { _ in showsNewProject = false }
+            }
             .sheet(item: $focus) { focus in
                 DecisionFocusSheet(
                     decisionId: focus.id, decisions: decisions, messages: messages,
@@ -166,7 +178,7 @@ struct TodayView: View {
         }
         .decisionGate(gate)
         // Apart from the loads, so they do not wait for the settings read.
-        .task { askAlerts = await DecisionAlerts.permission() == .notDetermined }
+        .task { askAlerts = await FirstRun.alertStatus() == .notDetermined }
         .task {
             #if DEBUG
             if let destination = DemoMode.opensWorkspace { DemoMode.opensWorkspace = nil; path.append(TodayRoute.workspace(destination)) }
@@ -180,6 +192,10 @@ struct TodayView: View {
             await loadAll()
         }
         .sensoryFeedback(.success, trigger: decided)
+        // Back from a step (the lead picker, Settings, iOS Settings): tick it off.
+        .onChange(of: path.isEmpty) { _, empty in if empty { reloadFirstRun() } }
+        .onChange(of: link == nil) { _, closed in if closed { reloadFirstRun() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { reloadFirstRun() } }
         .whatsNew()
     }
 
@@ -195,10 +211,34 @@ struct TodayView: View {
         let day = day ?? YourDayModel(session: session, onSessionEnded: onSessionEnded)
         self.day = day
         async let f: Void = load(day)
-        _ = await (a, b, c, d, e, f)
+        let firstRun = firstRun ?? FirstRunModel(session: session)
+        self.firstRun = firstRun
+        async let g: Void = firstRun.load(force: force)
+        _ = await (a, b, c, d, e, f, g)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
+    }
+
+    // MARK: Get started
+
+    private func perform(_ action: FirstRunAction) {
+        switch action {
+        case .newProject: showsNewProject = true
+        case .turnOnAlerts:
+            Task {
+                await FirstRun.turnOnAlerts { link = $0 }
+                askAlerts = false
+                reloadFirstRun()
+            }
+        case .chooseLead, .hireAgent, .addConnector:
+            link = action.link(prefix: firstRun?.company?.issuePrefix)
+        }
+    }
+
+    private func reloadFirstRun() {
+        guard let firstRun, firstRun.phase != .hidden else { return }
+        Task { await firstRun.load() }
     }
 
     // MARK: Your day

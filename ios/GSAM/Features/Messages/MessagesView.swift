@@ -8,6 +8,8 @@ struct MessagesView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var path: [Conversation] = []
     @State private var showingNewMessage = false
+    /// The lead picker or the hire page, from the empty screen.
+    @State private var link: AppLink?
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,6 +78,9 @@ struct MessagesView: View {
         }
     }
 
+    /// Any agent to message, in any company.
+    private var hasAgents: Bool { model.agents.contains { !$0.agents.isEmpty } }
+
     private func open(_ conversation: Conversation) {
         if sizeClass == .regular {
             selection = conversation
@@ -106,6 +111,7 @@ struct MessagesView: View {
                 // Out of the way while searching, so it never covers results over the keyboard.
                 if model.search.isEmpty, !searchFocused { newMessageButton }
             }
+            .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
             .sheet(isPresented: $showingNewMessage) {
                 NewMessageSheet(model: model) { conversation in
                     showingNewMessage = false
@@ -242,11 +248,18 @@ struct MessagesView: View {
         case .loaded:
             if model.visible.isEmpty {
                 if model.search.isEmpty {
+                    let action = FirstRun.messagesAction(hasAgents: hasAgents)
                     GSEmptyState(
-                        title: "No messages yet",
-                        symbol: "bubble.left.and.bubble.right",
-                        message: "Tap New message to ask an agent for something."
-                    )
+                        title: "Your agents will appear here",
+                        symbol: "person.2.wave.2",
+                        message: hasAgents ? "Choose the agent that leads your team, and its chat opens here." : "Chat with your lead agent and the team it hires. Start by adding your first agent."
+                    ) {
+                        Button(action == .hireAgent ? "Hire an agent" : "Choose a lead agent") {
+                            link = action.link(prefix: session.companies.first?.issuePrefix)
+                        }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                        .accessibilityHint(action == .hireAgent ? "Opens on the web" : "")
+                    }
                 } else {
                     GSEmptyState(
                         title: "No results for \u{201C}\(model.search)\u{201D}",

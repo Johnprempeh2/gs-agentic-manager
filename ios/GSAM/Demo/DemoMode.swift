@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Sample data for simulator screenshots, with no server. Debug builds only.
 /// Launch with `-GSAMDemo <screen>`: signIn, messages, chat, decisions, tasks, newTask, agents, orgChart, team, blocked, briefing, empty or error.
@@ -41,9 +42,11 @@ import UIKit
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
 /// `newProject` opens Workspace Projects with its New project sheet; `deal` opens the T&EM deal on the New business board.
+/// `newcompany` is a customer's brand-new company with "Get started" at 1 of 4; `newcompanydone` has all four done.
+/// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -118,6 +121,10 @@ struct DemoMode {
     nonisolated(unsafe) static var opensNewItem = false
     /// Pipelines opens the first board on this deal, once.
     nonisolated(unsafe) static var opensDeal: String?
+    /// The alert permission the new-company demos pretend the phone has.
+    nonisolated(unsafe) static var firstRunAlerts: UNAuthorizationStatus?
+    /// "Get started"'s marks for demo runs, wiped each launch.
+    nonisolated(unsafe) static var firstRunDefaults: UserDefaults?
 
     let screen: Screen
 
@@ -146,13 +153,14 @@ struct DemoMode {
     }
 
     var tab: HomeView.Tab {
-        switch screen {
+        if let raw = UserDefaults.standard.string(forKey: "GSAMTab"), let tab = HomeView.Tab(rawValue: raw) { return tab }
+        return switch screen {
         case .decisions, .explain, .triage, .answer, .answerlist: .needsYou
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
-        case .today, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }
@@ -219,6 +227,13 @@ struct DemoMode {
         default: WorkspaceDestination(rawValue: screen.rawValue)
         }
         Self.opensNewItem = screen == .newProject
+        // "Get started" from scratch each launch: not dismissed, not finished.
+        Self.firstRunAlerts = screen == .newcompany ? .notDetermined : screen == .newcompanydone ? .authorized : nil
+        let firstRunDefaults = UserDefaults(suiteName: "gsam.demo.firstrun") ?? .standard
+        firstRunDefaults.removePersistentDomain(forName: "gsam.demo.firstrun")
+        // All done: the card was started on an earlier day, before the project.
+        if screen == .newcompanydone { firstRunDefaults.set(true, forKey: FirstRunModel.startedKey("c1")) }
+        Self.firstRunDefaults = firstRunDefaults
         Self.opensDeal = screen == .deal ? "d2" : nil
         Self.timelineDemo = screen == .timeline
         Self.meetingsDemo = screen == .meetings || screen == .calendar
@@ -282,6 +297,8 @@ struct DemoAuthenticator: DeviceAuthenticator {
 
 struct DemoTransport: HTTPTransport {
     let screen: DemoMode.Screen
+    /// Empty answers: the `empty` demo, and a new company's.
+    private var blank: Bool { screen == .empty || DemoFirstRun.covers(screen) }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
@@ -291,6 +308,9 @@ struct DemoTransport: HTTPTransport {
         }
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET") {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -349,17 +369,17 @@ struct DemoTransport: HTTPTransport {
             var agent = rows.first { $0["id"] as? String == id } ?? [:]
             agent["status"] = paused ? "paused" : "idle"
             body = (try? JSONSerialization.data(withJSONObject: agent)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        } else if let chats = DemoChats.body(path: path, method: request.httpMethod ?? "GET", empty: screen == .empty) {
+        } else if let chats = DemoChats.body(path: path, method: request.httpMethod ?? "GET", empty: blank) {
             body = chats
-        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: screen == .empty, requestBody: request.httpBody) {
+        } else if let extra = DemoExtra.body(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", empty: blank, requestBody: request.httpBody) {
             body = extra
         } else if path.hasSuffix("/agents") {
             // In the chat, Everest is at work, so the header names its task.
             body = screen == .chat ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
         } else if path.hasSuffix("/chats") {
-            body = screen == .empty ? "[]" : Self.agentChats
+            body = blank ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
-            body = screen == .empty ? "[]" : Self.teamChats
+            body = blank ? "[]" : Self.teamChats
         } else if path.hasSuffix("/comments"), request.httpMethod == "POST" {
             // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
             let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
@@ -373,17 +393,17 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = screen == .empty ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+            body = blank ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
                 : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
                 : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
-            body = screen == .triage || screen == .answer ? Self.triageDecisions : screen == .empty ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
+            body = screen == .triage || screen == .answer ? Self.triageDecisions : blank ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
         } else if path.hasSuffix("/attention") {
-            body = screen == .empty ? #"{"totalCount":0,"items":[]}"# : Self.attention
+            body = blank ? #"{"totalCount":0,"items":[]}"# : Self.attention
         } else if path.hasSuffix("/blocked-work") {
-            body = screen == .empty
+            body = blank
                 ? #"{"totalBlocked":0,"oldestWaitingSince":null,"items":[],"truncated":false}"#
                 : Self.blocked
         } else {

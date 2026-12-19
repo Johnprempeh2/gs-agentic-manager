@@ -21,6 +21,10 @@ struct CalendarPermissionCard: View {
                 .foregroundStyle(GS.mutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
             if permission == .notAsked {
+                Label("Agents add meetings and due dates here as they work.", systemImage: "sparkles")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(action: ask) {
                     Text("Show my calendars").frame(maxWidth: .infinity, minHeight: 44)
                 }

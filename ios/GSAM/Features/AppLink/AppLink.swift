@@ -369,8 +369,8 @@ private struct AppLinkPresenter: ViewModifier {
     }
 }
 
-/// A settings link's screen: notifications on their own, else the main Settings
-/// (appearance, shake to report, alerts).
+/// A settings link's screen: notifications on their own, else Settings, on
+/// Connectors (or its Add page) when the link names them.
 private struct SettingsLinkSheet: View {
     let section: String?
     @Environment(\.dismiss) private var dismiss
@@ -382,7 +382,7 @@ private struct SettingsLinkSheet: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             }
         } else {
-            SettingsView()
+            SettingsView(startPath: SettingsView.path(forSection: section))
         }
     }
 }

@@ -56,6 +56,8 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 83, symbol: "checklist", title: "Set up a new company in four steps",
+              detail: "New companies get a Get started card on Today, and empty screens show what to do next.", link: .link(.today)),
         Entry(build: 82, symbol: "square.grid.2x2.fill", title: "A Projects widget",
               detail: "See your pinned projects and what holds them up on your Home and Lock Screen.", link: .link(.projects)),
         Entry(build: 81, symbol: "faceid", title: "Lock GSAM with Face ID",

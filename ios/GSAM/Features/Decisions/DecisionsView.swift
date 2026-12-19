@@ -19,6 +19,8 @@ struct DecisionsView: View {
     @State private var reviewing: CompanyDecision?
     @State private var toast: String?
     @Environment(\.scenePhase) private var scenePhase
+    /// Alerts are on, so the empty screen need not ask.
+    @State private var alertsOn = true
 
     struct PendingInput: Identifiable {
         let decision: CompanyDecision
@@ -186,8 +188,19 @@ struct DecisionsView: View {
                 GSEmptyState(
                     title: "Nothing needs you",
                     symbol: "checkmark.circle",
-                    message: "When an agent needs a yes, an answer or a hand, it shows here."
-                )
+                    message: "Agents ask here when they need an approval or an answer from you."
+                ) {
+                    if FirstRun.decisionsAction(alertsOn: alertsOn) == .turnOnAlerts {
+                        Button("Turn on decision alerts") {
+                            Task {
+                                await FirstRun.turnOnAlerts { link = $0 }
+                                alertsOn = FirstRun.alertsOn(await FirstRun.alertStatus())
+                            }
+                        }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                    }
+                }
+                .task(id: scenePhase) { alertsOn = FirstRun.alertsOn(await FirstRun.alertStatus()) }
             }
         }
     }

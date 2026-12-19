@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 83...83, date: "2026-12-19", headline: "Getting started for new companies",
+              changes: [
+                  "A new company sees a Get started card on Today: choose a lead agent, connect an app, start a project and turn on decision alerts.",
+                  "Each step ticks itself off once it is done, and the card can be dismissed.",
+                  "Empty Projects, Messages and Decisions screens now say what to do next, with one clear button.",
+              ], tags: [.today, .workspace], tryIt: .today),
         Build(builds: 82...82, date: "2026-12-19", headline: "A Projects widget",
               changes: [
                   "Add the Projects widget to see your pinned projects with progress rings and how many tasks are done.",
