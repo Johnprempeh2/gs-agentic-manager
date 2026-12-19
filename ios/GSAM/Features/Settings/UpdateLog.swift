@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 88...88, date: "2026-12-19", headline: "Steadier and lighter",
+              changes: [
+                  "Checking for new decisions no longer rewrites the app's settings every minute, which caused needless redraws.",
+                  "Opening Ask with a message ready no longer tells the agent you're typing until you do.",
+                  "Chats set up voice dictation only when you first use it.",
+                  "New checks guard against the app sticking on \u{201C}Signing in\u{201D} again.",
+              ], tags: [.today, .chat], tryIt: nil),
         Build(builds: 87...87, date: "2026-12-19", headline: "See why a reply is slow",
               changes: [
                   "When an agent hasn't answered yet, the chat says whether your message is waiting for a free slot, starting, or what the agent is doing now.",
