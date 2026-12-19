@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 90...90, date: "2026-12-19", headline: "Focus sessions and your Desk",
+              changes: [
+                  "A project opens on its focus sessions: a back-and-forth with your lead about one thing you want done.",
+                  "Start one from \u{201C}What do you want to get done?\u{201D}. Each session keeps its own deliverables, and you can bring other tasks into it.",
+                  "Work the agents do in the background is folded away on the project page until you open it.",
+                  "Decisions is now Desk. Each decision shows its project, and you can filter by project, pinned ones first.",
+                  "Desk has a Deliverables view with everything your agents have made, by project.",
+              ], tags: [.tasks, .decisions], tryIt: .projects),
         Build(builds: 89...89, date: "2026-12-19", headline: "Find in a chat",
               changes: [
                   "Tap the magnifying glass in any chat to search it. Matches are highlighted, with arrows to step through them.",
