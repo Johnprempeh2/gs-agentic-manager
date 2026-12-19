@@ -194,10 +194,11 @@ Recovery lifecycle events retain the original structured failure code, retry att
 If execution-continuation setup finds that a task no longer exists or its owner
 changed, the existing cancellation settlement records
 `continuation_task_ownership_changed`. If the owner is unchanged but the task is
-`done` or `cancelled`, it records `continuation_task_closed` instead; a mention
-of the assignee on a closed task ends this way, and the comment response carries
-a `notice` (also posted once as a system note) saying the assignee will not wake.
-Either way the run and wake request become cancelled
+`done` or `cancelled`, it records `continuation_task_closed` instead. A mention
+of the assignee (`issue_comment_mentioned`) is the exception: it runs on the
+closed task, as a mention of any other agent does, and the task stays closed
+unless the agent reopens it with `resume: true`.
+In both cancel cases the run and wake request become cancelled
 before adapter dispatch, with the run-log message
 `stale execution continuation cancelled before dispatch`. Immediate recovery is
 suppressed. Missing source context, authorization failures, and other setup
