@@ -162,7 +162,7 @@ curl -fsS -X POST \
 
 Connections are created `enabled: false`. Run a health check and a catalog refresh before flipping `enabled: true`.
 
-Any non-viewer member can create a draft. Creating a connection already on (`enabled: true` or `status: "active"`), or turning on a shared one (PATCH, reconnect, or shared OAuth start), needs a company owner, administrator, or `tools:manage_connections`. Changing tool profiles and policies needs an owner, administrator, or `tools:admin`.
+Any non-viewer member can create a draft. Creating a connection already on (`enabled: true` or `status: "active"`), or turning on a shared one (PATCH, reconnect, app finish, or shared OAuth start), needs a company owner, administrator, or `tools:manage_connections`. Changing tool profiles and policies needs an owner, administrator, or `tools:admin`. Installing a tool example needs both, because it makes an active shared connection and binds its profile to the whole company.
 
 ### Connection lifecycle
 

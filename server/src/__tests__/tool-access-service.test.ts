@@ -16759,6 +16759,15 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(sharedOAuth.status).toBe(403);
     expect(sharedOAuth.body.error).toContain(deniedMessage);
 
+    // App finish also sets the connection active and enabled.
+    const selfFinish = await request(operatorApp)
+      .post(`/api/companies/${company.id}/tools/apps/${draft.body.id}/finish`)
+      .send({ access: { agentIds: [] } });
+    expect(selfFinish.status).toBe(403);
+    expect(selfFinish.body.error).toContain(deniedMessage);
+    const [stillOff] = await db.select().from(toolConnections).where(eq(toolConnections.id, draft.body.id));
+    expect(stillOff).toMatchObject({ status: "draft", enabled: false });
+
     // The creator can still edit their own draft while it stays off.
     await request(operatorApp)
       .patch(`/api/tool-connections/${draft.body.id}`)
@@ -16841,6 +16850,39 @@ describeEmbeddedPostgres("tool access service", () => {
       .post(`/api/companies/${company.id}/tools/policies`)
       .send({ name: "Admin allow", policyType: "allow", selectors: { toolName: "read_notes" } })
       .expect(201);
+  });
+
+  // GRE-7178 (Flint, GRE-9212): example install makes an active connection with
+  // an organization grant and binds its profile to the whole company.
+  it("needs a connection manager and tools admin to install a tool example", async () => {
+    const company = await createCompany(db);
+    await grantBoardUser(db, company.id, "operator-user", [], "operator");
+    await grantBoardUser(db, company.id, "manager-user", ["tools:manage_connections"], "operator");
+    const installPath = `/api/companies/${company.id}/tools/examples/safe-read-only-todo-kv/install`;
+
+    const operatorInstall = await request(
+      createRouteApp(db, boardSessionActor(company.id, "operator", "operator-user")),
+    ).post(installPath);
+    expect(operatorInstall.status).toBe(403);
+    expect(operatorInstall.body.error).toContain(
+      "connection manager can turn on a connection shared with the organization",
+    );
+
+    const managerInstall = await request(
+      createRouteApp(db, boardSessionActor(company.id, "operator", "manager-user")),
+    ).post(installPath);
+    expect(managerInstall.status).toBe(403);
+    expect(managerInstall.body.error).toContain("tools:admin");
+
+    expect(
+      await db.select({ id: toolConnections.id }).from(toolConnections).where(eq(toolConnections.companyId, company.id)),
+    ).toHaveLength(0);
+
+    const ownerInstall = await request(
+      createRouteApp(db, boardSessionActor(company.id, "owner", "owner-user")),
+    ).post(installPath);
+    expect(ownerInstall.status).toBe(201);
+    expect(ownerInstall.body.connection).toMatchObject({ status: "active", enabled: true });
   });
 
   it("deletes an application with zero connections and records activity", async () => {

@@ -1604,6 +1604,8 @@ function connectorEnrollmentPrincipal(req: Request): string {
     const companyId = req.params.companyId as string;
     const existing = await svc.getConnection(req.params.connectionId as string, companyId);
     await assertToolConnectionConfigureAccess(req, existing);
+    // Finish sets the connection active and enabled.
+    await assertCanTurnOnExistingConnection(req, existing);
     const result = await svc.finishGalleryAppConnection(companyId, existing.id, req.body, getActorInfo(req));
     await logActivity(db, {
       companyId,
@@ -1659,6 +1661,10 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/companies/:companyId/tools/examples/:id/install", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertToolAppMutationAccess(req, companyId);
+    // Install makes an active connection with an organization grant and binds
+    // its profile to the whole company.
+    await assertCanTurnOnSharedConnection(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const result = await svc.installExample(companyId, req.params.id as string, getActorInfo(req));
     await logActivity(db, {
       companyId,
