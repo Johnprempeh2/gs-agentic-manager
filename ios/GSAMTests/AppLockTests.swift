@@ -143,12 +143,13 @@ import Testing
         // Launch: asks once by itself.
         lock.phaseChanged(to: .active)
         // Wait for the prompt rather than a fixed pause: CI runners are slow.
-        for _ in 0 ..< 100 where fake.reasons.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        await eventually { !fake.reasons.isEmpty }
         #expect(fake.reasons.count == 1)
         // The Face ID sheet's own inactive and active: no cover, no second ask.
         lock.phaseChanged(to: .inactive)
         lock.phaseChanged(to: .active)
-        try await Task.sleep(for: .milliseconds(50))
+        // Deliberate fixed pause: long enough for a second prompt to show if one were asked.
+        try await Task.sleep(for: .milliseconds(300))
         #expect(fake.reasons.count == 1)
         #expect(lock.isLocked && !lock.covered)
     }

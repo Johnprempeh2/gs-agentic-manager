@@ -241,6 +241,7 @@ import Testing
             _ = FocusSessionModel(route: route, session: session, onSessionEnded: {})
         }
         NotificationCenter.default.removeObserver(watch)
+        // Deliberate fixed pause: checks that nothing is sent, so there is no condition to wait for.
         try? await Task.sleep(for: .milliseconds(300))
         #expect(writes == 0)
         #expect(transport.sent.isEmpty)

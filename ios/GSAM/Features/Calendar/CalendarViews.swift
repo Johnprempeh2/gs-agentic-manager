@@ -345,6 +345,9 @@ private struct EventBlock: View {
         .overlay { EntryStyle.outline(entry, shape: shape) }
         .clipShape(shape)
         .contentShape(shape)
+        // A week column is a seventh of the screen: at accessibility sizes the title
+        // broke into "Fam ily din ner". Cap it there, as Calendar does; VoiceOver reads it whole.
+        .dynamicTypeSize(...(dense ? DynamicTypeSize.large : .accessibility5))
     }
 
     private func lines(time: Bool, place: Bool) -> some View {

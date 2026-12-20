@@ -61,6 +61,25 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 100...100, date: "2026-12-20", headline: "Easier to read at large text sizes",
+              changes: [
+                  "The Calendar title no longer cuts off to \u{201C}Sun 20 D\u{2026}\u{201D} on a small phone or at large text. It shrinks to fit instead.",
+                  "In Week view at the largest text sizes, event names no longer break in the middle of a word.",
+                  "On Desk\u{2019}s Deliverables at large text, the time sits under the title and the project, agent and stage each get a line, so none is cut short.",
+              ], tags: [.decisions], tryIt: .calendar),
+        Build(builds: 99...99, date: "2026-12-20", headline: "Updates stay on the thread you\u{2019}re working on",
+              changes: [
+                  "When agents work on the sub-tasks of a task, their news now shows on the main task in Updates, with a line such as \u{201C}Updates in 2 sub-tasks\u{201D}, instead of a row of its own at the top.",
+                  "The main task moves up with the newest news in it, and reads as unread if any of it is. Unread still shows it.",
+                  "Archiving a task in Updates archives its sub-tasks\u{2019} news with it. Undo brings it all back.",
+                  "\u{201C}Show sub-tasks\u{201D} in the Tasks view menu now sets both lists.",
+              ], tags: [.tasks], tryIt: .inbox),
+        Build(builds: 98...98, date: "2026-12-20", headline: "Tasks shows the work you asked for",
+              changes: [
+                  "The Tasks list now shows your main tasks. The sub-tasks agents create to get them done are folded in, with a line such as \u{201C}3 sub-tasks \u{00B7} 1 working\u{201D}.",
+                  "Turn on \u{201C}Show sub-tasks\u{201D} in the view menu to see every task, as before.",
+                  "Search still finds sub-tasks, and Mine still shows every task assigned to you.",
+              ], tags: [.tasks], tryIt: .tasks),
         Build(builds: 97...97, date: "2026-12-20", headline: "Voice notes that play",
               changes: [
                   "An agent's voice note that won't load now reads the message aloud instead, in pieces so long ones aren't cut off.",

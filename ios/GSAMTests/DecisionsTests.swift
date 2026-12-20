@@ -139,7 +139,7 @@ import Testing
         #expect(model.phoneCards.isEmpty)
         #expect(model.held?.decision.id == decision.id)
         #expect(posts == 0)
-        for _ in 0 ..< 100 where posts == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        await eventually { posts > 0 }
         #expect(posts == 1)
         #expect(model.held == nil)
     }
@@ -151,7 +151,8 @@ import Testing
 
         model.hold(decision.card.actions[0], on: decision)
         #expect(model.undo()?.id == decision.id)
-        try await Task.sleep(for: .milliseconds(150))
+        // Deliberate fixed pause: well past the 30 ms hold, so a send would have gone.
+        try await Task.sleep(for: .milliseconds(300))
 
         #expect(posts == 0)
         #expect(model.held == nil)
@@ -170,7 +171,9 @@ import Testing
         #expect(model.held?.decision.id == second.id)
         await model.flush()?.value
         #expect(model.flush() == nil)
-        try await Task.sleep(for: .milliseconds(150))
+        await eventually { posts >= 2 }
+        // Deliberate fixed pause: well past the 40 ms hold, so a third send would have gone.
+        try await Task.sleep(for: .milliseconds(300))
 
         #expect(posts == 2)
         #expect(model.held == nil)
