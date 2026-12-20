@@ -57,7 +57,11 @@ export function ServiceHoldPage({ service, signedIn }: { service: ServiceHoldSta
   );
 }
 
-/** Shown above the app: a pause, or the export page while the service is stopped. */
+/**
+ * Shown above the app: a pause, or the export page while the service is stopped.
+ * On phones it sits flush on top of the bottom nav (same z-chrome layer, so it
+ * is lifted by the nav's height rather than stacked over it; GRE-9407).
+ */
 export function ServiceHoldBanner({ service }: { service: ServiceHoldStatus }) {
   if (service.state === "active") return null;
   const text =
@@ -69,7 +73,7 @@ export function ServiceHoldBanner({ service }: { service: ServiceHoldStatus }) {
   return (
     <div
       role="status"
-      className="fixed inset-x-0 bottom-0 z-chrome flex items-center justify-center gap-2 border-t border-status-warning/30 bg-status-warning-soft px-4 py-2 text-sm text-status-warning-foreground"
+      className="fixed inset-x-0 bottom-0 z-chrome flex items-center justify-center gap-2 border-t border-status-warning/30 bg-status-warning-soft px-4 py-2 text-sm text-status-warning-foreground max-md:bottom-(--mobile-nav-bar-offset)"
       data-testid="service-hold-banner"
     >
       <PauseCircle className="size-4 shrink-0" aria-hidden />

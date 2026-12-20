@@ -59,22 +59,6 @@ export const ALLOW = [
     file: "ui/src/components/ui/sheet.tsx",
     reason: 'side="bottom" sheet: a modal at z-dialog with its own overlay, above the nav',
   },
-  {
-    file: "ui/src/components/ServiceHoldPage.tsx",
-    reason: "service hold banner at z-chrome; pre-dates the check, phone placement tracked in GRE-9407",
-  },
-  {
-    file: "ui/src/components/RoutineSaveBar.tsx",
-    reason: "sticky save bar; pre-dates the check, phone lift tracked in GRE-9407",
-  },
-  {
-    file: "ui/src/pages/AgentDetail.tsx",
-    reason: "sticky config save bar; pre-dates the check, phone lift tracked in GRE-9407",
-  },
-  {
-    file: "ui/src/pages/PipelineSettings.tsx",
-    reason: "sticky stage save bar; pre-dates the check, phone lift tracked in GRE-9407",
-  },
 ];
 
 // A whole class token with its variant prefixes, e.g. `max-md:fixed`.
