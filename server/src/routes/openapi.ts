@@ -3601,6 +3601,26 @@ registry.registerPath({
   },
 });
 
+// The release queue's pause note, as a system note (GRE-9402). Instance admin only.
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/release-pause-note",
+  tags: ["issues"],
+  summary: "Post \"Paused for release <label>; resuming.\" on a task as a system note that names no one and wakes no one",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(z.object({ label: z.string() })),
+  },
+  responses: {
+    200: r.ok(),
+    201: r.ok(),
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    422: r.unprocessable,
+  },
+});
+
 // Releases page (GRE-121). Board only, except the next title (board or the
 // release manager agent) and the run flag (an agent on its own run, or the board).
 const releaseCompanyParams = z.object({ companyId: z.string() });
