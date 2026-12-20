@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 97...97, date: "2026-12-20", headline: "Voice notes that play",
+              changes: [
+                  "An agent's voice note that won't load now reads the message aloud instead, in pieces so long ones aren't cut off.",
+                  "Slow voice notes get more time to download.",
+                  "If one still can't play, a \u{201C}Couldn't play \u{00B7} Retry\u{201D} line appears under the message instead of over it.",
+              ], tags: [.voice, .chat], tryIt: .messages),
         Build(builds: 96...96, date: "2026-12-20", headline: "Follow-ups join the reply in progress",
               changes: [
                   "In an agent chat, messages you send while the agent is replying are answered together with that reply.",
