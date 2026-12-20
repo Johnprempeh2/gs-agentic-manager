@@ -13,7 +13,6 @@ import {
   authAccounts,
   authUsers,
   companies,
-  companyMemberships,
   createDb,
   closeRegisteredClients,
   ensurePostgresDatabase,
@@ -22,7 +21,6 @@ import {
   issueComments,
   issues,
   projectWorkspaces,
-  instanceUserRoles,
   projects,
   routines,
   routineTriggers,
@@ -130,9 +128,9 @@ async function seedValidWorktreeSource(
   const issueId = randomUUID();
   const userId = options.userId ?? "user-existing";
   const now = new Date();
-  // This fixture also seeds a database before the latest migration. Use the
-  // historical columns explicitly so current ORM defaults do not require new
-  // columns that the worktree migration is supposed to add.
+  // raw SQL only: this seed runs on the schema before the newest migration.
+  // Drizzle inserts name every column of the current schema, so a new column
+  // on any seeded table would fail here with Postgres 42703.
   await db.$client`
     INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
     VALUES (
@@ -143,36 +141,27 @@ async function seedValidWorktreeSource(
     )
   `;
   if (options.includeCredentialAccount !== false) {
-    await db.insert(authAccounts).values({
-      id: "credential-existing",
-      // The issuer Better Auth stamps on an email/password account.
-      issuer: "local:credential",
-      accountId: "existing@paperclip.ing",
-      providerId: "credential",
-      userId,
-      password: "fixture-password-hash",
-      createdAt: now,
-      updatedAt: now,
-    });
+    // The issuer is the one Better Auth stamps on an email/password account.
+    await db.$client`
+      insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
+      values (
+        'credential-existing', 'local:credential', 'existing@paperclip.ing', 'credential',
+        ${userId}, 'fixture-password-hash', ${now.toISOString()}, ${now.toISOString()}
+      )
+    `;
   }
-  await db.insert(instanceUserRoles).values({
-    userId,
-    role: "instance_admin",
-  });
-  await db.insert(companies).values({
-    id: companyId,
-    name: "Seed Source",
-    issuePrefix: "SEED",
-    requireBoardApprovalForNewAgents: false,
-  });
-  await db.insert(companyMemberships).values({
-    companyId,
-    principalType: "user",
-    principalId: userId,
-    status: "active",
-  });
-  // This helper also seeds an intentionally older schema. Current Drizzle
-  // insert builders include defaults for newly added columns absent there.
+  await db.$client`
+    insert into instance_user_roles (user_id, role)
+    values (${userId}, 'instance_admin')
+  `;
+  await db.$client`
+    insert into companies (id, name, issue_prefix, require_board_approval_for_new_agents)
+    values (${companyId}, 'Seed Source', 'SEED', false)
+  `;
+  await db.$client`
+    insert into company_memberships (company_id, principal_type, principal_id, status)
+    values (${companyId}, 'user', ${userId}, 'active')
+  `;
   await db.$client`
     insert into issues (id, company_id, title, status, priority, issue_number, identifier)
     values (${issueId}, ${companyId}, 'Representative seed issue', 'backlog', 'medium', 1, 'SEED-1')

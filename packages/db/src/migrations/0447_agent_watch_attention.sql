@@ -1,0 +1,2 @@
+ALTER TABLE "agent_watches" DROP CONSTRAINT "agent_watches_kind_check";--> statement-breakpoint
+ALTER TABLE "agent_watches" ADD CONSTRAINT "agent_watches_kind_check" CHECK ("agent_watches"."kind" in ('page', 'task', 'deal', 'attention'));

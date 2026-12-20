@@ -42,7 +42,7 @@ import {
   resolvePrivateHostnameAllowSet,
 } from "./middleware/private-hostname-guard.js";
 import { precompressedAssets } from "./middleware/precompressed-assets.js";
-import { securityHeaders } from "./middleware/security-headers.js";
+import { apiDefaultSecurityHeaders, securityHeaders } from "./middleware/security-headers.js";
 import {
   applyTrustProxy,
   parseTrustProxyEnv,
@@ -97,6 +97,7 @@ import { resolveVoiceCallSettings, speechClientFor } from "./services/voice-call
 import { synthesizeVoiceNote } from "./services/voice-calls/voice-notes.js";
 import { claudeSpokenRewriteRunner, rewriteForSpeech } from "./services/voice-calls/spoken-rewrite.js";
 import { teamChatRoutes } from "./routes/team-chats.js";
+import { chatRoutes } from "./routes/chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { agentWatchRoutes } from "./routes/agent-watches.js";
 import { agentDecisionRoutes } from "./routes/agent-decisions.js";
@@ -188,6 +189,7 @@ import { tourDismissalRoutes } from "./routes/tour-dismissals.js";
 import { onboardingQuestRoutes } from "./routes/onboarding-quest.js";
 import { serverVersion } from "./version.js";
 import { resourceMembershipRoutes } from "./routes/resource-memberships.js";
+import { chatPinRoutes } from "./routes/chat-pins.js";
 import { inboxDismissalRoutes } from "./routes/inbox-dismissals.js";
 import { issueFollowRoutes } from "./routes/issue-follows.js";
 import { agentQaLoginRoutes } from "./routes/agent-qa-logins.js";
@@ -373,6 +375,22 @@ export function shouldServeViteDevHtml(req: ExpressRequest): boolean {
     return false;
   return req.accepts(["html"]) === "html";
 }
+
+const NON_API_WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// Agents that join $GSAM_API_URL (no /api suffix) to an API path used to get
+// Express's HTML "Cannot POST /issues/..." page and could not tell what went
+// wrong (GRE-9000). Writes outside /api that no route served get a JSON hint
+// instead. GETs fall through untouched: the UI owns those paths.
+export const nonApiWriteNotFound: express.RequestHandler = (req, res, next) => {
+  if (!NON_API_WRITE_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+  res.status(404).json({
+    error: `Not found. API paths start with /api/ (try /api${req.path}).`,
+  });
+};
 
 export function shouldEnablePrivateHostnameGuard(opts: {
   deploymentMode: DeploymentMode;
@@ -634,6 +652,7 @@ export async function createApp(
   // when the server may be reachable without a known reverse proxy in front.
   applyTrustProxy(app, parseTrustProxyEnv(process.env.TRUST_PROXY));
   app.use(securityHeaders({ publicBaseUrl: opts.authPublicBaseUrl }));
+  app.use("/api", apiDefaultSecurityHeaders());
 
   app.use(
     COMPANY_IMPORT_API_PATH,
@@ -709,6 +728,15 @@ export async function createApp(
   const connectionIntentHeartbeat = heartbeatService(db, {
     pluginWorkerManager: workerManager,
   });
+  // Voice notes from a phone chat or on a task comment are written out with
+  // the voice call speech settings, so agents can read what was said.
+  const transcribeVoiceNote = async (audio: Buffer, contentType: string) => {
+    const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
+    const speech = speechClientFor(settings);
+    if (!speech) return null;
+    const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
+    return transcript.text || null;
+  };
   const chatChannels = chatChannelService(db, {
     deferWebhookProcessing: true,
     heartbeat: connectionIntentHeartbeat,
@@ -744,15 +772,7 @@ export async function createApp(
         await boardAuth.revokeBoardApiKey(key.id, { userId, revokedVia: "board_api_key_lifecycle" }).catch(() => undefined);
       }
     },
-    // Voice notes from a phone are written out with the voice call speech
-    // settings, so the agent can read what was said.
-    transcribeVoiceNote: async (audio, contentType) => {
-      const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
-      const speech = speechClientFor(settings);
-      if (!speech) return null;
-      const transcript = await speech.transcribe(audio, contentType, { signal: AbortSignal.timeout(60_000) });
-      return transcript.text || null;
-    },
+    transcribeVoiceNote,
     // A reply to a voice note goes back as one too (John, 11 Dec 2026).
     speakVoiceReply: async (text) => {
       const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
@@ -861,12 +881,14 @@ export async function createApp(
       liveBackupHealth: opts.liveBackupHealth,
     }),
   );
-  api.use(openApiRoutes());
+  api.use(openApiRoutes({ deploymentMode: opts.deploymentMode }));
   api.use("/cloud", cloudRoutes());
   api.use(releasesFloorRoutes());
   api.use(fleetHubRoutes(db));
   api.use(fleetBillingHubRoutes(db));
-  api.use("/companies", companyRoutes(db, opts.storageService));
+  api.use("/companies", companyRoutes(db, opts.storageService, {
+    companyDeletionEnabled: opts.companyDeletionEnabled,
+  }));
   api.use(llmRoutes(db));
   api.use(folderRoutes(db));
   api.use(companySkillRoutes(db));
@@ -898,6 +920,8 @@ export async function createApp(
   api.use(intelligenceRoutes(db));
   api.use(voiceCallRoutes(db, { serverPort: opts.serverPort }).router);
   api.use(teamChatRoutes(db));
+  // A chat by its own id (GRE-8959).
+  api.use(chatRoutes(db));
   // Everest and the executive agents message people first (John, 6 Dec 2026).
   api.use(agentMessageRoutes(db));
   api.use(agentWatchRoutes(db));
@@ -1112,6 +1136,7 @@ export async function createApp(
   api.use(tourDismissalRoutes(db));
   api.use(onboardingQuestRoutes(db));
   api.use(resourceMembershipRoutes(db));
+  api.use(chatPinRoutes(db));
   api.use(inboxDismissalRoutes(db));
   api.use(issueFollowRoutes(db));
   api.use(agentQaLoginRoutes(db, { authPublicBaseUrl: opts.authPublicBaseUrl }));
@@ -1162,6 +1187,7 @@ export async function createApp(
     pluginWorkerManager: workerManager,
     approveToolActionRequest: (input) => toolGateway.approveActionRequest(input),
     declineToolActionRequest: (input) => toolGateway.declineActionRequest(input),
+    transcribeVoiceNote,
   }));
   api.use(slackToolRoutes(db, opts.authPublicBaseUrl));
   app.locals.toolGateway = toolGateway;
@@ -1279,6 +1305,7 @@ export async function createApp(
   app.use(
     pluginUiStaticRoutes(db, {
       localPluginDir: opts.localPluginDir ?? DEFAULT_LOCAL_PLUGIN_DIR,
+      allowDevFeatures: opts.uiMode === "vite-dev",
     }),
   );
 
@@ -1448,6 +1475,7 @@ export async function createApp(
     app.use(vite.middlewares);
   }
 
+  app.use(nonApiWriteNotFound);
   app.use(errorHandler);
 
   jobCoordinator.start();

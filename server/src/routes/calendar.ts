@@ -11,7 +11,7 @@ import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)));
 
-const calendarQuerySchema = z.object({ from: isoDate, to: isoDate });
+const calendarQuerySchema = z.object({ from: isoDate, to: isoDate, scope: z.enum(["mine", "all"]).default("all") });
 
 /** Company calendar: task due dates, scheduled routine runs and goal target dates in a window. */
 export function calendarRoutes(db: Db) {
@@ -85,11 +85,17 @@ export function calendarRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     const parsed = calendarQuerySchema.safeParse(req.query);
-    if (!parsed.success) throw badRequest("`from` and `to` must be dates in YYYY-MM-DD form");
-    const { from, to } = parsed.data;
+    if (!parsed.success) throw badRequest("`from` and `to` must be dates in YYYY-MM-DD form, and `scope` must be mine or all");
+    const { from, to, scope } = parsed.data;
     const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
     if (days < 0) throw badRequest("`to` must be on or after `from`");
     if (days >= CALENDAR_MAX_DAYS) throw badRequest(`The calendar shows at most ${CALENDAR_MAX_DAYS} days at a time`);
+    if (scope === "mine") {
+      // "Mine" means a signed-in person; an agent key has no person to filter by.
+      if (req.actor.type !== "board" || !req.actor.userId) throw badRequest("`scope=mine` needs a signed-in person");
+      res.json(await svc.build(companyId, from, to, { scope: "mine", userId: req.actor.userId }));
+      return;
+    }
     res.json(await svc.build(companyId, from, to));
   });
 

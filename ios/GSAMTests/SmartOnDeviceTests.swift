@@ -53,9 +53,9 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
     }
 
     @Test func cleanUpTrimsDedupesAndCaps() {
-        let raw = ["  Yes, send it Friday ", "\"Use the Hult quote\"", "", "yes, send it friday",
+        let raw = ["  Yes, send it Friday ", "\"Use the Harbour quote\"", "", "yes, send it friday",
                    String(repeating: "x", count: 41), "Hold until Monday", "One too many"]
-        #expect(SmartReplies.clean(raw) == ["Yes, send it Friday", "Use the Hult quote", "Hold until Monday"])
+        #expect(SmartReplies.clean(raw) == ["Yes, send it Friday", "Use the Harbour quote", "Hold until Monday"])
         #expect(SmartReplies.clean(["   ", ""]) == [])
     }
 
@@ -169,7 +169,7 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
         let model = OnDeviceSummariser()
         let chat = [
             line("I drafted the Innovation Day deck. Ten slides, pricing second.", 30),
-            line("Hult sent a quote for the venue: £4,200 for the day.", 20),
+            line("Harbour sent a quote for the venue: £4,200 for the day.", 20),
             line("Should I send the deck to the client on Friday, or wait for your review?", 1),
         ]
         let replies = SmartReplies.clean(try await model.replies(SmartReplies.input(chat, wordCap: model.wordCap)))

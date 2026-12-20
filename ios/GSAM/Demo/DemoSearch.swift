@@ -22,7 +22,7 @@ enum DemoSearch {
             result("w1", "artifact", "Innovation Day deck v3.pdf", "/GRE/issues/GRE-4230#work-product-w1", "From GRE-4230 · 12 pages"),
             result("organisation:o1", "record", "Northwind Traders", "/GRE/organisations/o1", "Pitch deck sent on Tuesday; they want a call next week.",
                    extra: #","record":{"kind":"organisation","subtitle":"Client in Sales"}"#),
-            result("client:c7", "record", "Proviso phase 2", "/GRE/pipelines/pl1/items/c7", "Deck agreed, waiting on the signed scope.",
+            result("client:c7", "record", "Meridian phase 2", "/GRE/pipelines/pl1/items/c7", "Deck agreed, waiting on the signed scope.",
                    extra: #","record":{"kind":"client","subtitle":"Proposal in Sales"}"#),
         ]
         return #"{"query":"\#(q)","results":[\#(results.joined(separator: ","))],"hasMore":false}"#

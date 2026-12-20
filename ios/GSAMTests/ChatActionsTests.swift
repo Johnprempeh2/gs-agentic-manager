@@ -192,7 +192,8 @@ import Testing
         await model.handle(try #require(decision.card.primaryAction), on: decision)?.value
 
         model.undo()
-        try await Task.sleep(for: .milliseconds(100))
+        // Deliberate fixed pause: well past the 30 ms hold, so a send would have gone.
+        try await Task.sleep(for: .milliseconds(300))
 
         #expect(posts.isEmpty)
         #expect(model.receipt(for: decision) == nil)

@@ -169,8 +169,18 @@ describe("Projects", () => {
     queryClient.clear();
     container.remove();
     document.body.innerHTML = "";
+    window.localStorage.clear();
     vi.clearAllMocks();
   });
+
+  async function clickView(view: "tiles" | "list") {
+    const button = container.querySelector<HTMLButtonElement>(`[data-testid="projects-view-${view}"]`);
+    expect(button).not.toBeNull();
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushReact();
+  }
 
   async function renderProjects() {
     const currentRoot = createRoot(container);
@@ -237,7 +247,61 @@ describe("Projects", () => {
     expect(content.indexOf("Alpha")).toBeLessThan(content.indexOf("Other projects"));
   });
 
+  it("shows tiles by default with name, description, open count and last activity", async () => {
+    mockProjectsApi.list.mockResolvedValue([
+      makeProject({ id: "project-a", urlKey: "alpha", name: "Alpha", description: "First project", taskCount: 6, doneTaskCount: 2 }),
+    ]);
+    await renderProjects();
+
+    expect(container.querySelector('[data-testid="projects-tiles"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="projects-list"]')).toBeNull();
+    expect(container.querySelector('[data-testid="projects-view-tiles"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector('[data-testid="projects-view-list"]')?.getAttribute("aria-pressed")).toBe("false");
+
+    const tile = container.querySelector('[data-testid="project-tile"]');
+    expect(tile?.textContent).toContain("Alpha");
+    expect(tile?.textContent).toContain("First project");
+    expect(tile?.textContent).toContain("4 open");
+    expect(tile?.textContent).toContain("In progress");
+    expect(tile?.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe("33");
+    expect(tile?.querySelector("[title^='Last activity']")).not.toBeNull();
+    expect(tile?.querySelector("a")?.getAttribute("href")).toContain("alpha");
+  });
+
+  it("switches to the list and remembers the choice", async () => {
+    await renderProjects();
+    await clickView("list");
+
+    expect(container.querySelector('[data-testid="projects-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="projects-tiles"]')).toBeNull();
+    expect(container.querySelector('[data-testid="projects-view-list"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(window.localStorage.getItem("gsam.projects.view")).toBe("list");
+
+    await clickView("tiles");
+    expect(container.querySelector('[data-testid="projects-tiles"]')).not.toBeNull();
+    expect(window.localStorage.getItem("gsam.projects.view")).toBe("tiles");
+  });
+
+  it("opens in the list when that was the last choice", async () => {
+    window.localStorage.setItem("gsam.projects.view", "list");
+    await renderProjects();
+
+    expect(container.querySelector('[data-testid="projects-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="projects-tiles"]')).toBeNull();
+  });
+
+  it("keeps the My Projects and Other projects groups in the tile view", async () => {
+    await renderProjects();
+
+    const content = container.textContent ?? "";
+    expect(content.indexOf("My Projects")).toBeLessThan(content.indexOf("Alpha"));
+    expect(content.indexOf("Charlie")).toBeLessThan(content.indexOf("Other projects"));
+    expect(content.indexOf("Other projects")).toBeLessThan(content.indexOf("Bravo"));
+    expect(container.querySelectorAll('[data-testid="project-tile"]')).toHaveLength(3);
+  });
+
   it("reserves description line height for projects without descriptions", async () => {
+    window.localStorage.setItem("gsam.projects.view", "list");
     await renderProjects();
 
     const bravoLink = Array.from(container.querySelectorAll<HTMLAnchorElement>("a")).find((link) =>

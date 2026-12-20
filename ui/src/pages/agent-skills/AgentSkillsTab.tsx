@@ -20,6 +20,7 @@ import { ErrorState } from "@/components/ErrorState";
 import {
   applyAgentSkillSnapshot,
   isReadOnlyUnmanagedSkillEntry,
+  resolveReplacedBundledSkills,
   sameSkillSelection,
   shouldScheduleSkillAutosave,
 } from "../../lib/agent-skills-state";
@@ -280,13 +281,19 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
     [companySkillKeys, skillSnapshot],
   );
 
-  const enabledRows = useMemo(
-    () => libraryRows.filter((row) => skillDraft.includes(row.key)),
+  // A turned-on company skill replaces the same-named bundled one in runs, so
+  // the bundled row is never "enabled" even when the saved set still lists it.
+  const replacedBy = useMemo(
+    () => resolveReplacedBundledSkills(libraryRows.map((row) => row.key), skillDraft),
     [libraryRows, skillDraft],
   );
+  const enabledRows = useMemo(
+    () => libraryRows.filter((row) => skillDraft.includes(row.key) && !replacedBy.has(row.key)),
+    [libraryRows, replacedBy, skillDraft],
+  );
   const availableRows = useMemo(
-    () => libraryRows.filter((row) => !skillDraft.includes(row.key)),
-    [libraryRows, skillDraft],
+    () => libraryRows.filter((row) => !skillDraft.includes(row.key) || replacedBy.has(row.key)),
+    [libraryRows, replacedBy, skillDraft],
   );
 
   // Desired keys that no longer exist in the library → actionable warnings.
@@ -359,10 +366,14 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
     const legacyPaperclipBlocked = agent.adapterType === "paperclip_runner"
       && variant === "available"
       && row.key === GSAM_CORE_SKILL_KEY;
-    const rowDisabled = unsupported || legacyPaperclipBlocked;
+    const replacingKey = replacedBy.get(row.key) ?? null;
+    const replacingName = replacingKey ? companySkillByKey.get(replacingKey)?.name ?? replacingKey : null;
+    const rowDisabled = unsupported || legacyPaperclipBlocked || replacingKey !== null;
     const rowDisabledReason = legacyPaperclipBlocked
       ? "GS Agentic Manager Runner uses native semantic coordination and cannot attach the legacy GS Agentic Manager operational skill."
-      : unsupportedMessage;
+      : replacingKey
+        ? `Replaced: runs use your organisation's ${replacingName} skill instead. Turn that one off to use this one.`
+        : unsupportedMessage;
     const showReleasePicker =
       releasePickerActive && variant === "enabled" && row.key === GSAM_CORE_SKILL_KEY;
     const pinnedVersionId = versionPins[row.key] ?? null;
@@ -380,7 +391,11 @@ export function AgentSkillsTab({ agent, companyId }: { agent: Agent; companyId?:
         disabledReason={rowDisabledReason}
         onCheckedChange={(next) => toggleSkill(row.key, next)}
         badge={
-          showReleasePicker && pinnedRelease ? (
+          replacingKey ? (
+            <Badge variant="outline" className="text-(length:--text-nano)">
+              Replaced
+            </Badge>
+          ) : showReleasePicker && pinnedRelease ? (
             <Badge variant="secondary" className="text-(length:--text-nano)">
               Beta · {releaseShortLabel(pinnedRelease)}
             </Badge>

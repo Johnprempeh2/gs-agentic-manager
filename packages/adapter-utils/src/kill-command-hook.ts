@@ -184,11 +184,8 @@ export function killCommandHookEntry(scriptPath: string, nodePath = process.exec
   };
 }
 
-/**
- * Adds the hook to a Claude settings `hooks` value. An earlier copy of the
- * hook is replaced, so running this twice gives the same settings.
- */
-export function withKillCommandHook(hooks: unknown, entry: HookEntry): Record<string, unknown> {
+/** Takes every copy of the hook out of a Claude settings `hooks` value. */
+export function withoutKillCommandHook(hooks: unknown): Record<string, unknown> {
   const base =
     hooks && typeof hooks === "object" && !Array.isArray(hooks) ? { ...(hooks as Record<string, unknown>) } : {};
   const existing = Array.isArray(base.PreToolUse) ? (base.PreToolUse as HookEntry[]) : [];
@@ -198,6 +195,17 @@ export function withKillCommandHook(hooks: unknown, entry: HookEntry): Record<st
         (hook) => typeof hook?.command === "string" && hook.command.includes(KILL_COMMAND_HOOK_FILE_NAME),
       ),
   );
-  base.PreToolUse = [...others, entry];
+  if (others.length > 0) base.PreToolUse = others;
+  else delete base.PreToolUse;
+  return base;
+}
+
+/**
+ * Adds the hook to a Claude settings `hooks` value. An earlier copy of the
+ * hook is replaced, so running this twice gives the same settings.
+ */
+export function withKillCommandHook(hooks: unknown, entry: HookEntry): Record<string, unknown> {
+  const base = withoutKillCommandHook(hooks);
+  base.PreToolUse = [...((base.PreToolUse as HookEntry[] | undefined) ?? []), entry];
   return base;
 }

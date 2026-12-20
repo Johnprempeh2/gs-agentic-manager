@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, ChevronUp, ExternalLink, Loader2, MessageCircleQuestion, Sparkles } from "lucide-react";
 import type {
@@ -28,6 +28,7 @@ import { Button } from "../ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { NotNowButton } from "./NotNowButton";
+import { QuestionAnswerDialog } from "./QuestionAnswerDialog";
 import { AtDeskPanel } from "./AtDeskPanel";
 import { useIsPhone } from "../../hooks/useIsPhone";
 import { attachmentThumbnailSrc } from "../../lib/issue-attachments";
@@ -64,6 +65,9 @@ export function decisionCardQuestionItem(card: DecisionCard): AttentionItem | nu
 export function decisionCardReviewItem(card: DecisionCard): AttentionItem | null {
   return card.items.find((item) => item.sourceKind === "review" && reviewDetailOf(item) !== null) ?? null;
 }
+
+/** Options that stop or table the task: never a card's default (GRE-8805). */
+const TASK_ENDING_ACTION_IDS = new Set<DecisionCardAction["id"]>(["cancel_task", "not_now"]);
 
 const VERDICT_ACTION_IDS = new Set<DecisionCardAction["id"]>(["approve", "request_changes", "send_back"]);
 
@@ -119,7 +123,10 @@ export interface DecisionFeedCardProps {
  * card's primary option. Null when the card is answered in place.
  */
 export function compactMainAction(card: DecisionCard): DecisionCardAction | null {
-  const actions = visibleCardActions(card);
+  // A question moves on by answering it, so its main action is Answer (GRE-8805).
+  if (decisionCardQuestionItem(card) !== null) return null;
+  // Ending or tabling a task is never the one quick action.
+  const actions = visibleCardActions(card).filter((action) => !TASK_ENDING_ACTION_IDS.has(action.id));
   return actions.find((action) => action.recommended) ?? actions.find(isPrimaryCardAction) ?? null;
 }
 
@@ -218,6 +225,10 @@ export function DecisionFeedCard({
       ? card.items.find((item) => isFocusItem(item) && focusItemKind(item) !== "request_confirmation") ?? null
       : decisionCardQuestionItem(card);
   const answersInPlace = questionItem !== null;
+  // Agent questions are answered in a pop-up, one at a time (GRE-8805).
+  const questionIssueId = questionItem ? focusItemIssueId(questionItem) : null;
+  const answersInPopup = questionItem !== null && questionIssueId !== null && focusItemKind(questionItem) === "ask_user_questions";
+  const [answerOpen, setAnswerOpen] = useState(false);
   const decisionItems = hideInlineResolver ? [] : card.items.filter((item) => item.sourceKind === "decision");
   const reviewItem = decisionCardReviewItem(card);
   // The question box shows the question itself (a yes/no confirmation or one question); the
@@ -240,6 +251,28 @@ export function DecisionFeedCard({
   const routedTo = card.routedTo ?? viewingMember ?? null;
   const [takenOver, setTakenOver] = useState(false);
   const locked = Boolean(routedTo) && !takenOver;
+  // Tapping a question card opens its answers; links and buttons keep their own job.
+  const openAnswerFromCard = (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest("a, button, input, textarea, [role='button']")) return;
+    setAnswerOpen(true);
+  };
+  const answerDialog = answersInPopup && questionItem && questionIssueId && !locked ? (
+    <QuestionAnswerDialog
+      open={answerOpen}
+      onOpenChange={setAnswerOpen}
+      companyId={companyId}
+      issueId={questionIssueId}
+      interactionId={questionItem.subject.id}
+      title={card.title}
+      agentMap={agentMap}
+      currentUserId={currentUserId}
+      onAnswered={() => {
+        if (!quietSuccess) pushToast({ title: "Answers sent", body: `${card.waiting?.name ?? "The agent"} is woken to carry on.`, tone: "success" });
+        refresh();
+      }}
+    />
+  ) : null;
+
   const routedBar = routedTo ? (
     <RoutedToBar name={routedTo.name} takenOver={takenOver} onTakeOver={() => setTakenOver(true)} />
   ) : null;
@@ -257,6 +290,7 @@ export function DecisionFeedCard({
         data-decision-compact
         data-decision-routed={routedTo ? routedTo.userId : undefined}
         aria-label={card.title}
+        onClick={answersInPopup && !locked ? openAnswerFromCard : undefined}
       >
         <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", routedTo ? "bg-status-info" : severity.accent)} />
         {routedBar}
@@ -302,12 +336,13 @@ export function DecisionFeedCard({
             size="sm"
             variant={mainAction ? "ghost" : "default"}
             className={cn(!mainAction && "flex-1 justify-start")}
-            aria-expanded={false}
-            aria-controls={detailsId}
-            onClick={() => setExpanded(true)}
+            aria-expanded={answersInPopup && !mainAction ? undefined : false}
+            aria-controls={answersInPopup && !mainAction ? undefined : detailsId}
+            aria-haspopup={answersInPopup && !mainAction ? "dialog" : undefined}
+            onClick={() => (answersInPopup && !mainAction ? setAnswerOpen(true) : setExpanded(true))}
           >
             {mainAction ? "Details" : answersInPlace || decisionItems.length > 0 ? "Answer" : "See options"}
-            <ChevronDown />
+            {answersInPopup && !mainAction ? <ArrowUpRight /> : <ChevronDown />}
           </Button>
         </div>
         {openAction ? (
@@ -325,6 +360,7 @@ export function DecisionFeedCard({
             {(actionMutation.error as Error).message}
           </p>
         ) : null}
+        {answerDialog}
       </article>
     );
   }
@@ -455,7 +491,9 @@ export function DecisionFeedCard({
 
       <DecisionCardImages card={card} />
 
-      {questionItem && focusItemIssueId(questionItem) && !locked ? (
+      {answersInPopup && !locked ? (
+        <QuestionLauncher prompts={card.questions.map((question) => question.prompt)} onAnswer={() => setAnswerOpen(true)} />
+      ) : questionItem && focusItemIssueId(questionItem) && !locked ? (
         <AttentionInteractionResolver
           companyId={companyId}
           issueId={focusItemIssueId(questionItem)!}
@@ -570,6 +608,7 @@ export function DecisionFeedCard({
           <ChevronUp />
         </Button>
       ) : null}
+      {answerDialog}
     </Frame>
   );
 }
@@ -694,6 +733,25 @@ function SetupFacts({ setup, showTasks }: { setup: NonNullable<DecisionCard["set
         </CardFact>
       ) : null}
     </>
+  );
+}
+
+/** A question card's questions, and the one button that opens the answer pop-up (GRE-8805). */
+function QuestionLauncher({ prompts, onAnswer }: { prompts: string[]; onAnswer: () => void }) {
+  const many = prompts.length > 1;
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-muted/30 px-3 py-3" data-question-launcher>
+      {prompts.length > 0 ? (
+        <ol className={cn("space-y-1 text-sm", many && "list-decimal pl-5")}>
+          {prompts.map((prompt, index) => (
+            <li key={index} className="break-words">{prompt}</li>
+          ))}
+        </ol>
+      ) : null}
+      <Button type="button" onClick={onAnswer}>
+        {many ? `Answer ${prompts.length} questions` : "Answer"}
+      </Button>
+    </div>
   );
 }
 

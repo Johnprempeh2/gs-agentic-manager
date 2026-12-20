@@ -123,17 +123,18 @@ import Testing
 
     @Test func typingIsDebounced() async throws {
         let chat = await loadedChat(["deck", "dog"])
-        let find = ChatFindModel(chat: chat, debounce: .milliseconds(200))
+        // A 1 s debounce leaves wide margins around the deliberate pauses below on a slow runner.
+        let find = ChatFindModel(chat: chat, debounce: .seconds(1))
         find.type("d")
         find.type("de")
         find.type("dec")
         #expect(find.text == "dec")
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(500)) // deliberate: half the debounce
         #expect(find.term.isEmpty)
         find.type("deck")
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(find.term.isEmpty) // 200 ms since the last key not yet up
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleep(for: .milliseconds(600)) // deliberate: 1.1 s since "dec", 0.6 s since "deck"
+        #expect(find.term.isEmpty) // the last key restarted the wait
+        await eventually { !find.term.isEmpty }
         #expect(find.term == "deck")
         #expect(find.matches == ["m1"])
     }
@@ -162,7 +163,7 @@ import Testing
         let before = transport.sent.count
         let find = ChatFindModel(chat: chat, debounce: .milliseconds(10))
         find.type("Message 3")
-        try await Task.sleep(for: .milliseconds(100))
+        await eventually { find.term == "Message 3" }
         find.next(); find.previous()
         #expect(chat.mayHaveOlder)
         #expect(find.canSearchOlder)

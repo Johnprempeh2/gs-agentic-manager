@@ -637,4 +637,95 @@ describe("codex remote execution", () => {
     expect(call?.[3].env.CODEX_HOME).toBe("/app/.paperclip-runtime/codex/home");
     expect(call?.[3].remoteExecution?.remoteCwd).toBe("/app");
   });
+
+  // Upstream #25479 (GRE-8800): the server's provider keys must not reach the
+  // install and command checks that run on an SSH or sandbox target. Local
+  // runs keep the server's keys.
+  describe("remote command env (upstream #25479)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function stubServerProviderKeys() {
+      vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+      vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    }
+
+    async function makeDirs(prefix: string) {
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), prefix));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      const codexHomeDir = path.join(rootDir, "codex-home");
+      await mkdir(workspaceDir, { recursive: true });
+      await mkdir(codexHomeDir, { recursive: true });
+      await writeFile(path.join(codexHomeDir, "auth.json"), "{}", "utf8");
+      return { workspaceDir, codexHomeDir };
+    }
+
+    function baseInput(runId: string, workspaceDir: string, codexHomeDir: string) {
+      return {
+        runId,
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "CodexCoder",
+          adapterType: "codex_local",
+          adapterConfig: {},
+        },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          engine: "cli",
+          command: "codex",
+          env: { CODEX_HOME: codexHomeDir, XAI_API_KEY: "run-xai-key" },
+        },
+        context: { paperclipWorkspace: { cwd: workspaceDir, source: "project_primary" } },
+        onLog: async () => {},
+      };
+    }
+
+    it("keeps server provider keys off the ssh target command checks", async () => {
+      stubServerProviderKeys();
+      const { workspaceDir, codexHomeDir } = await makeDirs("paperclip-codex-remote-env-");
+
+      await execute({
+        ...baseInput("run-ssh-env", workspaceDir, codexHomeDir),
+        executionTransport: {
+          remoteExecution: {
+            host: "127.0.0.1",
+            port: 2222,
+            username: "fixture",
+            remoteWorkspacePath: "/remote/workspace",
+            remoteCwd: "/remote/workspace",
+            privateKey: "PRIVATE KEY",
+            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+            strictHostKeyChecking: true,
+          },
+        },
+      });
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      expect(resolveCommandForLogs).toHaveBeenCalled();
+      const sent = JSON.stringify([
+        runChildProcess.mock.calls,
+        ensureCommandResolvable.mock.calls,
+        resolveCommandForLogs.mock.calls,
+        runSshCommand.mock.calls,
+      ]);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-xai-key");
+    });
+
+    it("still passes server provider keys to local command checks", async () => {
+      stubServerProviderKeys();
+      const { workspaceDir, codexHomeDir } = await makeDirs("paperclip-codex-local-env-");
+
+      await execute(baseInput("run-local-env", workspaceDir, codexHomeDir));
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      const sent = JSON.stringify(ensureCommandResolvable.mock.calls);
+      expect(sent).toContain("server-anthropic-key");
+      expect(sent).toContain("run-xai-key");
+    });
+  });
 });

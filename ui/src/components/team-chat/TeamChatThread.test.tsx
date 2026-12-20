@@ -8,6 +8,17 @@ import { buildTeamChatRows, formatTeamChatDay } from "@/lib/team-chat-messages";
 import { TeamChatThread, type TeamChatThreadProps } from "./TeamChatThread";
 
 vi.mock("@/context/SidebarContext", () => ({ useSidebar: () => ({ isMobile: false }) }));
+const presence = vi.hoisted(() => ({
+  typingPeople: [] as string[],
+  seenLabel: null as string | null,
+  onChange: (_body: string) => {},
+  stop: () => {},
+}));
+vi.mock("@/hooks/useChatPresence", () => ({
+  useTypingPeople: () => presence.typingPeople,
+  useChatSeenLabel: () => presence.seenLabel,
+  useTypingSignal: () => ({ onChange: presence.onChange, stop: presence.stop }),
+}));
 vi.mock("@/lib/router", async () => ({ Link: (await import("react-router-dom")).Link }));
 vi.mock("@/plugins/slots",() => ({ PluginSlotOutlet: () => null }));
 vi.mock("@/components/MarkdownBody", () => ({
@@ -145,6 +156,10 @@ describe("TeamChatThread", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    presence.typingPeople = [];
+    presence.seenLabel = null;
+    presence.onChange = vi.fn();
+    presence.stop = vi.fn();
     Element.prototype.scrollIntoView = vi.fn();
     container = document.createElement("div");
     document.body.append(container);
@@ -179,6 +194,26 @@ describe("TeamChatThread", () => {
     expect(agent.dataset.sender).toBe("agent");
     expect(agent.textContent).toContain("Atlas");
     expect(agent.textContent).toContain("Agent");
+  });
+
+  it("shows Seen under my last message and who else is typing, and reports my own typing", async () => {
+    presence.seenLabel = "Seen by Ama, Atlas";
+    presence.typingPeople = ["Ama"];
+    const props = await render({ comments: [message({ user: ME }, "2026-10-15T09:00:00", "mine")], typing: "Atlas" });
+    expect(container.querySelector("[data-testid=team-chat-seen]")?.textContent).toBe("Seen by Ama, Atlas");
+    expect(container.querySelector("[data-testid=team-chat-typing]")?.textContent).toContain("Ama, Atlas are typing");
+
+    const box = container.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "hello");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(presence.onChange).toHaveBeenCalledWith("hello");
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(props.onSend).toHaveBeenCalledWith("hello");
+    expect(presence.stop).toHaveBeenCalled();
   });
 
   it("shows one name for a run of messages from the same sender", async () => {

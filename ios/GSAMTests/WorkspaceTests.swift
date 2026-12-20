@@ -19,7 +19,7 @@ import Testing
 
     @Test func sparseListsDecode() throws {
         let decoder = GSAMClient.decoder
-        let orgs = try decoder.decode([WSOrganisation].self, from: Data(#"[{"id":"o1","name":"Hult","extra":1}]"#.utf8))
+        let orgs = try decoder.decode([WSOrganisation].self, from: Data(#"[{"id":"o1","name":"Harbour","extra":1}]"#.utf8))
         #expect(orgs[0].status == nil)
         let pipelines = try decoder.decode([WSPipeline].self, from: Data(#"[{"id":"p1","name":"New business"}]"#.utf8))
         #expect(pipelines[0].stages == nil)
@@ -36,10 +36,10 @@ import Testing
 
     @Test func organisationDetailReadsBothShapes() throws {
         let decoder = GSAMClient.decoder
-        let flat = try decoder.decode(WSOrganisationDetail.self, from: Data(#"{"id":"o1","name":"Hult","contacts":[{"id":"k1","name":"Sarah"}]}"#.utf8))
-        #expect(flat.organisation.name == "Hult")
+        let flat = try decoder.decode(WSOrganisationDetail.self, from: Data(#"{"id":"o1","name":"Harbour","contacts":[{"id":"k1","name":"Sarah"}]}"#.utf8))
+        #expect(flat.organisation.name == "Harbour")
         #expect(flat.contacts.count == 1)
-        let nested = try decoder.decode(WSOrganisationDetail.self, from: Data(#"{"organisation":{"id":"o1","name":"Hult"}}"#.utf8))
+        let nested = try decoder.decode(WSOrganisationDetail.self, from: Data(#"{"organisation":{"id":"o1","name":"Harbour"}}"#.utf8))
         #expect(nested.contacts.isEmpty)
     }
 

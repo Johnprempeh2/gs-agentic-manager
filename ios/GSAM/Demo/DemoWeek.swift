@@ -37,7 +37,7 @@ enum DemoWeek {
         let today = calendar.startOfDay(for: .now)
         let work: [(String, String, String)] = [
             ("ag2", "Ship the new board header", "critical"), ("ag1", "Release v2026.12.2 to live", "high"),
-            ("ag4", "Close the Proviso phase 1 deal", "high"), ("ag2", "Design the Innovation Day invite", "medium"),
+            ("ag4", "Close the Meridian phase 1 deal", "high"), ("ag2", "Design the Innovation Day invite", "medium"),
             ("ag2", "Refresh the pricing page", "medium"), ("ag1", "Send the November board pack", "medium"),
             ("ag3", "Move the backups to the new disk", "medium"), ("ag2", "Draw the onboarding illustrations", "low"),
             ("ag5", "Write the launch post", "medium"), ("ag1", "Answer the Northwind RFP", "medium"),
@@ -63,7 +63,7 @@ enum DemoWeek {
         func day(_ offset: Int) -> String { WeekRecap.isoDay(calendar.date(byAdding: .day, value: offset, to: week.start)!, calendar: calendar) }
         return "[" + [
             task("wk4401", "Run Innovation Day", status: "todo", agent: "ag1", due: day(1)),
-            task("wk4402", "Send the Q1 proposal to Hult", status: "in_progress", agent: "ag4", due: day(0)),
+            task("wk4402", "Send the Q1 proposal to Harbour", status: "in_progress", agent: "ag4", due: day(0)),
             task("wk4403", "Launch the client portal beta", status: "todo", agent: "ag2", due: day(3)),
             task("wk4404", "Review the January budget", status: "todo", agent: "ag4", due: day(4)),
             task("wk4405", "Hire the support agent", status: "backlog", agent: nil, due: day(2)),

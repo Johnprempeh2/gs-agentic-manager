@@ -139,7 +139,10 @@ export async function buildExecutionContinuation(input: {
   if (!issue || issue.assigneeAgentId !== input.agentId)
     throw new StaleExecutionContinuationError("continuation_task_ownership_changed");
   // Same owner, closed task: say so, so the cancel is not read as a handover.
-  if (["done", "cancelled"].includes(issue.status))
+  // A mention still runs, as it does for any other named agent (GRE-9260).
+  // The task stays closed unless the agent reopens it with `resume: true`.
+  if (["done", "cancelled"].includes(issue.status) &&
+    input.context.wakeReason !== "issue_comment_mentioned")
     throw new StaleExecutionContinuationError("continuation_task_closed");
   const rows = await db
     .select()

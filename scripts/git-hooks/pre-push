@@ -25,4 +25,19 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     exit 1
   fi
 done
+
+# Rebrand guard (GRE-8881): the same check as the guard lane of Fork CI, run
+# here so an old product name costs no CI round. Only agent runs have
+# GSAM_WORKSPACE_BRANCH set, so people at a terminal are not checked.
+# `git push --no-verify` skips it.
+if [ -n "${GSAM_WORKSPACE_BRANCH:-}" ]; then
+  rebrand_script="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/greatstone-rebrand.mjs"
+  if [ -f "$rebrand_script" ] && command -v node >/dev/null 2>&1; then
+    if ! node "$rebrand_script" --check >/dev/null; then
+      echo "pre-push: old product names found in the files listed above; Fork CI would fail this push." >&2
+      echo "pre-push: run 'node scripts/greatstone-rebrand.mjs', commit the result and push again (or push with --no-verify)." >&2
+      exit 1
+    fi
+  fi
+fi
 exit 0

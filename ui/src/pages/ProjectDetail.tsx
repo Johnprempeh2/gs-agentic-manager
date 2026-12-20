@@ -34,7 +34,7 @@ import { projectRouteRef } from "../lib/utils";
 import { PROJECT_ICONS } from "../lib/project-icons";
 import { usePublishSharedQueryData, useSharedPollingQuery } from "../hooks/useSharedPolling";
 import { Button } from "@/components/ui/button";
-import { Network } from "lucide-react";
+import { Network, Pin } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -52,10 +52,11 @@ import { ProjectClientChips } from "../components/ProjectClientChips";
 import { ProjectGitAuthorization } from "../components/ProjectGitAuthorization";
 import { ProjectDeliverablesTab, useProjectDeliverables } from "../components/deliverables/ProjectDeliverables";
 import { BuildsSection, useBuildCount } from "../components/builds/BuildList";
+import { ProjectMyWork } from "../components/project-focus/ProjectMyWork";
 
 /* ── Top-level tab types ── */
 
-type ProjectBaseTab = "list" | "builds" | "deliverables" | "plugin-operations" | "workspaces" | "configuration" | "budget";
+type ProjectBaseTab = "my-work" | "list" | "builds" | "deliverables" | "plugin-operations" | "workspaces" | "configuration" | "budget";
 type ProjectPluginTab = `plugin:${string}`;
 type ProjectTab = ProjectBaseTab | ProjectPluginTab;
 
@@ -68,6 +69,7 @@ function resolveProjectTab(pathname: string, projectId: string): ProjectTab | nu
   const projectsIdx = segments.indexOf("projects");
   if (projectsIdx === -1 || segments[projectsIdx + 1] !== projectId) return null;
   const tab = segments[projectsIdx + 2];
+  if (tab === "my-work") return "my-work";
   if (tab === "overview") return "configuration";
   if (tab === "configuration") return "configuration";
   if (tab === "budget") return "budget";
@@ -546,6 +548,10 @@ export function ProjectDetail() {
       navigate(`/projects/${canonicalProjectRef}?tab=${encodeURIComponent(activeTab)}`, { replace: true });
       return;
     }
+    if (activeTab === "my-work") {
+      navigate(`/projects/${canonicalProjectRef}/my-work`, { replace: true });
+      return;
+    }
     if (activeTab === "configuration") {
       navigate(`/projects/${canonicalProjectRef}/configuration`, { replace: true });
       return;
@@ -698,44 +704,10 @@ export function ProjectDetail() {
     return <Navigate to={`/projects/${canonicalProjectRef}/issues`} replace />;
   }
 
-  // Redirect bare /projects/:id to cached tab or default /issues
+  // A project opens on "My work": the way straight back into your own work
+  // there. The tree and the full task list are one click away from it.
   if (routeProjectRef && activeTab === null) {
-    let cachedTab: string | null = null;
-    if (project?.id) {
-      try { cachedTab = localStorage.getItem(`paperclip:project-tab:${project.id}`); } catch {}
-    }
-    if (cachedTab === "overview") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/configuration`} replace />;
-    }
-    if (cachedTab === "configuration") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/configuration`} replace />;
-    }
-    if (cachedTab === "budget") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/budget`} replace />;
-    }
-    if (cachedTab === "builds") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/builds`} replace />;
-    }
-    if (cachedTab === "deliverables") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/deliverables`} replace />;
-    }
-    if (cachedTab === "plugin-operations" && project?.managedByPlugin) {
-      return <Navigate to={`/projects/${canonicalProjectRef}/plugin-operations`} replace />;
-    }
-    if (cachedTab === "workspaces" && workspaceTabDecisionLoaded && showWorkspacesTab) {
-      return <Navigate to={`/projects/${canonicalProjectRef}/workspaces`} replace />;
-    }
-    if (cachedTab === "workspaces" && !workspaceTabDecisionLoaded) {
-      return <PageSkeleton variant="detail" />;
-    }
-    if (isProjectPluginTab(cachedTab)) {
-      return <Navigate to={`/projects/${canonicalProjectRef}?tab=${encodeURIComponent(cachedTab)}`} replace />;
-    }
-    if (cachedTab === "list") {
-      return <Navigate to={`/projects/${canonicalProjectRef}/issues`} replace />;
-    }
-    // A project opens on its tree, the way a task opens on its own.
-    return <Navigate to={`/projects/${canonicalProjectRef}/tree`} replace />;
+    return <Navigate to={`/projects/${canonicalProjectRef}/my-work`} replace />;
   }
 
   if (isLoading) return <PageSkeleton variant="detail" />;
@@ -760,15 +732,13 @@ export function ProjectDetail() {
   const projectJoinLeavePending = projectMembershipPending && membershipMutation.variables?.starred === undefined;
 
   const handleTabChange = (tab: ProjectTab) => {
-    // Cache the active tab per project
-    if (project?.id) {
-      try { localStorage.setItem(`paperclip:project-tab:${project.id}`, tab); } catch {}
-    }
     if (isProjectPluginTab(tab)) {
       navigate(`/projects/${canonicalProjectRef}?tab=${encodeURIComponent(tab)}`);
       return;
     }
-    if (tab === "workspaces") {
+    if (tab === "my-work") {
+      navigate(`/projects/${canonicalProjectRef}/my-work`);
+    } else if (tab === "workspaces") {
       navigate(`/projects/${canonicalProjectRef}/workspaces`);
     } else if (tab === "budget") {
       navigate(`/projects/${canonicalProjectRef}/budget`);
@@ -920,6 +890,7 @@ export function ProjectDetail() {
       <Tabs value={activeTab ?? "list"} onValueChange={(value) => handleTabChange(value as ProjectTab)}>
         <PageTabBar
           items={[
+            { value: "my-work", label: "My work" },
             { value: "list", label: "Tasks" },
             { value: "builds", label: "Prototypes and builds", count: buildCount },
             { value: "deliverables", label: "Deliverables", count: projectDeliverables.documents.length },
@@ -940,6 +911,33 @@ export function ProjectDetail() {
       </Tabs>
 
 
+
+      {activeTab === "my-work" && resolvedCompanyId ? (
+        <ProjectMyWork
+          companyId={resolvedCompanyId}
+          projectId={project.id}
+          projectRef={canonicalProjectRef}
+          projectPin={(
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={projectStarred}
+              disabled={projectStarPending}
+              data-focus-pin-project=""
+              onClick={() => membershipMutation.mutate({
+                resourceType: "project",
+                resourceId: project.id,
+                resourceName: project.name,
+                starred: !projectStarred,
+              })}
+            >
+              <Pin className={projectStarred ? "fill-primary text-primary" : undefined} />
+              {projectStarred ? "Project pinned to your sidebar" : "Pin this project to your sidebar"}
+            </Button>
+          )}
+        />
+      ) : null}
 
       {activeTab === "list" && project?.id && resolvedCompanyId && (
         <ProjectIssuesList projectId={project.id} companyId={resolvedCompanyId} />

@@ -33,6 +33,7 @@ import {
   joinPromptSections,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -47,6 +48,11 @@ import {
   DEFAULT_GSAM_AGENT_PROMPT_TEMPLATE,
   DEFAULT_GSAM_CONVERSATION_PROMPT_TEMPLATE,
 } from "@greatstone/adapter-utils/server-utils";
+import {
+  prepareManagedKimiHome,
+  resolveManagedKimiHomeDir,
+  resolveSourceKimiHomeDir,
+} from "@greatstone/adapter-utils/kimi-home";
 import {
   SANDBOX_INSTALL_COMMAND,
   modelSupportsEffort,
@@ -138,9 +144,11 @@ function buildKimiHeadlessEnv(env: Record<string, string>): Record<string, strin
   return next;
 }
 
-function buildKimiRuntimeEnv(env: Record<string, string>): Record<string, string> {
+// A remote target gets the run env, not the server's provider keys (upstream #25479).
+function buildKimiRuntimeEnv(env: Record<string, string>, remote = false): Record<string, string> {
+  const headless = buildKimiHeadlessEnv(env);
   return Object.fromEntries(
-    Object.entries(ensurePathInEnv(mergeAgentHostEnv(buildKimiHeadlessEnv(env)))).filter(
+    Object.entries(ensurePathInEnv(remote ? mergeRemoteAgentHostEnv(headless) : mergeAgentHostEnv(headless))).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
@@ -306,8 +314,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const kimiEffort = resolveKimiThinkingEffort(configuredEffort);
     if (kimiEffort) env.KIMI_MODEL_THINKING_EFFORT = kimiEffort;
   }
-  const runtimeEnv = buildKimiRuntimeEnv(env);
-  const billingType = resolveKimiBillingType(runtimeEnv);
+  // Kimi always starts the servers in $KIMI_CODE_HOME/mcp.json and plugins,
+  // with this run's tokens. A local run uses a managed home without them
+  // (GRE-9194).
+  let managedKimiHome: string | null = null;
+  if (!executionTargetIsRemote) {
+    managedKimiHome = await prepareManagedKimiHome({
+      sourceHome: resolveSourceKimiHomeDir(envConfig),
+      targetHome: resolveManagedKimiHomeDir(agent.companyId),
+    });
+    env.KIMI_CODE_HOME = managedKimiHome;
+  }
+  const runtimeEnv = buildKimiRuntimeEnv(env, executionTargetIsRemote);
+  // Local read only (billing type): no command runs with this env.
+  const billingType = resolveKimiBillingType(buildKimiRuntimeEnv(env));
   const timeoutSec = resolveAdapterExecutionTargetTimeoutSec(
     executionTarget,
     asNumber(config.timeoutSec, 0),
@@ -478,6 +498,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const notes: string[] = ["Prompt is passed to Kimi via -p for non-interactive execution."];
     notes.push("Added --output-format stream-json for structured headless output.");
     notes.push("Set headless env (CI=1, NO_COLOR=1, KIMI_CODE_NO_AUTO_UPDATE=1) so unattended runs skip interactive prompts and update preflight.");
+    if (managedKimiHome) {
+      notes.push(`Set KIMI_CODE_HOME=${managedKimiHome}: your Kimi login and config, without mcp.json or plugins.`);
+    }
     if (hasNonEmptyEnvValue(env, "KIMI_MODEL_THINKING_EFFORT")) {
       notes.push(`Set KIMI_MODEL_THINKING_EFFORT=${env.KIMI_MODEL_THINKING_EFFORT} for model ${model}.`);
     }
@@ -583,7 +606,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ]);
     const args = buildArgs(resumeSessionId, prompt);
     const invocationEnv = buildKimiHeadlessEnv(env);
-    const invocationRuntimeEnv = buildKimiRuntimeEnv(env);
+    const invocationRuntimeEnv = buildKimiRuntimeEnv(env, executionTargetIsRemote);
     const loggedEnv = buildInvocationEnvForLogs(invocationEnv, {
       runtimeEnv: invocationRuntimeEnv,
       includeRuntimeKeys: ["HOME"],

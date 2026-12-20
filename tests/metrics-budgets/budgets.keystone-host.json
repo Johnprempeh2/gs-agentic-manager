@@ -13,6 +13,7 @@
   "inputs": {
     "s2": "test-results/issue-detail-perf/metrics.json"
   },
+  "omitted": [],
   "budgets": [
     {
       "id": "s2-issue-cold-p95-unthrottled",

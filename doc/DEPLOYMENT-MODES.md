@@ -49,6 +49,10 @@ GS Agentic Manager now treats **bind** as a separate concern from auth:
 
 ## 3. Security Policy
 
+### Baseline HTTP Security Headers
+
+In every mode the server disables `X-Powered-By` and sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, a `frame-ancestors 'self'` policy, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that allows only the microphone (for our own pages) (`server/src/middleware/security-headers.ts`). `Strict-Transport-Security` is sent when the public address is HTTPS. `/api/*` responses without their own `Cache-Control` get `private, no-store`, and JSON `/api/*` responses without their own policy get `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. In `authenticated` mode `GET /api/openapi.json` needs a signed-in board user or an agent key.
+
 ## `local_trusted`
 
 - loopback-only host binding

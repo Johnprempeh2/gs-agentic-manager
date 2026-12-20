@@ -69,6 +69,34 @@ table. `pnpm test:metrics:s2` fails the same way and prints the age on its
 `measured:` line. Fix: collect or measure again, then rerun the check
 (register row 102, GRE-837).
 
+## Omitted budgets
+
+A budget left out of a budget file (too noisy on that machine, or blocked by
+a bug) is written under that file's `omitted` list, so the gap is visible and
+has a date to come back:
+
+```json
+"omitted": [
+  { "id": "task-chat-busy-reprojected", "reason": "saturates at 72-100 % on the runner until the GRE-9262 fix", "recheckAfter": "2027-01-11", "waitsOn": "GRE-9262" }
+]
+```
+
+- `id`: the budget id, as in `budgets.json`. It must not also be under `budgets`.
+- `reason`: why the row is out.
+- A trigger, at least one of: `recheckAfter` (`YYYY-MM-DD`, UTC) and
+  `waitsOn` (a `GRE-` id). `waitsOn` is recorded for people; the check does
+  not look its status up, so give a date as well when you can.
+
+From the `recheckAfter` date on, `check.mjs` prints one line per entry,
+`omitted budget <id>: re-check due since <date>, re-add it or set a new date`,
+and exits 1, the same as a stale report. In the weekly `metric-budgets.yml`
+run that fails the job, so `scripts/metric-budgets-breach-task.mjs` opens (or
+comments on) the breach task with that line. Before the date the entry is
+quiet. An entry with no reason, no trigger, a bad date or id, or an id still
+under `budgets` fails the check too. Every entry in the file is checked on
+every run, whatever `--group` is. The S2 check prints the same lines. Fix:
+measure the row and re-add it, or write a new date with the reason (GRE-9301).
+
 ## Groups
 
 - **ci** — S2 (issue detail and board, p95 and median) and task-chat
@@ -84,6 +112,13 @@ table. `pnpm test:metrics:s2` fails the same way and prints the age on its
   fixtures (1 cold and 10 warm samples) and writes `test-results/skill-prep/metrics.json`.
   `pnpm bench:skill-prep --slow[=ms]` adds a delay (default 1000 ms) to each timed call
   to show the budget failing (GRE-7191).
+  The workflow runs every Monday at 04:00 UTC (and by hand). The weekly
+  tracked-numbers routine then runs `node scripts/metric-budgets-breach-task.mjs`
+  (`--dry-run` to preview). It reads the latest scheduled run on main. A failed,
+  timed-out or cancelled run opens one task, "Metric budgets weekly run failed:
+  UI speed or skill-prep budget broken" (default assignee Everest, who routes it
+  to W3/W4), or comments on that task while it is open. A run already named on
+  the task is not added again. A later pass is noted on the open task (GRE-9023).
 - **weekly** — R1, R2 and S1. These need a real instance's run history, which
   CI does not have. The weekly routine runs `metrics:collect` against the
   local instance and then this check. A breach is reported on the weekly task.
@@ -144,3 +179,14 @@ slower CI runner needs its own calibration. Record a run there, then commit
 the numbers as a separate budget file selected through the
 `METRIC_BUDGETS_FILE` repository variable. Do not widen the shared margins
 to hide the difference.
+
+`budgets.ci-runner.json` is that file for the weekly `metric-budgets.yml` run
+on `ubuntu-latest`, and the workflow uses it when the variable is unset
+(GRE-9251). It is the median of 8 manual runs of the workflow; hosted runners
+vary up to 2.4x run to run, so each margin is set from the worst run. The
+task-chat reprojected row was left out until the GRE-9262 fix, because it
+saturated near 100 % on the runner; it came back at a median of 59.7 % and was
+re-added from its own 8 runs (GRE-9263). A row can be left out only with an
+entry under `omitted` (see Omitted budgets). To recalibrate, run
+`gh workflow run metric-budgets.yml --ref <branch>` about 8 times, download
+each `metric-budgets` artifact, and take the median of each measure.

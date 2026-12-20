@@ -220,6 +220,9 @@ describe("speech providers", () => {
     const spoken = await client.synthesize("Hi");
     expect([...spoken.audio]).toEqual([1, 2, 3]);
     expect(seen[2]).toContain('"voice":"bm_george"');
+    expect(seen[2]).not.toContain('"style"');
+    await client.synthesize("Hi", undefined, { style: "note" });
+    expect(seen[3]).toContain('"style":"note"');
   });
 
   it("local: falls back to plain /stt when an older voice service does not know the word list", async () => {
@@ -254,6 +257,22 @@ describe("speech providers", () => {
     expect(await client.transcribe(Buffer.from("x"), "audio/wav")).toEqual({ text: "Hi there", unsure: [] });
     expect((await client.synthesize("Hello")).contentType).toBe("audio/wav");
     expect(seen).toEqual(["https://api.openai.com/v1/audio/transcriptions", "https://api.openai.com/v1/audio/speech"]);
+  });
+
+  // GRE-8808: the iPhone app (and Safari) record AAC in MP4; named turn.webm it was misread.
+  it("openai: names an iPhone recording by its real format", async () => {
+    const names: string[] = [];
+    const client = createOpenAiSpeechClient({
+      apiKey: "sk-test",
+      fetchImpl: async (_input, init) => {
+        names.push(((init?.body as FormData).get("file") as File).name);
+        return new Response(JSON.stringify({ text: "Hi" }));
+      },
+    });
+    for (const type of ["audio/mp4", "audio/x-m4a", "audio/aac", "audio/mpeg", "audio/wav", "audio/webm;codecs=opus"]) {
+      await client.transcribe(Buffer.from("x"), type);
+    }
+    expect(names).toEqual(["turn.m4a", "turn.m4a", "turn.m4a", "turn.mp3", "turn.wav", "turn.webm"]);
   });
 });
 

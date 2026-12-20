@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { NOT_ENOUGH_DATA, checkBudgets, evaluateBudget, formatRow } from "./check.mjs";
+import { NOT_ENOUGH_DATA, checkBudgets, checkOmitted, evaluateBudget, formatRow } from "./check.mjs";
 import { hostLines, summarize } from "./s2-check.mjs";
 
 const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.json"), "utf8"));
@@ -267,7 +267,8 @@ test("a watch row does not change the exit code", () => {
 
 test("both committed budget files fail weekly reports after 2 days and ci / S2 reports after 6 hours (GRE-837)", () => {
   const host = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.keystone-host.json"), "utf8"));
-  for (const file of [config, host]) assert.deepEqual(file.reportMaxAgeHours, { weekly: 48, ci: 6 });
+  const runner = JSON.parse(readFileSync(resolve(import.meta.dirname, "budgets.ci-runner.json"), "utf8"));
+  for (const file of [config, host, runner]) assert.deepEqual(file.reportMaxAgeHours, { weekly: 48, ci: 6 });
 });
 
 test("a fresh report passes; an old or undated report fails with its age and limit (GRE-837)", () => {
@@ -365,4 +366,71 @@ test("the S2 report names the host and notes a mismatched or busy machine (GRE-8
   assert.match(busy[1], /^  NOTE: load 22\.4 is above the calibrated range \(3-15\)/);
 
   assert.deepEqual(hostLines(undefined, keystone), ["  host: not recorded (budgets calibrated on: Linux x86_64 WSL2, load 3-15)"]);
+});
+
+test("an omitted budget is quiet until its recheckAfter date, then fails the run with one line (GRE-9301)", () => {
+  const now = Date.parse("2026-12-19T09:00:00Z");
+  const base = { reportMaxAgeHours: { ci: 6 }, inputs: { r: "r.json" }, budgets: [{ id: "b", number: "S2", group: "ci", input: "r", path: "v", baseline: 1, max: 5 }] };
+  const run = (omitted) => checkBudgets({ ...base, omitted }, { group: "ci", readReport: () => ({ measuredAt: "2026-12-19T08:00:00Z", v: 1 }), now });
+  const waiting = run([{ id: "late", reason: "saturates on the runner", recheckAfter: "2026-12-20" }, { id: "blocked", reason: "bug", waitsOn: "GRE-9262" }]);
+  assert.equal(waiting.ok, true);
+  assert.deepEqual(waiting.omitted, []);
+  const due = run([{ id: "late", reason: "saturates on the runner", recheckAfter: "2026-12-19", waitsOn: "GRE-9262" }]);
+  assert.equal(due.ok, false);
+  assert.deepEqual(due.omitted.map((entry) => entry.message), ["omitted budget late: re-check due since 2026-12-19, re-add it or set a new date"]);
+  assert.equal(run([{ id: "late", reason: "r", recheckAfter: "2026-11-01" }]).ok, false, "a date long past stays due");
+});
+
+test("an omitted entry with no trigger, no reason, a bad date or a live twin is rejected (GRE-9301)", () => {
+  const config = (omitted) => ({ budgets: [{ id: "b" }], omitted });
+  const message = (entry) => checkOmitted(config([entry]), Date.parse("2026-12-19T00:00:00Z"))[0]?.message;
+  assert.equal(message({ id: "x", reason: "noisy" }), "omitted budget x: needs a re-check trigger (recheckAfter or waitsOn)");
+  assert.equal(message({ id: "x", recheckAfter: "2027-01-01" }), "omitted budget x: needs a reason");
+  assert.match(message({ id: "x", reason: "noisy", recheckAfter: "next week" }), /recheckAfter "next week" is not a YYYY-MM-DD date/);
+  assert.match(message({ id: "x", reason: "noisy", waitsOn: "9262" }), /waitsOn "9262" is not a GRE- id/);
+  assert.match(message({ id: "b", reason: "noisy", recheckAfter: "2027-01-01" }), /omitted budget b: is also under budgets/);
+  assert.match(checkOmitted({ budgets: [], omitted: { x: "noisy" } })[0].message, /must be a list/);
+  assert.deepEqual(checkOmitted({ budgets: [] }), [], "a file with no omitted list is fine");
+});
+
+test("the CLI prints the overdue omitted line, exits 1, and stays quiet before the date (GRE-9301)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "metric-budgets-"));
+  try {
+    const run = (recheckAfter) => {
+      writeFileSync(join(dir, "report.json"), JSON.stringify({ measuredAt: new Date().toISOString(), v: 1 }));
+      writeFileSync(join(dir, "budgets.json"), JSON.stringify({
+        reportMaxAgeHours: { ci: 6 },
+        inputs: { r: join(dir, "report.json") },
+        omitted: [{ id: "task-chat-busy-reprojected", reason: "saturates on the runner", recheckAfter }],
+        budgets: [{ id: "b", number: "S2", group: "ci", input: "r", path: "v", baseline: 1, max: 5 }],
+      }));
+      try {
+        return { code: 0, out: execFileSync(process.execPath, [resolve(import.meta.dirname, "check.mjs"), "--group", "ci", "--budgets", join(dir, "budgets.json")], { encoding: "utf8", stdio: "pipe" }) };
+      } catch (error) {
+        return { code: error.status, out: error.stdout };
+      }
+    };
+    const later = run("2999-01-01");
+    assert.equal(later.code, 0);
+    assert.doesNotMatch(later.out, /omitted budget/);
+    const overdue = run("2026-01-01");
+    assert.equal(overdue.code, 1);
+    assert.match(overdue.out, /^omitted budget task-chat-busy-reprojected: re-check due since 2026-01-01, re-add it or set a new date$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every committed budget file has a valid omitted list (GRE-9301)", () => {
+  for (const file of ["budgets.json", "budgets.ci-runner.json", "budgets.keystone-host.json"]) {
+    const committed = JSON.parse(readFileSync(resolve(import.meta.dirname, file), "utf8"));
+    assert.ok(Array.isArray(committed.omitted), `${file} has an omitted list`);
+    assert.deepEqual(checkOmitted(committed, 0).filter((entry) => entry.status === "invalid"), [], `${file} omitted entries are valid`);
+  }
+});
+
+test("the S2 summary names an overdue omitted budget (GRE-9301)", () => {
+  const out = summarize({ ok: false, results: [], omitted: [{ id: "x", status: "due", message: "omitted budget x: re-check due since 2026-12-01, re-add it or set a new date" }] });
+  assert.match(out, /^S2 page-load check: FAIL - omitted budget needs attention/);
+  assert.match(out, /\n  omitted budget x: re-check due since 2026-12-01/);
 });

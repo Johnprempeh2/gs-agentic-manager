@@ -56,6 +56,7 @@ function makeCompany(id: string): Company {
     spentMonthlyCents: 0,
     minimumWageHourlyCents: null,
     defaultResponsibleUserId: null,
+    defaultChatAgentId: null,
     requireBoardApprovalForNewAgents: false,
     interactionResolverGovernance: {},
     feedbackDataSharingEnabled: false,

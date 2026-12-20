@@ -11,7 +11,8 @@
 #              ui token gates pass, the metric tests (pnpm test:metrics), and
 #              every test file is run by CI or allowed (check-test-reach.mjs),
 #              the .github/scripts helper tests (GRE-7892) and the upstream
-#              check tests (pnpm test:upstream-pending, GRE-8445)
+#              check tests (pnpm test:upstream-pending, GRE-8445) and, on a pull
+#              request, its Upstream trailer words (GRE-9008)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -186,6 +187,16 @@ jobs:
       - name: Sandbox wait helper
         run: node --test scripts/sandbox-wait.test.mjs
 
+      # GRE-8840: the sandbox seed's localhost and port 3100 guard, and its
+      # sign-up, claim, company and lead agent steps, against a stub server.
+      - name: Sandbox seed
+        run: node --test scripts/sandbox-seed.test.mjs
+
+      # GRE-8852: the PR scratch checkout's scratch folder, .gsam/worktrees/
+      # and ~/GSAM guards, and pull request to head commit, with git and gh mocked.
+      - name: PR scratch checkout
+        run: node --test scripts/pr-scratch-checkout.test.mjs
+
       # The WhatsApp groups relay against a fake WhatsApp socket (about a second).
       - name: WhatsApp groups relay
         run: node --test scripts/whatsapp-groups-relay.test.mjs
@@ -201,6 +212,21 @@ jobs:
       # no network).
       - name: Upstream check script tests
         run: npm run --silent test:upstream-pending
+
+      # GRE-9008 (register row 760): every Upstream-Commit or Upstream-PR line
+      # in the pull request's own commits ends in taken or partial, so a port
+      # is counted before it merges (PR #1518 merged a bare Upstream-PR line).
+      # The checkout is the merge commit at depth 2: fetch the head with the
+      # PR's commits, then check HEAD^1 (the base) .. head. The repository is
+      # public, so the fetch needs no token.
+      - name: Upstream trailer words on the PR's commits
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          git fetch --quiet --no-tags --depth="$COMMITS" origin "$HEAD_SHA"
+          bash scripts/upstream-pending.sh --check-range "HEAD^1..$HEAD_SHA"
 
       # GRE-8468 (register row 615 B): feature modules keep their layers and
       # code outside a module goes through its index.ts (or a pure domain/
@@ -366,6 +392,7 @@ jobs:
             scripts/codex-acp-network-policy.test.mjs \
             scripts/draft-stable-notes.test.mjs \
             scripts/fetch-runner-binary.test.mjs \
+            scripts/gsam-create-review-issue.test.mjs \
             scripts/import-animation-lab.test.mjs \
             scripts/import-leaderboard-history.test.mjs \
             scripts/prepare-npm-readme.test.mjs \

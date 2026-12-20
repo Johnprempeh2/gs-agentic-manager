@@ -29,8 +29,12 @@ export interface AgentAvatarProps {
 export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest", muted = false, follow, className }: AgentAvatarProps) {
   const identity = resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id);
   const prefix = `gem${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const svg = useMemo(
-    () => renderGemSvg(identity, size, 1, pose, muted, { idPrefix: prefix, live: true }),
+  // One object per drawn gem, not per render: React 19 re-sets innerHTML
+  // whenever the dangerouslySetInnerHTML object changes identity, which
+  // rebuilt every avatar's SVG on each re-render of a long task thread (GRE-9262).
+  const html = useMemo(
+    () => ({ __html: renderGemSvg(identity, size, 1, pose, muted, { idPrefix: prefix, live: true }) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- identity is a fresh object each render; its fields are the key.
     [identity.paletteId, identity.gemStyle, identity.gemCut, size, pose, muted, prefix],
   );
   const ref = useRef<HTMLSpanElement>(null);
@@ -40,6 +44,6 @@ export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest"
     <span ref={ref} data-slot="agent-avatar" data-gem-style={identity.gemStyle} data-gem-cut={identity.gemCut}
       className={cn("relative inline-flex shrink-0 items-center justify-center align-middle [&>svg]:size-full", avatarSizeClasses[size], className)}
       role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}
-      dangerouslySetInnerHTML={{ __html: svg }} />
+      dangerouslySetInnerHTML={html} />
   );
 }

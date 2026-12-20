@@ -10,6 +10,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var headers: [String: String]?
         /// The server takes this long to answer (cancellable).
         var delay: Duration?
+        /// Raw bytes (audio) instead of `body`.
+        var data: Data?
     }
 
     private let lock = NSLock()
@@ -44,7 +46,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         if let delay = reply.delay { try await Task.sleep(for: delay) }
         if let error = reply.error { throw error }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
-        return (Data(reply.body.utf8), response)
+        return (reply.data ?? Data(reply.body.utf8), response)
     }
 }
 
@@ -96,4 +98,13 @@ extension Outbox {
     static var fresh: Outbox {
         Outbox(directory: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-test-\(UUID().uuidString)"))
     }
+}
+
+/// Waits until `condition` holds, checking every 10 ms, for at most `timeout`;
+/// returns as soon as it holds. CI runners are slow, and a loaded local run
+/// stalled every test for about 12 s, so tests wait for what they expect
+/// rather than a fixed pause. Assert afterwards: this never fails.
+func eventually(_ timeout: Duration = .seconds(15), isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
 }

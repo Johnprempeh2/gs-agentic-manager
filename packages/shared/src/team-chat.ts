@@ -61,6 +61,8 @@ export interface TeamChatSummary {
 /** One agent chat in the Messages list: the reader's conversation with one agent. */
 export interface AgentChatSummary {
   agentId: string;
+  /** The chat record (GRE-8959); its page is `/chats/:chatId`. */
+  chatId: string;
   issueId: string;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;

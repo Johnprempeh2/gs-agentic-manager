@@ -154,4 +154,61 @@ describe("opencode remote environment diagnostics", () => {
       "/remote/workspace/.paperclip-runtime/runs/test/workspace/.paperclip-runtime/opencode/xdgConfig",
     );
   });
+
+  // Upstream #25479 (GRE-8795): the server's provider keys must not reach a
+  // command the environment test runs on an SSH or sandbox target.
+  it.each(["sandbox", "ssh"] as const)("keeps server provider keys off the %s target", async (transport) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+    vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    const remoteTarget: AdapterExecutionTarget = transport === "sandbox"
+      ? {
+        kind: "remote",
+        transport: "sandbox",
+        providerKey: "cloudflare",
+        remoteCwd: "/remote/workspace",
+        runner: {
+          execute: async () => ({
+            exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "", pid: null,
+            startedAt: new Date().toISOString(),
+          }),
+        },
+      }
+      : {
+        kind: "remote",
+        transport: "ssh",
+        remoteCwd: "/remote/workspace",
+        spec: {
+          host: "ssh.example.test",
+          port: 22,
+          username: "agent",
+          remoteCwd: "/remote/workspace",
+          remoteWorkspacePath: "/remote/workspace",
+          privateKey: null,
+          knownHosts: null,
+          strictHostKeyChecking: true,
+        },
+      };
+
+    await testEnvironment({
+      companyId: "company-1",
+      adapterType: "opencode_local",
+      config: {
+        command: "opencode",
+        model: "openrouter/anthropic/claude-sonnet-4-5",
+        env: { XDG_CONFIG_HOME: configHome, OPENROUTER_API_KEY: "run-openrouter-key" },
+      },
+      executionTarget: remoteTarget,
+      environmentName: "Remote",
+    });
+
+    expect(ensureAdapterExecutionTargetCommandResolvable).toHaveBeenCalled();
+    const sent = JSON.stringify([
+      ensureAdapterExecutionTargetCommandResolvable.mock.calls,
+      maybeRunSandboxInstallCommand.mock.calls,
+      runAdapterExecutionTargetProcess.mock.calls,
+    ]);
+    expect(sent).not.toContain("server-anthropic-key");
+    expect(sent).not.toContain("server-openai-key");
+    expect(sent).toContain("run-openrouter-key");
+  });
 });

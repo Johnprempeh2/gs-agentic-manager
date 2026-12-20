@@ -14,10 +14,10 @@ import Testing
 
     @Test func avatarTintIsStableAndSpread() {
         // Pinned: a change would recolour every client on everyone's phone.
-        #expect(AvatarTint.index(for: "Hult International") == AvatarTint.index(for: "hult international"))
-        #expect(AvatarTint.index(for: "Hult International") == 2)
-        #expect(AvatarTint.index(for: "Proviso") == 5)
-        let names = ["Hult International", "Proviso", "T&EM", "Northwind Logistics", "Ashford Capital", "Sarah Okafor", "Daniel Mensah", "John"]
+        #expect(AvatarTint.index(for: "Harbour Business School") == AvatarTint.index(for: "harbour business school"))
+        #expect(AvatarTint.index(for: "Harbour Business School") == 0)
+        #expect(AvatarTint.index(for: "Meridian") == 4)
+        let names = ["Harbour Business School", "Meridian", "Lumen Events", "Northwind Logistics", "Ashford Capital", "Sarah Okafor", "Daniel Mensah", "John"]
         let used = Set(names.map(AvatarTint.index(for:)))
         #expect(used.count >= 4)
         #expect(used.allSatisfy { AvatarTint.palette.indices.contains($0) })

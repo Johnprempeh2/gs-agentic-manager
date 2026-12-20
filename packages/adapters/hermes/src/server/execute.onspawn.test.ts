@@ -113,6 +113,14 @@ describe("hermes-local adapter onSpawn forwarding", () => {
     expect(call[2]).toContainEqual(expect.stringContaining("Current task brief"));
   });
 
+  it("never lets a run load plugins from the repo's .hermes/plugins (GRE-7567)", async () => {
+    const { ctx } = makeCtx({ env: { HERMES_ENABLE_PROJECT_PLUGINS: "1" } });
+    await execute({ ...ctx, authToken: "run-token" } as any);
+    const call = vi.mocked(serverUtils.runChildProcess).mock.calls.at(-1)!;
+    expect(call[3].env).not.toHaveProperty("HERMES_ENABLE_PROJECT_PLUGINS");
+    expect(call[3].env.GSAM_API_KEY).toBe("run-token");
+  });
+
   it("runChildProcess opts type includes onSpawn", () => {
     // Type-level assertion: if onSpawn were removed from the type,
     // this file would fail to compile. The runtime test above catches

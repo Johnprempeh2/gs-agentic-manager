@@ -4,6 +4,9 @@
  */
 export type CalendarItemKind = "task" | "routine" | "goal";
 
+/** `all`: the whole company. `mine`: only the signed-in person's tasks and goals. */
+export type CalendarScope = "mine" | "all";
+
 export interface CalendarItem {
   kind: CalendarItemKind;
   /** Task, routine or goal id. */
@@ -19,6 +22,10 @@ export interface CalendarItem {
   closed: boolean;
   /** Agent that owns the work, when there is one. */
   agentName: string | null;
+  /** Person who owns the task or goal. Null for routines. */
+  assigneeUserId: string | null;
+  /** Agent that owns the task, goal or routine. */
+  assigneeAgentId: string | null;
   /** Strategy goal the task serves, when there is one. */
   goalTitle: string | null;
   /** Routine run times that day, as HH:MM in `timeZone`, at most 24. Empty for tasks and goals. */
@@ -32,5 +39,6 @@ export interface CalendarItem {
 export interface CompanyCalendar {
   from: string;
   to: string;
+  scope: CalendarScope;
   items: CalendarItem[];
 }

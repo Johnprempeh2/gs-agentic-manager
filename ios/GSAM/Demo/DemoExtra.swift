@@ -29,7 +29,7 @@ enum DemoExtra {
             let titles = [
                 "Send the November board pack", "Book the Innovation Day venue", "Reconcile the Stripe payouts",
                 "Draft the hiring plan", "Answer the Northwind RFP", "Tidy the client folders",
-                "Review the pricing page copy", "Close the Proviso phase 1 deal", "Brief Mica on the header",
+                "Review the pricing page copy", "Close the Meridian phase 1 deal", "Brief Mica on the header",
                 "Move the backups to the new disk", "Set up the weekly cost report", "Plan the December release",
                 "Chase the overdue invoices", "Summarise the team's week", "Check the Pipedrive export",
             ]
@@ -165,7 +165,7 @@ enum DemoExtra {
              "dueToday":{"count":2,"items":[{"id":"i22","identifier":"GRE-4222","title":"Book the venue for Innovation Day","dueDate":"2000-01-01"},{"id":"i30","identifier":"GRE-4230","title":"Send the December invoice to Northwind","dueDate":null}]},
              "finished":{"count":5,"items":[{"id":"i09","identifier":"GRE-4209","title":"Draft the Innovation Day deck","dueDate":null},{"id":"i07","identifier":"GRE-4207","title":"Reconcile November spend","dueDate":null}]},
              "stuck":{"count":1,"items":[]},
-             "deals":{"won":1,"lost":0,"items":[{"id":"c12","pipelineId":"p1","title":"Proviso agent rollout, phase 1","outcome":"won"}]},
+             "deals":{"won":1,"lost":0,"items":[{"id":"c12","pipelineId":"p1","title":"Meridian agent rollout, phase 1","outcome":"won"}]},
              "dealNextSteps":{"count":1,"items":[{"id":"c14","identifier":null,"title":"Northwind AI readiness review: follow up with the COO","dueDate":null,"href":"/GRE/pipelines/p1/cases/c14"}]},
              "handoff":{"focus":{"text":"Finish the APNs release and test alerts on the phone","by":"Claude Code"},"threadCount":2,"threads":[],"waiting":null,"lastTool":null,"changesSince":1}}
             """#

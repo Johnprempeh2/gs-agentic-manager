@@ -16,6 +16,7 @@ import {
 import type { RunProcessResult } from "./server-utils.js";
 import type { DirectorySnapshot } from "./workspace-restore-merge.js";
 import { mergeDirectoryWithBaseline } from "./workspace-restore-merge.js";
+import { formatStrippedGitSettingsLog, stripRestoredGitHooksAndSettings } from "./restored-git-settings.js";
 import {
   createRuntimeProgressReporter,
   type RuntimeProgressDirection,
@@ -1575,6 +1576,17 @@ export async function syncDirectoryFromSsh(input: {
       });
     });
     await progress?.finish();
+
+    // The remote tar's --exclude may not match nested paths (BusyBox and other
+    // non-GNU builds), so never trust it: preserved entries never come from the
+    // remote, and every Git directory that did come back keeps only ordinary
+    // settings and no hooks (upstream 5086e09f2a, #25487).
+    await Promise.all((input.preserveLocalEntries ?? []).map((entry) =>
+      fs.rm(path.join(stagingDir, entry), { recursive: true, force: true })));
+    const strippedGitEntries = await stripRestoredGitHooksAndSettings(stagingDir);
+    if (strippedGitEntries.length > 0) {
+      await input.onProgress?.(formatStrippedGitSettingsLog(strippedGitEntries));
+    }
 
     await clearLocalDirectory(input.localDir, input.preserveLocalEntries);
     await copyDirectoryContents(stagingDir, input.localDir);

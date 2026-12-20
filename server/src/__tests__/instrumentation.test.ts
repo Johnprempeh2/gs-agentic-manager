@@ -379,3 +379,29 @@ describe.skipIf(!otelSdk)("recordProviderPluginSpan native duration", () => {
     }
   });
 });
+
+describe("HTTP span URL scrubbing (upstream #25885)", () => {
+  it("strips query and fragment from live HTTP span attributes in the requestHook", async () => {
+    const { buildHttpInstrumentationConfig } = await importFreshInstrumentation();
+    const attributes: Record<string, unknown> = {
+      "http.target": "/api/tools/oauth/callback?code=code-canary&state=state-canary",
+      "url.full": "https://tenant.example.test/api/tools/oauth/callback?code=code-canary#frag-canary",
+      "url.query": "code=code-canary",
+      "url.fragment": "frag-canary",
+      "http.method": "GET",
+    };
+    const setAttribute = vi.fn((name: string, value: string) => {
+      attributes[name] = value;
+    });
+
+    buildHttpInstrumentationConfig().requestHook(
+      { attributes, setAttribute },
+      { url: "/api/tools/oauth/callback?code=code-canary&state=state-canary" },
+    );
+
+    expect(JSON.stringify(attributes)).not.toMatch(/canary/);
+    expect(attributes["http.target"]).toBe("/api/tools/oauth/callback");
+    expect(attributes["url.full"]).toBe("https://tenant.example.test/api/tools/oauth/callback");
+    expect(setAttribute).toHaveBeenCalledWith("http.target", "/api/tools/oauth/callback");
+  });
+});

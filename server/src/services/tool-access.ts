@@ -301,6 +301,19 @@ const ACTIVE_BROKER_RUN_STATUSES = new Set(["running"]);
 const IMAP_MAILBOX_PROVIDER = "imap_mailbox";
 const REMOTE_HTTP_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REMOTE_HTTP_REDIRECTS = 5;
+// GRE-8794 (upstream #25342): a redirect to another origin keeps only these headers.
+const REDIRECT_SAFE_HEADERS = new Set(["accept", "accept-language", "user-agent", "mcp-protocol-version"]);
+
+/**
+ * A credential belongs to the origin it was addressed to, so a redirect to
+ * another origin carries content negotiation headers only.
+ */
+export function remoteHttpRedirectInit(init: RequestInit, from: URL, to: URL): RequestInit {
+  if (to.origin === from.origin || !init.headers) return init;
+  const headers = new Headers(init.headers);
+  for (const name of [...headers.keys()]) if (!REDIRECT_SAFE_HEADERS.has(name)) headers.delete(name);
+  return { ...init, headers };
+}
 const MAX_OAUTH_DCR_CLIENT_ID_LENGTH = 4_096;
 const MAX_OAUTH_DCR_CLIENT_SECRET_LENGTH = 16_384;
 const OAUTH_REFRESH_LEASE_MS = 120_000;
@@ -3371,6 +3384,7 @@ export function toolAccessService(
     init: RequestInit = {},
   ): Promise<Response> {
     let currentUrl = value;
+    let requestInit = init;
     const method = (init.method ?? "GET").toUpperCase();
     for (
       let redirectCount = 0;
@@ -3380,7 +3394,7 @@ export function toolAccessService(
       const endpoint = parseRemoteHttpEndpoint(currentUrl, (message, code) =>
         badRequest(message, { code }),
       );
-      const response = await requestRemoteHttpEndpoint(endpoint, init);
+      const response = await requestRemoteHttpEndpoint(endpoint, requestInit);
       const location = REMOTE_HTTP_REDIRECT_STATUSES.has(response.status)
         ? (response.headers?.get?.("location") ?? null)
         : null;
@@ -3399,7 +3413,9 @@ export function toolAccessService(
           { code: "oauth_redirect_limit" },
         );
       }
-      currentUrl = new URL(location, endpoint).toString();
+      const next = new URL(location, endpoint);
+      requestInit = remoteHttpRedirectInit(requestInit, endpoint, next);
+      currentUrl = next.toString();
     }
     throw new HttpError(
       502,
@@ -3482,6 +3498,65 @@ export function toolAccessService(
   ): Promise<void> {
     for (const url of configuredTokenBrokerExchangeUrls(config)) {
       await assertTokenBrokerHttpUrlAllowed(url);
+    }
+  }
+
+  /**
+   * GRE-8794 (upstream #25342): the origins a connection sends its saved
+   * credential to — the server address and any token exchange address.
+   */
+  function credentialDestinationOrigins(config: Record<string, unknown>): string[] {
+    const urls = [
+      config.url ?? config.endpoint ?? config.remoteUrl,
+      ...configuredTokenBrokerExchangeUrls(config),
+    ];
+    const origins = new Set<string>();
+    for (const value of urls) {
+      if (typeof value !== "string" || !value.trim()) continue;
+      try {
+        origins.add(new URL(value.trim()).origin.toLowerCase());
+      } catch {
+        origins.add(value.trim());
+      }
+    }
+    return [...origins].sort();
+  }
+
+  /**
+   * GRE-8794: a saved credential stays bound to the origin it was saved for.
+   * Moving a connection that still holds a credential (its own refs, an
+   * external credential, or a live grant's credential) is refused.
+   */
+  async function assertCredentialDestinationUnchanged(
+    existing: typeof toolConnections.$inferSelect,
+    nextConfig: Record<string, unknown>,
+    input: UpdateToolConnection,
+  ): Promise<void> {
+    const before = credentialDestinationOrigins(asRecord(existing.config));
+    const after = credentialDestinationOrigins(nextConfig);
+    if (before.length === after.length && before.every((origin, index) => origin === after[index])) return;
+    const keepsOwnCredential =
+      (existing.credentialRefs.length > 0 || existing.credentialSecretRefs.length > 0) &&
+      ((input.credentialRefs ?? existing.credentialRefs).length > 0 ||
+        (input.credentialSecretRefs ?? existing.credentialSecretRefs).length > 0);
+    let holdsCredential = keepsOwnCredential || existing.externalCredential != null;
+    if (!holdsCredential) {
+      const grants = await db
+        .select({
+          credentialSecretRefs: connectionGrants.credentialSecretRefs,
+          externalCredential: connectionGrants.externalCredential,
+        })
+        .from(connectionGrants)
+        .where(and(eq(connectionGrants.connectionId, existing.id), ne(connectionGrants.status, "revoked")));
+      holdsCredential = grants.some(
+        (grant) => grant.credentialSecretRefs.length > 0 || grant.externalCredential != null,
+      );
+    }
+    if (holdsCredential) {
+      throw conflict(
+        "This connection has a saved credential, so its address cannot change. Disconnect it, then connect again at the new address.",
+        { code: "credential_destination_changed" },
+      );
     }
   }
 
@@ -15277,6 +15352,17 @@ export function toolAccessService(
           "OAuth callback user does not match the requested subject",
         );
       }
+      // A user-started flow must finish in the session that started it.
+      // Agent-started handoffs stay open to any session of the subject user.
+      if (
+        stateRow.createdByActorType === "user" &&
+        stateRow.createdBySessionId &&
+        actorBinding(actor).sessionId !== stateRow.createdBySessionId
+      ) {
+        throw forbidden(
+          "OAuth sign-in must be completed from the same authenticated session",
+        );
+      }
     } else {
       assertSameOAuthActor(stateRow, actor);
     }
@@ -18976,6 +19062,7 @@ export function toolAccessService(
       const config = normalizeGoogleSheetsConnectionConfig(
         input.config ?? input.transportConfig ?? existing.config,
       );
+      await assertCredentialDestinationUnchanged(existing, config, input);
       if (existing.transport === "mcp_remote")
         await assertRemoteConnectionEndpointsAllowed(config);
       if (existing.transport === "local_stdio")

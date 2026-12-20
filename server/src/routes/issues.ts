@@ -1,5 +1,6 @@
 import { injectReviewBridge, renderReviewImage } from "../services/prototype-review.js";
 import { previewEdits } from "../services/live-design-direct.js";
+import { personalChatTitleFor } from "../services/personal-chat-title.js";
 import {
   canStoreLiveDesignMarkup,
   endLiveDesign,
@@ -44,7 +45,6 @@ import { queuedInteractionId, readQueuedInteractionResponse, hasQueuedInteractio
 import { deliverConversationComments, isConversation } from "../services/agent-conversations.js";
 import { isBoardQuestionChat, strategyBoardChatService } from "../services/strategy-board-chat.js";
 import { chatStats, isTeamChat, teamChatService } from "../services/team-chats.js";
-import { closedTaskAssigneeMentionNotice, postClosedTaskMentionNote } from "../services/closed-task-mention-notice.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { getExecutionBlocker, getRecoveryHoldSummary } from "../services/execution-blocker.js";
 import {
@@ -55,7 +55,8 @@ import {
 } from "../services/entitlements.js";
 import { buildSelfHandoffGraceStopNote, decideReassignmentRunStop } from "../services/reassignment-handover.js";
 import { blankScreenshotWarning } from "../services/screenshot-blank-check.js";
-import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, GOAL_KINDS, type GoalKind, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind
+import { issuePresenceService } from "../services/issue-presence.js";
+import { extractIssueReferenceIdentifiers, HTML_ATTACHMENT_CSP, prototypeReviewMarkupSchema, type PrototypeReviewMarkup, liveDesignHelperRequestSchema, liveDesignReplySchema, liveDesignRestoreSchema, liveDesignStartSchema, liveDesignSteerSchema, type LiveDesignHelperRequest, type LiveDesignReply, ISSUE_WORK_FILTERS, GOAL_KINDS, type GoalKind, requiresExecutionReconciliation, type IssueWorkFilter, type DeliverableKind, setIssueTypingSchema
 } from "@greatstone/shared";
 import {
   validateExecutionReconciliation,
@@ -92,6 +93,7 @@ import {
   chatConversations,
   chatEndpoints,
   chatPublications,
+  chats,
   companyMemberships,
   documents,
   executionWorkspaces,
@@ -214,6 +216,7 @@ import { trackAgentTaskCompleted } from "@greatstone/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
 import { isUniqueViolation } from "../db-errors.js";
 import type { StorageService } from "../storage/types.js";
+import { transcribeCommentVoiceNotes, type TranscribeVoiceNote } from "../services/comment-voice-notes.js";
 import { validate, validateIssueMutationBody } from "../middleware/validate.js";
 import * as serviceIndex from "../services/index.js";
 import {
@@ -250,6 +253,7 @@ import {
   routineService,
   workProductService,
 } from "../services/index.js";
+import { handleBlockerParkTransition } from "../services/parked-blocker.js";
 import {
   runnerGoalService,
   RunnerGoalActionError,
@@ -317,6 +321,7 @@ import {
   getAccessibleResource,
   getActorInfo,
   assertOwnerOrAdminForPerson,
+  assertChatOwnerWrite,
   canSeeAgentChat,
   hasCompanyAccess,
   hasCompanyBoardRole,
@@ -330,12 +335,14 @@ import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
 import {
   formatAttachmentSize,
   GENERIC_ATTACHMENT_CONTENT_TYPES,
+  isAllowedContentType,
   isInlineAttachmentContentType,
   MAX_ATTACHMENT_BYTES,
   normalizeContentType,
   normalizeUploadAttachmentContentType,
   SVG_CONTENT_TYPE,
 } from "../attachment-types.js";
+import { sanitizeSvgBuffer } from "./assets.js";
 import { queueIssueAssignmentWakeup } from "../services/issue-assignment-wakeup.js";
 import {
   isExplicitResumeCapableStatus,
@@ -539,6 +546,13 @@ const reorderQueuedCommentsSchema = queuedCommentMutationTargetSchema.extend({
   orderedCommentIds: z.array(z.string().min(1)).max(MAX_ISSUE_COMMENT_LIMIT),
 });
 
+/** Who is asking, so presence lists leave the caller out. */
+function presenceCaller(req: Request) {
+  return req.actor.type === "board"
+    ? { userId: req.actor.userId ?? null, agentId: null }
+    : { userId: null, agentId: req.actor.type === "agent" ? (req.actor.agentId ?? null) : null };
+}
+
 function prefersMinimalIssueUpdateResponse(req: Request) {
   return (req.get("Prefer") ?? "")
     .split(",")
@@ -668,6 +682,49 @@ type SuccessfulRunHandoffActivityRow = {
 };
 type TaskWatchdogService = ReturnType<typeof taskWatchdogService>;
 type TaskWatchdogServiceFactory = typeof taskWatchdogService;
+
+// Validation fills `executionPolicy.stages` with `[]` when the caller left it
+// out, so record which policy keys were really sent before it runs (GRE-8892).
+function recordSentExecutionPolicyKeys(
+  req: Request,
+  res: Response,
+  next: () => void,
+) {
+  const policy = (req.body as { executionPolicy?: unknown } | undefined)
+    ?.executionPolicy;
+  if (policy && typeof policy === "object" && !Array.isArray(policy)) {
+    res.locals.sentExecutionPolicyKeys = Object.keys(policy);
+  }
+  next();
+}
+
+const STAGE_CONFIG_POLICY_KEYS = [
+  "mode",
+  "commentRequired",
+  "stages",
+  "reviewPreset",
+  "authorizationPolicy",
+  "maxReviewRounds",
+] as const;
+
+// A PATCH whose `executionPolicy` has no `stages` key keeps the current stages
+// and their review settings, and changes only the fields sent (for example a
+// monitor). `stages: []` still clears them (GRE-8892).
+function keepUnsentStageConfig(
+  sentPolicy: unknown,
+  sentKeys: readonly string[] | undefined,
+  existingPolicy: NormalizedExecutionPolicy | null,
+): unknown {
+  if (!sentPolicy || typeof sentPolicy !== "object" || !sentKeys) return sentPolicy;
+  if (sentKeys.includes("stages") || !existingPolicy?.stages.length) return sentPolicy;
+  const merged: Record<string, unknown> = { ...(sentPolicy as Record<string, unknown>) };
+  for (const key of STAGE_CONFIG_POLICY_KEYS) {
+    if (!sentKeys.includes(key) && existingPolicy[key] !== undefined) {
+      merged[key] = existingPolicy[key];
+    }
+  }
+  return merged;
+}
 
 function applyCreateIssueStatusDefault(
   req: Request,
@@ -3620,6 +3677,17 @@ function parseGoalKindListQuery(value: unknown): GoalKind[] | null | undefined {
     : null;
 }
 
+const EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR =
+  "excludeOriginKindPrefix must be a comma-separated list of origin kind prefixes with no empty items";
+
+/** `undefined` when absent, `null` when any comma-separated item is empty. */
+function parseOriginKindPrefixListQuery(value: unknown): string[] | null | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  const prefixes = value.split(",").map((prefix) => prefix.trim());
+  return prefixes.every(Boolean) ? [...new Set(prefixes)] : null;
+}
+
 function toCompactIssue(issue: any): CompactIssue {
   return {
     externalConversationState: issue.externalConversationState ?? null,
@@ -4166,9 +4234,14 @@ export function issueRoutes(
       proposalId: string;
       actor: { agentId?: string | null; userId?: string | null };
     }) => Promise<unknown>;
+    /** Writes out a voice note left on a comment (GRE-9045). */
+    transcribeVoiceNote?: TranscribeVoiceNote;
   } = {},
 ) {
   const router = Router();
+  /** Agents cannot listen: a voice note on a comment is written into it, after the reply (GRE-9045). */
+  const writeOutCommentVoiceNotes = (companyId: string, commentId: string) =>
+    transcribeCommentVoiceNotes(db, storage, opts.transcribeVoiceNote, { companyId, commentId });
   const svc = issueService(db);
   const agentTeamsSvc = agentTeamService(db);
   const runRedactions = createRunSecretRedactionRegistry(db);
@@ -4208,6 +4281,7 @@ export function issueRoutes(
   const agentsSvc = agentService(db);
   const boardChats = strategyBoardChatService(db);
   const teamChats = teamChatService(db);
+  const presence = issuePresenceService(db);
   // GRE-1622: External Objects ignores the stored switch, but a managed config
   // or the entitlement document can still turn it off.
   router.use(
@@ -8876,7 +8950,7 @@ export function issueRoutes(
    * messages, read marks, attachments and cards only; nothing else may change it.
    */
   // Interactions: agents put cards in a chat (suggested tasks from what the group agreed).
-  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|attachments|interactions)(\/|$)/;
+  const TEAM_CHAT_WRITE_PATH_RE = /\/(comments|read|typing|attachments|interactions)(\/|$)/;
   const ISSUE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   async function teamChatAccessGuard(req: Request, issueId: string) {
     if (!ISSUE_UUID_RE.test(issueId)) return;
@@ -9248,6 +9322,7 @@ export function issueRoutes(
     );
     const work = parseIssueWorkQuery(req.query.work);
     const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
+    const excludeOriginKindPrefixes = parseOriginKindPrefixListQuery(req.query.excludeOriginKindPrefix);
     const includeLiveDescendantSummary = parseOptionalBooleanQuery(
       req.query.includeLiveDescendantSummary,
     );
@@ -9375,6 +9450,10 @@ export function issueRoutes(
       res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
       return;
     }
+    if (excludeOriginKindPrefixes === null) {
+      res.status(400).json({ error: EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR });
+      return;
+    }
     if (includeLiveDescendantSummary === null) {
       res.status(400).json({
         error:
@@ -9441,7 +9520,7 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
-      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeOriginKindPrefixes,
       excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
@@ -9646,6 +9725,7 @@ export function issueRoutes(
     );
     const work = parseIssueWorkQuery(req.query.work);
     const excludeGoalKinds = parseGoalKindListQuery(req.query.excludeGoalKind);
+    const excludeOriginKindPrefixes = parseOriginKindPrefixListQuery(req.query.excludeOriginKindPrefix);
     if (attention !== "blocked") {
       res
         .status(400)
@@ -9672,6 +9752,10 @@ export function issueRoutes(
       res.status(400).json({ error: EXCLUDE_GOAL_KIND_QUERY_ERROR });
       return;
     }
+    if (excludeOriginKindPrefixes === null) {
+      res.status(400).json({ error: EXCLUDE_ORIGIN_KIND_PREFIX_QUERY_ERROR });
+      return;
+    }
 
     const blockedCountFilters = {
       attention: "blocked",
@@ -9689,7 +9773,7 @@ export function issueRoutes(
       teamId: uuidQuery(req, "teamId"),
       originKind: req.query.originKind as string | undefined,
       originKindPrefix: req.query.originKindPrefix as string | undefined,
-      excludeOriginKindPrefix: req.query.excludeOriginKindPrefix as string | undefined,
+      excludeOriginKindPrefixes,
       excludeGoalKinds,
       originId: req.query.originId as string | undefined,
       includeRoutineExecutions:
@@ -13288,6 +13372,7 @@ export function issueRoutes(
       entityId: issue.id,
       details: { userId: req.actor.userId, lastReadAt: readState.lastReadAt },
     });
+    presence.publishRead(issue, req.actor.userId, readState.lastReadAt);
     res.json(readState);
   });
 
@@ -13327,6 +13412,31 @@ export function issueRoutes(
       details: { userId: req.actor.userId },
     });
     res.json({ id: issue.id, removed });
+  });
+
+  // Chat presence (GRE-8763): typing dots and "Seen" receipts. Additive; the
+  // iPhone app polls these, the website also gets issue.typing / issue.read.
+  router.post("/issues/:id/typing", validate(setIssueTypingSchema), async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    if (req.actor.type !== "board" || !req.actor.userId) {
+      res.status(403).json({ error: "Board user context required" });
+      return;
+    }
+    await presence.setTyping(issue, req.actor.userId, req.body.typing);
+    res.status(204).end();
+  });
+
+  router.get("/issues/:id/typing", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    res.json({ typing: await presence.listTyping(issue, presenceCaller(req)) });
+  });
+
+  router.get("/issues/:id/read-receipts", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue) return;
+    res.json({ receipts: await presence.listReadReceipts(issue, presenceCaller(req)) });
   });
 
   async function resolveInboxArchiveTarget(
@@ -14822,6 +14932,7 @@ export function issueRoutes(
 
   router.patch(
     "/issues/:id",
+    recordSentExecutionPolicyKeys,
     validateIssueMutationBody(updateIssueRouteSchema),
     async (req, res) => {
       const id = req.params.id as string;
@@ -15295,15 +15406,21 @@ export function issueRoutes(
             actor,
           });
       }
-      if (req.body.executionPolicy !== undefined) {
-        updateFields.executionPolicy = applyActorMonitorScheduledBy(
-          normalizeIssueExecutionPolicy(req.body.executionPolicy),
-          actor.actorType,
-        );
-      }
       const previousExecutionPolicy = normalizeIssueExecutionPolicy(
         existing.executionPolicy ?? null,
       );
+      if (req.body.executionPolicy !== undefined) {
+        updateFields.executionPolicy = applyActorMonitorScheduledBy(
+          normalizeIssueExecutionPolicy(
+            keepUnsentStageConfig(
+              req.body.executionPolicy,
+              res.locals.sentExecutionPolicyKeys as string[] | undefined,
+              previousExecutionPolicy,
+            ),
+          ),
+          actor.actorType,
+        );
+      }
       const nextExecutionPolicy =
         updateFields.executionPolicy !== undefined
           ? (updateFields.executionPolicy as NormalizedExecutionPolicy | null)
@@ -16739,6 +16856,7 @@ export function issueRoutes(
             ...(interruptRequested ? { metadata: { version: 1 as const, correction: { targetRunId: correctionTargetRun?.id ?? null }, sections: [{ title: "Correction", rows: [{ type: "key_value" as const, label: "Kind", value: "correction" }] }] } } : {}),
           },
         );
+        if (commentAttachmentIds?.length) void writeOutCommentVoiceNotes(issue.companyId, comment.id);
         if (interruptRequested) {
           if (correctionTargetRun && issue.assigneeAgentId === correctionTargetRun.agentId)
             await markCorrectionWaiting(correctionTargetRun.id, comment.id, issue.companyId);
@@ -17496,6 +17614,21 @@ export function issueRoutes(
               },
             });
           }
+        }
+
+        // GRE-8958: parking a task asks each task blocked on it for another
+        // way; un-parking it brings back the tasks parked behind it.
+        if (existing.status !== issue.status) {
+          await handleBlockerParkTransition(db, { svc, heartbeat }, {
+            issue,
+            previousStatus: existing.status,
+            actor: {
+              actorType: actor.actorType,
+              actorId: actor.actorId,
+              agentId: actor.agentId,
+              runId: actor.runId,
+            },
+          });
         }
 
         const wakeDeliveries: Promise<unknown>[] = [];
@@ -20260,16 +20393,22 @@ export function issueRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Board user access required");
     const userId = req.actor.userId;
+    // Archived chats leave the list until a new message arrives (GRE-8959).
     const rows = (await db
-      .select({ id: issueRows.id, agentId: issueRows.conversationAgentId, originKind: issueRows.originKind })
+      .select({ id: issueRows.id, chatId: chats.id, agentId: issueRows.conversationAgentId, originKind: issueRows.originKind })
       .from(issueRows)
-      .where(and(eq(issueRows.companyId, companyId), eq(issueRows.conversationUserId, userId), isNull(issueRows.hiddenAt))))
+      .innerJoin(chats, eq(chats.issueId, issueRows.id))
+      .where(and(
+        eq(issueRows.companyId, companyId), eq(issueRows.conversationUserId, userId), isNull(issueRows.hiddenAt),
+        isNull(chats.archivedAt),
+      )))
       .filter((row) => row.agentId && !isBoardQuestionChat({ conversationAgentId: row.agentId, originKind: row.originKind }));
     const stats = await chatStats(db, rows.map((row) => row.id), userId);
     const summaries: AgentChatSummary[] = rows.map((row) => {
       const stat = stats.get(row.id);
       return {
         agentId: row.agentId!,
+        chatId: row.chatId,
         issueId: row.id,
         lastMessageAt: stat?.lastMessageAt ?? null,
         lastMessagePreview: stat?.lastMessagePreview ?? null,
@@ -20366,7 +20505,7 @@ export function issueRoutes(
       if (existing || method === "get") { res.json(existing); return; }
       await assertMayChatWithAgent(req, companyId, agent.id);
       const issue = await svc.create(companyId, {
-        title: `Chat with ${agent.name}`, assigneeAgentId: agent.id,
+        title: await personalChatTitleFor(db, req.actor.userId!, agent.name), assigneeAgentId: agent.id,
         conversationAgentId: agent.id, conversationUserId: req.actor.userId,
         conversationState: "waiting", status: "in_review", createdByUserId: req.actor.userId,
       });
@@ -20395,11 +20534,8 @@ export function issueRoutes(
       if (issue.conversationAgentId && req.actor.type === "board") {
         await assertEntitled(instanceSettings, isBoardQuestionChat(issue) ? "enableStrategyBoard" : "enableAgentChat");
         if (!req.actor.userId) throw forbidden("Board user access required");
-        // Any board member may write in any chat (GRE-1688); only the owner
-        // may reset its session.
-        if (req.body.body.trim() === "/new" && req.actor.userId !== issue.conversationUserId) {
-          throw forbidden("Only the conversation owner can start a new session");
-        }
+        // Only the chat's owner may write in it or reset it (GRE-8949).
+        assertChatOwnerWrite(req, issue);
         if (!req.body.clientRequestId) throw unprocessable("Chat messages require a clientRequestId for safe retries");
         await assertMayChatWithAgent(req, issue.companyId, issue.conversationAgentId);
         if (!(await assertAgentIssueCommentAllowed(req, res, issue))) return;
@@ -20437,6 +20573,7 @@ export function issueRoutes(
         });
         for (const publication of publications) publishActivity(publication);
         await issueReferencesSvc.syncComment(comment.id);
+        if (req.body.attachmentIds?.length) void writeOutCommentVoiceNotes(issue.companyId, comment.id);
         await deliverConversationComments(db, issue, heartbeat.wakeup);
         res.status(201).json(comment);
         return;
@@ -20939,6 +21076,7 @@ export function issueRoutes(
         comment = req.body.attachmentIds?.length
           ? await db.transaction(async (tx) => add(tx as unknown as Db))
           : await add();
+        if (req.body.attachmentIds?.length) void writeOutCommentVoiceNotes(currentIssue.companyId, comment.id);
       }
 
       if (interruptRequested) {
@@ -21587,38 +21725,8 @@ export function issueRoutes(
         }
       })();
 
-      // GRE-7721: the assignee's mention wake on a closed task is cancelled at
-      // dispatch (continuation_task_closed). Tell the commenter now.
-      let closedMentionNotice: string | null = null;
-      if (
-        ["done", "cancelled"].includes(currentIssue.status) &&
-        currentIssue.assigneeAgentId &&
-        !isTeamChat(currentIssue)
-      ) {
-        // Best effort: the comment is committed, so a failure here only drops the notice.
-        try {
-          closedMentionNotice = closedTaskAssigneeMentionNotice({
-            status: currentIssue.status,
-            assigneeAgentId: currentIssue.assigneeAgentId,
-            mentionedAgentIds: await svc.findMentionedAgents(currentIssue.companyId, req.body.body),
-            commentFromAssignee:
-              commentIsFromAssigneeRun ||
-              (actor.actorType === "agent" && actor.actorId === currentIssue.assigneeAgentId),
-          });
-          if (closedMentionNotice) {
-            await postClosedTaskMentionNote(db, {
-              issueId: currentIssue.id,
-              commentId: comment.id,
-              notice: closedMentionNotice,
-            });
-          }
-        } catch (err) {
-          logger.warn({ err, issueId: currentIssue.id }, "failed to post closed-task mention notice");
-        }
-      }
-
       await queueTaskWatchdogEvaluation(currentIssue, actor.runId);
-      res.status(201).json(closedMentionNotice ? { ...comment, notice: closedMentionNotice } : comment);
+      res.status(201).json(comment);
     },
   );
 
@@ -21767,6 +21875,7 @@ export function issueRoutes(
         await assertEntitled(instanceSettings, "enableAgentChat");
       }
       if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return;
+      assertChatOwnerWrite(req, issue);
       if (
         !(await assertDeliverableMutationAllowedByRunContext(req, res, issue))
       )
@@ -21800,10 +21909,28 @@ export function issueRoutes(
       const contentType = normalizeUploadAttachmentContentType({
         contentType: file.mimetype,
         originalFilename: file.originalname,
+        inferCommonExtensions: true,
+        isAllowedContentType: (candidate) =>
+          candidate === SVG_CONTENT_TYPE || isAllowedContentType(candidate),
       });
+      if (contentType !== SVG_CONTENT_TYPE && !isAllowedContentType(contentType)) {
+        res.status(422).json({
+          error: `Unsupported file type: ${contentType || "unknown"}`,
+        });
+        return;
+      }
       if (file.buffer.length <= 0) {
         res.status(422).json({ error: "Attachment is empty" });
         return;
+      }
+      let fileBody = file.buffer;
+      if (contentType === SVG_CONTENT_TYPE) {
+        const sanitized = sanitizeSvgBuffer(file.buffer);
+        if (!sanitized || sanitized.length <= 0) {
+          res.status(422).json({ error: "SVG could not be sanitized" });
+          return;
+        }
+        fileBody = sanitized;
       }
 
       const parsedMeta = createIssueAttachmentMetadataSchema.safeParse(
@@ -21823,7 +21950,7 @@ export function issueRoutes(
         namespace: `issues/${issueId}`,
         originalFilename: file.originalname || null,
         contentType,
-        body: file.buffer,
+        body: fileBody,
       });
 
       let attachment: Awaited<ReturnType<typeof svc.createAttachment>>;
@@ -21896,6 +22023,11 @@ export function issueRoutes(
             source: "run_attachment_upload",
           },
         });
+      }
+
+      // The phone app posts the comment first, then its recording (GRE-9045).
+      if (attachment.issueCommentId && attachment.contentType.startsWith("audio/")) {
+        void writeOutCommentVoiceNotes(companyId, attachment.issueCommentId);
       }
 
       const {
@@ -22582,20 +22714,19 @@ export function issueRoutes(
     );
     res.setHeader("Cache-Control", "private, max-age=60");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (responseContentType === SVG_CONTENT_TYPE) {
-      res.setHeader(
-        "Content-Security-Policy",
-        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
-      );
+    // SVG and other non-inline types are sandboxed downloads (upstream #25881).
+    const isHtml = HTML_CONTENT_TYPES.has(responseContentType);
+    const inlineSafe = isInlineAttachmentContentType(responseContentType);
+    if (!inlineSafe && !isHtml) {
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
     }
     // Agent-made pages (mock-ups, reports, calculators) open in the browser
     // inside an opaque-origin sandbox: scripts run, but the page cannot read
     // the app's cookies or storage, submit forms, or call the network.
-    const isHtml = HTML_CONTENT_TYPES.has(responseContentType);
     if (isHtml) res.setHeader("Content-Security-Policy", HTML_ATTACHMENT_CSP);
     const disposition = parseBooleanQuery(req.query.download)
       ? "attachment"
-      : isHtml || isInlineAttachmentContentType(responseContentType)
+      : isHtml || inlineSafe
         ? "inline"
         : "attachment";
     res.setHeader(

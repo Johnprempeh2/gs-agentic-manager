@@ -41,13 +41,13 @@ enum DemoReview {
     private static let brief = """
     # Innovation Day run of show
 
-    **Thursday 15 January**, Hult London campus. Doors at 08:30.
+    **Thursday 15 January**, Harbour London campus. Doors at 08:30.
 
     ## Morning
 
     - **09:00** Welcome from John, ten minutes
     - **09:15** Keynote: *agents that run a company*
-    - **10:30** Client panel with Hult and T&EM
+    - **10:30** Client panel with Harbour and Lumen Events
 
     ## Afternoon
 

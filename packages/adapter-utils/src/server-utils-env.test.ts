@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { projectAcpxInheritedHostEnvironment } from "./acpx-engine/execute.js";
 import {
+  mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   projectAgentInheritedHostEnv,
   runChildProcess,
   sanitizeInheritedPaperclipEnv,
@@ -78,6 +81,58 @@ describe("projectAgentInheritedHostEnv", () => {
       NPM_TOKEN: "npm-token",
       GSAM_API_KEY: "server-run-token",
     })).toEqual({ NPM_TOKEN: "npm-token" });
+  });
+
+  // GRE-7567: these flags make an agent CLI load MCP servers or plugins from
+  // the repo, so a run must never pick them up from the server's env.
+  it("never passes repo-trust flags from the host", () => {
+    const repoTrustFlags = {
+      KIMI_CODE_TRUST_WORKSPACE: "1",
+      HERMES_ENABLE_PROJECT_PLUGINS: "1",
+      GEMINI_CLI_TRUST_WORKSPACE: "true",
+    };
+    expect(projectAgentInheritedHostEnv({ ...repoTrustFlags, PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
+    for (const agent of ["kimi", "gemini"]) {
+      expect(projectAcpxInheritedHostEnvironment({ ...repoTrustFlags, PATH: "/usr/bin" }, agent, true)).toEqual({
+        PATH: "/usr/bin",
+      });
+    }
+  });
+});
+
+// Upstream #25479 (GRE-8795): a command on an SSH or sandbox target must not
+// carry the server's provider keys. A key bound for the run is kept.
+describe("mergeRemoteAgentHostEnv", () => {
+  const server = {
+    ...SERVER_SECRETS,
+    PATH: "/usr/bin",
+    HTTPS_PROXY: "http://proxy:3128",
+    ANTHROPIC_API_KEY: "server-anthropic-key",
+    OPENAI_API_KEY: "server-openai-key",
+    GEMINI_API_KEY: "server-gemini-key",
+    CLAUDE_CODE_USE_BEDROCK: "1",
+    GSAM_AGENT_INHERIT_ENV_KEYS: "OPENAI_API_KEY,AWS_ACCESS_KEY_ID",
+  };
+
+  it("keeps host context and drops provider and AWS keys", () => {
+    expect(mergeRemoteAgentHostEnv({ GSAM_RUN_ID: "run-1" }, server)).toEqual({
+      PATH: "/usr/bin",
+      HTTPS_PROXY: "http://proxy:3128",
+      GSAM_RUN_ID: "run-1",
+    });
+  });
+
+  it("keeps a provider key bound for the run", () => {
+    const env = mergeRemoteAgentHostEnv({ OPENAI_API_KEY: "run-openai-key" }, server);
+    expect(env.OPENAI_API_KEY).toBe("run-openai-key");
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it("leaves the local merge unchanged", () => {
+    expect(mergeAgentHostEnv({}, server)).toMatchObject({
+      ANTHROPIC_API_KEY: "server-anthropic-key",
+      OPENAI_API_KEY: "server-openai-key",
+    });
   });
 });
 

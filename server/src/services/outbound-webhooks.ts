@@ -21,6 +21,7 @@ import {
 } from "@greatstone/shared";
 import { notFound } from "../errors.js";
 import { logger } from "../middleware/logger.js";
+import { parseMappedIpv4 } from "./remote-http-endpoint-guard.js";
 import type { ActivityPublication } from "./activity-log.js";
 
 /** Deliveries kept per webhook; older ones are pruned. */
@@ -73,8 +74,8 @@ export function maskWebhookUrl(url: string) {
 /** True for loopback, private, link-local and other addresses a webhook must never reach. */
 export function isBlockedAddress(ip: string): boolean {
   const lower = ip.toLowerCase();
-  const mapped = lower.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mapped?.[1]) return isBlockedAddress(mapped[1]);
+  const mapped = parseMappedIpv4(lower);
+  if (mapped) return isBlockedAddress(mapped);
   if (isIP(lower) === 4) {
     const [a, b] = lower.split(".").map((part) => Number(part));
     if (a === 0 || a === 10 || a === 127) return true;

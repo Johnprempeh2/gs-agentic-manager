@@ -103,7 +103,7 @@ import Testing
         transport.on("GET /api/issues/chat2/live-runs", json: "[]")
         let model = ReplyStatusModel()
         let watching = Task { await model.watch(client: session.client, issueId: "chat2", sentAt: Date()) { true } }
-        try? await Task.sleep(for: .milliseconds(50))
+        await eventually { transport.sent.count == 1 } // the first read; the next is 5 s away
         watching.cancel()
         await watching.value
         let reads = transport.sent.count

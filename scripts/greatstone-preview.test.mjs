@@ -1058,12 +1058,34 @@ test("wait exits 1 at --timeout-seconds and names the timeout; the start goes on
     assert.equal(run("start", "rc-1").code, 0);
     const { code, out } = await startWait(env, script, "--timeout-seconds", "1").done;
     assert.equal(code, 1, out);
-    assert.match(out, /^wait: 0s of 1s: starting /m);
+    // Not "0s": the first check can fall just after a second boundary.
+    assert.match(out, /^wait: [01]s of 1s: starting /m);
     assert.match(out, /^preview: the preview of rc-1 was not up within the timeout of 1 seconds \(--timeout-seconds\); it is still starting\./m);
     assert.match(run("status").out, /^Start: +starting /m);
     openGate();
     const after = await startWait(env, script, "--timeout-seconds=60").done;
     assert.equal(after.code, 0, `${after.out}\n${run("status").out}`);
+  });
+});
+
+// The worker logs "Preview is up" and then exits. status read the log, then
+// looked for the worker; a worker that did both in between was shown failed,
+// and wait exited 1 on a start that went up (GRE-9198). A `ps` on PATH plays
+// the worker: it writes the up line just as status looks it up, and is gone.
+test("status shows up, not failed, when the worker logs up and exits while status looks (GRE-9198)", () => {
+  withFakePreview({}, (root) => {
+    const log = join(root, "preview", "start.log");
+    writeFileSync(log, "Starting the preview on http://localhost:1\n");
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+    writeFileSync(join(root, "preview", "start.state"),
+      `pid=${dead}\nstart_id=s-1\ntag=rc-test\ncommit=abc\nlog=${log}\nstarted_at=${hoursAgo(0.1)}\n`);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const realPs = spawnSync("bash", ["-c", "command -v ps"], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(join(bin, "ps"), `#!/usr/bin/env bash\n[ "$1" != -eo ] || printf 'Preview is up: http://localhost:1 runs rc-test (abc). Agents are off.\\n' >>${JSON.stringify(log)}\nexec ${JSON.stringify(realPs)} "$@"\n`, { mode: 0o755 });
+    const r = runPreview(["status"], root, { PATH: `${bin}:${process.env.PATH}` });
+    assert.match(r.out, /^Start: +up \(rc-test, /m, r.out);
+    assert.doesNotMatch(r.out, /stopped before the preview was up/, r.out);
   });
 });
 

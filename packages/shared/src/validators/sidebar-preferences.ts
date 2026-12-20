@@ -32,6 +32,8 @@ export const sidebarLayoutSchema = z.object({
   collapsed: z.record(sidebarKeySchema, z.boolean()).optional(),
   /** Team chats pinned to the sidebar and the top of Messages (`chat:<id>`); agent chats pin with a star. */
   pinnedChats: z.array(z.string().regex(/^chat:[0-9a-f-]{36}$/i)).max(50).optional(),
+  /** Agent chats the reader unpinned (`agent:<id>`), so the default chat agent stays unpinned (GRE-9170). */
+  unpinnedChats: z.array(z.string().regex(/^agent:[0-9a-f-]{36}$/i)).max(50).optional(),
 });
 
 export type SidebarLayout = z.infer<typeof sidebarLayoutSchema>;

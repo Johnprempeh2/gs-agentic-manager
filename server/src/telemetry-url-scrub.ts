@@ -1,7 +1,7 @@
 import { stripSecretBearingUrlParts } from "./credential-names.js";
 
 const URL_ATTRIBUTE_KEYS = ["http.url", "http.target", "url.full", "url.original", "url.path"] as const;
-const QUERY_ATTRIBUTE_KEYS = ["url.query"] as const;
+const QUERY_ATTRIBUTE_KEYS = ["url.query", "url.fragment"] as const;
 
 export function scrubSpanUrlAttributes(
   attributes: Readonly<Record<string, unknown>>,

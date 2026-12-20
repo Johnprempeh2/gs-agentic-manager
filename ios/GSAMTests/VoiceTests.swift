@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 @testable import GSAM
 
@@ -221,7 +222,7 @@ import Testing
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        for _ in 0 ..< 200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        await eventually { condition() }
         #expect(condition())
     }
 }
@@ -381,3 +382,171 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
     }
 }
 
+
+/// GRE-9362 (20 Dec 2026): Everest's long morning summary showed "Could not
+/// load the recording" over its words, a length of "-:--", and play did
+/// nothing. Its recording would not decode; now the words are read aloud in
+/// pieces, and a failure gets its own "Couldn't play · Retry" row.
+@MainActor
+@Suite struct VoiceNotePlaybackTests {
+    let transport = FakeTransport()
+    var client: GSAMClient { GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport) }
+
+    /// Over 2,000 characters of Markdown, with links, as Everest writes a
+    /// summary; more than one read-aloud piece once cleaned.
+    static let summary: String = {
+        var lines = ["# Morning summary", "Good morning John. Here is where things stand at **09:00**.", "", "## Needs you today"]
+        for item in 1 ... 12 {
+            lines.append("\(item). **Item \(item)**: the venue hold for room \(item) ends at noon, so [confirm it here](https://gsam.example.ts.net:3100/GRE/issues/GRE-42\(item)) or see https://gsam.example.ts.net:3100/GRE/deliverables/d\(item) for `GRE-42\(item)`. Atlas has the details and will chase it before lunch.")
+        }
+        lines += ["", "| Agent | Doing |", "|---|---|", "| Atlas | Speaker notes |", "> That's everything for now."]
+        return lines.joined(separator: "\n")
+    }()
+
+    let attachment = ChatAttachment(id: "vn", issueCommentId: "m1", contentType: "audio/x-caf", byteSize: 212,
+                                    originalFilename: "voice-note.caf", contentPath: "/api/attachments/vn/content")
+
+    var source: VoiceNotePlayer.Source { .init(path: attachment.contentPath, text: Self.summary, companyId: "c1") }
+
+    /// A tone of `seconds`, as the server's read-aloud WAV.
+    static func wav(seconds: Double) -> Data {
+        WAV.encode((0 ..< Int(8_000 * seconds)).map { Float(0.2 * sin(Double($0) * 0.3)) }, inputRate: 8_000, targetRate: 8_000)
+    }
+
+    /// A real recording file: CAF as agents send, m4a as the app records.
+    static func recording(_ ext: String, format: AudioFormatID, rate: Double = 16_000, seconds: Double = 1.5) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID().uuidString).\(ext)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var settings: [String: Any] = [AVFormatIDKey: format, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1]
+        if format == kAudioFormatLinearPCM {
+            settings[AVLinearPCMBitDepthKey] = 16
+            settings[AVLinearPCMIsFloatKey] = false
+            settings[AVLinearPCMIsBigEndianKey] = false
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: settings)
+            let frames = AVAudioFrameCount(rate * seconds)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+            buffer.frameLength = frames
+            let samples = try #require(buffer.floatChannelData?[0])
+            for index in 0 ..< Int(frames) { samples[index] = Float(0.2 * sin(2 * .pi * 220 * Double(index) / rate)) }
+            try file.write(from: buffer)
+        }
+        return try Data(contentsOf: url)
+    }
+
+    @Test func longMarkdownIsReadCleanInPiecesTheServerTakes() {
+        let chunks = SpokenText.chunks(Self.summary)
+        #expect(Self.summary.count >= 2_000)
+        #expect(chunks.count >= 2)
+        for chunk in chunks {
+            #expect(chunk.count <= SpokenText.chunkLimit)
+            for mark in ["http", "**", "](", "#", "`", "|", "gsam.example"] { #expect(!chunk.contains(mark), "\(mark) in \(chunk)") }
+        }
+        #expect(chunks.joined(separator: " ") == SpokenText.clean(Self.summary))
+        #expect(chunks.first?.hasPrefix("Morning summary. Good morning John.") == true)
+        #expect(SpokenText.clean("## Plan\n- **Ship** [the deck](https://x.example/z) today\n- see https://a.example/c\n|---|---|\n🎤 Done") == "Plan. Ship the deck today. see. Done.")
+        #expect(SpokenText.chunks("  \n**  **\nhttps://only.example/a").isEmpty)
+    }
+
+    @Test func aRecordingThatWillNotDecodeReadsTheWordsAloudAndShowsNoLengthUntilKnown() async {
+        transport.on("GET /api/attachments/vn/content", FakeTransport.Reply(body: #"{"error":"A voice note can hold about 2000 characters"}"#))
+        let player = VoiceNotePlayer()
+
+        await player.load(source, client: client)
+
+        #expect(player.readsAloud)
+        #expect(!player.failed)
+        #expect(player.canPlay)
+        #expect(player.duration == nil)
+        #expect(VoiceNoteRow.clock(player.duration) == "—")
+    }
+
+    @Test func piecesAreFetchedAndPlayedInOrderWithTheirTotalLength() async throws {
+        transport.on("GET /api/attachments/vn/content", FakeTransport.Reply(status: 404, body: "{}"))
+        transport.on("POST /api/companies/c1/speech",
+                     FakeTransport.Reply(headers: ["X-Speech-Truncated": "0"], data: Self.wav(seconds: 1)),
+                     FakeTransport.Reply(headers: ["X-Speech-Truncated": "0"], data: Self.wav(seconds: 2)),
+                     FakeTransport.Reply(headers: ["X-Speech-Truncated": "0"], data: Self.wav(seconds: 3)))
+        let player = VoiceNotePlayer()
+        await player.load(source, client: client)
+
+        await player.speak(client: client)
+
+        let chunks = SpokenText.chunks(Self.summary)
+        let spoken = transport.sent.filter { $0.url?.path() == "/api/companies/c1/speech" }
+            .compactMap { ($0.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: String])?["text"] }
+        #expect(spoken == chunks)
+        let lengths = player.clipDurations.map { $0.rounded() }
+        #expect(lengths == Array([1.0, 2, 3, 3, 3].prefix(chunks.count)))
+        #expect(player.duration?.rounded() == lengths.reduce(0, +))
+
+        player.play()
+        #expect(player.clip == 0)
+        #expect(player.isPlaying)
+        for next in 1 ..< chunks.count {
+            player.clipFinished()
+            #expect(player.clip == next)
+            #expect(player.isPlaying)
+        }
+        player.clipFinished()
+        #expect(player.clip == 0)
+        #expect(!player.isPlaying)
+    }
+
+    @Test func aFailingReadAloudShowsRetryUnderTheBubbleNotOverTheWords() async throws {
+        transport.on("GET /api/attachments/vn/content", FakeTransport.Reply(body: "not audio"))
+        transport.on("POST /api/companies/c1/speech", FakeTransport.Reply(status: 413, body: #"{"error":"Payload too large"}"#))
+        let failed = VoiceNotePlayer()
+        await failed.load(source, client: client)
+
+        await failed.speak(client: client)
+
+        #expect(failed.failed)
+        #expect(!failed.isPlaying)
+        // The failure takes its own row: the bubble grows rather than
+        // something being drawn over its text.
+        let message = ChatModel.Message(id: "m1", body: Self.summary, createdAt: Date(), fromMe: false, author: "Everest", voiceNote: attachment)
+        func height(_ player: VoiceNotePlayer) -> CGFloat {
+            let bubble = MessageBubble(message: message, showsAuthor: true, endsRun: true, maxWidth: 320, onRetry: {}, voice: player)
+            return UIHostingController(rootView: bubble).sizeThatFits(in: CGSize(width: 390, height: 10_000)).height
+        }
+        #expect(height(failed) >= height(VoiceNotePlayer()) + 40)
+    }
+
+    @Test func retryReadsItAloudAgainAndPlays() async {
+        transport.on("GET /api/attachments/vn/content", FakeTransport.Reply(body: "not audio"))
+        transport.on("POST /api/companies/c1/speech",
+                     FakeTransport.Reply(status: 413, body: #"{"error":"Payload too large"}"#),
+                     FakeTransport.Reply(headers: ["X-Speech-Truncated": "0"], data: Self.wav(seconds: 1)))
+        let player = VoiceNotePlayer()
+        await player.load(source, client: client)
+        await player.speak(client: client)
+        #expect(player.failed)
+
+        await player.retry(client: client)
+
+        #expect(!player.failed)
+        #expect(player.clipDurations.count == SpokenText.chunks(Self.summary).count)
+        #expect(player.isPlaying)
+        player.stop()
+    }
+
+    @Test(arguments: [("caf", kAudioFormatLinearPCM), ("caf", kAudioFormatOpus), ("m4a", kAudioFormatMPEG4AAC)])
+    func realVoiceNotesStillPlayEvenWhenTheDownloadIsSlow(ext: String, format: AudioFormatID) async throws {
+        let audio = try Self.recording(ext, format: format, rate: format == kAudioFormatOpus ? 48_000 : 16_000)
+        transport.on("GET /api/attachments/vn/content", FakeTransport.Reply(delay: .milliseconds(400), data: audio))
+        let player = VoiceNotePlayer()
+
+        await player.load(source, client: client)
+
+        #expect(!player.failed)
+        #expect(!player.readsAloud)
+        #expect(abs((player.duration ?? 0) - 1.5) < 0.2)
+        #expect(transport.sent.count == 1)
+        #expect(transport.sent.first?.timeoutInterval == VoiceNotePlayer.downloadTimeout)
+        player.play()
+        #expect(player.isPlaying)
+        player.stop()
+    }
+}

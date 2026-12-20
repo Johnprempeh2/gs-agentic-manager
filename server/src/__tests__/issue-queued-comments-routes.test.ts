@@ -474,6 +474,72 @@ describeEmbeddedPostgres("issue queued-comment routes", () => {
     expect(await db.select().from(heartbeatRuns)).toHaveLength(3);
   });
 
+  // GRE-9244: the iPhone app's chat with a claude_local agent (Everest).
+  async function seedLegacyChatTurn() {
+    const seeded = await seedQueue();
+    await db.update(agents).set({ adapterType: "claude_local",
+      runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+    }).where(eq(agents.id, seeded.agentId));
+    await db.update(heartbeatRuns).set({ runtimeMode: "legacy" }).where(eq(heartbeatRuns.id, seeded.runId));
+    await db.delete(agentWakeupRequests).where(eq(agentWakeupRequests.id, seeded.wakeId));
+    await db.delete(issueComments).where(eq(issueComments.issueId, seeded.issueId));
+    await db.update(issues).set({ conversationAgentId: seeded.agentId, conversationUserId: "queue-owner",
+      status: "in_review", conversationState: "active",
+    }).where(eq(issues.id, seeded.issueId));
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    testProcesses.set(seeded.runId, child);
+    runningProcesses.set(seeded.runId, { child, graceSec: 1, processGroupId: null });
+    await db.update(heartbeatRuns).set({ processPid: child.pid }).where(eq(heartbeatRuns.id, seeded.runId));
+    // Occupy another task so a successor stays queued and never invokes a provider.
+    await db.insert(heartbeatRuns).values({ companyId: seeded.companyId, agentId: seeded.agentId,
+      status: "running", contextSnapshot: { issueId: randomUUID() } });
+    const client = app(seeded.companyId);
+    const send = async (body: string) => (await request(client).post(`/api/issues/${seeded.issueId}/comments`)
+      .send({ body, clientRequestId: randomUUID() }).expect(201)).body.id as string;
+    const deferredWakes = async () => (await db.select().from(agentWakeupRequests)
+      .where(eq(agentWakeupRequests.companyId, seeded.companyId)))
+      .filter(wake => wake.status === "deferred_issue_execution")
+      .sort((a, b) => a.requestedAt.getTime() - b.requestedAt.getTime());
+    return { ...seeded, client, send, deferredWakes };
+  }
+
+  it("collects claude_local chat follow-ups into one queue and sends them all through interrupt", async () => {
+    const chat = await seedLegacyChatTurn();
+    const sent = [await chat.send("Also check the invoices"), await chat.send("And the receipts")];
+
+    const queue = await request(chat.client).get(`/api/issues/${chat.issueId}/queued-comments`).expect(200);
+    expect(queue.body).toMatchObject({ state: "deferred", targetRunId: chat.runId,
+      protocol: "legacy", steeringDisposition: "unsupported" });
+    expect(queue.body.entries.map((entry: { comment: { id: string } }) => entry.comment.id)).toEqual(sent);
+    expect(await chat.deferredWakes()).toHaveLength(1);
+    // Each merged message keeps a receipt, so the chat outbox never resends it.
+    const keys = (await db.select().from(agentWakeupRequests)
+      .where(eq(agentWakeupRequests.companyId, chat.companyId))).map(wake => wake.idempotencyKey).sort();
+    expect(keys).toEqual(sent.map(id => `conversation-comment:${id}`).sort());
+
+    const target = { queueId: queue.body.queueId, targetRunId: chat.runId, revision: queue.body.revision };
+    await request(chat.client).post(`/api/issues/${chat.issueId}/queued-comments/${sent[1]}/steer`)
+      .send(target).expect(409);
+    await request(chat.client).post(`/api/issues/${chat.issueId}/queued-comments/interrupt`).send(target).expect(200);
+    runningProcesses.delete(chat.runId);
+    await heartbeatService(db).resumeQueuedCommentInterrupt(chat.companyId, queue.body.queueId);
+    const [stopped] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, chat.runId));
+    expect(stopped.status).toBe("cancelled");
+    const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, queue.body.queueId));
+    const [successor] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, wake.runId!));
+    expect(successor.status).toBe("queued");
+    expect(successor.contextSnapshot?.wakeCommentIds).toEqual(sent);
+  });
+
+  it("keeps a chat /new reset as its own turn and never answers a later message ahead of it", async () => {
+    const chat = await seedLegacyChatTurn();
+    const first = await chat.send("Also check the invoices");
+    const reset = await chat.send("/new");
+    const after = [await chat.send("Start with the receipts"), await chat.send("Then the payroll")];
+    const queued = (await chat.deferredWakes()).map(wake => wake.payload?._paperclipWakeContext?.wakeCommentIds);
+    expect(queued).toEqual([[first], [reset], after]);
+  });
+
   it("steers a saved approval only on click and acknowledges retries once", async () => {
     const seeded = await seedResponseQueue(true);
     await seedDispatchIdentity(seeded);

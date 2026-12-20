@@ -1,7 +1,7 @@
 import { and, asc, eq, gte, isNotNull, isNull, lte } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { agents, goals, issues, routines, routineTriggers } from "@greatstone/db";
-import type { CalendarItem, CompanyCalendar } from "@greatstone/shared";
+import type { CalendarItem, CalendarScope, CompanyCalendar } from "@greatstone/shared";
 import { parseCron } from "./cron.js";
 
 /** Longest window one request may ask for, in days (a six-week month grid fits). */
@@ -65,8 +65,13 @@ export function scheduleOccurrences(cronExpression: string, from: string, to: st
   return out;
 }
 
+/** Whose work to list: everyone's, or only one person's. */
+export type CalendarFilter = { scope: "all" } | { scope: "mine"; userId: string };
+
+const ALL: CalendarFilter = { scope: "all" };
+
 export function calendarService(db: Db) {
-  async function taskItems(companyId: string, from: string, to: string): Promise<CalendarItem[]> {
+  async function taskItems(companyId: string, from: string, to: string, filter: CalendarFilter = ALL): Promise<CalendarItem[]> {
     const rows = await db
       .select({
         id: issues.id,
@@ -74,6 +79,8 @@ export function calendarService(db: Db) {
         title: issues.title,
         status: issues.status,
         dueDate: issues.dueDate,
+        assigneeUserId: issues.assigneeUserId,
+        assigneeAgentId: issues.assigneeAgentId,
         agentName: agents.name,
         goalTitle: goals.title,
       })
@@ -87,6 +94,7 @@ export function calendarService(db: Db) {
           gte(issues.dueDate, from),
           lte(issues.dueDate, to),
           isNull(issues.hiddenAt),
+          filter.scope === "mine" ? eq(issues.assigneeUserId, filter.userId) : undefined,
         ),
       )
       .orderBy(asc(issues.dueDate), asc(issues.createdAt));
@@ -99,6 +107,8 @@ export function calendarService(db: Db) {
       status: row.status,
       closed: CLOSED_TASK_STATUSES.has(row.status),
       agentName: row.agentName ?? null,
+      assigneeUserId: row.assigneeUserId ?? null,
+      assigneeAgentId: row.assigneeAgentId ?? null,
       goalTitle: row.goalTitle ?? null,
       times: [],
       runCount: 0,
@@ -106,9 +116,16 @@ export function calendarService(db: Db) {
     }));
   }
 
-  async function goalItems(companyId: string, from: string, to: string): Promise<CalendarItem[]> {
+  async function goalItems(companyId: string, from: string, to: string, filter: CalendarFilter = ALL): Promise<CalendarItem[]> {
     const rows = await db
-      .select({ id: goals.id, title: goals.title, status: goals.status, targetDate: goals.targetDate })
+      .select({
+        id: goals.id,
+        title: goals.title,
+        status: goals.status,
+        targetDate: goals.targetDate,
+        ownerUserId: goals.ownerUserId,
+        ownerAgentId: goals.ownerAgentId,
+      })
       .from(goals)
       .where(
         and(
@@ -116,6 +133,7 @@ export function calendarService(db: Db) {
           isNotNull(goals.targetDate),
           gte(goals.targetDate, from),
           lte(goals.targetDate, to),
+          filter.scope === "mine" ? eq(goals.ownerUserId, filter.userId) : undefined,
         ),
       )
       .orderBy(asc(goals.targetDate));
@@ -128,6 +146,8 @@ export function calendarService(db: Db) {
       status: row.status,
       closed: CLOSED_GOAL_STATUSES.has(row.status),
       agentName: null,
+      assigneeUserId: row.ownerUserId ?? null,
+      assigneeAgentId: row.ownerAgentId ?? null,
       goalTitle: null,
       times: [],
       runCount: 0,
@@ -143,6 +163,7 @@ export function calendarService(db: Db) {
         status: routines.status,
         cronExpression: routineTriggers.cronExpression,
         timezone: routineTriggers.timezone,
+        assigneeAgentId: routines.assigneeAgentId,
         agentName: agents.name,
       })
       .from(routineTriggers)
@@ -181,6 +202,8 @@ export function calendarService(db: Db) {
           status: row.status,
           closed: false,
           agentName: row.agentName ?? null,
+          assigneeUserId: null,
+          assigneeAgentId: row.assigneeAgentId ?? null,
           goalTitle: null,
           times: occurrence.times.slice(0, MAX_TIMES_PER_DAY),
           runCount: occurrence.times.length,
@@ -198,17 +221,19 @@ export function calendarService(db: Db) {
       return [...goalRows, ...tasks].sort((a, b) => a.date.localeCompare(b.date));
     },
 
-    async build(companyId: string, from: string, to: string): Promise<CompanyCalendar> {
+    /** `mine` lists the person's own tasks and goals only; routines are agent work, so they are left out. */
+    async build(companyId: string, from: string, to: string, filter: CalendarFilter = ALL): Promise<CompanyCalendar> {
       const [tasks, goalRows, routineRows] = await Promise.all([
-        taskItems(companyId, from, to),
-        goalItems(companyId, from, to),
-        routineItems(companyId, from, to),
+        taskItems(companyId, from, to, filter),
+        goalItems(companyId, from, to, filter),
+        filter.scope === "mine" ? Promise.resolve([]) : routineItems(companyId, from, to),
       ]);
       const order: Record<CalendarItem["kind"], number> = { goal: 0, task: 1, routine: 2 };
       const items = [...goalRows, ...tasks, ...routineRows].sort(
         (a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] || (a.times[0] ?? "").localeCompare(b.times[0] ?? ""),
       );
-      return { from, to, items };
+      const scope: CalendarScope = filter.scope;
+      return { from, to, scope, items };
     },
   };
 }

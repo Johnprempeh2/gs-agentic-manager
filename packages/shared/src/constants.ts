@@ -1147,6 +1147,8 @@ export const LIVE_EVENT_TYPES = [
   "agent.session.goal.changed",
   "agent.status",
   "activity.logged",
+  "issue.typing",
+  "issue.read",
   "external_object.updated",
   "plugin.ui.updated",
   "plugin.worker.crashed",

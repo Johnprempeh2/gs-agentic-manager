@@ -10,8 +10,13 @@ import type {
   RecentlyOpenedIssue,
 } from "@greatstone/shared";
 
-/** How many recently opened tasks each user keeps per company. */
+/** How many recently opened tasks the sidebar and Desk list. */
 export const RECENT_ISSUE_VIEWS_LIMIT = 10;
+/**
+ * How many opens each user keeps per company. More than the list shows, so a
+ * project's Focus view still finds the chats you last opened in it.
+ */
+export const RECENT_ISSUE_VIEWS_KEPT = 60;
 /** Latest comments or status changes shown per followed task. */
 export const FOLLOW_ROLLUP_UPDATES_LIMIT = 3;
 /** A subtree walk stops this deep, so a bad parent loop cannot run away. */
@@ -273,7 +278,7 @@ export function issueFollowService(db: Db) {
           .from(issueRecentViews)
           .where(and(eq(issueRecentViews.companyId, companyId), eq(issueRecentViews.userId, userId)))
           .orderBy(desc(issueRecentViews.viewedAt))
-          .limit(RECENT_ISSUE_VIEWS_LIMIT);
+          .limit(RECENT_ISSUE_VIEWS_KEPT);
         await tx.delete(issueRecentViews).where(
           and(
             eq(issueRecentViews.companyId, companyId),

@@ -185,8 +185,9 @@ describeEmbeddedPostgres("issue follows and recently opened", () => {
     expect(res.body[1].issue.title).toBe("T11");
     expect(res.body.map((entry: { issue: { title: string } }) => entry.issue.title)).not.toContain("T0");
 
+    // More opens are kept than listed, so a project's Focus view can still find them.
     const stored = await db.select().from(issueRecentViews);
-    expect(stored).toHaveLength(RECENT_ISSUE_VIEWS_LIMIT);
+    expect(stored).toHaveLength(RECENT_ISSUE_VIEWS_LIMIT + 2);
 
     await request(appFor("naa", [companyId])).get(`/api/companies/${companyId}/recent-issues`).expect(200, []);
   });

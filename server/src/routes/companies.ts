@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_FEEDBACK_DATA_SHARING_TERMS_VERSION,
   SETTINGS_OPERATOR_MANAGED_ERROR_CODE,
+  canOpenDefaultChat,
   companyArtifactsQuerySchema,
   companyPortabilityExportSchema,
   companyPortabilityImportSchema,
@@ -23,8 +24,11 @@ import {
   feedbackTraceStatusSchema,
   feedbackVoteValueSchema,
   hidesCompanyPage,
+  normalizeAgentUrlKey,
   pauseCompanySchema,
+  resolveDefaultChatAgent,
   resumeCompanySchema,
+  type DefaultChatAgentResponse,
   updateCompanyBrandingSchema,
   updateCompanySchema,
 } from "@greatstone/shared";
@@ -73,6 +77,7 @@ import type { StorageService } from "../storage/types.js";
 import {
   assertBoard,
   assertCompanyAccess,
+  assertCompanyOwner,
   assertCompanyOwnerOrAdmin,
   assertOwnerOrAdminForPerson,
   assertInstanceAdmin,
@@ -283,6 +288,8 @@ function wantsAsyncImport(req: Request) {
 export interface CompanyRoutesOptions {
   /** Overridable in tests; defaults to `<instance root>/import-transfers`. */
   importTransferSpoolRoot?: string;
+  /** `config.companyDeletionEnabled`; when not true, DELETE /:companyId returns 403. */
+  companyDeletionEnabled?: boolean;
 }
 
 export function companyRoutes(db: Db, storage?: StorageService, options?: CompanyRoutesOptions) {
@@ -515,6 +522,42 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       return;
     }
     res.json(company);
+  });
+
+  // The agent a new chat opens with, for web and phone (GRE-8806): the board's
+  // choice when it can chat, else the team's lead. Never an on-demand helper.
+  router.get("/:companyId/default-chat-agent", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    assertBoard(req);
+    const company = await svc.getById(companyId);
+    if (!company) {
+      res.status(404).json({ error: "Company not found" });
+      return;
+    }
+    const rows = await db
+      .select({
+        id: agentsTable.id,
+        name: agentsTable.name,
+        role: agentsTable.role,
+        status: agentsTable.status,
+        reportsTo: agentsTable.reportsTo,
+      })
+      .from(agentsTable)
+      .where(eq(agentsTable.companyId, companyId));
+    const resolved = resolveDefaultChatAgent(rows, company.defaultChatAgentId);
+    const body: DefaultChatAgentResponse = {
+      agent: resolved
+        ? {
+          id: resolved.agent.id,
+          name: resolved.agent.name,
+          urlKey: normalizeAgentUrlKey(resolved.agent.name) ?? resolved.agent.id,
+        }
+        : null,
+      source: resolved?.source ?? null,
+      defaultChatAgentId: company.defaultChatAgentId,
+    };
+    res.json(body);
   });
 
   router.get("/:companyId/feedback-traces", async (req, res) => {
@@ -1298,6 +1341,16 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       return;
     }
 
+    // The default chat agent must be one of this company's agents that can chat (GRE-8806).
+    if (typeof body.defaultChatAgentId === "string") {
+      const [agent] = await db
+        .select({ status: agentsTable.status })
+        .from(agentsTable)
+        .where(and(eq(agentsTable.id, body.defaultChatAgentId), eq(agentsTable.companyId, companyId)));
+      if (!agent) throw unprocessable("That agent is not in this company");
+      if (!canOpenDefaultChat(agent)) throw unprocessable("That agent is paused or removed, so it cannot be the default chat agent");
+    }
+
     if (req.actor.type !== "agent") {
       if (body.feedbackDataSharingEnabled === true && !existingCompany.feedbackDataSharingEnabled) {
         body = {
@@ -1428,7 +1481,10 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
 
   router.delete("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyOwnerOrAdmin(req, companyId);
+    assertCompanyOwner(req, companyId);
+    if (options?.companyDeletionEnabled !== true) {
+      throw forbidden("Company deletion is disabled on this server", { code: "company_deletion_disabled" });
+    }
     const company = await svc.remove(companyId);
     if (!company) {
       res.status(404).json({ error: "Company not found" });

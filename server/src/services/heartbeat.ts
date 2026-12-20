@@ -15,7 +15,7 @@ import { readQueuedInteractionResponse } from "./queued-interaction-response.js"
 import { assistantPlaybookNoteFor } from "./assistant-playbook.js";
 import { TEAM_CHAT_DIRECTIVE, TEAM_CHAT_LISTEN_DIRECTIVE, isTeamChat, teamChatService } from "./team-chats.js";
 import { missionChatNoteFor } from "./missions.js";
-import { AGENT_CHAT_DIRECTIVE, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
+import { AGENT_CHAT_DIRECTIVE, CONVERSATION_COMMENT_WAKE_KEY_PREFIX, conversationReplay, isConversation, isConversationExecutionWake, isWaitingConversation, prepareConversationTurn, settleConversationTurn } from "./agent-conversations.js";
 import { PROCESS_IDENTITY_RECORDED, recordNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasAcknowledgedNativeReassignmentStopIntent, hasAcknowledgedNativeStopIntent, isAcknowledgedNativeStop, acknowledgedNativeStopExecutionHasStopped } from "./acknowledged-native-stop.js";
 import { legacyControllerBootId, legacyControllerClaim, renewLegacyControllerLease, hasLiveLegacyController, revokeExpiredLegacyController, watchLegacyControllerLease } from "./legacy-controller-lease.js";
@@ -421,7 +421,11 @@ import {
   WORKTREE_INSTANCE_ROOT_METADATA_KEY,
 } from "./workspace-instance-cleanup.js";
 import { issueService } from "./issues.js";
-import { warnIfRunWorkspaceOwnedByFinishedIssue } from "./foreign-workspace-warning.js";
+import {
+  findFinishedWorkspaceOwner,
+  formatFinishedOwnerWorkspaceFallbackComment,
+  warnIfRunWorkspaceOwnedByFinishedIssue,
+} from "./foreign-workspace-warning.js";
 import { agentTeamService } from "./agent-teams.js";
 import {
   blockRunnerGoalRecovery,
@@ -440,6 +444,7 @@ import { createToolGatewayService } from "./tool-gateway.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
+import { isParkedBlockerWake } from "./parked-blocker.js";
 import {
   buildIssueMonitorClearedPatch,
   buildIssueMonitorDeferredPatch,
@@ -674,10 +679,16 @@ import {
   removeChildOutputCaptureFiles,
   unregisterActiveOutputCapture,
   selectPaperclipTaskMarkdown,
+  readOpenBackgroundTasks,
   UNMANAGED_BACKGROUND_TASK_LIVENESS_REASON,
   UNMANAGED_BACKGROUND_TASK_STOP_REASON,
   writePaperclipSkillSyncPreference,
 } from "@greatstone/adapter-utils/server-utils";
+import {
+  BACKGROUND_TASK_ENDED_WAKE_REASON,
+  buildBackgroundTaskEndedNotice,
+  decideBackgroundTaskWake,
+} from "./recovery/background-task-wake.js";
 import { extractSkillMentionIds, isUuidLike } from "@greatstone/shared";
 import { isIssueTabledById } from "./issue-tabling.js";
 import { isPracticeIssueById } from "./practice-issues.js";
@@ -6227,6 +6238,10 @@ export type ExecutionWorkspaceReuseRequestForIssue = {
   // The issue asked to reuse a workspace that is already archived. The run
   // realizes a fresh workspace instead of failing at setup (GRE-229).
   archivedWorkspaceFallback: boolean;
+  // The issue asked to reuse a workspace that belongs to another task that is
+  // already done or cancelled. The run realizes a fresh workspace and branch
+  // for this issue instead (row 329 part B, GRE-9174).
+  finishedOwnerFallback: boolean;
 };
 
 /**
@@ -6248,6 +6263,7 @@ export function resolveExecutionWorkspaceReuseRequestForIssue(input: {
   existingExecutionWorkspaceStatus?: string | null;
   requestedExistingBranch?: string | null;
   existingExecutionWorkspaceBranchName?: string | null;
+  existingExecutionWorkspaceOwnedByFinishedIssue?: boolean;
 }): ExecutionWorkspaceReuseRequestForIssue {
   const requestedExecutionWorkspaceId = readNonEmptyString(
     input.issueExecutionWorkspaceId,
@@ -6271,13 +6287,20 @@ export function resolveExecutionWorkspaceReuseRequestForIssue(input: {
   // and let the caller rebind the issue and say so once.
   const archivedWorkspaceFallback =
     reuseRequested && input.existingExecutionWorkspaceStatus === "archived";
+  // A finished task's workspace carries that task's branch, so a follow-up
+  // that reused it would ship under the old task's name (GRE-789 on GRE-757).
+  const finishedOwnerFallback =
+    reuseRequested &&
+    !archivedWorkspaceFallback &&
+    input.existingExecutionWorkspaceOwnedByFinishedIssue === true;
   const requestedShouldReuseExisting =
-    reuseRequested && !archivedWorkspaceFallback;
+    reuseRequested && !archivedWorkspaceFallback && !finishedOwnerFallback;
 
   return {
     requestedExecutionWorkspaceId,
     requestedShouldReuseExisting,
     archivedWorkspaceFallback,
+    finishedOwnerFallback,
     existingExecutionWorkspaceAvailable:
       requestedShouldReuseExisting &&
       input.existingExecutionWorkspaceStatus !== null &&
@@ -14520,6 +14543,109 @@ export function heartbeatService(
     });
   }
 
+  // GRE-8955: an ACPX run that ended with a background job still open wakes its
+  // agent once on the issue, naming the job. It runs after the issue lock is
+  // released and before disposition repair, so repair sees a live path.
+  async function handleOpenBackgroundTaskWake(
+    run: typeof heartbeatRuns.$inferSelect,
+    agent: typeof agents.$inferSelect,
+  ) {
+    if (run.status !== "succeeded") return;
+    const tasks = readOpenBackgroundTasks(parseObject(run.resultJson));
+    if (tasks.length === 0) return;
+    const context = parseObject(run.contextSnapshot);
+    const issueId =
+      readNonEmptyString(context.issueId) ?? readNonEmptyString(context.taskId);
+    if (!issueId) return;
+    const issue = await db
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+        projectId: issues.projectId,
+        status: issues.status,
+        assigneeAgentId: issues.assigneeAgentId,
+        assigneeUserId: issues.assigneeUserId,
+        monitorNextCheckAt: issues.monitorNextCheckAt,
+      })
+      .from(issues)
+      .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+      .then((rows) => rows[0] ?? null);
+    const decision = decideBackgroundTaskWake({ run, issue, tasks });
+    if (decision.kind !== "enqueue" || !issue) {
+      await appendRunEvent(run, {
+        eventType: "lifecycle",
+        stream: "system",
+        level: "info",
+        message: "Background job wake skipped",
+        payload: { reason: decision.kind === "skip" ? decision.reason : "no_issue", tasks },
+      });
+      return;
+    }
+    const [budgetBlock, pauseHold] = await Promise.all([
+      budgets.getInvocationBlock(issue.companyId, run.agentId, {
+        issueId: issue.id,
+        projectId: issue.projectId,
+      }),
+      treeControlSvc.getActivePauseHoldGate(issue.companyId, issue.id),
+    ]);
+    if (budgetBlock || pauseHold) return;
+
+    await db
+      .update(heartbeatRuns)
+      .set({ livenessReason: decision.livenessReason, updatedAt: new Date() })
+      .where(eq(heartbeatRuns.id, run.id));
+    const notice = buildBackgroundTaskEndedNotice({ run, tasks });
+    const comment = await issuesSvc.addComment(
+      issue.id,
+      notice.body,
+      { runId: run.id },
+      {
+        authorType: "system",
+        presentation: notice.presentation,
+        metadata: notice.metadata,
+      },
+    );
+    const wakeRun = await enqueueWakeup(agent.id, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+      payload: {
+        issueId: issue.id,
+        sourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id } : {}),
+      },
+      contextSnapshot: {
+        issueId: issue.id,
+        taskId: issue.id,
+        wakeReason: BACKGROUND_TASK_ENDED_WAKE_REASON,
+        source: "issue.background_task_ended",
+        parentRunId: run.id,
+        backgroundTaskSourceRunId: run.id,
+        backgroundTasks: tasks,
+        ...(comment ? { commentId: comment.id, wakeCommentId: comment.id } : {}),
+      },
+      idempotencyKey: decision.idempotencyKey,
+      requestedByActorType: "system",
+      requestedByActorId: "heartbeat",
+    });
+    await logActivity(db, {
+      companyId: issue.companyId,
+      actorType: "system",
+      actorId: "heartbeat",
+      agentId: run.agentId,
+      runId: run.id,
+      action: "issue.background_task_wake_queued",
+      entityType: "issue",
+      entityId: issue.id,
+      details: {
+        sourceRunId: run.id,
+        wakeRunId: wakeRun?.id ?? null,
+        backgroundTasks: tasks,
+      },
+    });
+  }
+
   async function handleIssueReviewPathDisposition(
     run: typeof heartbeatRuns.$inferSelect,
   ) {
@@ -18606,6 +18732,7 @@ export function heartbeatService(
       if (
         unresolvedBlockerCount > 0 &&
         !blockedAgentQuestionWake &&
+        !isParkedBlockerWake(context) &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -23229,6 +23356,11 @@ export function heartbeatService(
             .resumeSessionGoalHeartbeat === true,
       });
       if (!conversationSettled) {
+        try {
+          await handleOpenBackgroundTaskWake(livenessRun, agent);
+        } catch (err) {
+          logger.error({ err, runId: livenessRun.id }, "failed to wake the agent for an open background job");
+        }
         await handleIssueReviewPathDisposition(livenessRun);
         if (livenessRun.runtimeMode !== "native") {
           await recovery.reconcileLegacyContinuation(livenessRun.id);
@@ -24363,6 +24495,21 @@ export function heartbeatService(
           bindingId: persistedNativeExecutionWorkspaceId,
           persistedWorkspaceFound: existingExecutionWorkspace !== null,
         });
+      // Row 329 part B: a workspace owned by another task that is done or
+      // cancelled is not reused. A native recovery run must resume in its
+      // persisted workspace, and a projectless issue has no project to make a
+      // fresh worktree from, so both keep it and get the part A warning.
+      const finishedWorkspaceOwner =
+        issueId &&
+        existingExecutionWorkspace &&
+        !nativeRecoveryExecutionWorkspaceId &&
+        (issueRef?.projectId || issueRef?.projectWorkspaceId)
+          ? await findFinishedWorkspaceOwner(db, {
+              companyId: agent.companyId,
+              issueId,
+              workspace: existingExecutionWorkspace,
+            })
+          : null;
       const workspaceReuseRequest =
         resolveExecutionWorkspaceReuseRequestForIssue({
           issueExecutionWorkspaceId: requestedExecutionWorkspaceId,
@@ -24371,7 +24518,13 @@ export function heartbeatService(
             : (issueRef?.executionWorkspacePreference ?? null),
           existingExecutionWorkspaceStatus:
             existingExecutionWorkspace?.status ?? null,
+          existingExecutionWorkspaceOwnedByFinishedIssue:
+            finishedWorkspaceOwner !== null,
         });
+      const finishedOwnerFallback =
+        workspaceReuseRequest.finishedOwnerFallback && finishedWorkspaceOwner
+          ? finishedWorkspaceOwner
+          : null;
       // A native recovery run resumes a provider session inside the persisted
       // workspace, so it keeps failing loudly on an archived binding rather than
       // resuming in a different directory.
@@ -25240,6 +25393,7 @@ export function heartbeatService(
                 companyId: agent.companyId,
               },
               recordedBranchOwnership:
+                !finishedOwnerFallback &&
                 existingExecutionWorkspace?.status !== "archived" &&
                 existingExecutionWorkspace?.branchName
                   ? {
@@ -25583,8 +25737,33 @@ export function heartbeatService(
           { authorType: "system" },
         );
       }
-      // Row 329 part A: warn once when the workspace belongs to another task
-      // that is already finished. Warning only; the run keeps this workspace.
+      // Same for a workspace that belonged to a finished task: the issue is
+      // now bound to its own fresh workspace, so this is said once.
+      if (
+        finishedOwnerFallback &&
+        issueId &&
+        persistedExecutionWorkspace &&
+        issueExecutionWorkspaceIdForRun === persistedExecutionWorkspace.id
+      ) {
+        await issuesSvc.addComment(
+          issueId,
+          formatFinishedOwnerWorkspaceFallbackComment({
+            owner: finishedOwnerFallback,
+            workspace: persistedExecutionWorkspace,
+          }),
+          { runId: run.id },
+          { authorType: "system" },
+        );
+        await appendRunEvent(run, {
+          eventType: "workspace.finished_owner_fallback",
+          stream: "system",
+          level: "info",
+          message: `Left ${finishedOwnerFallback.ownerIdentifier ?? finishedOwnerFallback.ownerIssueId}'s workspace (${finishedOwnerFallback.ownerStatus}); using fresh workspace ${persistedExecutionWorkspace.id}`,
+          payload: { ...finishedOwnerFallback, freshWorkspaceId: persistedExecutionWorkspace.id },
+        });
+      }
+      // Row 329 part A: warn once when the workspace still belongs to another
+      // finished task, for any case part B above does not cover.
       if (issueId && persistedExecutionWorkspace) {
         try {
           const foreignOwner = await warnIfRunWorkspaceOwnedByFinishedIssue(db, {
@@ -30773,8 +30952,17 @@ export function heartbeatService(
                 contextSnapshot: enrichedContextSnapshot,
               })));
 
-          if (blockedInteractionWake) {
-            enrichedContextSnapshot.dependencyBlockedInteraction = true;
+          // GRE-8958: a parked-blocker wake asks the agent to find another
+          // way round the open blocker, so it must reach the blocked task.
+          const parkedBlockerWake =
+            dependencyReadiness &&
+            !dependencyReadiness.isDependencyReady &&
+            isParkedBlockerWake(enrichedContextSnapshot);
+
+          if (blockedInteractionWake || parkedBlockerWake) {
+            if (blockedInteractionWake) {
+              enrichedContextSnapshot.dependencyBlockedInteraction = true;
+            }
             enrichedContextSnapshot.unresolvedBlockerIssueIds =
               dependencyReadiness.unresolvedBlockerIssueIds;
             enrichedContextSnapshot.unresolvedBlockerCount =
@@ -30792,7 +30980,8 @@ export function heartbeatService(
             !activeExecutionRun &&
             dependencyReadiness &&
             !dependencyReadiness.isDependencyReady &&
-            !blockedInteractionWake
+            !blockedInteractionWake &&
+            !parkedBlockerWake
           ) {
             await recordExecutionWait(tx as unknown as Db, {
               issueId: issue.id,
@@ -30989,6 +31178,11 @@ export function heartbeatService(
                   wakeupRequestId: activeExecutionRun.wakeupRequestId,
                 },
                 allowRunCoalescing: isConversation(issue) ? false : opts.allowRunCoalescing,
+                // Chat follow-ups sent during a turn wait as one queue, so the
+                // next turn (or an interrupt) answers them together (GRE-9244).
+                mergeConversationFollowup: isConversation(issue) && !durableRequest &&
+                  opts.idempotencyKey?.startsWith(CONVERSATION_COMMENT_WAKE_KEY_PREFIX) === true &&
+                  payload?.conversationReset !== true,
                 durableReceipt: durableRequest
                   ? {
                       id: durableRequest.id,

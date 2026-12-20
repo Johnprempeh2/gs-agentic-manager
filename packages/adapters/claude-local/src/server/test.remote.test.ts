@@ -180,3 +180,38 @@ describe("claude CLI model compatibility check", () => {
     expect(versionCall[3]).toEqual(["--version"]);
   });
 });
+
+// Upstream #25479 (GRE-8795): the server's provider keys must not reach a
+// command the environment test runs on an SSH or sandbox target.
+describe("claude remote command env", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["sandbox", sandboxTarget],
+    ["ssh", sshTarget],
+  ])("keeps server provider keys off the %s target", async (_name, target) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+    vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    probeResult.value = { exitCode: 1, stdout: loginRequiredStdout, stderr: "" };
+
+    await testEnvironment({
+      companyId: "company-1",
+      adapterType: "claude_local",
+      config: { engine: "cli", command: "claude", env: { CLAUDE_CODE_OAUTH_TOKEN: "run-token" } },
+      executionTarget: target,
+      environmentName: "Remote",
+    });
+
+    expect(ensureAdapterExecutionTargetCommandResolvable).toHaveBeenCalled();
+    const sent = JSON.stringify([
+      ensureAdapterExecutionTargetCommandResolvable.mock.calls,
+      maybeRunSandboxInstallCommand.mock.calls,
+      runAdapterExecutionTargetProcess.mock.calls,
+    ]);
+    expect(sent).not.toContain("server-anthropic-key");
+    expect(sent).not.toContain("server-openai-key");
+    expect(sent).toContain("run-token");
+  });
+});

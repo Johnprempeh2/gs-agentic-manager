@@ -207,27 +207,26 @@ export function possibleConflictTerms(candidate: TagRecord, approved: TagRecord,
 }
 
 /**
- * Terms the contribution check opens a conflict on, or empty: shared tags
- * first, then the text check (GRE-934). One shared topic and nothing else is
- * on too many records to mark a contradiction ("sandbox", "voice calls",
- * "messaging"; GRE-7824), and so is one shared entity, such as a person's
- * name (GRE-8255): each counts only when the texts also state a different
- * value of the same kind. `byText` says the text supplied the lead.
+ * Terms the contribution check opens a conflict on, or empty. Shared tags or a
+ * matching title only say two records are on the same subject; a conflict also
+ * needs the texts to state a different value of the same kind. One shared
+ * topic (GRE-7824), one shared name (GRE-8255) and two shared topics such as
+ * "mcp" and "security" (GRE-9231) are on too many records to mark a
+ * contradiction alone. The tags' own words already name the subject, so they
+ * never say what a value is of: "upstream sync on 15 Dec" and "upstream sync
+ * on 8 Dec" are two events, not two dates for one. With no shared tags, the
+ * text check (GRE-934) decides.
  */
 export function contributionConflictTerms(
   candidate: TagRecord & Pick<RecordRow, "content">,
   approved: TagRecord & Pick<RecordRow, "content">,
   common: ReadonlySet<string>,
-): { terms: string[]; byText: boolean } {
-  const tags = sharedTags(candidate, approved, common);
-  if (tags.topics.length + tags.entities.length === 1 && !tags.title) {
-    const differences = differingValues(candidate, approved, common);
-    if (differences.length > 0) return { terms: [...tags.topics, ...tags.entities, ...differences], byText: true };
-  } else {
-    const terms = possibleConflictTerms(candidate, approved, common);
-    if (terms.length > 0) return { terms, byText: false };
-  }
-  return { terms: textConflictTerms(candidate, approved, common), byText: true };
+): string[] {
+  const tags = possibleConflictTerms(candidate, approved, common);
+  if (tags.length === 0) return textConflictTerms(candidate, approved, common);
+  const tagWords = tags.flatMap((tag) => tag.split(/[^a-z0-9]+/)).filter((word) => word.length >= 3);
+  const differences = differingValues(candidate, approved, new Set([...common, ...tagWords]));
+  return differences.length > 0 ? [...tags, ...differences] : [];
 }
 
 /**
@@ -275,7 +274,7 @@ export async function flagPossibleConflicts(
   const links: MemoryConflictLink[] = [];
   const common = approved.length > 0 ? await companyCommonTerms(database, record.companyId) : new Set<string>();
   for (const other of approved) {
-    const { terms: sharedTerms, byText } = contributionConflictTerms(record, other, common);
+    const sharedTerms = contributionConflictTerms(record, other, common);
     if (sharedTerms.length === 0) continue;
     const [conflict] = await database
       .insert(memoryConflicts)
@@ -293,9 +292,7 @@ export async function flagPossibleConflicts(
     if (!conflict) continue;
     await insertReviewEvent(database, actor, record, {
       action: "conflict_flagged",
-      reason: byText
-        ? "Possible conflict found by the contribution check: the text states a different value"
-        : "Possible conflict found by the contribution check",
+      reason: "Possible conflict found by the contribution check: the text states a different value",
       relatedRecordId: other.id,
       now,
     });

@@ -6,6 +6,8 @@
 #                               [--advisories | --advisories-only] [--adapt-only] [--revisit] [--watch]
 #                               [--today <YYYY-MM-DD>] [--sorted <file>] [--check]
 #                               [--not-live [--now <unix seconds>]]
+#   scripts/upstream-pending.sh --sort-append <file>
+#   scripts/upstream-pending.sh --check-range <range>
 #
 # Upstream commits in <base>..<upstream> (default 01d9a1218..refs/upstream/master),
 # minus:
@@ -63,7 +65,8 @@
 # --watch prints only the watched PRs that are not merged yet ("#<PR> <state>
 # opened <YYYY-MM-DD> <N>d <date> <reason> -- <title>"), read with `gh pr view`
 # (read-only), and a "MERGED" line for each one merged but still in the file.
-# Then "Watch over 7 days: N, oldest X days" (open PRs opened more than 7 days
+# A PR closed without merge gets "CLOSED #<PR> -- remove the line" instead and
+# counts only in "Watch closed: N" (GRE-9307). Then "Watch over 7 days: N, oldest X days" (open PRs opened more than 7 days
 # before --today) for the daily note, and "To Beacon (no decision yet): #<PR> ..."
 # for those with no "decided #<PR> <YYYY-MM-DD> port|wait|not-ours <task>" line
 # in doc/upstream-watch.txt. Send each to Beacon once, then add that line.
@@ -105,8 +108,26 @@
 # --watch-diff <branch> compares doc/upstream-watch.txt on <branch> (the GRE-82
 # branch) with the file here (the sync PR branch). It prints each watch or
 # decided line on <branch> that is not here (spaces collapsed), then "Watch
-# lines missing: N". Exits 2 when N > 0, else 0. Run it before each sync PR:
+# lines missing: N". A decided line counts as here when a decided line for the
+# same PR has the same or a later date here. Exits 2 when N > 0, else 0. Run it
+# before each sync PR:
 # a sync that takes only some of the GRE-82 lines must not drop the others.
+# --sort-append <file> adds the lines in <file> (verdict or sorted-through lines,
+# as for --sorted) to the "upstream-sort" document on GRE-82, just before its
+# last closing ``` fence, so they stay inside the code block. It reads the
+# document (GET), then saves it (PUT) with baseRevisionId, by the GSAM API
+# (GSAM_API_URL and GSAM_API_KEY). A line already in the document is not added
+# again. Exit 2, nothing written: no closing fence, a malformed line or no line.
+# Exit 3, nothing written: the document changed between the read and the save
+# (409); read the new revision and check it before you run it again. Needs no
+# git. --sort-issue <id> and --sort-key <key> change the document (for tests).
+# --check-range <range> (GRE-9008) runs the "no taken|partial word" check on
+# the commits in <range> only (for example origin/main..HEAD), for CI on a port
+# pull request. It prints "no taken|partial word: <commit> <line>" for each
+# Upstream-Commit or Upstream-PR line with no taken|partial word and exits 1,
+# or prints "ok: ..." and exits 0. A commit with no Upstream line passes. The
+# taken and skip files do not excuse a line here: a new commit must be right.
+# Needs no upstream ref.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -125,6 +146,10 @@ CHECK=0
 NOT_LIVE=0
 NOW=""
 WATCH_DIFF=""
+SORT_APPEND=""
+SORT_ISSUE="GRE-82"
+SORT_KEY="upstream-sort"
+CHECK_RANGE=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
@@ -143,11 +168,96 @@ while [ "$#" -gt 0 ]; do
     --not-live) NOT_LIVE=1; shift ;;
     --now) NOW="$2"; shift 2 ;;
     --watch-diff) WATCH_DIFF="$2"; shift 2 ;;
-    -h|--help) sed -n '2,109p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --sort-append) SORT_APPEND="$2"; shift 2 ;;
+    --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
+    --sort-key) SORT_KEY="$2"; shift 2 ;;
+    --check-range) CHECK_RANGE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,129p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [ "$ADVISORIES_ONLY" -eq 0 ] || COUNT_ONLY=0
+
+# --sort-append: insert the lines of <file> before the last closing fence of
+# the upstream-sort document, then save with baseRevisionId. One GET, at most
+# one PUT, no retry.
+if [ -n "$SORT_APPEND" ]; then
+  if [ ! -f "$SORT_APPEND" ]; then echo "error: --sort-append $SORT_APPEND is not a file" >&2; exit 2; fi
+  if [ -z "${GSAM_API_URL:-}" ] || [ -z "${GSAM_API_KEY:-}" ]; then
+    echo "error: --sort-append needs GSAM_API_URL and GSAM_API_KEY" >&2
+    exit 1
+  fi
+  api="${GSAM_API_URL%/}"; api="${api%/api}/api/issues/$SORT_ISSUE/documents/$SORT_KEY"
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  headers=(-H "Authorization: Bearer $GSAM_API_KEY" -H "Content-Type: application/json")
+  [ -z "${GSAM_RUN_ID:-}" ] || headers+=(-H "X-Paperclip-Run-Id: $GSAM_RUN_ID")
+  code="$(curl -sS -o "$work/doc.json" -w '%{http_code}' "${headers[@]}" "$api")" || code="000"
+  if [ "$code" != "200" ]; then
+    echo "error: GET $SORT_ISSUE/$SORT_KEY returned HTTP $code; nothing written" >&2
+    exit 1
+  fi
+  # Prints the PUT body to $work/put.json and a report on stdout, or a reason
+  # on stderr and exit 2 (nothing to write) / 4 (all lines already there).
+  set +e
+  report="$(node -e '
+const fs = require("fs");
+const [docFile, linesFile, putFile] = process.argv.slice(1);
+const doc = JSON.parse(fs.readFileSync(docFile, "utf8"));
+const fail = (msg) => { console.error(msg); process.exit(2); };
+const verdict = /^[0-9a-fA-F]{7,40} \d{4}-\d{2}-\d{2} (take|adapt|skip) \S/;
+const through = /^sorted-through [0-9a-fA-F]{7,40} \d{4}-\d{2}-\d{2} \S/;
+const add = fs.readFileSync(linesFile, "utf8").split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l !== "");
+if (add.length === 0) fail(`error: ${linesFile} has no lines; nothing written`);
+const bad = add.filter((l) => !verdict.test(l) && !through.test(l));
+if (bad.length) fail(`error: not "<sha> <YYYY-MM-DD> take|adapt|skip <reason>" or "sorted-through <sha> <YYYY-MM-DD> <task>"; nothing written:\n${bad.join("\n")}`);
+const body = String(doc.body ?? "");
+const lines = body.split("\n");
+const fences = [];
+lines.forEach((l, i) => { if (/^\s*```/.test(l)) fences.push(i); });
+const last = fences[fences.length - 1];
+if (fences.length < 2 || fences.length % 2 !== 0 || !/^\s*```\s*$/.test(lines[last])) {
+  fail("error: the document has no closing ``` fence; nothing written. Fix the document by hand first.");
+}
+const block = new Set(lines.slice(fences[fences.length - 2] + 1, last));
+const unique = [...new Set(add)];
+const fresh = unique.filter((l) => !block.has(l));
+const already = unique.length - fresh.length;
+if (fresh.length === 0) { console.log(`nothing to add: all ${unique.length} lines are already in the document`); process.exit(4); }
+lines.splice(last, 0, ...fresh);
+fs.writeFileSync(putFile, JSON.stringify({
+  title: doc.title ?? null,
+  format: doc.format ?? "markdown",
+  body: lines.join("\n"),
+  baseRevisionId: doc.latestRevisionId,
+  changeSummary: `Append ${fresh.length} sort line${fresh.length === 1 ? "" : "s"} (upstream-pending.sh --sort-append)`,
+}));
+console.log(`${fresh.length} ${already} ${doc.latestRevisionNumber ?? "?"}`);
+' "$work/doc.json" "$SORT_APPEND" "$work/put.json")"
+  rc=$?
+  set -e
+  case "$rc" in
+    0) ;;
+    4) echo "$report"; exit 0 ;;
+    *) exit 2 ;;
+  esac
+  read -r added already rev <<< "$report"
+  code="$(curl -sS -o "$work/put-out.json" -w '%{http_code}' -X PUT "${headers[@]}" --data-binary "@$work/put.json" "$api")" || code="000"
+  case "$code" in
+    200|201)
+      newrev="$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).latestRevisionNumber??"?"))}catch{process.stdout.write("?")}' "$work/put-out.json")"
+      skipped=""
+      [ "$already" = "0" ] || skipped=" Already there, not added: $already."
+      echo "Appended $added line(s) to $SORT_ISSUE $SORT_KEY, rev $rev -> $newrev.$skipped"
+      exit 0 ;;
+    409)
+      echo "error: revision conflict (HTTP 409): $SORT_ISSUE $SORT_KEY changed after rev $rev was read. Nothing written, not retried. Read the new revision, check it, then run again." >&2
+      exit 3 ;;
+    *)
+      echo "error: PUT $SORT_ISSUE/$SORT_KEY returned HTTP $code; nothing written: $(head -c 300 "$work/put-out.json" 2>/dev/null)" >&2
+      exit 1 ;;
+  esac
+fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 TAKEN_FILE="$ROOT/doc/upstream-taken.txt"
@@ -158,17 +268,53 @@ WATCH_FILE="$ROOT/doc/upstream-watch.txt"
 ADVISORY_REPO="paperclipai/paperclip"
 NL=$'\n'
 
+# "<our full sha> <line>" for each Upstream-Commit or Upstream-PR line with no
+# taken|partial word in the messages of the commits in range $1.
+bare_trailers() {
+  git log --format='%x1e%H%n%B' "$1" | awk '
+    /^\036/ { c = substr($0, 2); next }
+    /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
+      sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
+    }'
+}
+
+# --check-range: the bare-line check on <range> only, with no exceptions.
+if [ -n "$CHECK_RANGE" ]; then
+  if ! lines="$(bare_trailers "$CHECK_RANGE")"; then
+    echo "error: --check-range $CHECK_RANGE is not a commit range here." >&2
+    exit 2
+  fi
+  if [ -z "$lines" ]; then
+    echo "ok: no Upstream-Commit or Upstream-PR line in $CHECK_RANGE lacks taken|partial."
+    exit 0
+  fi
+  while read -r ours line; do
+    echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
+  done <<< "$lines"
+  echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  exit 1
+fi
+
 # --watch-diff: watch and decided lines on <branch> that the file here lacks.
 if [ -n "$WATCH_DIFF" ]; then
   if ! theirs="$(git show "$WATCH_DIFF:doc/upstream-watch.txt" 2>/dev/null)"; then
     echo "error: no doc/upstream-watch.txt on $WATCH_DIFF (fetch it first: git fetch origin)." >&2
     exit 1
   fi
-  # The "#<PR> ..." and "decided ..." lines, spaces collapsed.
+  # The "#<PR> ..." and "decided ..." lines, spaces collapsed. A "#<PR>" line
+  # must match exactly. A "decided #<PR> <date>" line is also present when the
+  # file here has a decided line for the same PR with the same or a later date
+  # (a later Beacon decision replaced it; GRE-9129).
   watch_lines() { awk '/^(#[0-9]|decided[[:space:]])/ { $1 = $1; print }'; }
   missing="$(printf '%s\n' "$theirs" | watch_lines | awk '
-    NR == FNR { here[$0] = 1; next }
-    !($0 in here)' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
+    NR == FNR {
+      here[$0] = 1
+      if ($1 == "decided" && (!($2 in latest) || $3 > latest[$2])) latest[$2] = $3
+      next
+    }
+    $0 in here { next }
+    $1 == "decided" && ($2 in latest) && latest[$2] >= $3 { next }
+    { print }' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
   n="$(printf '%s' "$missing" | grep -c . || true)"
   [ "$n" -eq 0 ] || printf '%s\n' "$missing"
   echo "Watch lines missing: $n"
@@ -221,7 +367,7 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
     echo $((era * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468))
   }
   today_n="$(day_number "$TODAY")"
-  lines=() merged=() over=0 oldest=0 to_beacon=()
+  lines=() merged=() closed=() over=0 oldest=0 to_beacon=()
   while read -r pr since reason; do
     [ -n "$pr" ] || continue
     if ! info="$(gh pr view "$pr" --repo "$ADVISORY_REPO" --json state,createdAt,title --jq '.state + " " + .createdAt + " " + .title' 2>/dev/null)"; then
@@ -232,6 +378,10 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
     opened="${info%% *}" title="${info#* }"
     if [ "$state" = "MERGED" ]; then
       merged+=("MERGED #$pr $since $reason -- in the pending list; remove the line when taken or skipped")
+      continue
+    fi
+    if [ "$state" = "CLOSED" ]; then
+      closed+=("CLOSED #$pr -- remove the line")
       continue
     fi
     age="" mark=""
@@ -257,6 +407,8 @@ if [ "$WATCH_ONLY" -eq 1 ]; then
   echo "## Watch (${#lines[@]} not merged)"
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
   [ "${#merged[@]}" -eq 0 ] || printf '%s\n' "${merged[@]}"
+  [ "${#closed[@]}" -eq 0 ] || printf '%s\n' "${closed[@]}"
+  echo "Watch closed: ${#closed[@]}"
   if [ "$over" -eq 0 ]; then
     echo "Watch over 7 days: 0"
   else
@@ -521,11 +673,7 @@ while read -r ours line; do
   read -r key named _ <<< "$line"
   [ "$key" != "Upstream-Commit:" ] || ! prefix_in "$named" "$DECIDED" || continue
   OVERLAP+=("no taken|partial word: $(git rev-parse --short "$ours") $line")
-done < <(git log --format='%x1e%H%n%B' "$BASE..$MAIN" | awk '
-  /^\036/ { c = substr($0, 2); next }
-  /^[[:space:]]*Upstream-(Commit|PR):/ && !/[[:space:]](taken|partial)[[:space:]]*$/ {
-    sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print c, $0
-  }')
+done < <(bare_trailers "$BASE..$MAIN")
 # A commit on $MAIN with a line that is an upstream PR URL on its own (after an
 # optional label such as "Upstream:") but no Upstream-Commit or Upstream-PR
 # line: the script does not see the port at all. A URL inside prose does not

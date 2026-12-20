@@ -42,6 +42,7 @@ import {
   GSAM_SKILL_DISPLAY_NAMES,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -1006,6 +1007,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     }
     // Current runtime bindings override configured values without changing server state.
     Object.assign(env, managedMcp.env);
+    // Local reads only (billing type, biller): no command runs with this env.
     const effectiveEnv = Object.fromEntries(
       Object.entries(mergeAgentHostEnv(env)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -1044,8 +1046,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         `[gsam] Confining Codex with ${scopes} scope.\n`,
       );
     }
+    // A remote target gets the run env, not the server's provider keys (upstream #25479).
     const runtimeEnv = Object.fromEntries(
-      Object.entries(ensurePathInEnv(effectiveEnv)).filter(
+      Object.entries(ensurePathInEnv(executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : effectiveEnv)).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );

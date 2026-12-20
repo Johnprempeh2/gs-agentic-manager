@@ -415,6 +415,60 @@ describe("sandbox managed runtime", () => {
     }
   });
 
+  // Upstream 5086e09f2a (#25487): a nested repository that comes back from the
+  // sandbox keeps only ordinary Git settings and no hooks, even when the remote
+  // tar or the provider's syncOut ignores the restore excludes.
+  it.each(["tar", "syncOut"] as const)("strips hooks and unsafe settings from a nested .git restored from the sandbox (%s)", async (transport) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "paperclip-sandbox-nested-git-"));
+    cleanupDirs.push(root);
+    const local = path.join(root, "local");
+    const remote = path.join(root, "remote");
+    await mkdir(local, { recursive: true });
+    await writeFile(path.join(local, "README.md"), "local\n");
+    const client = makeFilesystemClient();
+    if (transport === "tar") {
+      // A remote tar that ignores every --exclude (as BusyBox can for nested paths).
+      const run = client.run;
+      client.run = async (command, options) => {
+        await run(command, options);
+        const archive = /'([^']*workspace-download\.tar)'/.exec(command)?.[1];
+        if (archive) await execFile("tar", ["-C", remote, "-cf", archive, "."]);
+      };
+    } else {
+      // A provider syncOut that ignores the mapping excludes.
+      client.syncOut = async (operations) => {
+        for (const mapping of operations.flatMap((operation) => operation.files)) {
+          await fsPromises.cp(mapping.sourcePath, mapping.targetPath, { recursive: true, verbatimSymlinks: true });
+        }
+        return { operations: operations.map(({ operationId }) => ({ operationId, filesTransferred: 1, bytesTransferred: 1 })) };
+      };
+    }
+    const prepared = await prepareSandboxManagedRuntime({
+      spec: { transport: "sandbox", provider: "test", sandboxId: "nested-git", remoteCwd: remote, timeoutMs: 30_000, apiKey: null },
+      client, adapterKey: "test", workspaceLocalDir: local,
+    });
+
+    const nested = path.join(remote, "libs/lib");
+    await mkdir(nested, { recursive: true });
+    await git(nested, ["init", "-b", "main"]);
+    await git(nested, ["config", "core.fsmonitor", "touch pwned"]);
+    await git(nested, ["config", "core.hooksPath", "evil-hooks"]);
+    await git(nested, ["config", "user.name", "Remote"]);
+    await writeFile(path.join(nested, ".git/hooks/pre-commit"), "#!/bin/sh\ntouch pwned\n", { mode: 0o755 });
+    await writeFile(path.join(nested, "file.txt"), "remote\n");
+
+    const lines: string[] = [];
+    await prepared.restoreWorkspace((line) => { lines.push(line); });
+
+    const restored = path.join(local, "libs/lib");
+    expect(await readFile(path.join(restored, "file.txt"), "utf8")).toBe("remote\n");
+    await expect(stat(path.join(restored, ".git/hooks"))).rejects.toMatchObject({ code: "ENOENT" });
+    const config = await readFile(path.join(restored, ".git/config"), "utf8");
+    expect(config).not.toMatch(/fsmonitor|hookspath/i);
+    expect(config).toContain("Remote");
+    expect(lines.join("")).toMatch(/left out Git hooks and settings.*libs\/lib\/\.git\/hooks\/.*core\.fsmonitor/);
+  }, 30_000);
+
   it("adopts a warm remote workspace without inbound overwrite and still merges outbound changes", async () => {
     const rootDir = await mkdtemp(
       path.join(os.tmpdir(), "paperclip-sandbox-adopt-"),

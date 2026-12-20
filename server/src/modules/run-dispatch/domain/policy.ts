@@ -153,6 +153,11 @@ export type QueuedRunFacts = {
    * the addressee of a pending question, or the asker of an answered one.
    */
   isAgentQuestionParticipantWake?: boolean;
+  /**
+   * GRE-9026: a "recheck date passed" wake for the agent a blocked task names
+   * as its unblock owner, verified under the issue lock.
+   */
+  isUnblockOwnerDateWake?: boolean;
   isAuthorizedSourceScopedRecovery: boolean;
   isNonAssigneeWorkspaceBusyRetry: boolean;
 
@@ -176,6 +181,7 @@ type OwnershipFacts = {
   isNonAssigneeWorkspaceBusyRetry: boolean;
   isInteractionWake?: boolean;
   isAgentQuestionParticipantWake?: boolean;
+  isUnblockOwnerDateWake?: boolean;
   isCurrentReviewParticipant?: boolean;
   isAuthorizedSourceScopedRecovery?: boolean;
 };
@@ -192,6 +198,7 @@ function decideIssueOwnership(facts: OwnershipFacts): OwnershipOutcome {
   if (facts.isNonAssigneeWorkspaceBusyRetry) return "current_owner";
   if (facts.isInteractionWake) return "current_owner";
   if (facts.isAgentQuestionParticipantWake) return "current_owner";
+  if (facts.isUnblockOwnerDateWake) return "current_owner";
   if (facts.isCurrentReviewParticipant) return "current_owner";
   if (facts.isAuthorizedSourceScopedRecovery) return "current_owner";
   return "reassigned";
@@ -576,6 +583,7 @@ export function decideQueuedRunStaleness(
     isNonAssigneeWorkspaceBusyRetry: facts.isNonAssigneeWorkspaceBusyRetry,
     isInteractionWake: facts.isInteractionWake,
     isAgentQuestionParticipantWake: facts.isAgentQuestionParticipantWake,
+    isUnblockOwnerDateWake: facts.isUnblockOwnerDateWake,
     isCurrentReviewParticipant:
       facts.reviewParticipant.isInReview &&
       facts.reviewParticipant.participantIsAgent &&

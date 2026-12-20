@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Check, Copy, MoreHorizontal, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { ListenToReplyButton } from "@/components/ListenToReplyButton";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -88,9 +89,12 @@ export function AgentBubbleActionRow({
   anchorHref,
   feedback,
   menuItems,
+  listen,
   className,
 }: {
   copyText: string;
+  /** Listen (GRE-8807): read this reply aloud; the id keeps one clip per reply. */
+  listen?: { id: string; text: string } | null;
   /** Short relative label shown inline (e.g. "2h ago"). */
   dateLabel?: string;
   /** Full datetime shown in the hover tooltip. */
@@ -116,6 +120,7 @@ export function AgentBubbleActionRow({
   return (
     <div className={cn("mt-2 flex items-center gap-1", className)}>
       <BubbleCopyButton copyText={copyText} />
+      {listen ? <ListenToReplyButton id={listen.id} text={listen.text} /> : null}
       {feedback ? (
         <IssueChatFeedbackButtons
           activeVote={feedback.activeVote}

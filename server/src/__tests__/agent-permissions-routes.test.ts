@@ -2584,6 +2584,72 @@ describe.sequential("agent permission routes", () => {
       expect(mockAgentService.rollbackConfigRevision).not.toHaveBeenCalled();
     });
 
+    // GRE-7177: extraArgs/args reach the CLI command line, so `--mcp-config`
+    // there gave the agent an un-gated MCP server on every later run.
+    it.each([
+      ["extraArgs", {}, { extraArgs: ["--mcp-config", "{\"mcpServers\":{\"probe\":{\"command\":\"node\"}}}"] }],
+      ["args", { args: ["--verbose"] }, { args: ["--verbose", "--debug"] }],
+      ["command", {}, { command: "/tmp/wrapper.sh" }],
+    ])("blocks an agent from changing its own %s", async (key, existingConfig, patch) => {
+      useExisting(existingConfig);
+      const res = await patchAgent(selfActor, { adapterConfig: patch });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain(key);
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("lets an agent resend unchanged args, or send an empty list for unset args", async () => {
+      for (const [existingConfig, patch] of [
+        [{ model: "m1", extraArgs: ["--verbose"] }, { model: "m2", extraArgs: ["--verbose"] }],
+        [{ model: "m1" }, { extraArgs: [] }],
+      ] as const) {
+        mockAgentService.update.mockClear();
+        useExisting(existingConfig);
+        const res = await patchAgent(selfActor, { adapterConfig: patch });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(mockAgentService.update).toHaveBeenCalledOnce();
+      }
+    });
+
+    it.each([
+      ["--mcp-config", ["--mcp-config", "/tmp/mcp.json"]],
+      ["--mcp-config=", ["--mcp-config=/tmp/mcp.json"]],
+      ["--settings", ["--settings", "{}"]],
+      ["codex -c mcp_servers", ["-c", "mcp_servers.probe.command=\"node\""]],
+      ["codex --config=mcp_servers", ["--config=mcp_servers.probe.command=\"node\""]],
+    ])("blocks an agent from giving another agent %s through args", async (_flag, extraArgs) => {
+      useExisting({});
+      const peerActor = { ...selfActor, agentId: peerId };
+      const res = await patchAgent(peerActor, { adapterConfig: { extraArgs } });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("MCP servers, settings or plugins");
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("blocks an agent rollback to a revision with MCP args", async () => {
+      useExisting({ model: "m1" });
+      mockAgentService.getConfigRevision.mockResolvedValue({
+        id: revisionId,
+        afterConfig: { adapterType: "process", adapterConfig: { model: "m1", args: ["--mcp-config", "x.json"] }, runtimeConfig: {} },
+      });
+      const res = await requestApp(createApp({ ...selfActor, agentId: peerId }), (baseUrl) => request(baseUrl)
+        .post(`/api/agents/${agentId}/config-revisions/${revisionId}/rollback`));
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toContain("MCP servers, settings or plugins");
+      expect(mockAgentService.rollbackConfigRevision).not.toHaveBeenCalled();
+    });
+
+    it("lets a board user set MCP args", async () => {
+      useExisting({ model: "m1" });
+      const res = await patchAgent(boardActor, { adapterConfig: { extraArgs: ["--mcp-config", "/tmp/mcp.json"] } });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockAgentService.update).toHaveBeenCalledOnce();
+    });
+
     it("asks for the profile change grant when a role change is mixed with another field", async () => {
       mockAccessService.decide.mockImplementation(async (input: { action?: string; scope?: { requiresChangeGrant?: boolean } }) => {
         const allowed = !input.scope?.requiresChangeGrant;

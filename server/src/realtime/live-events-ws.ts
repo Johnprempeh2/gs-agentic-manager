@@ -1,5 +1,6 @@
 import { localAgentProcessBoundary } from "../middleware/local-agent-process-boundary.js";
 import { localOperatorCredential } from "../middleware/local-operator-credential.js";
+import { trustedWebSocketUpgradeOrigin } from "../middleware/board-mutation-guard.js";
 import {
   LOCAL_OPERATOR_SOCKET_PARAM,
   LOCAL_OPERATOR_SOCKET_PROTOCOL,
@@ -10,7 +11,7 @@ import { createRequire } from "node:module";
 import type { Duplex } from "node:stream";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { agentApiKeys, companyMemberships, instanceUserRoles } from "@greatstone/db";
+import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@greatstone/db";
 import type { DeploymentMode } from "@greatstone/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
@@ -202,6 +203,10 @@ export async function authorizeUpgrade(
       return null;
     }
 
+    // A session cookie rides along on any cross-site upgrade, so the browser
+    // Origin must be one the board mutation guard trusts (upstream #25885).
+    if (!trustedWebSocketUpgradeOrigin(req)) return null;
+
     const session = await opts.resolveSessionFromHeaders(headersFromIncomingMessage(req));
     const userId = session?.user?.id;
     if (!userId) return null;
@@ -250,7 +255,23 @@ export async function authorizeUpgrade(
     .where(and(eq(agentApiKeys.keyHash, tokenHash), isNull(agentApiKeys.revokedAt)))
     .then((rows) => rows[0] ?? null);
 
-  if (!key || key.companyId !== companyId) {
+  if (!key || key.companyId !== companyId || !key.responsibleUserId?.trim()) {
+    return null;
+  }
+
+  // Same holds as the HTTP agent-key path (middleware/auth.ts): a terminated
+  // or pending-approval agent must not keep a live event stream.
+  const agentRecord = await db
+    .select({ companyId: agents.companyId, status: agents.status })
+    .from(agents)
+    .where(eq(agents.id, key.agentId))
+    .then((rows) => rows[0] ?? null);
+  if (
+    !agentRecord
+    || agentRecord.companyId !== companyId
+    || agentRecord.status === "terminated"
+    || agentRecord.status === "pending_approval"
+  ) {
     return null;
   }
 

@@ -9,6 +9,8 @@ export const queryKeys = {
   agentChats: {
     detail: (companyId: string | null, userId: string | null, agentId: string | undefined) =>
       ["agent-chat", companyId, userId, agentId] as const,
+    /** A chat opened by its own id (GRE-8959). */
+    byId: (chatId: string) => ["agent-chat", "by-id", chatId] as const,
   },
   companies: {
     /**
@@ -370,6 +372,9 @@ export const queryKeys = {
       ["issues", "comments", issueId, "list"] as const,
     queuedComments: (issueId: string) =>
       ["issues", "queued-comments", issueId] as const,
+    typing: (issueId: string) => ["issues", "typing", issueId] as const,
+    readReceipts: (issueId: string) =>
+      ["issues", "read-receipts", issueId] as const,
     interactions: (issueId: string) =>
       ["issues", "interactions", issueId] as const,
     acceptedPlanDecompositions: (issueId: string) =>
@@ -835,6 +840,9 @@ export const queryKeys = {
     mine: (companyId: string) =>
       ["resource-memberships", companyId, "me"] as const,
   },
+  chatPins: {
+    mine: (companyId: string) => ["chat-pins", companyId, "me"] as const,
+  },
   instance: {
     settings: ["instance", "settings"] as const,
     generalSettings: ["instance", "general-settings"] as const,
@@ -932,6 +940,7 @@ export const queryKeys = {
   /** Project tree: key tasks, their open work and the unsorted work. */
   projectTree: (projectId: string, finished: boolean) => ["project-tree", projectId, finished] as const,
   recentIssues: (companyId: string) => ["recent-issues", companyId] as const,
+  projectFocus: (companyId: string, projectId: string) => ["project-focus", companyId, projectId] as const,
   inboxDismissals: (companyId: string) =>
     ["inbox-dismissals", companyId] as const,
   activity: (companyId: string) => ["activity", companyId] as const,

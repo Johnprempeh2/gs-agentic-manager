@@ -857,6 +857,12 @@ export type AdmitWakeBehindIssueExecutionInput = {
   issueExecutionAgentNameKey: string | null;
   activeExecutionRun: WakeAdmissionActiveExecutionRun;
   allowRunCoalescing?: boolean;
+  /**
+   * A chat message that arrives during a turn may join the newest waiting
+   * chat message instead of waiting as its own turn, even though
+   * `allowRunCoalescing` is false (GRE-9244).
+   */
+  mergeConversationFollowup?: boolean;
   durableReceipt?: DurableWakeAdmissionReceipt;
   reason?: string | null;
   /** Tracks which runs are still live in this process, for the zombie-run filter. */
@@ -977,13 +983,15 @@ export function createAdmitWakeBehindIssueExecution(deps: {
       if (run) return { kind: "coalesced", run };
     }
 
+    const conversationFollowup = input.mergeConversationFollowup === true && !input.durableReceipt;
     const existingDeferred =
-      (interactionReceipt || input.allowRunCoalescing === false)
+      (interactionReceipt || (input.allowRunCoalescing === false && !conversationFollowup))
         ? null
         : await deps.reader.findExistingDeferredWake(scope, {
             companyId: input.companyId,
             agentId: input.agentId,
             issueId: input.issueId,
+            ...(conversationFollowup ? { conversationFollowup: true } : {}),
             ...(input.durableReceipt
               ? {
                   durableActor: {
@@ -1014,7 +1022,9 @@ export function createAdmitWakeBehindIssueExecution(deps: {
         mergedPayload,
         nextCoalescedCount: (existingDeferred.coalescedCount ?? 0) + 1,
         ...(manualUserWakeActorId ? { manualUserWakeActorId } : {}),
-        ...(input.durableReceipt
+        // A merged chat message keeps a receipt under its own idempotency
+        // key, so the chat outbox sees it as delivered and never resends it.
+        ...(input.durableReceipt || conversationFollowup
           ? {
               coalescedReceipt: {
                 ...input.durableReceipt,
