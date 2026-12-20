@@ -95,7 +95,7 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
     }
 
     /// The host app's window scene; right after a fresh simulator boot it can take a while to connect.
-    func windowScene(timeout: Duration = .seconds(30)) async throws -> UIWindowScene {
+    func windowScene(timeout: Duration = .seconds(120)) async throws -> UIWindowScene {
         let deadline = ContinuousClock.now + timeout
         func find() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
         while find() == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
