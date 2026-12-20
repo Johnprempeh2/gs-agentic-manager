@@ -113,7 +113,8 @@ import Testing
             (#"{"password": "hunter22", "user": "john"}"#, #"{"password": "[hidden]", "user": "john"}"#),
             ("jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4f", "jwt [hidden]"),
             ("aws AKIAIOSFODNN7EXAMPLE done", "aws [hidden] done"),
-            ("-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIB\n-----END RSA PRIVATE KEY-----", "[private key hidden]"),
+            // Built in pieces so secret scanners do not read this fake key as a real one.
+            ("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEpAIB\n-----END RSA " + "PRIVATE KEY-----", "[private key hidden]"),
             ("pnpm test --filter ui", "pnpm test --filter ui"),
         ]
         for (input, expected) in cases {
