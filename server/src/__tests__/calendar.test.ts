@@ -78,12 +78,15 @@ describeEmbeddedPostgres("company calendar", () => {
     await db.insert(goals).values([
       { id: goalId, companyId, title: "Win five clients", kind: "objective", status: "active", targetDate: "2026-10-31" },
       { companyId, title: "Out of window", status: "active", targetDate: "2026-12-31" },
+      { companyId, title: "My launch", status: "active", targetDate: "2026-10-30", ownerUserId: "user-1" },
     ]);
     await db.insert(issues).values([
       { companyId, title: "Send the proposal", identifier: "CAL-1", status: "todo", dueDate: "2026-10-20", assigneeAgentId: agentId, goalId },
       { companyId, title: "Finished early", identifier: "CAL-2", status: "done", dueDate: "2026-10-21" },
       { companyId, title: "Hidden", identifier: "CAL-3", status: "todo", dueDate: "2026-10-21", hiddenAt: new Date() },
       { companyId, title: "No date", identifier: "CAL-4", status: "todo" },
+      { companyId, title: "Call the client", identifier: "CAL-5", status: "todo", dueDate: "2026-10-22", assigneeUserId: "user-1" },
+      { companyId, title: "Someone else's call", identifier: "CAL-6", status: "todo", dueDate: "2026-10-23", assigneeUserId: "user-2" },
     ]);
     const weekly = randomUUID();
     const paused = randomUUID();
@@ -97,41 +100,100 @@ describeEmbeddedPostgres("company calendar", () => {
       { companyId, routineId: weekly, kind: "webhook" },
       { companyId, routineId: paused, kind: "schedule", cronExpression: "0 9 * * *", timezone: "UTC" },
     ]);
-    return { companyId };
+    return { companyId, agentId };
   }
 
-  it("brings tasks, goals and routine runs together, in date order", async () => {
-    const { companyId } = await seedCompany();
-    const calendar = await calendarService(db).build(companyId, "2026-10-15", "2026-10-31");
-
-    expect(calendar.items.map((item) => [item.kind, item.date, item.title])).toEqual([
-      ["routine", "2026-10-19", "Monday pipeline review"],
-      ["task", "2026-10-20", "Send the proposal"],
-      ["task", "2026-10-21", "Finished early"],
-      ["routine", "2026-10-26", "Monday pipeline review"],
-      ["goal", "2026-10-31", "Win five clients"],
-    ]);
-    const task = calendar.items.find((item) => item.identifier === "CAL-1")!;
-    expect(task).toMatchObject({ agentName: "Ridge", goalTitle: "Win five clients", closed: false });
-    expect(calendar.items.find((item) => item.identifier === "CAL-2")!.closed).toBe(true);
-    const run = calendar.items.find((item) => item.kind === "routine")!;
-    expect(run).toMatchObject({ times: ["09:00"], runCount: 1, timeZone: "Europe/London", agentName: "Ridge" });
-  });
-
-  it("serves the calendar over HTTP and checks the window", async () => {
-    const { companyId } = await seedCompany();
+  function appAs(companyId: string, actor: Record<string, unknown>) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = { type: "board", userId: "user-1", source: "session", isInstanceAdmin: false, companyIds: [companyId] } as never;
+      req.actor = { companyIds: [companyId], ...actor } as never;
       next();
     });
     app.use("/api", calendarRoutes(db));
     app.use(errorHandler);
+    return app;
+  }
+
+  it("brings tasks, goals and routine runs together, in date order", async () => {
+    const { companyId, agentId } = await seedCompany();
+    const calendar = await calendarService(db).build(companyId, "2026-10-15", "2026-10-31");
+
+    expect(calendar.scope).toBe("all");
+    expect(calendar.items.map((item) => [item.kind, item.date, item.title])).toEqual([
+      ["routine", "2026-10-19", "Monday pipeline review"],
+      ["task", "2026-10-20", "Send the proposal"],
+      ["task", "2026-10-21", "Finished early"],
+      ["task", "2026-10-22", "Call the client"],
+      ["task", "2026-10-23", "Someone else's call"],
+      ["routine", "2026-10-26", "Monday pipeline review"],
+      ["goal", "2026-10-30", "My launch"],
+      ["goal", "2026-10-31", "Win five clients"],
+    ]);
+    const task = calendar.items.find((item) => item.identifier === "CAL-1")!;
+    expect(task).toMatchObject({
+      agentName: "Ridge",
+      assigneeAgentId: agentId,
+      assigneeUserId: null,
+      goalTitle: "Win five clients",
+      closed: false,
+    });
+    expect(calendar.items.find((item) => item.identifier === "CAL-5")).toMatchObject({ assigneeUserId: "user-1", assigneeAgentId: null });
+    expect(calendar.items.find((item) => item.title === "My launch")).toMatchObject({ assigneeUserId: "user-1", assigneeAgentId: null });
+    expect(calendar.items.find((item) => item.identifier === "CAL-2")!.closed).toBe(true);
+    const run = calendar.items.find((item) => item.kind === "routine")!;
+    expect(run).toMatchObject({
+      times: ["09:00"],
+      runCount: 1,
+      timeZone: "Europe/London",
+      agentName: "Ridge",
+      assigneeAgentId: agentId,
+      assigneeUserId: null,
+    });
+  });
+
+  it("lists only the signed-in person's tasks and goals for scope=mine", async () => {
+    const { companyId } = await seedCompany();
+    const app = appAs(companyId, { type: "board", userId: "user-1", source: "session", isInstanceAdmin: false });
+
+    const mine = await request(app)
+      .get(`/api/companies/${companyId}/calendar`)
+      .query({ from: "2026-10-01", to: "2026-10-31", scope: "mine" });
+    expect(mine.status).toBe(200);
+    expect(mine.body.scope).toBe("mine");
+    expect(mine.body.items.map((item: { kind: string; title: string }) => [item.kind, item.title])).toEqual([
+      ["task", "Call the client"],
+      ["goal", "My launch"],
+    ]);
+
+    const all = await request(app).get(`/api/companies/${companyId}/calendar`).query({ from: "2026-10-01", to: "2026-10-31", scope: "all" });
+    expect(all.body.scope).toBe("all");
+    expect(all.body.items).toHaveLength(10);
+
+    const bad = await request(app).get(`/api/companies/${companyId}/calendar`).query({ from: "2026-10-01", to: "2026-10-31", scope: "team" });
+    expect(bad.status).toBe(400);
+  });
+
+  it("refuses scope=mine for an agent key, which has no person to filter by", async () => {
+    const { companyId, agentId } = await seedCompany();
+    const app = appAs(companyId, { type: "agent", agentId, companyId, source: "agent_key" });
+
+    const mine = await request(app)
+      .get(`/api/companies/${companyId}/calendar`)
+      .query({ from: "2026-10-01", to: "2026-10-31", scope: "mine" });
+    expect(mine.status).toBe(400);
+    const all = await request(app).get(`/api/companies/${companyId}/calendar`).query({ from: "2026-10-01", to: "2026-10-31" });
+    expect(all.status).toBe(200);
+  });
+
+  it("serves the calendar over HTTP and checks the window", async () => {
+    const { companyId } = await seedCompany();
+    const app = appAs(companyId, { type: "board", userId: "user-1", source: "session", isInstanceAdmin: false });
 
     const ok = await request(app).get(`/api/companies/${companyId}/calendar`).query({ from: "2026-10-01", to: "2026-10-31" });
     expect(ok.status).toBe(200);
-    expect(ok.body.items).toHaveLength(7); // four Monday runs, two tasks, one goal
+    expect(ok.body.scope).toBe("all");
+    expect(ok.body.items).toHaveLength(10); // four Monday runs, four tasks, two goals
 
     const backwards = await request(app).get(`/api/companies/${companyId}/calendar`).query({ from: "2026-10-31", to: "2026-10-01" });
     expect(backwards.status).toBe(400);

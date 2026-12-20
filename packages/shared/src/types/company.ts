@@ -28,6 +28,8 @@ export interface Company {
   /** Hourly wage in cents used to value agent hours; null when not set. */
   minimumWageHourlyCents: number | null;
   defaultResponsibleUserId: string | null;
+  /** The agent a new chat opens with; null uses the lead agent (GRE-8806). */
+  defaultChatAgentId: string | null;
   requireBoardApprovalForNewAgents: boolean;
   interactionResolverGovernance: InteractionResolverGovernance;
   feedbackDataSharingEnabled: boolean;

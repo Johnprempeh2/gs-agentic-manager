@@ -45,7 +45,11 @@ to it.
    answers `/api/health` and prints its URL (exit 0), or exits 1 with the last
    25 log lines when the start died or the timeout (`--timeout-seconds`,
    default 900) passed. Do not arm a background monitor instead (GRE-7523).
-   Stop it when you are done, from the
+   To check something as the owner, start it authenticated
+   (`BETTER_AUTH_SECRET=<random> pnpm dev:once --data-dir ./tmp/sandbox --authenticated-private`)
+   and run `pnpm sandbox:seed --url <sandbox url>`: it signs up an owner, claims
+   the board, makes a company and its lead agent, and saves the owner's cookie
+   and the ids in `tmp/sandbox/seed.json` (GRE-8840). Stop it when you are done, from the
    worktree root, with `pnpm dev:stop --data-dir ./tmp/sandbox` (the same
    `--data-dir` you started it with; it stops only the services registered for
    this worktree), or with `kill <pid>` using the runner PID you recorded
@@ -64,7 +68,13 @@ to it.
    On 5 Oct 2026 two Storybook servers from finished runs had run for 15 and
    22 hours, 2.2 and 2.5 GB each, in worktrees that were already deleted.
 4. **Commit.** Small commits with plain-English messages that say what changed
-   and why. Stage files by name; never `git add -A` or `git add .`.
+   and why. Stage files by name; never `git add -A` or `git add .`. Two runs
+   can share one worktree, and a plain `git commit` takes everything in the
+   index, including files another run staged. So commit with
+   `git commit -m "..." -- <paths>` so only the files you name go in, then
+   check `git show --stat HEAD` before you push. On 19 Dec 2026 commit
+   `c771cd7ba0` on the GRE-82 branch also carried `doc/upstream-watch.txt`,
+   staged by Delta's daily check run in the same worktree (GRE-9356).
 5. **Pull request.** First run `git fetch origin` and merge `origin/main` into
    your branch, and fix any conflicts on your branch. Do this again if `main`
    moves before review. Several runs of one agent now work in parallel (this
@@ -74,7 +84,11 @@ to it.
    exact tests you ran and their results, and anything John should check by
    hand. Link the GRE issue. Put the pull request link on the issue, add
    Keystone as the reviewer (`executionPolicy` with one `review` stage whose
-   participant is agent Keystone), and set the issue to `in_review`.
+   participant is agent Keystone), and set the issue to `in_review`. To create
+   a new platform issue, write the body to a file and run
+   `node scripts/gsam-create-review-issue.mjs --title "..." --body-file body.md --assignee <agent>`
+   (add `--dry-run` to see the request first); it sets no parent, an isolated
+   workspace and Keystone's review stage for you.
 6. **Checks and review.** Fork CI runs the fast lanes and the full test matrix
    on every pull request. If they fail, fix on the same branch and push again. Keystone reviews and
    merges (see "The merge rule"); nobody merges their own pull request.
@@ -217,8 +231,9 @@ any `check` lines (GPL, AGPL, LGPL, SSPL, BUSL, unknown, none) on the
   record a worktree you make there, so nothing removes it, and with its
   `node_modules` each one costs gigabytes. For a throwaway check of a pull
   request, a release candidate or a tag, add a detached checkout inside your
-  run's scratch folder (`git worktree add --detach
-  "$GSAM_RUN_SCRATCH_DIR/check" <sha or tag>`) and remove it with
+  run's scratch folder with `pnpm pr:scratch-checkout <PR number, branch or
+  tag> "$GSAM_RUN_SCRATCH_DIR/check"` (it fetches the ref, checks it out
+  detached and runs `pnpm install --frozen-lockfile`) and remove it with
   `git worktree remove --force "$GSAM_RUN_SCRATCH_DIR/check"` before you
   finish. The scratch folder is deleted when the run ends.
 - Commit secrets, tokens, `.env` files, client names or personal data.
@@ -235,7 +250,10 @@ A `pre-push` hook in the dev checkout (shared by every worktree) checks pushes
 only. `scripts/git-hooks/install.sh` installs it with the `pre-commit` guard
 each time a worktree is provisioned. On this machine it refuses a push to `main`, a tag push that does not come
 from the release script, a push that deletes a branch or tag, and any push to
-`public-fork`. It does not stop edits, installs or git commands under `~/GSAM/`,
+`public-fork`. In an agent run (`GSAM_WORKSPACE_BRANCH` set) it also runs the
+rebrand check (`node scripts/greatstone-rebrand.mjs --check`, about 2 s) and
+refuses the push when an old product name is left, so Fork CI's guard lane does
+not fail on it; `git push --no-verify` skips it. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on
 `Johnprempeh2/GS-Clip`. You must keep those rules yourself.
 A local agent run with managed GitHub access (the usual case here) also has a
@@ -678,9 +696,17 @@ tests, the database backup before the switch, and the rollback command.
 
   ```sh
   node scripts/greatstone-release-queue.mjs enqueue main "Decisions in the sidebar"   # or an rc-* tag, or a commit sha on main
+  node scripts/greatstone-release-queue.mjs enqueue main --issue GRE-123              # also post the outcome on GRE-123
   node scripts/greatstone-release-queue.mjs status                                    # main on GitHub, the running request, the queue, results
   node scripts/greatstone-release-queue.mjs cancel rq-1a2b3c
   ```
+
+  With `--issue`, the worker posts one comment on that issue when the
+  request ends (released, failed, cancelled, skipped, or released with another
+  request): the outcome, the live tag or the reason, and the log. It is posted
+  with `resume: true`, so the issue's assignee is woken (without it on a status
+  live will not resume, such as `in_review`). A post that fails does not change
+  the outcome; the next worker tries again, three times at most.
 
 - Keystone (the release manager agent): the same API as the page,
   `POST /api/companies/:companyId/releases/queue` with

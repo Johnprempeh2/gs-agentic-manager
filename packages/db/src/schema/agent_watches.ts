@@ -7,7 +7,8 @@ import { companies } from "./companies.js";
  * Watches (ideas lab, 11 Dec 2026): "keep an eye on it". An agent asks the
  * server to check something on a schedule (a public page, a task, a deal).
  * The check is plain code with no AI cost; the agent is only woken, or the
- * person only messaged, when what it watches has changed.
+ * person only messaged, when what it watches has changed. An "attention" watch
+ * (GRE-9094) is not polled: company events queue on it and it wakes the agent.
  */
 export const agentWatches = pgTable(
   "agent_watches",
@@ -18,7 +19,7 @@ export const agentWatches = pgTable(
     /** The person it is for: who to tell, and whose chat a "message" watch posts in. */
     userId: text("user_id"),
     label: text("label").notNull(),
-    kind: text("kind").$type<"page" | "task" | "deal">().notNull(),
+    kind: text("kind").$type<"page" | "task" | "deal" | "attention">().notNull(),
     target: jsonb("target").$type<Record<string, unknown>>().notNull().default({}),
     /** wake: the agent is woken with what changed. message: the person gets a short note, no AI. */
     onChange: text("on_change").$type<"wake" | "message">().notNull().default("wake"),
@@ -42,7 +43,7 @@ export const agentWatches = pgTable(
   (table) => ({
     dueIdx: index("agent_watches_due_idx").on(table.status, table.nextCheckAt),
     companyAgentIdx: index("agent_watches_company_agent_idx").on(table.companyId, table.agentId),
-    kindCheck: check("agent_watches_kind_check", sql`${table.kind} in ('page', 'task', 'deal')`),
+    kindCheck: check("agent_watches_kind_check", sql`${table.kind} in ('page', 'task', 'deal', 'attention')`),
     onChangeCheck: check("agent_watches_on_change_check", sql`${table.onChange} in ('wake', 'message')`),
     statusCheck: check("agent_watches_status_check", sql`${table.status} in ('active', 'done', 'cancelled', 'failing')`),
   }),

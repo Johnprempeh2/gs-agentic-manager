@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskEverestPanel, findLeadReply } from "./AskEverestPanel";
-import { openAskEverest } from "../lib/ask-everest-events";
+import { openAskEverest, openAskEverestDraft } from "../lib/ask-everest-events";
 import { fireFiles } from "../fixtures/fileEvents";
 import type { IssueComment } from "@greatstone/shared";
 
@@ -123,6 +123,15 @@ describe("AskEverestPanel", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("opens with a draft typed in the box and does not ask it yet (daily brief Catch me up)", async () => {
+    act(() => openAskEverestDraft("Catch me up since yesterday at 18:30"));
+    await waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label^="Ask"]');
+      expect(input?.value).toBe("Catch me up since yesterday at 18:30");
+    });
+    expect(mocks.needsMe).not.toHaveBeenCalled();
   });
 
   it("answers a decision question from Needs you", async () => {

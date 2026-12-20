@@ -7,6 +7,7 @@ import { needsMeService } from "./needs-me.js";
 import { isHeld, mayNotify, notificationPreferencesService } from "./notification-preferences.js";
 import { loadOrCreateVapidKeys } from "./push-keys.js";
 import { sendWebPush, type PushSendResult, type PushTarget, type VapidKeys } from "./web-push.js";
+import { APNS_SCHEME, apnsSender } from "./apns.js";
 
 /** The push service contact in every VAPID token (RFC 8292 `sub`). */
 export const PUSH_SUBJECT = "mailto:info@greatstone.co.uk";
@@ -27,6 +28,10 @@ export interface DecisionPushMessage {
   badge?: number;
   /** Lets the phone offer "Pause for an hour" on the notification itself. Set by `deliver`. */
   companyId?: string;
+  /** The one decision card this push is about, so the iPhone can act on it. Sent to the iPhone only. */
+  cardId?: string;
+  /** The agent who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
+  sender?: { name: string; agentId: string; avatarUrl?: string };
 }
 
 /**
@@ -178,7 +183,7 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
     return { title: "GSAM lost the internet", body: first.reason, url, tag: first.id, badge: count };
   }
   if (fresh.length === 1) {
-    return { title: "A decision needs you", body: first.title, url, tag: first.id, badge: count };
+    return { title: "A decision needs you", body: first.title, url, tag: first.id, badge: count, cardId: first.id };
   }
   return {
     title: `${fresh.length} decisions need you`,
@@ -187,6 +192,11 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
     tag: "decisions",
     badge: count,
   };
+}
+
+/** Web push gets the same message as before `cardId` and `sender` existed. */
+function withoutCardId({ cardId: _cardId, sender: _sender, ...message }: DecisionPushMessage) {
+  return message;
 }
 
 export function pushNotificationService(
@@ -259,7 +269,11 @@ export function pushNotificationService(
   const prefsService = notificationPreferencesService(db);
   const readPreferences: PreferencesReader = options.preferences ?? ((companyId, userId) => prefsService.get(companyId, userId));
   const now = options.now ?? (() => new Date());
-  const send: Sender = options.send ?? ((target, message) => sendWebPush(target, message, keys(), { subject: PUSH_SUBJECT }));
+  const sendApns = apnsSender();
+  // An iPhone app registration is an `apns://` endpoint; everything else is a browser.
+  const send: Sender = options.send ?? ((target, message) => target.endpoint.startsWith(APNS_SCHEME)
+    ? sendApns(target.endpoint, message)
+    : sendWebPush(target, withoutCardId(message), keys(), { subject: PUSH_SUBJECT }));
 
   async function rememberCards(companyId: string, userId: string, cardIds: string[]) {
     if (cardIds.length === 0) return;

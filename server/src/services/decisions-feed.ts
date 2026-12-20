@@ -27,6 +27,7 @@ import type {
   AttentionSubject,
   DecisionCard,
   DecisionCardAction,
+  DecisionCardActionId,
   DecisionCardAgentRef,
   DecisionCardClarity,
   DecisionCardClarityMessage,
@@ -75,6 +76,8 @@ export function stallRoutingState(row: { statusVersion: number; assigneeAgentId:
 }
 
 const CLOSED_ISSUE_STATUSES = new Set(["done", "cancelled"]);
+/** Options that stop or table the task: never the default on a question card (GRE-8805). */
+const TASK_ENDING_ACTION_IDS = new Set<DecisionCardActionId>(["cancel_task", "not_now"]);
 const SEVERITY_RANK: Record<AttentionSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const KIND_RANK = new Map<DecisionCardKind, number>(DECISION_CARD_KINDS.map((kind, index) => [kind, index]));
 const REASON_LIMIT = 600;
@@ -1518,6 +1521,13 @@ function buildCard(input: {
     latestComment: (task?.assigneeAgentId ? context.latestCommentBy.get(`${task.id}:${task.assigneeAgentId}`) : null) ?? latestComment,
     agentRef,
   });
+  // A question is moved on by answering it (GRE-8805): words like "cancel" or
+  // "later" in the agent's advice are about the answer, so a question card
+  // never recommends ending or tabling the task. Apps run the recommended
+  // option on a tap or a swipe.
+  if (recommendation?.actionId && kinds.includes("question") && TASK_ENDING_ACTION_IDS.has(recommendation.actionId)) {
+    recommendation.actionId = null;
+  }
   if (recommendation?.actionId) {
     const target = actions.find((action) => action.id === recommendation.actionId);
     if (target) target.recommended = true;

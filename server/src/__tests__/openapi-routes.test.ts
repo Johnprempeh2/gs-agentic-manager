@@ -34,6 +34,7 @@ const apiPrefixes: Record<string, string> = {
   "intelligence.ts": "/api",
   "voice-calls.ts": "/api",
   "team-chats.ts": "/api",
+  "chats.ts": "/api",
   "agent-messages.ts": "/api",
   "agent-watches.ts": "/api",
   "agent-decisions.ts": "/api",
@@ -142,6 +143,7 @@ const apiPrefixes: Record<string, string> = {
   "project-tools.ts": "/api",
   "release-reauth.ts": "/api",
   "resource-memberships.ts": "/api",
+  "chat-pins.ts": "/api",
   "remote-agent-profiles.ts": "/api",
   "routines.ts": "/api",
   "run-admission-recommendation.ts": "/api",
@@ -944,7 +946,14 @@ describe("openapi routes", () => {
   it("documents auth and reviewed response-code invariants", () => {
     const { spec } = loadSpecRoutes();
 
-    expect(spec.paths["/api/openapi.json"].get.security).toEqual([]);
+    expect(spec.paths["/api/openapi.json"].get.security).toEqual([
+      { BoardSessionAuth: [] },
+      { BoardApiKeyAuth: [] },
+      { AgentBearerAuth: [] },
+    ]);
+    expect(spec.paths["/api/openapi.json"].get["x-paperclip-authorization"]).toEqual({
+      actor: "board_or_agent",
+    });
     expect(
       spec.paths["/runtime-tools/github/credentials"].post.security,
     ).toEqual([{ RuntimeToolsBearerAuth: [] }]);
@@ -1150,4 +1159,44 @@ it("documents the account binding required for preference reads", () => {
   expect(operation?.parameters).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: "expectedUserId", in: "query", required: true }),
   ]));
+});
+
+describe("GET /api/openapi.json deployment-mode authentication", () => {
+  it("requires an authenticated actor in authenticated mode while keeping local_trusted open", async () => {
+    const buildModeApp = (
+      deploymentMode: "local_trusted" | "authenticated",
+      actorType?: "none" | "board" | "agent",
+    ) => {
+      const app = express();
+      if (actorType) {
+        app.use((req, _res, next) => {
+          req.actor = { type: actorType } as typeof req.actor;
+          next();
+        });
+      }
+      app.use("/api", openApiRoutes({ deploymentMode }));
+      app.use(errorHandler);
+      return app;
+    };
+
+    await request(buildModeApp("local_trusted", "none"))
+      .get("/api/openapi.json")
+      .expect(200);
+
+    await request(buildModeApp("authenticated"))
+      .get("/api/openapi.json")
+      .expect(401);
+
+    await request(buildModeApp("authenticated", "none"))
+      .get("/api/openapi.json")
+      .expect(401);
+
+    await request(buildModeApp("authenticated", "board"))
+      .get("/api/openapi.json")
+      .expect(200);
+
+    await request(buildModeApp("authenticated", "agent"))
+      .get("/api/openapi.json")
+      .expect(200);
+  });
 });

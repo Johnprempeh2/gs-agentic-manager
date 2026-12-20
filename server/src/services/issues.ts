@@ -204,6 +204,7 @@ import {
 } from "./recovery/issue-graph-liveness.js";
 import { carryWaitingDateMarker } from "./recovery/waiting-date.js";
 import { staleAgentQuestionCondition } from "./recovery/agent-question-stale.js";
+import { isIdleUserOwnedBlocker } from "./recovery/user-blocker-idle.js";
 import { agentChatVisibleTo, visibleIssueCondition } from "./issue-visibility.js";
 import { finalizeStatusCardsForStalledGeneration } from "./status-card-finalization.js";
 import { finalizeSummarySlotsForTerminalIssue } from "./summary-slot-finalization.js";
@@ -1961,8 +1962,8 @@ export interface IssueFilters {
   teamId?: string;
   originKind?: string;
   originKindPrefix?: string;
-  /** Leave out issues whose `originKind` starts with this (the opposite of `originKindPrefix`). */
-  excludeOriginKindPrefix?: string;
+  /** Leave out issues whose `originKind` starts with any of these (the opposite of `originKindPrefix`). */
+  excludeOriginKindPrefixes?: string[];
   /** Leave out issues whose goal has one of these kinds; no goal or a goal with no kind stays in. */
   excludeGoalKinds?: string[];
   originId?: string;
@@ -2263,8 +2264,8 @@ function originKindPrefixCondition(prefix: string) {
   return like(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
 }
 
-function excludeOriginKindPrefixCondition(prefix: string) {
-  return notLike(issues.originKind, `${escapeLikePattern(String(prefix))}%`);
+function excludeOriginKindPrefixesCondition(prefixes: string[]) {
+  return and(...prefixes.map((prefix) => notLike(issues.originKind, `${escapeLikePattern(prefix)}%`)))!;
 }
 
 /** Same lookup as the list's `goalKind`, so a stale `goalId` does not count. */
@@ -4135,6 +4136,17 @@ async function listIssueBlockerAttentionMap(
   if (frontier.length > 0) truncated = true;
 
   const nodeIds = [...nodesById.keys()];
+  const idleUserIssueIds = await idleUserOwnedIssueIds(
+    dbOrTx,
+    companyId,
+    [...nodesById.values()]
+      .filter((node) => node.assigneeUserId)
+      .map((node) => node.id),
+    new Date(),
+  );
+  // A person's blocker covers its tasks only while someone works on it.
+  const hasLiveUserOwner = (node: IssueBlockerAttentionNode) =>
+    Boolean(node.assigneeUserId) && !idleUserIssueIds.has(node.id);
   const activeIssueIds = new Set<string>();
   const agentIds = new Set<string>();
   const issueIdByExecutionRunId = new Map<string, string>();
@@ -4519,7 +4531,7 @@ async function listIssueBlockerAttentionMap(
         sampleStalledBlockerIdentifier: null,
       };
     }
-    if (node.assigneeUserId && node.status !== "cancelled") {
+    if (hasLiveUserOwner(node) && node.status !== "cancelled") {
       return {
         covered: true,
         stalled: false,
@@ -4532,7 +4544,7 @@ async function listIssueBlockerAttentionMap(
     // blocked node (GRE-7050).
     if (node.status === "in_review" && !explicitlyBlockedIssueIds.has(node.id)) {
       const hasWaitingPath =
-        activeIssueIds.has(node.id) || Boolean(node.assigneeUserId);
+        activeIssueIds.has(node.id) || hasLiveUserOwner(node);
       if (hasWaitingPath) {
         return {
           covered: true,
@@ -4677,7 +4689,7 @@ async function listIssueBlockerAttentionMap(
       node.status === "in_progress" ||
       activeIssueIds.has(node.id) ||
       explicitWaitingIssueIds.has(node.id) ||
-      Boolean(node.assigneeUserId)
+      hasLiveUserOwner(node)
     )
       return true;
 
@@ -5623,6 +5635,123 @@ async function lastActivityStatsForIssues(
     }
   }
   return [...byIssueId.values()];
+}
+
+/**
+ * Person-owned issues with no comment, status change or document update for
+ * 14 days (GRE-9173). They no longer cover the tasks they block. Creation
+ * counts as the first status change.
+ */
+async function idleUserOwnedIssueIds(
+  dbOrTx: any,
+  companyId: string,
+  issueIds: string[],
+  now: Date,
+): Promise<Set<string>> {
+  const idle = new Set<string>();
+  for (const issueIdChunk of chunkList(
+    issueIds,
+    ISSUE_LIST_RELATED_QUERY_CHUNK_SIZE,
+  )) {
+    const [issueRows, commentRows, documentRows, statusRows] = await Promise.all([
+      dbOrTx
+        .select({
+          issueId: issues.id,
+          assigneeUserId: issues.assigneeUserId,
+          statusAt: sql<Date>`GREATEST(
+            ${issues.createdAt},
+            COALESCE(${issues.startedAt}, to_timestamp(0)),
+            COALESCE(${issues.blockedTransitionAt}, to_timestamp(0)),
+            COALESCE(${issues.completedAt}, to_timestamp(0)),
+            COALESCE(${issues.cancelledAt}, to_timestamp(0))
+          )`,
+        })
+        .from(issues)
+        .where(
+          and(
+            eq(issues.companyId, companyId),
+            inArray(issues.id, issueIdChunk),
+            isNotNull(issues.assigneeUserId),
+          ),
+        ),
+      dbOrTx
+        .select({
+          issueId: issueComments.issueId,
+          at: sql<Date | null>`MAX(${issueComments.createdAt})`,
+        })
+        .from(issueComments)
+        .where(
+          and(
+            eq(issueComments.companyId, companyId),
+            inArray(issueComments.issueId, issueIdChunk),
+          ),
+        )
+        .groupBy(issueComments.issueId),
+      dbOrTx
+        .select({
+          issueId: issueDocuments.issueId,
+          at: sql<Date | null>`MAX(GREATEST(${issueDocuments.updatedAt}, ${documents.updatedAt}))`,
+        })
+        .from(issueDocuments)
+        .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
+        .where(
+          and(
+            eq(issueDocuments.companyId, companyId),
+            inArray(issueDocuments.issueId, issueIdChunk),
+          ),
+        )
+        .groupBy(issueDocuments.issueId),
+      dbOrTx
+        .select({
+          issueId: activityLog.entityId,
+          at: sql<Date | null>`MAX(${activityLog.createdAt})`,
+        })
+        .from(activityLog)
+        .where(
+          and(
+            eq(activityLog.companyId, companyId),
+            eq(activityLog.entityType, "issue"),
+            inArray(activityLog.entityId, issueIdChunk),
+            eq(activityLog.action, "issue.updated"),
+            sql`(
+              (
+                ${activityLog.details} -> 'changes' -> 'status' IS NOT NULL
+                AND ${activityLog.details} -> 'changes' -> 'status' ->> 'to'
+                  IS DISTINCT FROM ${activityLog.details} -> 'changes' -> 'status' ->> 'from'
+              )
+              OR (
+                ${activityLog.details} -> '_previous' ->> 'status' IS NOT NULL
+                AND ${activityLog.details} ->> 'status'
+                  <> ${activityLog.details} -> '_previous' ->> 'status'
+              )
+            )`,
+          ),
+        )
+        .groupBy(activityLog.entityId),
+    ]);
+    const latestByIssueId = new Map<string, Date | null>();
+    for (const row of issueRows as Array<{ issueId: string; statusAt: Date }>) {
+      latestByIssueId.set(row.issueId, latestIssueActivityAt(row.statusAt));
+    }
+    for (const row of [
+      ...commentRows,
+      ...documentRows,
+      ...statusRows,
+    ] as Array<{ issueId: string; at: Date | string | null }>) {
+      if (!latestByIssueId.has(row.issueId)) continue;
+      latestByIssueId.set(
+        row.issueId,
+        latestIssueActivityAt(latestByIssueId.get(row.issueId), row.at),
+      );
+    }
+    for (const row of issueRows as Array<{ issueId: string; assigneeUserId: string }>) {
+      const lastActivityAt = latestByIssueId.get(row.issueId) ?? null;
+      if (isIdleUserOwnedBlocker({ assigneeUserId: row.assigneeUserId, lastActivityAt }, now)) {
+        idle.add(row.issueId);
+      }
+    }
+  }
+  return idle;
 }
 
 function blockedByMapForIssues(
@@ -6900,8 +7029,8 @@ async function blockedInboxIssueConditions(
     conditions.push(eq(issues.originKind, filters.originKind));
   if (filters?.originKindPrefix)
     conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-  if (filters?.excludeOriginKindPrefix)
-    conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+  if (filters?.excludeOriginKindPrefixes?.length)
+    conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
   if (filters?.excludeGoalKinds?.length)
     conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
   if (filters?.originId) conditions.push(eq(issues.originId, filters.originId));
@@ -8681,8 +8810,8 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-      if (filters?.excludeOriginKindPrefix)
-        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
       if (filters?.excludeGoalKinds?.length)
         conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
@@ -8974,8 +9103,8 @@ export function issueService(db: Db) {
         conditions.push(eq(issues.originKind, filters.originKind));
       if (filters?.originKindPrefix)
         conditions.push(originKindPrefixCondition(filters.originKindPrefix));
-      if (filters?.excludeOriginKindPrefix)
-        conditions.push(excludeOriginKindPrefixCondition(filters.excludeOriginKindPrefix));
+      if (filters?.excludeOriginKindPrefixes?.length)
+        conditions.push(excludeOriginKindPrefixesCondition(filters.excludeOriginKindPrefixes));
       if (filters?.excludeGoalKinds?.length)
         conditions.push(excludeGoalKindsCondition(filters.excludeGoalKinds));
       if (filters?.originId)
@@ -11442,7 +11571,10 @@ export function issueService(db: Db) {
         updatedAt: new Date(),
       };
       if (issueData.unblockDescriptor !== undefined) {
-        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor);
+        const blockedFrom = existing.status !== "blocked" && issueData.status === "blocked"
+          ? patch.updatedAt!
+          : existing.blockedTransitionAt ?? existing.createdAt;
+        patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor, blockedFrom);
       }
       if (existing.status !== "blocked" && issueData.status === "blocked") {
         patch.blockedTransitionAt = patch.updatedAt;
@@ -13098,6 +13230,15 @@ export function issueService(db: Db) {
             const name = owner?.name ?? "another agent";
             throw forbidden(`This is ${name}'s chat; only ${name} can post here. ` +
               `Hand the message to ${name} on one of their tasks.`);
+          }
+          // The chat's own agent on a run with no task (a timer wake) is not a
+          // turn either; retrying cannot help, so name the path that delivers a
+          // first message to the person's phone (GRE-8956).
+          if (actor.agentId === issue.conversationAgentId && run?.agentId === actor.agentId &&
+            runIssueId == null && run?.contextSnapshot?.conversationSessionGeneration == null) {
+            throw unprocessable("This run is not a turn of this chat, so it cannot reply here. " +
+              "To message the person first, send POST /api/agents/me/messages with their userId; " +
+              "it lands in this chat and goes to their phone.");
           }
           throw conflict("Conversation session changed; this reply belongs to an earlier session");
         }

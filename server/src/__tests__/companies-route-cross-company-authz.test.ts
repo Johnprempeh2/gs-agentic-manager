@@ -62,7 +62,7 @@ function registerCompanyRouteMocks() {
 
 let appImportCounter = 0;
 
-async function createApp(actor: Record<string, unknown>) {
+async function createApp(actor: Record<string, unknown>, options: { companyDeletionEnabled?: boolean } = {}) {
   registerCompanyRouteMocks();
   appImportCounter += 1;
   const routeModulePath = `../routes/companies.js?cross-company-authz-${appImportCounter}`;
@@ -77,7 +77,7 @@ async function createApp(actor: Record<string, unknown>) {
     (req as any).actor = actor;
     next();
   });
-  app.use("/api/companies", companyRoutes({} as any));
+  app.use("/api/companies", companyRoutes({} as any, undefined, { companyDeletionEnabled: true, ...options }));
   app.use(errorHandler);
   return app;
 }
@@ -465,7 +465,9 @@ describe.sequential("company route cross-company authorization", () => {
       expect(service()).toHaveBeenCalledTimes(1);
     });
 
-    it.each(settingsWrites)("an admin may $label", async ({ request: buildRequest, service }) => {
+    const adminWrites = settingsWrites.filter((write) => write.label !== "DELETE /api/companies/:companyId");
+
+    it.each(adminWrites)("an admin may $label", async ({ request: buildRequest, service }) => {
       const res = await buildRequest(await createApp(memberOfB("admin")));
       expect(res.status).toBe(200);
       expect(service()).toHaveBeenCalledTimes(1);
@@ -486,7 +488,7 @@ describe.sequential("company route cross-company authorization", () => {
     it.each(settingsWrites)("an operator gets 403 on $label", async ({ request: buildRequest }) => {
       const res = await buildRequest(await createApp(memberOfB("operator")));
       expect(res.status).toBe(403);
-      expect(res.body).toMatchObject({ error: "Owner or admin role required" });
+      expect(res.body.error).toMatch(/^Owner (or admin )?role required$/);
       assertNoTargetMutationSideEffects();
     });
 
@@ -494,6 +496,29 @@ describe.sequential("company route cross-company authorization", () => {
       const res = await buildRequest(await createApp(memberOfB("viewer")));
       expect(res.status).toBe(403);
       assertNoTargetMutationSideEffects();
+    });
+
+    // Upstream #25318: deleting a company is for the owner only.
+    it("an admin gets 403 on DELETE /api/companies/:companyId", async () => {
+      const res = await request(await createApp(memberOfB("admin"))).delete(`/api/companies/${companyBId}`);
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ error: "Owner role required" });
+      expect(mockCompanyService.remove).not.toHaveBeenCalled();
+    });
+
+    it("an owner gets 403 on DELETE when company deletion is disabled, and the company stays", async () => {
+      const app = await createApp(memberOfB("owner"), { companyDeletionEnabled: false });
+      const res = await request(app).delete(`/api/companies/${companyBId}`);
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ error: "Company deletion is disabled on this server" });
+      expect(mockCompanyService.remove).not.toHaveBeenCalled();
+      await request(app).get(`/api/companies/${companyBId}`).expect(200);
+    });
+
+    it("an owner deletes the company when company deletion is enabled", async () => {
+      const app = await createApp(memberOfB("owner"), { companyDeletionEnabled: true });
+      await request(app).delete(`/api/companies/${companyBId}`).expect(200, { ok: true });
+      expect(mockCompanyService.remove).toHaveBeenCalledWith(companyBId);
     });
 
     it("an operator still reads the company", async () => {

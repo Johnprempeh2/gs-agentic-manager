@@ -11,6 +11,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/context/SidebarContext";
+import { useChatSeenLabel, useTypingPeople, useTypingSignal } from "@/hooks/useChatPresence";
 import { restoreSubmittedCommentDraft } from "@/lib/comment-submit-draft";
 import { Link } from "@/lib/router";
 import {
@@ -85,6 +86,8 @@ export interface TeamChatThreadProps {
   onSend: (body: string) => Promise<void>;
   /** An agent replying in this chat right now: a typing bubble at the end. */
   typing?: string | null;
+  /** The chat's issue id, for typing dots and "Seen" before the first message exists. */
+  issueId?: string | null;
   /** Cards agents put in the chat, shown in time order with the messages. */
   interactions?: IssueThreadInteraction[];
   renderInteraction?: (interaction: IssueThreadInteraction) => ReactNode;
@@ -123,6 +126,7 @@ export function TeamChatThread({
   imageUploadHandler,
   onSend,
   typing = null,
+  issueId = null,
   interactions,
   renderInteraction,
   renderMessageBody,
@@ -140,7 +144,12 @@ export function TeamChatThread({
   const last = comments.at(-1);
   const lastId = last?.id;
   const lastIsOwn = Boolean(last && !last.authorAgentId && last.authorUserId === currentUserId);
-  const chatId = comments[0]?.issueId ?? null;
+  const chatId = issueId ?? comments[0]?.issueId ?? null;
+  // People typing come from the presence API; the agent replying comes from `typing`.
+  const typingPeople = useTypingPeople(chatId);
+  const typingNames = typing ? [...typingPeople, typing] : typingPeople;
+  const seenLabel = useChatSeenLabel(chatId, comments, currentUserId);
+  const typingSignal = useTypingSignal(chatId);
   const highlightId = location.hash.startsWith("#comment-") ? location.hash.slice("#comment-".length) : null;
   const openedChatRef = useRef<string | null>(null);
   const shownHighlightRef = useRef<string | null>(null);
@@ -227,12 +236,17 @@ export function TeamChatThread({
             />
           ),
         )}
-        {typing ? (
+        {seenLabel ? (
+          <li className="-mt-2 pr-1 text-right text-xs text-muted-foreground" data-testid="team-chat-seen">
+            {seenLabel}
+          </li>
+        ) : null}
+        {typingNames.length ? (
           <li className="flex items-center gap-2" data-testid="team-chat-typing">
             <span className="flex items-center gap-1.5 rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-sm text-foreground" role="status">
               <TypingDots />
-              <span className="sr-only">{typing} is typing</span>
-              <span aria-hidden="true" className="text-xs text-muted-foreground">{typing}</span>
+              <span className="sr-only">{typingNames.join(", ")} {typingNames.length > 1 ? "are" : "is"} typing</span>
+              <span aria-hidden="true" className="text-xs text-muted-foreground">{typingNames.join(", ")}</span>
             </span>
           </li>
         ) : null}
@@ -286,6 +300,8 @@ export function TeamChatThread({
             replyTo={replyTo}
             onCancelReply={onCancelReply}
             quickAsks={quickAsks}
+            onTyping={typingSignal.onChange}
+            onTypingStop={typingSignal.stop}
           />
         )}
       </div>
@@ -498,7 +514,11 @@ function TeamChatComposer({
   replyTo = null,
   onCancelReply,
   quickAsks = [],
+  onTyping,
+  onTypingStop,
 }: {
+  onTyping?: (body: string) => void;
+  onTypingStop?: () => void;
   mentions?: MentionOption[];
   draftKey?: string;
   imageUploadHandler?: (file: File) => Promise<string>;
@@ -532,6 +552,7 @@ function TeamChatComposer({
     if (!trimmed || sending) return;
     setSending(true);
     setBody("");
+    onTypingStop?.();
     try {
       await onSend(trimmed);
       if (draftKey) writeDraft(draftKey, "");
@@ -624,7 +645,10 @@ function TeamChatComposer({
       <MarkdownEditor
         ref={editorRef}
         value={body}
-        onChange={setBody}
+        onChange={(value) => {
+          setBody(value);
+          onTyping?.(value);
+        }}
         placeholder="Message"
         mentions={mentions}
         onSubmit={() => void send()}

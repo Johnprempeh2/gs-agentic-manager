@@ -35,20 +35,42 @@ export const CLIENT_PROTOTYPE_REPO = "Johnprempeh2/greatstone-indago-platform";
  */
 export const CLIENT_SURVEY_REPO = "Johnprempeh2/indago-portal";
 
+export const PLATFORM_REPO = "Johnprempeh2/gs-agentic-manager";
+
 export const KEYSTONE_AGENT_ID = "003c68ec-ee61-4134-b748-01443997f802";
 export const FLINT_AGENT_ID = "b2761071-0cf7-4e2c-b0e1-7ce40dd595c9";
+export const LINTEL_AGENT_ID = "08be6edb-621e-44b8-8109-f80da78bf547";
 
-/** Branch-only repositories where Keystone, and Flint for Keystone's pull requests, merge. */
+/** Branch-only repositories where Flint merges only the pull requests Keystone's runs recorded. */
 export const AGENT_MERGE_REPOSITORIES: readonly string[] = [CLIENT_SURVEY_REPO];
 
+/**
+ * Branch-only repositories each agent may still `gh pr merge` on, whoever
+ * opened the pull request (GRE-6580). Keystone merges everyone's. Flint merges
+ * Keystone's own platform and website pull requests, which runs seldom record
+ * as work products. Lintel merges its own website pull requests (John, 7 and
+ * 11 Nov).
+ */
+const AGENT_MERGE_REPOSITORIES_BY_AGENT = new Map<string, readonly string[]>([
+  [KEYSTONE_AGENT_ID, [PLATFORM_REPO, WEBSITE_REPO, CLIENT_SURVEY_REPO]],
+  [FLINT_AGENT_ID, [PLATFORM_REPO, WEBSITE_REPO]],
+  [LINTEL_AGENT_ID, [WEBSITE_REPO]],
+]);
+
 export const DEFAULT_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
-  "Johnprempeh2/gs-agentic-manager",
+  PLATFORM_REPO,
   WEBSITE_REPO,
   CLIENT_PROTOTYPE_REPO,
   CLIENT_SURVEY_REPO,
 ];
 
+/**
+ * GRE-6580: the platform and website too. The pre-push hook can be skipped
+ * with `--no-verify`; the launcher cannot.
+ */
 export const DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES: readonly string[] = [
+  PLATFORM_REPO,
+  WEBSITE_REPO,
   CLIENT_PROTOTYPE_REPO,
   CLIENT_SURVEY_REPO,
 ];
@@ -88,14 +110,15 @@ export function agentGitHubPolicy(
   // An override of the repository list cannot lift the branch-only limit.
   const branchOnlyRepositories = normalizeRepositories(DEFAULT_BRANCH_ONLY_AGENT_GITHUB_REPOSITORIES)
     .filter((repository) => repositories.includes(repository));
-  const mergeable = normalizeRepositories(AGENT_MERGE_REPOSITORIES)
+  const branchOnly = (list: readonly string[]) => normalizeRepositories(list)
     .filter((repository) => branchOnlyRepositories.includes(repository));
-  const mergeRepositories = agentId === KEYSTONE_AGENT_ID ? mergeable : [];
+  const mergeRepositories = branchOnly(AGENT_MERGE_REPOSITORIES_BY_AGENT.get(agentId) ?? []);
+  const keystoneMergeable = branchOnly(AGENT_MERGE_REPOSITORIES);
   const mergePullRequests = agentId !== FLINT_AGENT_ID ? [] : [...new Set(
     (options.keystonePullRequests ?? []).flatMap((url) => {
       const match = PULL_REQUEST_URL_RE.exec(url.trim());
       const repository = match?.[1].toLowerCase();
-      return repository && mergeable.includes(repository) ? [`${repository}#${Number(match![2])}`] : [];
+      return repository && keystoneMergeable.includes(repository) ? [`${repository}#${Number(match![2])}`] : [];
     }),
   )];
   const tagAgents = listFromEnv(env.GSAM_GITHUB_TAG_PUSH_AGENT_IDS) ?? DEFAULT_TAG_PUSH_AGENT_IDS;

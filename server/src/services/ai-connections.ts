@@ -78,6 +78,16 @@ export const AI_CREDENTIAL_REPEAT_WINDOW_MS = 15 * 60_000;
 export const AI_CREDENTIAL_REJECTED_MESSAGE =
   "The provider rejected this account's login during a run. Reconnect it to resume work.";
 
+/**
+ * Plain wording for a hello probe the provider refused on the saved sign-in.
+ * Shown on the Connectors account and as the agent-switch error, so it names
+ * the fault and the fix. The status appears only when the probe reported it.
+ */
+export function aiSignInRefusedMessage(provider: AiConnectionMetadata["provider"], evidence: string) {
+  const status = /\b401\b/.test(evidence) ? " (401)" : "";
+  return `${AI_CONNECTION_CAPABILITIES[provider].name} refused the saved sign-in${status}. Reconnect it in Connectors.`;
+}
+
 export function aiConnectionService(
   db: Db,
   options: { checkCredential?: AiCredentialChecker } = {},
@@ -425,7 +435,8 @@ export function aiConnectionService(
           connection.config.aiLegacyAdoption === true
         ))
     )
-      throw unprocessable("Reconnect or validate the selected AI account", {
+      // A recorded refusal names its own fix; say that rather than the generic.
+      throw unprocessable(grant.status === "active" && connection.enabled && connection.status === "active" && connection.healthMessage ? connection.healthMessage : "Reconnect or validate the selected AI account", {
         code: "ai_connection_unavailable",
         connectionId: connection.id,
       });
@@ -1036,5 +1047,50 @@ export function aiConnectionService(
       return true;
     });
   }
-  return { list, select, credential, save, setDefault, membership, recordCredentialRejected };
+  /**
+   * An agent test ran the provider's own CLI with the stored sign-in, and the
+   * provider refused it before any output (GRE-8963). For a ChatGPT or Grok
+   * subscription that hello probe is the only live check there is, so record
+   * its result on the connection: Connectors then shows the account as
+   * needing a new sign-in instead of "Connected". A direct provider check that
+   * still accepts the credential overrules the probe. Like a run's refusal,
+   * only the credential the probe used can be marked, and only once.
+   */
+  async function recordSignInRefused(input: {
+    companyId: string;
+    connectionId: string;
+    grantId: string;
+    identity: string;
+    message: string;
+  }) {
+    const candidate = await rejectable(db, input, false);
+    if (!candidate) return false;
+    const metadata = candidate.connection.config.ai as AiConnectionMetadata;
+    const check = await checkCredential(metadata, candidate.current).catch(() => "unknown" as const);
+    if (check === "valid") return false;
+    return db.transaction(async (tx) => {
+      const row = await rejectable(tx as unknown as Db, input, true);
+      if (!row) return false;
+      await tx
+        .update(toolConnections)
+        .set({
+          healthStatus: "error",
+          healthMessage: input.message,
+          healthCheckedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(toolConnections.id, row.connection.id), eq(toolConnections.healthStatus, "ok")));
+      await logActivity(tx as unknown as Db, {
+        companyId: input.companyId,
+        actorType: "system",
+        actorId: "ai-connection-runtime",
+        action: "ai_connection.credential_rejected",
+        entityType: "tool_connection",
+        entityId: row.connection.id,
+        details: { grantId: row.grant.id, check, source: "hello_probe" },
+      });
+      return true;
+    });
+  }
+  return { list, select, credential, save, setDefault, membership, recordCredentialRejected, recordSignInRefused };
 }

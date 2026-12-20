@@ -38,10 +38,11 @@
 #23931 2026-12-06 credential submission failure logs
 #24300 2026-12-10 server Langfuse credentials reach agent processes (no LANGFUSE use in our tree)
 #25049 2026-12-14 issue create dedup returns an issue the actor cannot read (our route returns the sibling with no issue:read check)
+#25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
 decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler not in our tree
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
-decided #23284 2026-12-08 wait GRE-7784 wide env refactor; take it when it merges
+decided #23284 2026-12-16 not-ours GRE-7784 gap already closed: GRE-7175 (merged 2026-12-06, before this wait) put every local adapter spawn through the agent-host-env.ts allowlist; GRE-8794/8795/8800 (merged 2026-12-16) extended it to strip provider keys on SSH/sandbox targets too. adapter-host-env-spread-guard.test.ts passes: no adapter spreads raw process.env into a child env. Nothing left here to port.
 decided #23722 2026-12-12 port GRE-8386 netstat fail-open grants board access in local-agent-process-boundary.ts, same hole upstream closes; fix to Ridge on GRE-8388
 decided #23727 2026-12-12 port GRE-8386 cross-spawn/ws/react-router already at or above the floor via today's GRE-8365 sync (upstream #24548); tar is not a dependency in our tree
 decided #23407 2026-12-10 port GRE-8130 docker-compose.yml still binds 5432:5432 on all interfaces
@@ -62,3 +63,5 @@ decided #23466 2026-12-10 port GRE-8130 approvals.ts requestRevision/resubmit up
 decided #23467 2026-12-10 not-ours GRE-8130 slack-board-messages.ts never carries raw provider error prose
 decided #23468 2026-12-10 not-ours GRE-8130 runner-api-client.ts already enforces runnerApiRestriction
 decided #23931 2026-12-14 port GRE-8130 http-log-policy.ts SECRET_SENSITIVE_HTTP_PATHS has no entry for /tools/apps/connect, /agents/me/tool-connections/:id/reconnect, or /tools/mcp/import-json; redact-sensitive.ts SENSITIVE_KEYS has no "mcpjson" — same credential-submission failure log leak upstream #23931 closes
+decided #25049 2026-12-14 port GRE-8577 ported in PR #1499 (merged 14 Dec as 3947cc83d0); remove with the #25049 line when upstream merges
+decided #25854 2026-12-18 port GRE-9163 remote-http-endpoint-guard.ts matched only the compressed ::ffff: form; ported in this PR

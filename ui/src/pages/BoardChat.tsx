@@ -40,6 +40,9 @@ import { cn, formatDateTime } from "../lib/utils";
 import type { FeedbackVoteValue } from "@greatstone/shared";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { LabelledMark } from "@/components/ui/labelled-mark";
+import { ReadAloudSwitch } from "@/components/ReadAloudSwitch";
+import { useReadRepliesAloud } from "@/lib/read-aloud-prefs";
+import { useAutoReadReplies, type ReadableReply } from "@/hooks/useAutoReadReplies";
 
 /**
  * Board Concierge Chat — a chat interface powered by the board-member skill.
@@ -326,6 +329,18 @@ export function BoardChat() {
   const sortedComments = (comments ?? [])
     .slice()
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  // "Read replies aloud" (GRE-8807): each new agent reply is read once while the switch is on.
+  const [readRepliesAloud] = useReadRepliesAloud();
+  const agentReplies = useMemo<ReadableReply[]>(
+    () =>
+      (comments ?? [])
+        .filter((comment) => comment.authorAgentId || comment.authorUserId === "board-concierge")
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+        .map((comment) => ({ id: comment.id, text: comment.body ?? "" })),
+    [comments],
+  );
+  useAutoReadReplies({ enabled: readRepliesAloud, ready: comments !== undefined, companyId: selectedCompanyId, replies: agentReplies });
 
   // Agent lookup so each bubble can show its author's name + icon header.
   const agentMap = useMemo(
@@ -923,6 +938,7 @@ export function BoardChat() {
                     </div>
                     <AgentBubbleActionRow
                       copyText={comment.body ?? ""}
+                      listen={{ id: comment.id, text: comment.body ?? "" }}
                       dateLabel={agentBubbleDateLabel(comment.createdAt)}
                       dateTitle={formatDateTime(comment.createdAt)}
                       anchorHref={`#comment-${comment.id}`}
@@ -1039,6 +1055,7 @@ export function BoardChat() {
                (mirrors IssueChatThread's composer dock). pointer-events pass through
                the fade so the scrollbar stays usable; the composer re-enables them. */}
           <div className="board-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-raised bg-gradient-to-t from-background via-background/95 to-background/0 px-3 pt-6 pb-3 transition-[bottom] duration-200 ease-out motion-reduce:transition-none sm:px-6 sm:pb-5" data-tour="conference-room-composer">
+            <ReadAloudSwitch className="pointer-events-auto pb-1" />
             {replyTarget ? (
               <ChatReplyingTo
                 target={replyTarget}

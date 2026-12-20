@@ -59,8 +59,9 @@ test(`long scrollback stays responsive (${reproject ? "reprojected history" : "t
   await summary.click();
   await expect(tool).toContainText("File inspected successfully.");
   expect(errors).toEqual([]);
-  // A broad regression ceiling, not a machine-specific benchmark target.
-  expect(metrics.mainThreadBusyPercent).toBeLessThan(50);
+  // A broad regression ceiling, not a machine-specific benchmark target. Slower
+  // hosts raise it; tests/metrics-budgets holds the per-host budget (GRE-9251).
+  expect(metrics.mainThreadBusyPercent).toBeLessThan(Number(process.env.GSAM_TASK_CHAT_BUSY_CEILING ?? 50));
   expect(metrics.ticks).toBeGreaterThanOrEqual(20);
 });
 }

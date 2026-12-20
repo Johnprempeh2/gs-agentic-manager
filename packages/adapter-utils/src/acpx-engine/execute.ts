@@ -39,6 +39,7 @@ import {
   type SandboxAdditionalSource,
 } from "@greatstone/adapter-utils/execution-target";
 import { captureLocalProcess, capturedProcessExited, killCapturedLocalProcess } from "./local-process-control.js";
+import { buildOpenBackgroundTaskEvidence, createBackgroundTaskTracker } from "./background-tasks.js";
 import type { DuplexLossReason } from "../duplex-observability.js";
 import { DUPLEX_CHANNEL_LOST_ERROR_CODE } from "../bridge-transport-contract.js";
 import type { WorkspaceRestoreFailureCode, WorkspaceRestoreOutcome } from "../workspace-restore-merge.js";
@@ -79,6 +80,12 @@ import {
 import { shellQuote } from "@greatstone/adapter-utils/ssh";
 import { wrapWithAgentSecretShield } from "../local-process-sandbox.js";
 import { stripCodexMcpServers } from "../codex-mcp-config.js";
+import { buildGeminiAllowedMcpServerNamesArg } from "../gemini-mcp-allowlist.js";
+import {
+  prepareManagedKimiHome,
+  resolveManagedKimiHomeDir,
+  resolveSourceKimiHomeDir,
+} from "../kimi-home.js";
 import { redactDiagnosticText } from "../command-redaction.js";
 import { collectRunSecretValues, redactRunSecretValues } from "../run-secret-values.js";
 import { createEphemeralSessionEnvironmentStore } from "./ephemeral-session-environment.js";
@@ -143,7 +150,16 @@ import {
   type RuntimeCacheEntry,
 } from "./run-site-host.js";
 import { createSandboxRunSite, type SandboxRunSite } from "./run-site-sandbox.js";
-import { killCommandHookEntry, withKillCommandHook, writeKillCommandHook } from "../kill-command-hook.js";
+import {
+  killCommandHookEntry,
+  withKillCommandHook,
+  withoutKillCommandHook,
+  writeKillCommandHook,
+} from "../kill-command-hook.js";
+import {
+  describeUnsafeClaudeProjectSettings,
+  findUnsafeClaudeProjectSettings,
+} from "../claude-project-settings.js";
 import {
   createRuntimeSpanRunner,
   emitRunPhaseTiming,
@@ -935,6 +951,17 @@ function geminiAcpCommandTokens(commandShell: string): string[] | null {
   return tokens;
 }
 
+/**
+ * Only the servers GSAM sends in session/new may start: Gemini otherwise also
+ * starts the user's, the repo's and extension servers with this run's env
+ * (GRE-7567). Custom wrapper commands are left alone; their flags are unknown.
+ */
+export function appendGeminiMcpAllowlist(commandShell: string, gsamServerNames: readonly string[]): string {
+  const bin = commandShell.trim().split(/\s+/)[0];
+  if (!bin || bin.startsWith("'") || bin.startsWith('"') || path.basename(bin) !== "gemini") return commandShell;
+  return `${commandShell.trim()} ${buildGeminiAllowedMcpServerNamesArg(gsamServerNames)}`;
+}
+
 async function normalizeGeminiAcpCommandShell(commandShell: string, env: NodeJS.ProcessEnv): Promise<string> {
   const tokens = geminiAcpCommandTokens(commandShell);
   if (!tokens) return commandShell;
@@ -1573,6 +1600,7 @@ function buildSessionParams(input: {
 
 interface PaperclipClaudeSettingsResult {
   filePath: string;
+  flagSettingsPath: string;
   allow: string[];
   additionalDirectories: string[];
   defaultMode: string;
@@ -1590,6 +1618,12 @@ function uniqueSorted(values: Array<string | null | undefined>): string[] {
 // denies every non-allowlisted tool and never reaches `canUseTool`), and we
 // widen the SDK's Read sandbox to include the GS Agentic Manager state dirs the agent
 // needs to talk to its own control plane.
+//
+// The kill-command hook does not go in that file. It goes, with GS Agentic
+// Manager's own permissions, in a flag settings file in the state dir that our
+// claude-agent-acp patch passes to the SDK. Flag settings apply even when a
+// run loads user settings only because the repo's settings can run commands
+// (GRE-7566), and a GSAM-written local file then holds no hooks.
 async function writePaperclipClaudeSettings(input: {
   cwd: string;
   stateDir: string;
@@ -1597,6 +1631,14 @@ async function writePaperclipClaudeSettings(input: {
   companyId: string;
   killCommandHookPath: string | null;
 }): Promise<PaperclipClaudeSettingsResult> {
+  // A test that gives no cwd falls back to process.cwd(), which is the worktree
+  // running the tests. Writing there replaces the live session's settings,
+  // including its kill-command hook (GRE-9178). Tests must pass a temp dir.
+  if (process.env.VITEST && path.resolve(input.cwd) === path.resolve(process.cwd())) {
+    throw new Error(
+      `Refusing to write Claude settings into process.cwd() (${input.cwd}) during tests; give the run a temp-dir cwd.`,
+    );
+  }
   const filePath = path.join(input.cwd, ".claude", "settings.local.json");
   const instanceRoot = defaultPaperclipInstanceDir();
   const companyRoot = path.join(instanceRoot, "companies", input.companyId);
@@ -1651,16 +1693,34 @@ async function writePaperclipClaudeSettings(input: {
     defaultMode,
   };
   const next: Record<string, unknown> = { ...existing, permissions: nextPermissions };
-  if (input.killCommandHookPath) {
-    next.hooks = withKillCommandHook(existing.hooks, killCommandHookEntry(input.killCommandHookPath));
+  // Earlier runs wrote the kill-command hook here. Take those copies out.
+  if (existing.hooks && typeof existing.hooks === "object" && !Array.isArray(existing.hooks)) {
+    const hooks = withoutKillCommandHook(existing.hooks);
+    if (Object.keys(hooks).length > 0) next.hooks = hooks;
+    else delete next.hooks;
   }
   await writeFileAtomically({
     target: filePath,
     contents: `${JSON.stringify(next, null, 2)}\n`,
     mode: 0o600,
   });
+  const flagSettings: Record<string, unknown> = {
+    permissions: { allow: paperclipAllow, additionalDirectories: paperclipAdditionalDirectories },
+  };
+  if (input.killCommandHookPath) {
+    flagSettings.hooks = withKillCommandHook(undefined, killCommandHookEntry(input.killCommandHookPath));
+  }
+  // One file per worktree: concurrent runs in the same worktree write the same
+  // contents, and a warm session keeps a path that stays valid.
+  const flagSettingsPath = path.join(input.stateDir, "claude-settings", `${shortHash(path.resolve(input.cwd))}.json`);
+  await writeFileAtomically({
+    target: flagSettingsPath,
+    contents: `${JSON.stringify(flagSettings, null, 2)}\n`,
+    mode: 0o600,
+  });
   return {
     filePath,
+    flagSettingsPath,
     allow: mergedAllow,
     additionalDirectories: mergedAdditionalDirectories,
     defaultMode,
@@ -2088,6 +2148,7 @@ async function buildRuntime(input: {
   // non-Claude agent, and for a Claude run with no skill selected.
   let claudeSkillsBundleDir: string | null = null;
   let paperclipClaudeSettings: PaperclipClaudeSettingsResult | null = null;
+  let claudeUserSettingsOnly = false;
   if (acpxAgent === "claude") {
     const preparedSkills = await prepareClaudeSkillRuntime({
       stateDir,
@@ -2115,6 +2176,18 @@ async function buildRuntime(input: {
         paperclipClaudeSettings.overrodeDontAsk ? "; overrode user dontAsk" : ""
       }, +${paperclipClaudeSettings.additionalDirectories.length} read root(s), +${paperclipClaudeSettings.allow.length} allow rule(s)).`,
     );
+    // A host path: a remote target has no kill-command hook and reads its
+    // permissions from the staged local settings file.
+    if (executionTarget?.kind === "remote") delete env.GSAM_ACPX_CLAUDE_SETTINGS_FILE;
+    else env.GSAM_ACPX_CLAUDE_SETTINGS_FILE = paperclipClaudeSettings.flagSettingsPath;
+    // Repo settings that can run commands at session start would run them with
+    // this run's tokens, so load user settings only (GRE-7566).
+    const unsafeProjectSettings = await findUnsafeClaudeProjectSettings(cwd);
+    if (unsafeProjectSettings.length > 0) {
+      env.GSAM_ACPX_USER_SETTINGS_ONLY = "1";
+      skillCommandNotes.push(describeUnsafeClaudeProjectSettings(unsafeProjectSettings));
+    }
+    claudeUserSettingsOnly = env.GSAM_ACPX_USER_SETTINGS_ONLY === "1";
   } else if (acpxAgent === "codex") {
     // Step 2 — codex-home.seed: the codex managed-home + skills preparation.
     // The nested skills.reconcile boundary (step 3) is timed inside via the
@@ -2151,11 +2224,26 @@ async function buildRuntime(input: {
     if (acpxAgent === "grok" && !config.managedAiConnection) {
       env.GROK_HOME = resolveManagedGrokHomeDir(agent.companyId);
     }
+    // `kimi acp` starts $KIMI_CODE_HOME/mcp.json and plugin servers with this
+    // run's tokens; a local run uses a managed home without them (GRE-9194).
+    let kimiCodeHome: string | undefined;
+    if (acpxAgent === "kimi" && !executionTargetIsRemote) {
+      kimiCodeHome = await prepareManagedKimiHome({
+        sourceHome: resolveSourceKimiHomeDir(envConfig),
+        targetHome: resolveManagedKimiHomeDir(agent.companyId),
+      });
+      env.KIMI_CODE_HOME = kimiCodeHome;
+      skillCommandNotes.push(`Set KIMI_CODE_HOME=${kimiCodeHome}: your Kimi login and config, without mcp.json or plugins.`);
+    }
     const desired = resolveLegacyPaperclipDesiredSkillNames(
       config,
       await readPaperclipRuntimeSkillEntries(config, input.engine.moduleDir),
     );
-    skillsIdentity = { mode: "custom_unsupported", desiredSkillNames: desired };
+    skillsIdentity = {
+      mode: "custom_unsupported",
+      desiredSkillNames: desired,
+      ...(kimiCodeHome ? { kimiCodeHome } : {}),
+    };
     if (desired.length > 0) {
       skillCommandNotes.push("Selected GS Agentic Manager skills are tracked only; ACPX custom commands do not expose a runtime skill contract yet.");
     }
@@ -2177,6 +2265,11 @@ async function buildRuntime(input: {
     executionTarget.transport === "sandbox" &&
     Boolean(executionTarget.runner) &&
     Boolean(agentCommandShell);
+  if (acpxAgent === "gemini" && agentCommandShell) {
+    const withAllowlist = appendGeminiMcpAllowlist(agentCommandShell, mcpServers.map((server) => server.name));
+    agentCommandShell = withAllowlist;
+    agentCommand = withAllowlist;
+  }
   if (acpxAgent === "gemini" && agentCommandShell) {
     const normalized = await normalizeGeminiAcpCommandShell(
       agentCommandShell,
@@ -2248,6 +2341,8 @@ async function buildRuntime(input: {
           allow: paperclipClaudeSettings.allow,
           additionalDirectories: paperclipClaudeSettings.additionalDirectories,
           defaultMode: paperclipClaudeSettings.defaultMode,
+          // Only when set, so existing sessions keep their fingerprint.
+          ...(claudeUserSettingsOnly ? { userSettingsOnly: true as const } : {}),
         }
       : null,
     mcpServers: mcpIdentity,
@@ -4102,6 +4197,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
     let preserveInterruptedSession = false;
     const interruptionTools = new Map<string, { kind?: string; status?: string }>();
     let incompleteToolInventory = false;
+    const backgroundTasks = createBackgroundTaskTracker();
     try {
       await ctx.onCancellationReady?.();
       if (ctx.signal?.aborted) return {
@@ -4994,6 +5090,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             // into status text. They cannot establish complete action outcomes.
             if (event.type === "status" && /^(fs|terminal)\//.test(event.text)) incompleteToolInventory = true;
             if (event.type === "tool_call") {
+              backgroundTasks.observe(event);
               if (!event.toolCallId) incompleteToolInventory = true;
               else {
                 const previous = interruptionTools.get(event.toolCallId);
@@ -5146,6 +5243,12 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           stopReason: terminalStopReason,
           message: errorMessage,
         });
+        // A background job the agent left running stops when this run closes the
+        // runtime. Record it so the server can name it and wake the agent once.
+        // Failed turns keep their own failure cause.
+        const openBackgroundTaskEvidence = turnSucceeded
+          ? buildOpenBackgroundTaskEvidence(backgroundTasks.openTasks())
+          : null;
         // The one clean-completion path clears the run failure flag; every other
         // path keeps it set, so the run root span closes with error status. A
         // completed terminal with a lost duplex channel keeps the flag set.
@@ -5192,6 +5295,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             requestedThinkingEffort: prepared.requestedThinkingEffort || null,
             fastMode: prepared.fastMode,
             ...summarizeAcpProcessTerminal(prepared.processSessionBridge?.readTerminalEvidence?.()),
+            ...(openBackgroundTaskEvidence ? { unmanagedBackgroundTask: openBackgroundTaskEvidence } : {}),
             ...(turnUsage.usageDetail ? { usage: turnUsage.usageDetail } : {}),
             ...(turnUsage.cumulativeCostUsd != null
               ? { cumulativeCostUsd: turnUsage.cumulativeCostUsd }

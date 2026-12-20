@@ -91,7 +91,7 @@ export type {
   AgentWorkDigestSinceSource,
   AgentWorkDigestVisit,
 } from "./agent-work-digest.js";
-export type { CalendarItem, CalendarItemKind, CompanyCalendar } from "./calendar.js";
+export type { CalendarItem, CalendarItemKind, CalendarScope, CompanyCalendar } from "./calendar.js";
 export type { TeamScorecard, TeamScorecardAgent, TeamScorecardTask } from "./team-scorecard.js";
 export type {
   BlockedWorkIssueRef,
@@ -1100,6 +1100,11 @@ export type {
   IssueFollowWithRollup,
   IssueFollowState,
   RecentlyOpenedIssue,
+  ProjectFocus,
+  ProjectFocusItem,
+  ProjectFocusLastMessage,
+  ProjectFocusNextStep,
+  ProjectFocusNextStepKind,
 } from "./issue-follow.js";
 export type { IssueTree, IssueTreeBlockLink, IssueTreeExternalBlocker, IssueTreeNode, IssueTreePendingCard, IssueTreeWaitReason, ProjectTree, ProjectTreeLead } from "./issue-tree.js";
 export type {

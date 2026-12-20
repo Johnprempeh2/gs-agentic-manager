@@ -587,7 +587,12 @@ export {
   type CompanySearchQuery,
 } from "./search.js";
 
-export { tableIssueSchema, type TableIssue } from "./issue-tabling.js";
+export {
+  tableIssueSchema,
+  type TableIssue,
+  parkBehindBlockerSchema,
+  type ParkBehindBlocker,
+} from "./issue-tabling.js";
 
 export {
   createIssueTreeHoldSchema,

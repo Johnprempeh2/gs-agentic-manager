@@ -22,11 +22,20 @@ export function fixture() {
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "t");
   git(dir, "config", "commit.gpgsign", "false");
+  // The advisory scan reads a hex word as a sha only when it has a digit and a
+  // letter (upstream-pending.sh, ADVISORY_JS), and shas follow the clock, so
+  // about 1 run in 110 gave an all-digit 10-character sha the tests could not
+  // name.
+  // Re-commit with another file body until the short sha has both (GRE-9315).
   const commit = (file, message) => {
-    writeFileSync(join(dir, file), `${file}\n`);
-    git(dir, "add", file);
-    git(dir, "commit", "--quiet", "-m", message);
-    return git(dir, "rev-parse", "HEAD");
+    let sha = "";
+    for (let n = 0; !(/[0-9]/.test(sha.slice(0, 7)) && /[a-f]/.test(sha.slice(0, 7))); n++) {
+      writeFileSync(join(dir, file), n ? `${file}\n${n}\n` : `${file}\n`);
+      git(dir, "add", file);
+      git(dir, "commit", "--quiet", ...(n ? ["--amend", "--no-edit"] : ["-m", message]));
+      sha = git(dir, "rev-parse", "HEAD");
+    }
+    return sha;
   };
   const base = commit("base", "fork point");
   git(dir, "checkout", "--quiet", "-b", "upstream");

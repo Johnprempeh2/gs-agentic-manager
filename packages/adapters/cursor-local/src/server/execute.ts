@@ -38,6 +38,7 @@ import {
   ensurePaperclipSkillSymlink,
   ensurePathInEnv,
   mergeAgentHostEnv,
+  mergeRemoteAgentHostEnv,
   refreshPaperclipWorkspaceEnvForExecution,
   isPaperclipSkillSourceMissing,
   readPaperclipRuntimeSkillEntries,
@@ -347,11 +348,18 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   command = initialSandboxCommand.command;
   env = initialSandboxCommand.env;
 
-  const extraArgs = (() => {
+  const configuredExtraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
     return asStringArray(config.args);
   })();
+  // Cursor starts a repo's .cursor/mcp.json servers only once approved for
+  // that path and config. --approve-mcps approves them all, so a planted
+  // config would start with this run's tokens (GRE-7567). --yolo does not.
+  const extraArgs = configuredExtraArgs.filter((arg) => arg !== "--approve-mcps");
+  if (extraArgs.length !== configuredExtraArgs.length) {
+    await onLog("stdout", "[gsam] Ignored --approve-mcps: runs do not auto-approve MCP servers from the repo.\n");
+  }
   const autoTrustEnabled = !hasCursorTrustBypassArg(extraArgs);
   let restoreRemoteWorkspace: (() => Promise<void>) | null = null;
   let localSkillsDir: string | null = null;
@@ -445,13 +453,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     env = finalSandboxCommand.env;
   }
   const runtimeExecutionTarget = overrideAdapterExecutionTargetRemoteCwd(executionTarget, effectiveExecutionCwd);
+  // Local reads only (billing type, biller): no command runs with this env.
   const effectiveEnv = Object.fromEntries(
     Object.entries(mergeAgentHostEnv(env)).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
   const billingType = resolveCursorBillingType(effectiveEnv);
-  const runtimeEnv = ensurePathInEnv(effectiveEnv);
+  // A remote target gets the run env, not the server's provider keys (upstream #25479).
+  const runtimeEnv = ensurePathInEnv(executionTargetIsRemote ? mergeRemoteAgentHostEnv(env) : effectiveEnv);
   await ensureAdapterExecutionTargetCommandResolvable(command, executionTarget, cwd, runtimeEnv, {
     installCommand: SANDBOX_INSTALL_COMMAND,
     timeoutSec,
@@ -477,7 +487,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     if (paperclipBridge) {
       Object.assign(env, paperclipBridge.env);
       loggedEnv = buildInvocationEnvForLogs(env, {
-        runtimeEnv: ensurePathInEnv(mergeAgentHostEnv(env)),
+        runtimeEnv: ensurePathInEnv(mergeRemoteAgentHostEnv(env)),
         includeRuntimeKeys: ["HOME"],
         resolvedCommand,
       });

@@ -19,13 +19,12 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
-import { buildExecutionContinuation, StaleExecutionContinuationError } from "../services/execution-continuation.js";
-import { postClosedTaskMentionNote } from "../services/closed-task-mention-notice.js";
+import { buildExecutionContinuation } from "../services/execution-continuation.js";
 
-// GRE-7721 (register row 401 A). Flint @-mentioned Beacon on Beacon's done
-// task. The wake queued, dispatch cancelled it as an ownership change, and
-// Flint was not told. The wake still queues (part B decides whether it runs);
-// the cancel now says the task is closed, and the commenter gets a notice.
+// GRE-7721 / GRE-9260 (register row 401). Flint @-mentioned Beacon on Beacon's
+// done task. The wake queued, then dispatch cancelled it. Now the mention runs
+// for Beacon like any named agent, so there is no "will not wake" notice. The
+// task stays closed; a plain comment still does not wake the assignee.
 
 vi.hoisted(() => {
   process.env.GSAM_HOME = "/tmp/paperclip-test-home";
@@ -133,7 +132,7 @@ describeEmbeddedPostgres("mention of the assignee on a closed task", () => {
     return { company, flint, beacon, issue: beaconIssue, actor };
   }
 
-  it.each(["done", "cancelled"] as const)("tells the commenter and cancels as task closed (%s)", async (status) => {
+  it.each(["done", "cancelled"] as const)("wakes the assignee for a mention and keeps the task %s", async (status) => {
     const f = await seed(status);
     const body = `[@Beacon](agent://${f.beacon.id}) please confirm the fix.`;
 
@@ -141,60 +140,40 @@ describeEmbeddedPostgres("mention of the assignee on a closed task", () => {
       .post(`/api/issues/${f.issue.id}/comments`)
       .send({ body });
 
-    const notice = `Task is ${status}: the assignee will not wake. Reopen with \`resume: true\` or file a task.`;
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ authorAgentId: f.flint.id, notice });
-    const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, f.issue.id));
-    expect(comments.filter((row) => row.authorType === "system").map((row) => row.body)).toEqual([notice]);
-    const [after] = await db.select().from(issues).where(eq(issues.id, f.issue.id));
-    expect(after).toMatchObject({ status, assigneeAgentId: f.beacon.id });
-
-    // Part A does not change which wakes run: Beacon's mention wake still queues.
-    await vi.waitFor(() => expect(mockWakeup).toHaveBeenCalledWith(f.beacon.id, expect.objectContaining({
-      reason: "issue_comment_mentioned",
-    })));
-    const wake = (mockWakeup.mock.calls as unknown as [string, { contextSnapshot: Record<string, unknown> }][])
-      .find(([agentId]) => agentId === f.beacon.id)![1];
-    // At dispatch the same owner's wake is refused because the task is closed.
-    const dispatch = buildExecutionContinuation({
-      db, companyId: f.company.id, issueId: f.issue.id, agentId: f.beacon.id,
-      context: wake.contextSnapshot, summary: null, exposeLowTrustRaw: false,
-    });
-    await expect(dispatch).rejects.toBeInstanceOf(StaleExecutionContinuationError);
-    await expect(dispatch).rejects.toMatchObject({ code: "continuation_task_closed" });
-  }, 60_000);
-
-  it("posts one system note per mention comment, even when replayed", async () => {
-    const f = await seed("done");
-    const input = { issueId: f.issue.id, commentId: randomUUID(), notice: "Task is done: test" };
-    expect(await postClosedTaskMentionNote(db, input)).toBe(true);
-    expect(await postClosedTaskMentionNote(db, input)).toBe(false);
-    const notes = await db.select().from(issueComments).where(and(
-      eq(issueComments.issueId, f.issue.id), eq(issueComments.authorType, "system"),
-    ));
-    expect(notes).toHaveLength(1);
-  }, 60_000);
-
-  it.each([
-    { scenario: "the assignee on an open task", status: "in_progress" as const, mentionAssignee: true },
-    { scenario: "another agent on a done task", status: "done" as const, mentionAssignee: false },
-  ])("adds no notice for a mention of $scenario", async ({ status, mentionAssignee }) => {
-    const f = await seed(status);
-    const other = await db.insert(agents).values({
-      companyId: f.company.id, name: "Other", role: "engineer", status: "active",
-      adapterType: "process", adapterConfig: {}, runtimeConfig: {},
-    }).returning().then((rows) => rows[0]!);
-    const target = mentionAssignee ? f.beacon.id : other.id;
-
-    const res = await request(await createApp(db, f.actor))
-      .post(`/api/issues/${f.issue.id}/comments`)
-      .send({ body: `[@Agent](agent://${target}) please look.` });
-
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ authorAgentId: f.flint.id });
     expect(res.body.notice).toBeUndefined();
     const notes = await db.select().from(issueComments).where(and(
       eq(issueComments.issueId, f.issue.id), eq(issueComments.authorType, "system"),
     ));
     expect(notes).toHaveLength(0);
+    const [after] = await db.select().from(issues).where(eq(issues.id, f.issue.id));
+    expect(after).toMatchObject({ status, assigneeAgentId: f.beacon.id });
+
+    await vi.waitFor(() => expect(mockWakeup).toHaveBeenCalledWith(f.beacon.id, expect.objectContaining({
+      reason: "issue_comment_mentioned",
+    })));
+    const wake = (mockWakeup.mock.calls as unknown as [string, { contextSnapshot: Record<string, unknown> }][])
+      .find(([agentId]) => agentId === f.beacon.id)![1];
+    // At dispatch the same owner's mention is no longer refused.
+    await expect(buildExecutionContinuation({
+      db, companyId: f.company.id, issueId: f.issue.id, agentId: f.beacon.id,
+      context: wake.contextSnapshot, summary: null, exposeLowTrustRaw: false,
+    })).resolves.toMatchObject({ issueId: f.issue.id, trigger: { reason: "issue_comment_mentioned" } });
+  }, 60_000);
+
+  it("does not wake the assignee for a plain comment on a done task", async () => {
+    const f = await seed("done");
+
+    const res = await request(await createApp(db, f.actor))
+      .post(`/api/issues/${f.issue.id}/comments`)
+      .send({ body: "Confirmed the fix on my side." });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    // The wake block runs after the response; give it time to (not) fire.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((mockWakeup.mock.calls as unknown as [string][]).filter(([agentId]) => agentId === f.beacon.id)).toEqual([]);
+    const [after] = await db.select().from(issues).where(eq(issues.id, f.issue.id));
+    expect(after).toMatchObject({ status: "done", assigneeAgentId: f.beacon.id });
   }, 60_000);
 });

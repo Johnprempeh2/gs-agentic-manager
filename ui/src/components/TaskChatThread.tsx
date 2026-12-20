@@ -87,6 +87,9 @@ import {
   shouldHideInteractionCard,
 } from "@/lib/issue-thread-interactions";
 import { TaskChatBubbleActions } from "@/components/task-chat/TaskChatBubbleActions";
+import { ReadAloudSwitch } from "@/components/ReadAloudSwitch";
+import { useReadRepliesAloud } from "@/lib/read-aloud-prefs";
+import { useAutoReadReplies, type ReadableReply } from "@/hooks/useAutoReadReplies";
 import type {
   FeedbackVoteValue,
   IssueDocument,
@@ -124,6 +127,8 @@ import {
 } from "@/lib/issue-artifacts";
 import { heartbeatsApi, type RuntimeRequestResolution } from "@/api/heartbeats";
 import { issuesApi } from "@/api/issues";
+import { TypingDots } from "@/components/ConversationList";
+import { useChatSeenLabel, useTypingPeople, useTypingSignal } from "@/hooks/useChatPresence";
 import { queryKeys } from "@/lib/queryKeys";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TaskChatPresentationProvider } from "@/components/task-chat/presentation-mode";
@@ -865,6 +870,19 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       issueAssigneeAgentId,
       verificationCaveatsByRunId,
     ],
+  );
+
+  // "Read replies aloud" (GRE-8807): in a chat, each settled agent reply is
+  // read once while the switch is on. Task pages show Listen but stay quiet.
+  const [readRepliesAloud] = useReadRepliesAloud();
+  const agentReplies = useMemo<ReadableReply[]>(
+    () =>
+      commentItems.flatMap((item) =>
+        item.kind === "message" && item.author === "agent" && !item.optimistic && !item.streaming
+          ? [{ id: item.id, text: item.text }]
+          : [],
+      ),
+    [commentItems],
   );
 
   // Every run we might need a transcript for (history + live), deduped by id.
@@ -2604,8 +2622,15 @@ export function TaskChatThread(props: TaskChatThreadProps) {
     const name = item.author === "human" && !item.fromOtherUser ? "You" : item.authorName ?? "Agent";
     setReplyTarget(chatReplyTarget({ id: item.id, body: item.text }, name));
   }, []);
+  // Chat presence (GRE-8763): other people typing, "Seen" under my last message.
+  // An agent's typing shows as its live turn in the thread, not here.
+  const typingPeople = useTypingPeople(issueId);
+  const seenLabel = useChatSeenLabel(issueId, comments, currentUserId ?? null);
+  const typingSignal = useTypingSignal(issueId);
+  const stopTyping = typingSignal.stop;
   const handleThreadAdd = useCallback(
     async (...args: Parameters<typeof onAdd>) => {
+      stopTyping();
       if (assigneeUsesPaperclipRunner) setRunnerSubmissionPending(true);
       const replyTo = replyTarget;
       setReplyTarget(null);
@@ -2618,7 +2643,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
         throw error;
       }
     },
-    [assigneeUsesPaperclipRunner, onAdd, replyTarget],
+    [assigneeUsesPaperclipRunner, onAdd, replyTarget, stopTyping],
   );
   const optimisticRunnerStartup =
     assigneeUsesPaperclipRunner &&
@@ -2652,6 +2677,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
       return (
         <TaskChatBubbleActions
           copyText={item.text}
+          listen={{ id: item.id, text: item.text }}
           onReply={() => pickReplyTarget(item)}
           feedback={
             onVote
@@ -2889,6 +2915,14 @@ export function TaskChatThread(props: TaskChatThreadProps) {
         ? !hydratedLogRunIds.has(run.id)
         : logsAreInitiallyHydrating;
     });
+  // Only once the history is in: a chat opened with the switch on must not
+  // read the whole thread back.
+  useAutoReadReplies({
+    enabled: readRepliesAloud && Boolean(conversationMode),
+    ready: !historyPending && !initialCommentsPending,
+    companyId,
+    replies: agentReplies,
+  });
   const historyError =
     initialHistoryError ||
     planError ||
@@ -3244,10 +3278,23 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                     />
                   ) : null}
                   <div className="relative z-raised">
+                    {seenLabel || typingPeople.length ? (
+                      <div className="mx-auto flex w-full max-w-(--tc-shell-max-w) items-center justify-between gap-2 px-4 pb-1 text-xs text-muted-foreground md:px-0">
+                        {typingPeople.length ? (
+                          <span className="flex items-center gap-1.5" role="status" data-testid="task-chat-people-typing">
+                            <TypingDots />
+                            <span>{typingPeople.join(", ")} {typingPeople.length > 1 ? "are" : "is"} typing</span>
+                          </span>
+                        ) : <span />}
+                        {seenLabel ? <span data-testid="task-chat-seen">{seenLabel}</span> : null}
+                      </div>
+                    ) : null}
+                    {conversationMode ? <ReadAloudSwitch className="pb-1" /> : null}
                     {replyTarget ? (
                       <ChatReplyingTo target={replyTarget} onCancel={() => setReplyTarget(null)} />
                     ) : null}
                     <TaskChatComposer
+                      onBodyChange={typingSignal.onChange}
                       onAdd={handleThreadAdd}
                       confirmedSubmissionIds={new Set(comments.filter((comment) =>
                         comment.authorUserId === currentUserId && comment.clientRequestId &&

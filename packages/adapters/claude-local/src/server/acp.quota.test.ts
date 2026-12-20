@@ -37,7 +37,8 @@ async function executeFailure(
       agentCommand: `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} ${JSON.stringify(fixture.replaceAll("\\", "/"))}`,
       mode,
       warmHandleIdleMs: 0,
-      cwd: repoRoot,
+      // A temp cwd: a Claude run writes .claude/settings.local.json there (GRE-9178).
+      cwd: root,
       stateDir: path.join(root, "state"),
       env: {
         GSAM_ACPX_TYPED_FAILURE_CANARY: title,

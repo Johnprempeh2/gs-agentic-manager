@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { issues } from "@greatstone/db";
+import { issues, projects } from "@greatstone/db";
 import { normalizeIssueIdentifier } from "@greatstone/shared";
-import { accessService, issueFollowService } from "../services/index.js";
+import { accessService, issueFollowService, projectFocusService } from "../services/index.js";
 import type { IssueAccessFields } from "../services/issue-follows.js";
 import { assertCompanyAccess, getAccessibleResource } from "./authz.js";
 
@@ -96,6 +96,7 @@ export function issueReadAccess(db: Db) {
 export function issueFollowRoutes(db: Db) {
   const router = Router();
   const svc = issueFollowService(db);
+  const focus = projectFocusService(db);
   const { canRead, loadReadableIssue } = issueReadAccess(db);
 
   router.get("/companies/:companyId/issue-follows", async (req, res) => {
@@ -138,6 +139,27 @@ export function issueFollowRoutes(db: Db) {
     const userId = requireBoardUser(req, res);
     if (!userId) return;
     res.json(await svc.listRecent(companyId, userId, canRead(req)));
+  });
+
+  // A project's Focus view: the viewer's recent chats, pins and work waiting on them there.
+  router.get("/companies/:companyId/projects/:projectId/focus", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const projectId = req.params.projectId as string;
+    assertCompanyAccess(req, companyId);
+    const userId = requireBoardUser(req, res);
+    if (!userId) return;
+    const project = UUID_RE.test(projectId)
+      ? await db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, projectId), eq(projects.companyId, companyId)))
+        .then((rows) => rows[0] ?? null)
+      : null;
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    res.json(await focus.get(companyId, project.id, userId, canRead(req)));
   });
 
   router.post("/issues/:id/recent-view", async (req, res) => {

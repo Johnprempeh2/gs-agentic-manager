@@ -316,4 +316,84 @@ describe("cursor remote execution", () => {
     expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledTimes(1);
     expect(runChildProcess).not.toHaveBeenCalled();
   });
+
+  // Upstream #25479 (GRE-8800): the server's provider keys must not reach the
+  // command checks that run on an SSH target; local runs keep them.
+  describe("remote command env (upstream #25479)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function stubServerProviderKeys() {
+      vi.stubEnv("ANTHROPIC_API_KEY", "server-anthropic-key");
+      vi.stubEnv("OPENAI_API_KEY", "server-openai-key");
+    }
+
+    async function baseInput(runId: string) {
+      const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-cursor-remote-env-"));
+      cleanupDirs.push(rootDir);
+      const workspaceDir = path.join(rootDir, "workspace");
+      await mkdir(workspaceDir, { recursive: true });
+      vi.stubEnv("HOME", path.join(rootDir, "home"));
+      vi.stubEnv("GSAM_HOME", path.join(rootDir, "gsam-home"));
+      return {
+        runId,
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "Cursor Builder",
+          adapterType: "cursor",
+          adapterConfig: {},
+        },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: { command: "agent", env: { CURSOR_API_KEY: "run-cursor-key" } },
+        context: { paperclipWorkspace: { cwd: workspaceDir, source: "project_primary" } },
+        onLog: async () => {},
+      };
+    }
+
+    it("keeps server provider keys off the ssh target command checks", async () => {
+      stubServerProviderKeys();
+
+      await execute({
+        ...(await baseInput("run-ssh-env")),
+        executionTransport: {
+          remoteExecution: {
+            host: "127.0.0.1",
+            port: 2222,
+            username: "fixture",
+            remoteWorkspacePath: "/remote/workspace",
+            remoteCwd: "/remote/workspace",
+            privateKey: "PRIVATE KEY",
+            knownHosts: "[127.0.0.1]:2222 ssh-ed25519 AAAA",
+            strictHostKeyChecking: true,
+          },
+        },
+      });
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      expect(resolveCommandForLogs).toHaveBeenCalled();
+      expect(runChildProcess).toHaveBeenCalled();
+      const sent = JSON.stringify([
+        ensureCommandResolvable.mock.calls,
+        resolveCommandForLogs.mock.calls,
+        runSshCommand.mock.calls,
+        runChildProcess.mock.calls,
+      ]);
+      expect(sent).not.toContain("server-anthropic-key");
+      expect(sent).not.toContain("server-openai-key");
+      expect(sent).toContain("run-cursor-key");
+    });
+
+    it("keeps server provider keys in the local command check env", async () => {
+      stubServerProviderKeys();
+
+      await execute(await baseInput("run-local-env"));
+
+      expect(ensureCommandResolvable).toHaveBeenCalled();
+      const checkEnv = (ensureCommandResolvable.mock.calls[0] as unknown as [string, string, Record<string, string>])[2];
+      expect(checkEnv.ANTHROPIC_API_KEY).toBe("server-anthropic-key");
+      expect(checkEnv.CURSOR_API_KEY).toBe("run-cursor-key");
+    });
+  });
 });

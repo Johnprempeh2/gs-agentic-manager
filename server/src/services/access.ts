@@ -163,6 +163,8 @@ export function accessService(db: Db) {
         )),
         definitionIds.length === 0 ? Promise.resolve([]) : tx.select({
           userSecretDefinitionId: userSecretDeclarations.userSecretDefinitionId,
+          targetType: userSecretDeclarations.targetType,
+          targetId: userSecretDeclarations.targetId,
         }).from(userSecretDeclarations).where(and(
           eq(userSecretDeclarations.companyId, companyId),
           inArray(userSecretDeclarations.userSecretDefinitionId, definitionIds),
@@ -202,7 +204,12 @@ export function accessService(db: Db) {
           retainedSecretIds.add(binding.secretId);
         }
       }
-      const declaredDefinitions = new Set(declarationRefs.map((row) => row.userSecretDefinitionId));
+      // A declaration on a connection this sweep removes does not keep the secret.
+      const declaredDefinitions = new Set(
+        declarationRefs
+          .filter((row) => row.targetType !== "tool_connection" || !affectedConnections.has(row.targetId))
+          .map((row) => row.userSecretDefinitionId),
+      );
       for (const secret of ownedSecrets) {
         if (secret.userSecretDefinitionId && declaredDefinitions.has(secret.userSecretDefinitionId)) {
           retainedSecretIds.add(secret.id);
@@ -1136,8 +1143,8 @@ export function accessService(db: Db) {
       const now = new Date();
       if (
         existing.principalType === "user" &&
-        existing.status !== "suspended" &&
-        nextStatus === "suspended"
+        ((existing.status === "active" && nextStatus !== "active") ||
+          (existing.status !== "suspended" && nextStatus === "suspended"))
       ) {
         await sweepMemberConnectionAccess(tx, companyId, existing.principalId, now);
       }

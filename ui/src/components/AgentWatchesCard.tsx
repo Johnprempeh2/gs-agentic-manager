@@ -5,13 +5,19 @@ import { queryKeys } from "../lib/queryKeys";
 import { relativeTime } from "../lib/utils";
 import { Button } from "@/components/ui/button";
 
-const KIND_LABEL: Record<AgentWatch["kind"], string> = { page: "Web page", task: "Task", deal: "Deal" };
+const KIND_LABEL: Record<AgentWatch["kind"], string> = {
+  page: "Web page",
+  task: "Task",
+  deal: "Deal",
+  attention: "Things that need a person",
+};
 
 function watchLine(watch: AgentWatch): string {
   const target = watch.target as Record<string, unknown>;
   const parts = [KIND_LABEL[watch.kind]];
   if (watch.kind === "page" && typeof target.contains === "string") parts.push(`until it says "${target.contains}"`);
-  parts.push(`every ${watch.everyMinutes < 60 ? `${watch.everyMinutes} min` : `${Math.round(watch.everyMinutes / 60)} h`}`);
+  if (watch.kind === "attention") parts.push("as it happens");
+  else parts.push(`every ${watch.everyMinutes < 60 ? `${watch.everyMinutes} min` : `${Math.round(watch.everyMinutes / 60)} h`}`);
   if (watch.lastFiredAt) parts.push(`last changed ${relativeTime(watch.lastFiredAt)}`);
   else if (watch.lastCheckedAt) parts.push(`checked ${relativeTime(watch.lastCheckedAt)}`);
   return parts.join(" · ");

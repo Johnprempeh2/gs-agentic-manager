@@ -459,6 +459,9 @@ export async function resumeConversationForReset(db: Db, comment: typeof issueCo
   for (const publication of publications) publishActivity(publication);
 }
 
+/** Idempotency key prefix of the wake that delivers one chat message. */
+export const CONVERSATION_COMMENT_WAKE_KEY_PREFIX = "conversation-comment:";
+
 /** Serialize durable outbox delivery across API servers; the normal wake queue owns execution. */
 export async function deliverConversationComments(
   db: Db,
@@ -496,10 +499,16 @@ export async function deliverConversationComments(
           source: "on_demand",
           triggerDetail: "manual",
           reason: "issue_commented",
-          idempotencyKey: `conversation-comment:${comment.id}`,
+          idempotencyKey: `${CONVERSATION_COMMENT_WAKE_KEY_PREFIX}${comment.id}`,
           requestedByActorType: "user",
           requestedByActorId: comment.authorUserId,
-          payload: { issueId: issue.id, commentId: comment.id },
+          // A reset keeps its own turn: wake admission never merges it with
+          // other waiting messages (GRE-9244).
+          payload: {
+            issueId: issue.id,
+            commentId: comment.id,
+            ...(comment.authorUserId && isConversationReset(comment.body) ? { conversationReset: true } : {}),
+          },
           contextSnapshot: {
             issueId: issue.id,
             taskKey: issue.id,

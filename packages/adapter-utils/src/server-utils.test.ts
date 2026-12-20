@@ -167,6 +167,18 @@ describe("legacy adapter skill selection", () => {
     ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, impeccableEntry.key]);
   });
 
+  it("drops a bundled skill when a company skill has the same name", () => {
+    const bundledImpeccable = { key: "paperclipai/paperclip/impeccable", runtimeName: "impeccable" };
+    const companyImpeccable = { key: "company/company-1/impeccable", runtimeName: "impeccable--1cb0126340" };
+    const companyPaperclip = { key: "company/company-1/paperclip", runtimeName: "paperclip--abc" };
+    expect(
+      resolveLegacyPaperclipDesiredSkillNames(
+        { paperclipSkillSync: { desiredSkills: [companyImpeccable.key, companyPaperclip.key] } },
+        [operationalEntry, bundledImpeccable, companyImpeccable, companyPaperclip],
+      ),
+    ).toEqual([GSAM_OPERATIONAL_SKILL_KEY, companyImpeccable.key, companyPaperclip.key]);
+  });
+
   it("leaves the configurable resolver available for native runners", () => {
     expect(resolvePaperclipDesiredSkillNames({}, [operationalEntry])).toEqual(
       [],
@@ -2156,6 +2168,38 @@ describe("renderPaperclipWakePrompt", () => {
       "The date this task expected to hear back by has passed. Chase the person it is waiting on, or set a new expected date",
     );
     expect(prompt).toContain("say what you did in a comment.");
+  });
+
+  // GRE-8958
+  it("asks the agent of a task whose blocker was parked to look for another way first", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_parked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
+      unresolvedBlockerSummaries: [
+        { id: "blocker-1", identifier: "PAP-1015", title: "Acme contract", status: "backlog", priority: "medium" },
+      ],
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_parked");
+    expect(prompt).toContain("Look for another way first");
+    expect(prompt).toContain("/park-behind-blocker");
+    expect(prompt).toContain("- open blockers: PAP-1015 Acme contract (backlog) id blocker-1");
+  });
+
+  it("tells the agent of a task brought back from behind a parked blocker that it waits again", () => {
+    const prompt = renderPaperclipWakePrompt({
+      reason: "issue_blocker_unparked",
+      issue: { id: "issue-1", identifier: "PAP-2003", title: "Ship the Acme sync", status: "blocked" },
+      commentWindow: { requestedCount: 0, includedCount: 0, missingCount: 0 },
+      comments: [],
+      fallbackFetchNeeded: false,
+    });
+
+    expect(prompt).toContain("- reason: issue_blocker_unparked");
+    expect(prompt).toContain("this task is back in blocked and waits on it again");
   });
 
   it("tells an agent asked a question how to answer it", () => {

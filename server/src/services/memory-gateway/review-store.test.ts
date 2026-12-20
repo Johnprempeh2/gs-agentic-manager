@@ -92,38 +92,42 @@ describe("contributionConflictTerms: one shared topic alone is not a conflict (G
   for (const [topic, candidate, approved] of cases) {
     it(`does not flag a shared "${topic}" topic with nothing else`, () => {
       expect(possibleConflictTerms(candidate, approved, common)).toEqual([topic]);
-      expect(contributionConflictTerms(candidate, approved, common)).toEqual({ terms: [], byText: true });
+      expect(contributionConflictTerms(candidate, approved, common)).toEqual([]);
     });
   }
 
   it("flags one shared topic when the texts state a different value of the same kind", () => {
     const fridays = entry("Releases run on Fridays.", { topics: ["release day"] });
-    expect(contributionConflictTerms(entry("From 1 Nov, releases run on Tuesdays.", { topics: ["release day"] }), fridays, common)).toEqual({
-      terms: ["release day", "Tuesdays vs Fridays"],
-      byText: true,
-    });
+    expect(contributionConflictTerms(entry("From 1 Nov, releases run on Tuesdays.", { topics: ["release day"] }), fridays, common)).toEqual([
+      "release day",
+      "Tuesdays vs Fridays",
+    ]);
     const terms = entry("Kestrel pays in 30 days.", { topics: ["terms"] });
-    expect(contributionConflictTerms(entry("Kestrel asked for 45 days.", { topics: ["terms"] }), terms, common).terms).toEqual(["terms", "45 days vs 30 days"]);
+    expect(contributionConflictTerms(entry("Kestrel asked for 45 days.", { topics: ["terms"] }), terms, common)).toEqual(["terms", "45 days vs 30 days"]);
   });
 
-  it("still flags a shared topic with a shared entity, two shared topics or the same title (MT-10, GRE-888)", () => {
+  it("flags a shared topic with a shared entity, two shared topics or the same title when a value differs (MT-10, GRE-888)", () => {
     const r101 = entry("Alder care plan is £180/month.", { entities: ["Alder Bakery"], topics: ["care plan price"] });
-    expect(contributionConflictTerms(entry("", { entities: ["Alder Bakery"], topics: ["care plan price"] }), r101, common)).toEqual({
-      terms: ["care plan price", "alder bakery"],
-      byText: false,
-    });
-    expect(
-      contributionConflictTerms(entry("Save working rules.", { topics: ["organisation memory", "working rules"] }), entry("Agents read it.", { topics: ["working rules", "organisation memory"] }), common).terms,
-    ).toEqual(["organisation memory", "working rules"]);
-    expect(contributionConflictTerms(entry("A", { title: "Kestrel retainer", topics: ["retainer"] }), entry("B", { title: "Kestrel retainer", topics: ["retainer"] }), common).terms).toEqual([
-      "retainer",
-      "kestrel retainer",
+    expect(contributionConflictTerms(entry("Alder care plan is £150/month.", { entities: ["Alder Bakery"], topics: ["care plan price"] }), r101, common)).toEqual([
+      "care plan price",
+      "alder bakery",
+      "£150/month vs £180/month",
     ]);
+    expect(
+      contributionConflictTerms(
+        entry("Memory review runs on Mondays.", { topics: ["organisation memory", "working rules"] }),
+        entry("Memory review runs on Fridays.", { topics: ["working rules", "organisation memory"] }),
+        common,
+      ),
+    ).toEqual(["organisation memory", "working rules", "Mondays vs Fridays"]);
+    expect(
+      contributionConflictTerms(entry("Kestrel retainer is £900/month.", { title: "Kestrel retainer", topics: ["retainer"] }), entry("Kestrel retainer is £750/month.", { title: "Kestrel retainer", topics: ["retainer"] }), common),
+    ).toEqual(["retainer", "kestrel retainer", "£900/month vs £750/month"]);
   });
 
   it("still flags a wrongly tagged price by its text (MT-10c/d, GRE-934)", () => {
     const r110 = entry("Alder care plan is £180/month.", { entities: ["Alder Bakery"], topics: ["care plan pricing"] });
-    expect(contributionConflictTerms(entry("Alder care plan is £150/month.", { entities: ["Birch"], topics: ["onboarding"] }), r110, common).terms).toContain(
+    expect(contributionConflictTerms(entry("Alder care plan is £150/month.", { entities: ["Birch"], topics: ["onboarding"] }), r110, common)).toContain(
       "£150/month vs £180/month",
     );
   });
@@ -150,15 +154,77 @@ describe("contributionConflictTerms: one shared name alone is not a conflict (GR
   for (const other of approved) {
     it(`does not flag "john" alone against "${other.content.slice(0, 40)}..."`, () => {
       expect(possibleConflictTerms(direction, other, common)).toEqual(["john"]);
-      expect(contributionConflictTerms(direction, other, common)).toEqual({ terms: [], byText: true });
+      expect(contributionConflictTerms(direction, other, common)).toEqual([]);
     });
   }
 
   it("flags one shared entity when the texts state a different value of the same kind", () => {
     const terms = entry("Heron pays invoices in 30 days.", { entities: ["Heron"], topics: ["payment terms"] });
-    expect(contributionConflictTerms(entry("Heron pays invoices in 45 days.", { entities: ["Heron"] }), terms, common)).toEqual({
-      terms: ["heron", "45 days vs 30 days"],
-      byText: true,
+    expect(contributionConflictTerms(entry("Heron pays invoices in 45 days.", { entities: ["Heron"] }), terms, common)).toEqual(["heron", "45 days vs 30 days"]);
+  });
+});
+
+// GRE-9231: shapes of the flags cleared by hand on 19 Dec 2026 (GRE-9230). Each
+// pair shares two topic tags and states no contradicting value.
+describe("contributionConflictTerms: shared tags alone are not a conflict (GRE-9231)", () => {
+  const cases: Array<[string[], ReturnType<typeof entry>, ReturnType<typeof entry>]> = [
+    [
+      ["upstream-sync", "security"],
+      entry("Upstream sync on 15 Dec 2026 took the SSRF fix: an IPv6 literal with a port is now refused by the URL guard.", {
+        title: "SSRF guard refuses IPv6 literals with a port",
+        topics: ["upstream-sync", "security", "ssrf"],
+      }),
+      entry("Upstream sync on 8 Dec 2026 took the tar fix: a nested .git folder in an uploaded archive is skipped on extract.", {
+        title: "Archive extract skips nested .git folders",
+        topics: ["upstream-sync", "security", "archives"],
+      }),
+    ],
+    [
+      ["mcp", "security"],
+      entry("The agent CLI loads MCP servers only from the run's own config file, not from the user's home folder (18 Dec 2026).", {
+        title: "Agent CLI MCP loading",
+        topics: ["mcp", "security", "agent cli"],
+      }),
+      entry("Codex runs read the MCP bearer token from the launch env; argv shows only the placeholder (20 Nov 2026).", {
+        title: "Codex MCP bearer token in env",
+        topics: ["mcp", "security", "codex"],
+      }),
+    ],
+    [
+      ["flaky tests", "ci"],
+      entry("The preview test failed 3 times this week on a race between the iframe load and the first screenshot.", {
+        title: "Flaky preview test: iframe load race",
+        topics: ["flaky tests", "ci", "preview"],
+      }),
+      entry("Server tests flake when two suites share one embedded Postgres port; give each suite its own port.", {
+        title: "Flaky server tests: shared Postgres port",
+        topics: ["flaky tests", "ci", "server"],
+      }),
+    ],
+    [
+      ["sandbox", "dev:once"],
+      entry("A sandbox signs agent calls in with an agent key when GSAM_SANDBOX_AGENT_ID is set (16 Dec 2026).", {
+        title: "Sandbox agent-key auth",
+        topics: ["sandbox", "dev:once", "auth"],
+      }),
+      entry("Flint's sandbox recipe: pnpm dev:once --data-dir ./tmp/sandbox, wait 40 seconds, then seed.", {
+        title: "Flint sandbox recipe",
+        topics: ["sandbox", "dev:once", "release checks"],
+      }),
+    ],
+  ];
+
+  for (const [shared, candidate, approved] of cases) {
+    it(`does not flag "${shared.join('" and "')}" with no differing value`, () => {
+      expect(possibleConflictTerms(candidate, approved, common)).toEqual(shared);
+      expect(contributionConflictTerms(candidate, approved, common)).toEqual([]);
+      expect(contributionConflictTerms(approved, candidate, common)).toEqual([]);
     });
+  }
+
+  it("still flags shared tags when the texts state a different value of the same kind", () => {
+    const approved = entry("MCP bearer tokens for agent runs expire after 24 hours.", { title: "MCP token lifetime", topics: ["mcp", "security"] });
+    const candidate = entry("MCP bearer tokens for agent runs now expire after 12 hours.", { title: "MCP token lifetime", topics: ["mcp", "security"] });
+    expect(contributionConflictTerms(candidate, approved, common)).toEqual(["mcp", "security", "mcp token lifetime", "12 hours vs 24 hours"]);
   });
 });

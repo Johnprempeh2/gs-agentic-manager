@@ -43,10 +43,15 @@ vi.mock("../AttentionInteractionResolver", () => ({
     <div data-testid="inline-question" data-embedded={embedded ? "true" : "false"}>{interactionId}</div>
   ),
 }));
+// The answer pop-up has its own tests; here it only has to open.
+vi.mock("./QuestionAnswerDialog", () => ({
+  QuestionAnswerDialog: ({ open, interactionId }: { open: boolean; interactionId: string }) =>
+    open ? <div data-testid="answer-dialog">{interactionId}</div> : null,
+}));
 vi.mock("../MarkdownBody", () => ({ MarkdownBody: ({ children }: { children: string }) => <div>{children}</div> }));
 vi.mock("../DecisionResolver", () => ({ DecisionResolver: () => <div data-testid="inline-decision" /> }));
 
-import { DecisionFeedCard, decisionKindLabel, visibleCardActions } from "./DecisionFeedCard";
+import { DecisionFeedCard, compactMainAction, decisionKindLabel, visibleCardActions } from "./DecisionFeedCard";
 
 /** A confirmation: the feed files it under "question" (GRE-360). */
 function confirmationCard(): DecisionCard {
@@ -227,11 +232,28 @@ describe("DecisionFeedCard rendering per kind", () => {
     expect(chips).toEqual(["Stopped", "Stopped with an error", "Connection"]);
   });
 
-  it("answers a question in place, without the Answer link", () => {
+  it("opens the answer pop-up from the card's Answer button, not the Answer link (GRE-8805)", async () => {
     render(questionCard());
-    expect(container.querySelector("[data-testid='inline-question']")?.textContent).toBe("int-1");
-    expect(hasButton("Answer")).toBe(false);
+    expect(container.querySelector("[data-testid='inline-question']")).toBeNull();
+    expect(container.querySelector("a[href='/issues/GRE-44#interaction-int-1']")).toBeNull();
     expect(container.querySelector("a[href='/issues/GRE-44']")).not.toBeNull();
+    expect(container.querySelector("[data-testid='answer-dialog']")).toBeNull();
+    await click(button("Answer"));
+    expect(container.querySelector("[data-testid='answer-dialog']")?.textContent).toBe("int-1");
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("counts the questions on the Answer button when there are several", () => {
+    const card = questionCard();
+    card.questions = [
+      { prompt: "Which month?", options: [] },
+      { prompt: "Which market?", options: [] },
+    ];
+    render(card);
+    const launcher = container.querySelector("[data-question-launcher]")!;
+    expect([...launcher.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["Which month?", "Which market?"]);
+    expect(hasButton("Answer 2 questions")).toBe(true);
   });
 
   it("labels a confirmation Confirmation, once, and embeds its answer without a second header", () => {
@@ -266,7 +288,7 @@ describe("DecisionFeedCard rendering per kind", () => {
     expect(hasButton("Not now")).toBe(true);
     const options = container.querySelector("[data-card-options]")!;
     expect(options.getAttribute("aria-label")).toBe("Other options");
-    const question = container.querySelector("[data-testid='inline-question']")!;
+    const question = container.querySelector("[data-question-launcher]")!;
     expect(question.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await click(button("Cancel the task"));
     await click(button("Yes, cancel the task"));
@@ -650,11 +672,37 @@ describe("compact card on the phone Desk (GRE-1918)", () => {
     expect(container.querySelector("[data-decision-compact]")).not.toBeNull();
   });
 
-  it("makes Answer the main action when the card is answered in place", async () => {
+  it("makes Answer the main action of a question and opens the answer pop-up (GRE-8805)", async () => {
     render(questionCard("int-9", "issue-9", "GRE-9"), { compact: true });
-    expect(container.querySelector("[data-testid='inline-question']")).toBeNull();
+    expect(container.querySelector("[data-testid='answer-dialog']")).toBeNull();
     await click(button("Answer"));
-    expect(container.querySelector("[data-testid='inline-question']")).not.toBeNull();
+    expect(container.querySelector("[data-testid='answer-dialog']")?.textContent).toBe("int-9");
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("opens the answer pop-up when the question card itself is tapped (GRE-8805)", async () => {
+    render(questionCard("int-9", "issue-9", "GRE-9"), { compact: true });
+    await click(container.querySelector("[data-decision-reason]") as HTMLElement);
+    expect(container.querySelector("[data-testid='answer-dialog']")?.textContent).toBe("int-9");
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("never makes Cancel or Not now a question card's quick action, even when recommended (GRE-8805)", () => {
+    const card = questionCard("int-9", "issue-9", "GRE-9");
+    card.actions = card.actions.map((action) => ({ ...action, recommended: action.id === "cancel_task" || action.id === "not_now" }));
+    expect(compactMainAction(card)).toBeNull();
+    render(card, { compact: true });
+    expect(hasButton("Cancel the task")).toBe(false);
+    expect(hasButton("Not now")).toBe(false);
+    expect(hasButton("Answer")).toBe(true);
+  });
+
+  it("never makes Cancel the quick action of any card", () => {
+    const card = blockedCard();
+    card.actions = card.actions.map((action) => ({ ...action, recommended: action.id === "cancel_task" }));
+    expect(compactMainAction(card)?.id).not.toBe("cancel_task");
   });
 });
 

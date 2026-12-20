@@ -30,7 +30,7 @@ Everything is in one folder, `<root>`:
 | `instances/default/db/` | its own embedded database, on its own port |
 | `instances/default/data/backups/` | its own backups (hourly, kept 30 days) |
 | `instances/default/data/storage/`, `secrets/`, `logs/` | files, secrets key, logs |
-| `server.log`, `server.pid` | the running server |
+| `server.log`, `server.pid` | the running server. `server.log` is mode 0600; on start, a log over 50 MB moves to `server.log.1` (3 old logs are kept). `status` shows its size (GRE-9025) |
 
 The server gets a clean environment: nothing from your shell (agent tokens,
 `DATABASE_URL`, `GSAM_HOME`) reaches it. It does keep your `HOME`, `PATH` and

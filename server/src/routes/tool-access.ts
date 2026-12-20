@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { Db } from "@greatstone/db";
 import { agents, companies, connectionGrants, issueThreadInteractions, toolConnectionInstalls } from "@greatstone/db";
 import { and, eq, or } from "drizzle-orm";
@@ -54,7 +54,9 @@ import {
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { getActorInfo, assertBoard, assertCompanyAccess, assertInstanceAdmin, getAccessibleResource, hasCompanyAccess } from "./authz.js";
-import { badRequest, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
+import { badRequest, forbidden, HttpError, notFound, tooManyRequests, unprocessable } from "../errors.js";
+import { createInviteRateLimiter, type InviteRateLimiter } from "../services/invite-rate-limit.js";
+import { buildStandaloneHtmlContentSecurityPolicy } from "../ui-content-security-policy.js";
 import { accessService, logActivity, toolAccessPolicyService, toolAccessService, vercelConnectIntegrationStatus } from "../services/index.js";
 import { ToolGatewayHttpError, type ToolGatewayService } from "../services/tool-gateway.js";
 import { RailwayError } from "../services/railway.js";
@@ -93,6 +95,8 @@ const COMPANY_INSTALL_DENIAL_REASON =
   "Only someone who can configure this connection can choose this.";
 const ORGANIZATION_GRANT_DENIAL_REASON =
   "Only a company owner, administrator, or connection manager can share this credential with the organization.";
+const SHARED_CONNECTION_ENABLE_DENIAL_REASON =
+  "Only a company owner, administrator, or connection manager can turn on a connection shared with the organization. Save it as a draft and ask a manager to turn it on.";
 type Heartbeat = ReturnType<typeof heartbeatService>;
 
 /** Allowlist (e.g. Google Sheets allowed spreadsheet ids) lives in connection config. */
@@ -246,6 +250,7 @@ export function toolAccessRoutes(
     vercelConnectClient?: VercelConnectClient | null;
     paperclipCloudConnector?: PaperclipCloudConnector | null;
     connectionIntentHeartbeat?: Pick<Heartbeat, "wakeup">;
+    oauthCallbackRateLimiter?: InviteRateLimiter;
   } = {},
 ) {
   const router = Router();
@@ -253,6 +258,43 @@ export function toolAccessRoutes(
   const policySvc = toolAccessPolicyService(db);
   const connectionIntents = connectionIntentService(db);
   router.use(delegatedToolConnectionRoutes(db, svc));
+
+  // OAuth callbacks are per-IP rate limited and their HTML pages carry a
+  // hashed-script CSP and cannot be framed (upstream paperclip #25881).
+  const oauthCallbackRateLimiter =
+    options.oauthCallbackRateLimiter ?? createInviteRateLimiter({ maxRequests: 30 });
+  const limitOAuthCallback: RequestHandler = (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    const result = oauthCallbackRateLimiter.consume(
+      req.ip || req.socket?.remoteAddress || "unknown",
+    );
+    res.setHeader("X-RateLimit-Limit", String(result.limit));
+    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      next(
+        tooManyRequests("Too many OAuth callback requests", {
+          retryAfterSeconds: result.retryAfterSeconds,
+        }),
+      );
+      return;
+    }
+    next();
+  };
+
+  function sendHardenedOAuthHtml(res: Response, html: string) {
+    res
+      .set("Content-Security-Policy", buildStandaloneHtmlContentSecurityPolicy(html))
+      .set("X-Frame-Options", "DENY")
+      .set("X-Content-Type-Options", "nosniff")
+      .set("Referrer-Policy", "no-referrer")
+      .set("Cache-Control", "no-store")
+      .type("html")
+      .send(html);
+  }
 
   async function isConnectionIntent(interactionId: string | null | undefined) {
     if (!interactionId) return false;
@@ -323,7 +365,7 @@ export function toolAccessRoutes(
       openerOrigin?: string | null;
     },
   ) {
-    res.type("html").send(connectionIntentOAuthOutcomeHtml(input));
+    sendHardenedOAuthHtml(res, connectionIntentOAuthOutcomeHtml(input));
   }
 
   function configuredPublicBaseUrl() {
@@ -457,6 +499,34 @@ export function toolAccessRoutes(
     } catch {
       return null;
     }
+  }
+
+  /** Keep `returnTo` on the browser's own origin; anything else falls back to it. */
+  function sanitizeOAuthReturnTo(req: Request, rawReturnTo: unknown): string | undefined {
+    const browserOrigin = oauthBrowserOrigin(req);
+    if (typeof rawReturnTo !== "string") return browserOrigin ?? undefined;
+    const trimmed = rawReturnTo.trim();
+    if (!trimmed || trimmed.length > 2_048 || !browserOrigin) return browserOrigin ?? undefined;
+    if (
+      trimmed.startsWith("//")
+      || trimmed.includes("\\")
+      || (!trimmed.startsWith("/") && !/^https?:\/\//i.test(trimmed))
+    ) {
+      return browserOrigin;
+    }
+    try {
+      const parsed = new URL(trimmed, browserOrigin);
+      if (
+        parsed.origin === browserOrigin
+        && !parsed.username
+        && !parsed.password
+      ) {
+        return parsed.toString();
+      }
+    } catch {
+      return browserOrigin;
+    }
+    return browserOrigin;
   }
 
   async function oauthAppPath(
@@ -794,7 +864,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       runId: req.actor.runId,
       subjectUserId: req.body.subjectUserId,
       scopes: req.body.scopes,
-      returnTo: req.body.returnTo,
+      returnTo: sanitizeOAuthReturnTo(req, req.body.returnTo),
       redirectUri: oauthRedirectUri(req),
     });
     res.json({ url: result.authorizationUrl, ...(result.handoff ? { handoff: result.handoff } : {}) });
@@ -826,6 +896,44 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   function assertToolAppMutationAccess(req: Request, companyId: string) {
     activeToolMembership(req, companyId);
+  }
+
+  // GRE-7178: any active member may draft a connection, but turning one on
+  // for the whole organization is a manager action, as on /apps/connect.
+  async function assertCanTurnOnSharedConnection(req: Request, companyId: string) {
+    if (await isToolConnectionManagerQuiet(req, companyId)) return;
+    throw forbidden(SHARED_CONNECTION_ENABLE_DENIAL_REASON);
+  }
+
+  async function hasOrganizationGrant(connection: { id: string; companyId: string }) {
+    const [grant] = await db
+      .select({ id: connectionGrants.id })
+      .from(connectionGrants)
+      .where(and(
+        eq(connectionGrants.companyId, connection.companyId),
+        eq(connectionGrants.connectionId, connection.id),
+        eq(connectionGrants.kind, "organization"),
+      ))
+      .limit(1);
+    return Boolean(grant);
+  }
+
+  // Reconnect and shared OAuth completion set the connection active and
+  // enabled, so they are a way to turn on an off shared connection too.
+  async function assertCanTurnOnExistingConnection(
+    req: Request,
+    connection: { id: string; companyId: string; enabled: boolean; status?: string },
+  ) {
+    if (connection.enabled && connection.status === "active") return;
+    if (!await hasOrganizationGrant(connection)) return;
+    await assertCanTurnOnSharedConnection(req, connection.companyId);
+  }
+
+  // Profiles and policies decide which tools every agent may call.
+  async function assertToolPolicyWriteAccess(req: Request, companyId: string) {
+    const membership = activeToolMembership(req, companyId);
+    if (!membership || membership.membershipRole === "owner" || membership.membershipRole === "admin") return;
+    await assertToolsAdmin(req, companyId);
   }
 
   router.get("/companies/:companyId/tools/gallery", async (req, res) => {
@@ -992,7 +1100,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         actor: getActorInfo(req),
         subjectUserId: req.body.subjectUserId,
         scopes: req.body.scopes,
-        returnTo: req.body.returnTo,
+        returnTo: sanitizeOAuthReturnTo(req, req.body.returnTo),
       });
       res.json({ url: result.authorizationUrl, ...(result.handoff ? { handoff: result.handoff } : {}) });
     },
@@ -1014,6 +1122,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       activeToolMembership(req, existing.companyId);
     } else {
       await assertToolConnectionConfigureAccess(req, existing);
+      await assertCanTurnOnExistingConnection(req, existing);
     }
     const result = await svc.startOAuth(existing.companyId, existing.id, {
       redirectUri: oauthRedirectUri(req),
@@ -1066,7 +1175,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     res.status(201).json(status);
   });
 
-  router.get("/tools/oauth/cloud-connector/enrollment-callback", async (req, res) => {
+  router.get("/tools/oauth/cloud-connector/enrollment-callback", limitOAuthCallback, async (req, res) => {
     assertInstanceAdmin(req);
     const enrollmentId = typeof req.query.enrollment_id === "string" ? req.query.enrollment_id : "";
     const approvalCode = typeof req.query.approval_code === "string" ? req.query.approval_code : "";
@@ -1119,9 +1228,11 @@ function connectorEnrollmentPrincipal(req: Request): string {
           eq(issueThreadInteractions.addresseeUserId, req.actor.userId ?? ""),
           eq(issueThreadInteractions.kind, "connection_intent"),
         )).limit(1) : [];
-      res.type("html").send(cloudConnectorEnrollmentOutcomeHtml(company.issuePrefix, returnTo, interaction?.issueId));
+      sendHardenedOAuthHtml(res, cloudConnectorEnrollmentOutcomeHtml(company.issuePrefix, returnTo, interaction?.issueId));
       return;
     }
+    res.set("Cache-Control", "no-store");
+    res.set("Referrer-Policy", "no-referrer");
     res.redirect(303, cloudConnectorEnrollmentReturnPath(company.issuePrefix, returnTo));
   });
 
@@ -1237,10 +1348,10 @@ function connectorEnrollmentPrincipal(req: Request): string {
       ));
     }
   };
-  router.get("/tools/oauth/cloud-connector/callback", handlePaperclipCloudConnectorCallback);
-  router.get("/tools/oauth/paperclip-id/callback", handlePaperclipCloudConnectorCallback);
+  router.get("/tools/oauth/cloud-connector/callback", limitOAuthCallback, handlePaperclipCloudConnectorCallback);
+  router.get("/tools/oauth/paperclip-id/callback", limitOAuthCallback, handlePaperclipCloudConnectorCallback);
 
-  router.get("/tools/vercel-connect/callback", async (req, res) => {
+  router.get("/tools/vercel-connect/callback", limitOAuthCallback, async (req, res) => {
     assertBoard(req);
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const error = typeof req.query.error === "string" ? req.query.error : null;
@@ -1334,7 +1445,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     }
   });
 
-  router.get("/tools/oauth/callback", async (req, res) => {
+  router.get("/tools/oauth/callback", limitOAuthCallback, async (req, res) => {
     assertBoard(req);
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const code = typeof req.query.code === "string" ? req.query.code : null;
@@ -1493,6 +1604,8 @@ function connectorEnrollmentPrincipal(req: Request): string {
     const companyId = req.params.companyId as string;
     const existing = await svc.getConnection(req.params.connectionId as string, companyId);
     await assertToolConnectionConfigureAccess(req, existing);
+    // Finish sets the connection active and enabled.
+    await assertCanTurnOnExistingConnection(req, existing);
     const result = await svc.finishGalleryAppConnection(companyId, existing.id, req.body, getActorInfo(req));
     await logActivity(db, {
       companyId,
@@ -1548,6 +1661,10 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/companies/:companyId/tools/examples/:id/install", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertToolAppMutationAccess(req, companyId);
+    // Install makes an active connection with an organization grant and binds
+    // its profile to the whole company.
+    await assertCanTurnOnSharedConnection(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const result = await svc.installExample(companyId, req.params.id as string, getActorInfo(req));
     await logActivity(db, {
       companyId,
@@ -1678,6 +1795,11 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/companies/:companyId/tools/connections", validate(createToolConnectionSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertToolAppMutationAccess(req, companyId);
+    // The service always adds an organization grant, so a connection created
+    // on is live for the whole company at once.
+    if (req.body.enabled === true || req.body.status === "active") {
+      await assertCanTurnOnSharedConnection(req, companyId);
+    }
     try {
       const connection = await svc.createConnection(companyId, req.body, getActorInfo(req));
       await logActivity(db, {
@@ -2118,6 +2240,11 @@ function connectorEnrollmentPrincipal(req: Request): string {
     const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
     if (!existing) return;
     await assertToolConnectionConfigureAccess(req, existing);
+    const turnsOn = (req.body.enabled === true && !existing.enabled)
+      || (req.body.status === "active" && existing.status !== "active");
+    if (turnsOn && await hasOrganizationGrant(existing)) {
+      await assertCanTurnOnSharedConnection(req, existing.companyId);
+    }
     const connection = await svc.updateConnection(existing.id, req.body);
     const lifecycleChanges = classifyConnectionUpdate(
       { enabled: existing.enabled, config: existing.config },
@@ -2235,6 +2362,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
       if (!existing) return;
       await assertToolConnectionConfigureAccess(req, existing);
+      await assertCanTurnOnExistingConnection(req, existing);
       const result = await svc.reconnectGalleryApp(
         existing.id,
         existing.companyId,
@@ -2307,7 +2435,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/profiles", validate(createToolProfileWithEntriesSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const profile = await svc.createProfile(companyId, req.body);
       await logActivity(db, {
@@ -2335,7 +2463,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.patch("/tool-profiles/:profileId", validate(updateToolProfileWithEntriesSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     try {
       const profile = await svc.updateProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2356,7 +2484,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/duplicate", validate(duplicateToolProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     try {
       const profile = await svc.duplicateProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2382,7 +2510,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.delete("/tool-profiles/:profileId", validate(deleteToolProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const result = await svc.deleteProfile(existing.id, req.body);
     await logActivity(db, {
       companyId: existing.companyId,
@@ -2404,7 +2532,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/new-tools/review", validate(reviewToolProfileNewToolsSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const result = await svc.reviewProfileNewTools(existing.id, req.body, getActorInfo(req));
     await logActivity(db, {
       companyId: existing.companyId,
@@ -2425,7 +2553,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.post("/tool-profiles/:profileId/entries", validate(createToolProfileEntryForProfileSchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfile(req.params.profileId as string), "Tool profile not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.addProfileEntry(existing.id, req.body);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2442,7 +2570,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.patch("/tool-profile-entries/:entryId", validate(updateToolProfileEntrySchema), async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfileEntry(req.params.entryId as string), "Tool profile entry not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.updateProfileEntry(existing.id, req.body);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2459,7 +2587,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   router.delete("/tool-profile-entries/:entryId", async (req, res) => {
     const existing = await getAccessibleResource(req, res, svc.getProfileEntry(req.params.entryId as string), "Tool profile entry not found");
     if (!existing) return;
-    assertToolAppMutationAccess(req, existing.companyId);
+    await assertToolPolicyWriteAccess(req, existing.companyId);
     const entry = await svc.deleteProfileEntry(existing.id);
     await logActivity(db, {
       companyId: entry.companyId,
@@ -2478,7 +2606,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     validate(createToolProfileBindingForProfileSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
-      assertToolAppMutationAccess(req, companyId);
+      await assertToolPolicyWriteAccess(req, companyId);
       const existing = await svc.getProfile(req.params.profileId as string, companyId);
       try {
         const binding = await svc.bindProfile(existing.id, req.body, getActorInfo(req));
@@ -2503,7 +2631,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
     validate(unbindToolProfileBindingSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
-      assertToolAppMutationAccess(req, companyId);
+      await assertToolPolicyWriteAccess(req, companyId);
       const existing = await svc.getProfile(req.params.profileId as string, companyId);
       const result = await svc.unbindProfile(existing.id, req.body);
       await logActivity(db, {
@@ -2569,7 +2697,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   // capability -> riskLevel, app -> applicationId, actions -> toolNames.
   router.post("/companies/:companyId/tools/policies/reorder", validate(reorderToolPoliciesSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const policies = await policySvc.reorderPolicies(companyId, req.body);
     await logActivity(db, {
       companyId,
@@ -2588,7 +2716,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/policies", validate(createToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.createPolicy(companyId, req.body, { userId: req.actor.userId ?? null });
       await logActivity(db, {
@@ -2608,7 +2736,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.post("/companies/:companyId/tools/policies/:policyId/duplicate", validate(duplicateToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.duplicatePolicy({
         companyId,
@@ -2638,7 +2766,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.patch("/companies/:companyId/tools/policies/:policyId", validate(updateToolPolicySchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     try {
       const policy = await policySvc.updatePolicy({
         companyId,
@@ -2662,7 +2790,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
 
   router.delete("/companies/:companyId/tools/policies/:policyId", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertToolAppMutationAccess(req, companyId);
+    await assertToolPolicyWriteAccess(req, companyId);
     const policy = await policySvc.deletePolicy({
       companyId,
       policyId: req.params.policyId as string,
