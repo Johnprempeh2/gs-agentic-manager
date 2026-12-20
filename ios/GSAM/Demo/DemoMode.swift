@@ -16,6 +16,7 @@ import UserNotifications
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `chat` opens Everest's chat; add `-GSAMDraft "text"` to start with it typed.
 /// `chatqueued` opens Mica's chat with John's message queued for 2 min and "Ask Everest instead"; `chatstarting` has its run starting.
+/// `chatsteer` opens Everest's chat while it drafts a deck; John's second message joins the current reply.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
@@ -54,7 +55,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -82,6 +83,8 @@ struct DemoMode {
     nonisolated(unsafe) static var showsChatPresence = false
     /// The chat opens with this typed in the composer (`-GSAMDraft "…"`), once.
     nonisolated(unsafe) static var chatDraft: String?
+    /// The chat sends this once its agent is on a reply (`chatsteer`), once.
+    nonisolated(unsafe) static var chatSteerSend: String?
     /// The chat opens with Find showing these words (`chatfind`, `chatfindolder`).
     nonisolated(unsafe) static var chatFind: String?
     /// Tasks opens the New task sheet.
@@ -181,7 +184,8 @@ struct DemoMode {
     func makeStore() -> SessionStore {
         Self.opensFirstChat = screen == .chat || screen == .outbox || screen == .catchup || screen == .smartReplies
         Self.opensNewMessage = screen == .newmessage
-        Self.opensAgentChat = DemoReplyStatus.covers(screen) ? "ag2" : DemoChatFind.covers(screen) ? "ag1" : nil
+        Self.opensAgentChat = DemoReplyStatus.covers(screen) ? "ag2" : DemoChatFind.covers(screen) || DemoChatSteer.covers(screen) ? "ag1" : nil
+        Self.chatSteerSend = DemoChatSteer.covers(screen) ? DemoChatSteer.followUp : nil
         Self.chatFind = DemoChatFind.term(screen)
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
@@ -338,6 +342,9 @@ struct DemoTransport: HTTPTransport {
         if let data = DemoChatFind.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", body: request.httpBody) {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoReplyStatus.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -408,7 +415,7 @@ struct DemoTransport: HTTPTransport {
             body = extra
         } else if path.hasSuffix("/agents") {
             // In the chat, Everest is at work, so the header names its task.
-            body = screen == .chat ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
+            body = screen == .chat || screen == .chatsteer ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
         } else if path.hasSuffix("/chats") {
             body = blank ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
