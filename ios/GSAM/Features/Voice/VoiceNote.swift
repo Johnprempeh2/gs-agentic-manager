@@ -5,34 +5,137 @@ import SwiftUI
 
 // MARK: Playing
 
+/// What a voice reads from a message: no Markdown, links or code, with a
+/// pause after each line, in pieces the server's read-aloud takes quickly.
+enum SpokenText {
+    /// Well under the server's 4,000 spoken characters a request
+    /// (MAX_READ_ALOUD_CHARS), so each piece comes back in seconds.
+    static let chunkLimit = 1_500
+
+    static func clean(_ text: String) -> String {
+        var text = text
+        text = text.replacing(/```[\s\S]*?```/, with: " ")
+        text = text.replacing(/`([^`]*)`/) { String($0.1) }
+        text = text.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) }
+        text = text.replacing(/(?:https?|gsam):\/\/\S+/, with: "")
+        text = text.replacing(/\(\s*\)/, with: "")
+        text = text.replacing("🎤", with: "")
+        let lines = text.split(whereSeparator: \.isNewline).compactMap { raw -> String? in
+            var line = String(raw).trimmingCharacters(in: .whitespaces)
+            // A table's rule row says nothing.
+            if line.hasPrefix("|"), line.allSatisfy({ "|-: ".contains($0) }) { return nil }
+            line = line.replacing(/^(?:#{1,6}|>|[-*•+])\s+/, with: "")
+            line = line.replacing(/[*_~#|>]+/, with: " ")
+                .replacing(/\s+/, with: " ")
+                .trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { return nil }
+            // Each line ends in a stop, so a list is read with pauses.
+            return line.last.map { ".!?:;,".contains($0) } == true ? line : line + "."
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// The cleaned text in pieces of at most `limit` characters, cut at
+    /// sentence ends (at spaces inside a very long sentence).
+    static func chunks(_ text: String, limit: Int = chunkLimit) -> [String] {
+        let spoken = clean(text)
+        var chunks: [String] = []
+        var current = ""
+        func push() {
+            let piece = current.trimmingCharacters(in: .whitespaces)
+            if !piece.isEmpty { chunks.append(piece) }
+            current = ""
+        }
+        for match in spoken.matches(of: /[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/) {
+            let sentence = String(match.output)
+            if current.count + sentence.count > limit { push() }
+            if sentence.count > limit {
+                for word in sentence.split(separator: " ") {
+                    if current.count + word.count + 1 > limit { push() }
+                    current += word + " "
+                }
+            } else {
+                current += sentence
+            }
+        }
+        push()
+        return chunks
+    }
+}
+
 /// Plays one voice note. Downloads it with the app's sign-in on first show,
-/// so the length is known before it plays.
+/// so the length is known before it plays. When the recording will not load
+/// or decode, the message's words are read aloud by the server instead, in
+/// pieces played one after another (GRE-9362).
 @MainActor
 @Observable
 final class VoiceNotePlayer: NSObject, AVAudioPlayerDelegate {
-    private(set) var duration: TimeInterval?
-    private(set) var isPlaying = false
-    private(set) var failed = false
-    @ObservationIgnored private var player: AVAudioPlayer?
-    /// One note plays at a time, as in Messages.
-    @ObservationIgnored private static weak var current: VoiceNotePlayer?
-
-    var progress: Double {
-        guard let player, player.duration > 0 else { return 0 }
-        return player.currentTime / player.duration
+    struct Source: Equatable {
+        var path: String
+        /// The words, read aloud when the recording cannot play.
+        var text: String
+        var companyId: String?
     }
 
-    var elapsed: TimeInterval { player?.currentTime ?? 0 }
+    /// Nil until known; the sum of every piece when read aloud.
+    private(set) var duration: TimeInterval?
+    private(set) var isPlaying = false
+    private(set) var isLoading = false
+    /// Neither the recording nor the read-aloud would play: "Couldn't play · Retry".
+    private(set) var failed = false
+    /// The recording would not load, so play reads the words instead.
+    private(set) var readsAloud = false
+    /// The piece playing now.
+    private(set) var clip = 0
+    @ObservationIgnored private var clips: [AVAudioPlayer] = []
+    @ObservationIgnored private var source: Source?
+    /// One note plays at a time, as in Messages.
+    @ObservationIgnored private static weak var current: VoiceNotePlayer?
+    /// A long note is several megabytes: give a slow connection time.
+    static let downloadTimeout: TimeInterval = 120
 
-    func load(path: String, client: GSAMClient) async {
-        guard player == nil, !failed else { return }
+    var clipDurations: [TimeInterval] { clips.map(\.duration) }
+    var canPlay: Bool { !isLoading && (!clips.isEmpty || readsAloud) }
+
+    var elapsed: TimeInterval {
+        guard clips.indices.contains(clip) else { return 0 }
+        return clips[..<clip].reduce(0) { $0 + $1.duration } + clips[clip].currentTime
+    }
+
+    var progress: Double {
+        guard let duration, duration > 0 else { return 0 }
+        return min(1, elapsed / duration)
+    }
+
+    func load(_ source: Source, client: GSAMClient) async {
+        guard clips.isEmpty, !readsAloud, !failed, !isLoading else { return }
+        self.source = source
+        isLoading = true
+        defer { isLoading = false }
         do {
-            let data = try await client.imageData(path: path)
-            let player = try AVAudioPlayer(data: data)
-            player.delegate = self
-            player.prepareToPlay()
-            self.player = player
-            duration = player.duration
+            let data = try await client.imageData(path: source.path, timeout: Self.downloadTimeout)
+            use([try AVAudioPlayer(data: data)])
+        } catch is CancellationError {
+            return
+        } catch {
+            let speakable = source.companyId != nil && !SpokenText.clean(source.text).isEmpty
+            if speakable { readsAloud = true } else { failed = true }
+        }
+    }
+
+    /// Fetches the read-aloud, piece by piece in order.
+    func speak(client: GSAMClient) async {
+        guard let source, let companyId = source.companyId, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            // ponytail: fetched one after another before playing, so the total length is known; stream them if the wait bites.
+            var players: [AVAudioPlayer] = []
+            for piece in SpokenText.chunks(source.text) {
+                players.append(try AVAudioPlayer(data: try await client.speech(companyId: companyId, text: piece).audio))
+            }
+            guard !players.isEmpty else { throw GSAMError.unreadableResponse }
+            use(players)
         } catch is CancellationError {
             return
         } catch {
@@ -40,55 +143,110 @@ final class VoiceNotePlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func toggle() {
-        guard let player else { return }
-        if player.isPlaying {
-            player.pause()
+    func toggle(client: GSAMClient?) {
+        if isPlaying {
+            clips[clip].pause()
             isPlaying = false
-            return
+        } else if !clips.isEmpty {
+            play()
+        } else if readsAloud, let client {
+            Task {
+                await speak(client: client)
+                if !clips.isEmpty { play() }
+            }
         }
+    }
+
+    /// "Retry": the recording again, or the read-aloud again and play it.
+    func retry(client: GSAMClient) async {
+        guard failed, let source else { return }
+        failed = false
+        if readsAloud {
+            await speak(client: client)
+            if !clips.isEmpty { play() }
+        } else {
+            await load(source, client: client)
+        }
+    }
+
+    func play() {
+        guard clips.indices.contains(clip) else { return }
         if Self.current !== self { Self.current?.stop() }
         Self.current = self
         // Plays out loud in silent mode, as a voice message should.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
-        isPlaying = player.play()
+        isPlaying = clips[clip].play()
     }
 
     func stop() {
-        player?.stop()
-        player?.currentTime = 0
+        for player in clips {
+            player.stop()
+            player.currentTime = 0
+        }
+        clip = 0
         isPlaying = false
     }
 
+    /// A piece ended: the next one starts, or the note is over.
+    func clipFinished() {
+        guard isPlaying else { return }
+        if clip + 1 < clips.count {
+            clip += 1
+            isPlaying = clips[clip].play()
+        } else {
+            stop()
+        }
+    }
+
+    private func use(_ players: [AVAudioPlayer]) {
+        for player in players {
+            player.delegate = self
+            player.prepareToPlay()
+        }
+        clips = players
+        clip = 0
+        duration = players.reduce(0) { $0 + $1.duration }
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.stop() }
+        Task { @MainActor in self.clipFinished() }
     }
 }
 
 /// Play, a waveform that fills as it plays, and the length. Sits at the top
-/// of a message bubble; the bubble's text is the transcript.
+/// of a message bubble; the bubble's text is the transcript. A failure shows
+/// under the bubble (MessageBubble), never over the words.
 struct VoiceNoteRow: View {
     let attachment: ChatAttachment
     let fromMe: Bool
+    let player: VoiceNotePlayer
+    /// The words to read aloud if the recording cannot play.
+    var text = ""
+    var companyId: String?
     @Environment(\.gsamClient) private var client
-    @State private var player = VoiceNotePlayer()
 
     private var ink: Color { fromMe ? GS.bubbleOutText : GS.foreground }
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(fromMe ? GS.bubbleOut : GS.primaryForeground)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(fromMe ? GS.bubbleOutText : GS.primary))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            Button { player.toggle(client: client) } label: {
+                Group {
+                    if player.isLoading {
+                        ProgressView().tint(fromMe ? GS.bubbleOut : GS.primaryForeground)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(fromMe ? GS.bubbleOut : GS.primaryForeground)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(fromMe ? GS.bubbleOutText : GS.primary))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(player.duration == nil)
+            .disabled(!player.canPlay && !player.isPlaying)
             .accessibilityLabel(player.isPlaying ? "Pause voice note" : "Play voice note")
 
             TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying)) { _ in
@@ -104,23 +262,16 @@ struct VoiceNoteRow: View {
             .accessibilityHidden(true)
         }
         .frame(minWidth: 200)
-        .overlay(alignment: .bottomLeading) {
-            if player.failed {
-                Text("Could not load the recording")
-                    .font(GS.font(.caption2))
-                    .foregroundStyle(GS.destructive)
-                    .offset(y: 14)
-            }
-        }
         .task(id: attachment.id) {
             guard let client else { return }
-            await player.load(path: attachment.contentPath, client: client)
+            await player.load(.init(path: attachment.contentPath, text: text, companyId: companyId), client: client)
         }
         .onDisappear { player.stop() }
     }
 
+    /// "1:05"; a dash until the length is known.
     static func clock(_ seconds: TimeInterval?) -> String {
-        guard let seconds, seconds.isFinite else { return "–:––" }
+        guard let seconds, seconds.isFinite else { return "—" }
         let total = Int(seconds.rounded())
         return "\(total / 60):" + String(format: "%02d", total % 60)
     }

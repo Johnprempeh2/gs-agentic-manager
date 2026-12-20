@@ -315,7 +315,8 @@ struct ChatView: View {
             steerNote: message.steer.map { (ChatSteer.label($0, agent: agentName), ChatSteer.symbol($0)) },
             onRetry: { Task { await model.retry(message) } },
             onSendNow: { Task { await model.sendNow() } },
-            onDelete: { model.deleteQueued(message) }
+            onDelete: { model.deleteQueued(message) },
+            companyId: model.conversation.company.id
         )
         .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
         .id(message.id)
@@ -667,6 +668,11 @@ struct MessageBubble: View {
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
+    /// The chat's company, for reading a voice note's words aloud.
+    var companyId: String? = nil
+    /// Plays the voice note, when there is one; here so a failure shows under the bubble.
+    @State var voice = VoiceNotePlayer()
+    @Environment(\.gsamClient) private var client
     @State private var pulses = false
     /// A reply's full height, so a long one folds (ChatLayout.folds).
     @State private var fullHeight: CGFloat = 0
@@ -729,6 +735,9 @@ struct MessageBubble: View {
                 }
                 .accessibilityHint(reason)
             }
+            if message.voiceNote != nil, voice.failed {
+                voiceFailure
+            }
         }
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .onChange(of: opensFold, initial: true) { _, opens in if opens { expanded = true } }
@@ -741,6 +750,31 @@ struct MessageBubble: View {
                 withAnimation(.snappy(duration: 0.3)) { pulses = false }
             }
         }
+    }
+
+    /// Under the bubble, in its own row: the words above stay clear.
+    private var voiceFailure: some View {
+        Button {
+            guard let client else { return }
+            Task { await voice.retry(client: client) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.circle")
+                Text("Couldn't play")
+                Text("·")
+                Text("Retry").fontWeight(.semibold).foregroundStyle(GS.primary)
+            }
+            .font(GS.font(.caption))
+            .foregroundStyle(GS.mutedForeground)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Couldn't play the voice note")
+        .accessibilityHint("Tries again")
+        .accessibilityAddTraits(.isButton)
     }
 
     /// The time (and "Seen") inside the bubble, as in WhatsApp; none while
@@ -766,7 +800,7 @@ struct MessageBubble: View {
         return VStack(alignment: .trailing, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 if let note = message.voiceNote {
-                    VoiceNoteRow(attachment: note, fromMe: fromMe)
+                    VoiceNoteRow(attachment: note, fromMe: fromMe, player: voice, text: message.body, companyId: companyId)
                         .padding(.horizontal, 6)
                         .padding(.top, 4)
                 }

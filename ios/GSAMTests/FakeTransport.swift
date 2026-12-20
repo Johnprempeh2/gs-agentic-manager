@@ -10,6 +10,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var headers: [String: String]?
         /// The server takes this long to answer (cancellable).
         var delay: Duration?
+        /// Raw bytes (audio) instead of `body`.
+        var data: Data?
     }
 
     private let lock = NSLock()
@@ -44,7 +46,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         if let delay = reply.delay { try await Task.sleep(for: delay) }
         if let error = reply.error { throw error }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
-        return (Data(reply.body.utf8), response)
+        return (reply.data ?? Data(reply.body.utf8), response)
     }
 }
 
