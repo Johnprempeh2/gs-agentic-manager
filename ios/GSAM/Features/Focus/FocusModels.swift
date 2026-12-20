@@ -103,6 +103,16 @@ enum ProjectFocus {
         return out
     }
 
+    /// Each session's deliverable count: its own and its sub-tasks', from the rows loaded.
+    static func withDeliverableCounts(_ sessions: [FocusSession], deliverables: [WSDeliverable], tasks: [TaskItem]) -> [FocusSession] {
+        let byTask = Dictionary(grouping: deliverables.compactMap(\.issue?.id), by: { $0 }).mapValues(\.count)
+        return sessions.map { row in
+            var row = row
+            row.deliverables = ([row.id] + descendants(of: row.id, in: tasks).map(\.id)).reduce(0) { $0 + (byTask[$1] ?? 0) }
+            return row
+        }
+    }
+
     /// The agents' own work: every task that is not one of the reader's sessions.
     static func background(_ tasks: [TaskItem], me: String) -> [TaskItem] {
         tasks.filter { !isSession($0, me: me) }

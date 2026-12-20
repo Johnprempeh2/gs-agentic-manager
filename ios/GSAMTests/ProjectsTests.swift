@@ -161,9 +161,6 @@ import Testing
             UpcomingDeliverable(task: soon, item: file("s-new", ago: 10)),
         ]
         #expect(ProjectDeliverables.order(entries).map(\.item.title) == ["s-new.pdf", "s-old.pdf", "l1.pdf", "n1.pdf"])
-
-        let sources = ProjectDeliverables.sources([none, task("done", due: "2027-01-01", status: "done"), late, task("review", due: nil, status: "in_review"), soon], limit: 3)
-        #expect(sources.map(\.id) == ["soon", "late", "review"])
     }
 
     // MARK: Pins

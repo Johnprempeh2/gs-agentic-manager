@@ -53,6 +53,22 @@ import UIKit
         #expect(await requestsAfterInits() == 0)
     }
 
+    /// Project deliverables and Desk's Deliverables: their models and screens.
+    @Test func buildingTheDeliverablesModelsWritesNothingAndCallsNoOne() async throws {
+        let session = session
+        let project = try GSAMClient.decoder.decode(WSProject.self, from: Data(#"{"id":"pr1","name":"Innovation Day"}"#.utf8))
+        let link = WSLink(company: session.companies[0], item: project)
+        let writes = settingsWrites {
+            _ = DeliverablesFeed(session: session, projectId: "pr1")
+            _ = DeskModel(session: session)
+            _ = ProjectModel(link: link, session: session, onSessionEnded: {})
+            _ = ProjectView(link: link, session: session, onSessionEnded: {})
+            _ = ProjectDeliverablesView(project: link, session: session, onSessionEnded: {})
+        }
+        #expect(writes == 0)
+        #expect(await requestsAfterInits() == 0)
+    }
+
     @Test func buildingEachTabWritesNothingAndCallsNoOne() async {
         let session = session
         let decisions = DecisionsModel(session: session)

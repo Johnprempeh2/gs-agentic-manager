@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 101...101, date: "2026-12-20", headline: "Every project shows what it has made",
+              changes: [
+                  "A project now lists all its deliverables, finished work included, with the total. See all opens the full list, with search and Load more.",
+                  "Desk\u{2019}s Deliverables has a chip for every project that has made something, pinned projects first, and loads more as you go.",
+                  "A Not in a project chip lists deliverables that aren\u{2019}t linked to a project yet. Add to project puts each in the right one.",
+              ], tags: [.workspace, .decisions], tryIt: .projects),
         Build(builds: 100...100, date: "2026-12-20", headline: "Easier to read at large text sizes",
               changes: [
                   "The Calendar title no longer cuts off to \u{201C}Sun 20 D\u{2026}\u{201D} on a small phone or at large text. It shrinks to fit instead.",
