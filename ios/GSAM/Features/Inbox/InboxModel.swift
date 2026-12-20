@@ -52,6 +52,8 @@ final class InboxModel: FreshLoading {
     var actionError: String?
     /// The last archived row, for Undo.
     private(set) var lastArchived: TaskRow?
+    /// Everything that archive took: the row and its folded sub-tasks.
+    @ObservationIgnored private var lastArchivedThread: [TaskRow] = []
     /// Off: a sub-task's update shows on its main task. Tasks' "Show sub-tasks"
     /// sets it; Updates has no menu of its own.
     var showsSubtasks: Bool
@@ -210,35 +212,44 @@ final class InboxModel: FreshLoading {
         }
     }
 
-    /// Archives that task only; sub-tasks folded into it stay, and show as
-    /// their own rows until it comes back.
+    /// Archives the row's whole thread: the task and the sub-tasks folded
+    /// into it, so none of them pops up as a row of its own. Undo brings
+    /// them all back.
     func archive(_ row: TaskRow) async {
-        // The row as loaded, not as threaded, so Undo puts back what was there.
+        // The rows as loaded, not as threaded, so Undo puts back what was there.
         guard case let .loaded(rows) = state, let row = rows.first(where: { $0.id == row.id }) else { return }
-        remove(row.id)
+        let thread = [row] + (threads.folded[row.id] ?? [])
+        let ids = Set(thread.map(\.id))
+        state = .loaded(rows.filter { !ids.contains($0.id) })
         lastArchived = row
+        lastArchivedThread = thread
         do {
-            try await session.client.archiveFromInbox(issueId: row.id)
+            for task in thread { try await session.client.archiveFromInbox(issueId: task.id) }
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            lastArchived = nil
+            clearUndo()
             await load()
             actionError = "Could not archive it. \(error.localizedDescription)"
         }
     }
 
     func undoArchive() async {
-        guard let row = lastArchived else { return }
-        lastArchived = nil
+        let thread = lastArchivedThread
+        guard !thread.isEmpty else { return }
+        clearUndo()
         if case var .loaded(rows) = state {
-            rows.append(row)
+            let ids = Set(rows.map(\.id))
+            rows += thread.filter { !ids.contains($0.id) }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
         }
-        try? await session.client.unarchiveFromInbox(issueId: row.id)
+        for task in thread { try? await session.client.unarchiveFromInbox(issueId: task.id) }
     }
 
-    func clearUndo() { lastArchived = nil }
+    func clearUndo() {
+        lastArchived = nil
+        lastArchivedThread = []
+    }
 
     /// Marks everything loaded as read.
     func markAllRead() async {

@@ -65,6 +65,7 @@ enum UpdateLog {
               changes: [
                   "When agents work on the sub-tasks of a task, their news now shows on the main task in Updates, with a line such as \u{201C}Updates in 2 sub-tasks\u{201D}, instead of a row of its own at the top.",
                   "The main task moves up with the newest news in it, and reads as unread if any of it is. Unread still shows it.",
+                  "Archiving a task in Updates archives its sub-tasks\u{2019} news with it. Undo brings it all back.",
                   "\u{201C}Show sub-tasks\u{201D} in the Tasks view menu now sets both lists.",
               ], tags: [.tasks], tryIt: .inbox),
         Build(builds: 98...98, date: "2026-12-20", headline: "Tasks shows the work you asked for",

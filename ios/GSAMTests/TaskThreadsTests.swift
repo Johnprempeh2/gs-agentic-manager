@@ -172,18 +172,26 @@ import Testing
         #expect(read == ["/api/issues/1/read", "/api/issues/2/read"])
     }
 
-    @Test func archivingTheMainRowArchivesOnlyIt() async throws {
+    @Test func archivingTheMainRowArchivesItsThreadAndUndoBringsItAllBack() async throws {
         let model = await loaded()
 
         let launch = try #require(model.threads.rows.first)
         await model.archive(launch)
 
-        let archived = transport.sent.filter { $0.url?.path().hasSuffix("/inbox-archive") == true }.compactMap { $0.url?.path() }
-        #expect(archived == ["/api/issues/1/inbox-archive"])
-        // Its sub-tasks stay: the child now leads, the grandchild folds into it.
-        #expect(model.threads.rows.map(\.task.title) == ["Draft copy", "Solo", "Orphan"])
+        func paths(_ method: String) -> [String] {
+            transport.sent.filter { $0.httpMethod == method && $0.url?.path().hasSuffix("/inbox-archive") == true }.compactMap { $0.url?.path() }
+        }
+        #expect(paths("POST") == ["/api/issues/1/inbox-archive", "/api/issues/2/inbox-archive", "/api/issues/3/inbox-archive"])
+        // No stray sub-task rows.
+        #expect(model.threads.rows.map(\.task.title) == ["Solo", "Orphan"])
+        #expect(model.lastArchived?.id == "1")
+
         await model.undoArchive()
+
         #expect(model.threads.rows.map(\.task.title) == ["Launch", "Solo", "Orphan"])
+        #expect(model.threads.folded["1"]?.map(\.id) == ["2", "3"])
+        #expect(paths("DELETE") == ["/api/issues/1/inbox-archive", "/api/issues/2/inbox-archive", "/api/issues/3/inbox-archive"])
+        #expect(model.lastArchived == nil)
     }
 
     @Test func showSubtasksListsEveryRow() async {
