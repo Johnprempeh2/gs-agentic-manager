@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 100...100, date: "2026-12-20", headline: "Easier to read at large text sizes",
+              changes: [
+                  "The Calendar title no longer cuts off to \u{201C}Sun 20 D\u{2026}\u{201D} on a small phone or at large text. It shrinks to fit instead.",
+                  "In Week view at the largest text sizes, event names no longer break in the middle of a word.",
+                  "On Desk\u{2019}s Deliverables at large text, the time sits under the title and the project, agent and stage each get a line, so none is cut short.",
+              ], tags: [.decisions], tryIt: .calendar),
         Build(builds: 99...99, date: "2026-12-20", headline: "Updates stay on the thread you\u{2019}re working on",
               changes: [
                   "When agents work on the sub-tasks of a task, their news now shows on the main task in Updates, with a line such as \u{201C}Updates in 2 sub-tasks\u{201D}, instead of a row of its own at the top.",

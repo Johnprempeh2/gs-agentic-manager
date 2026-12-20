@@ -72,6 +72,16 @@ struct CalendarTab: View {
                         .fontWeight(.semibold)
                         .disabled(calendar.isDateInToday(model.selected) && model.mode != .month)
                 }
+                ToolbarItem(placement: .principal) {
+                    // The inline title cut to "Sun 20 D…" on a small phone and "Dec 2…" at large text:
+                    // shrink it to fit instead, as one line.
+                    Text(title)
+                        .font(GS.font(.headline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Toggle(isOn: Binding(get: { model.showsAgentWork }, set: { model.setShowsAgentWork($0) })) {
                         Label("Show my agents' work", systemImage: "cpu")

@@ -37,13 +37,17 @@ struct DeskDeliverableRow: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.14)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // Large text: the time goes under the title, so the title is not broken mid-word.
+                let titleLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                titleLayout {
                     Text(deliverable.title)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
                         .multilineTextAlignment(.leading)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    Spacer(minLength: 0)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     if let updated = deliverable.updatedAt {
                         Text(updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
                             .font(GS.font(.caption))
@@ -56,9 +60,13 @@ struct DeskDeliverableRow: View {
                     Text(task)
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
-                HStack(spacing: 6) {
+                // Large text: one item a line, rather than four cut to "Inno…", "Mi…".
+                let metaLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                metaLayout {
                     if let project { DeskProjectChip(project: project) }
                     if let company {
                         Text(company).lineLimit(1)
