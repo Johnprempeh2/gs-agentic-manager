@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Local guard for the Greatstone repo (see doc/GREATSTONE-WAY-OF-WORKING.md).
+# Every agent worktree shares the dev checkout's tags, so one stray
+# `git tag -d live-...` removes a live tag for every run until it is fetched
+# back (GRE-7487). Refuse a delete of a live-* or rc-* tag unless
+# GSAM_ALLOW_TAG_DELETE=1 is set; the release scripts set it where they mean it.
+# Creating, moving and fetching tags are not touched (GRE-9404).
+[ "${1:-}" = "prepared" ] || exit 0
+[ "${GSAM_ALLOW_TAG_DELETE:-}" = "1" ] && exit 0
+
+common_dir=""
+status=0
+while read -r old_value new_value ref_name; do
+  case "$ref_name" in
+    refs/tags/live-*|refs/tags/rc-*) ;;
+    *) continue ;;
+  esac
+  case "$new_value" in
+    *[!0]*) continue ;;
+  esac
+  # `git pack-refs` (and so `git gc`) removes a loose ref it has just copied
+  # into packed-refs through the same kind of delete. The tag is kept, so let
+  # that through: the loose file is still there and packed-refs holds the
+  # same value. A real delete never has both.
+  case "$old_value" in
+    *[!0]*)
+      [ -n "$common_dir" ] || common_dir="$(git rev-parse --git-common-dir)"
+      if [ -f "$common_dir/$ref_name" ] && grep -qxF "$old_value $ref_name" "$common_dir/packed-refs" 2>/dev/null; then
+        continue
+      fi ;;
+  esac
+  echo "reference-transaction: refusing to delete ${ref_name#refs/tags/}: live-* and rc-* tags are shared by every worktree (set GSAM_ALLOW_TAG_DELETE=1 if you mean it)." >&2
+  status=1
+done
+exit "$status"

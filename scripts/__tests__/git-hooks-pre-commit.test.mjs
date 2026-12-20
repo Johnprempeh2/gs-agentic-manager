@@ -196,3 +196,58 @@ test("hygiene check runs only when greatstone.hygieneCheck is set", () => {
   const allowed = git(main, ["commit", "-q", "-m", "work"], cleanEnv());
   assert.equal(allowed.status, 0, allowed.stderr);
 });
+
+test("installer also installs the reference-transaction guard and leaves a foreign one alone", () => {
+  const { main } = makeRepo();
+  const hook = path.join(main, ".git", "hooks", "reference-transaction");
+  const source = new URL("../git-hooks/reference-transaction", import.meta.url).pathname;
+  assert.equal(fs.readFileSync(hook, "utf8"), fs.readFileSync(source, "utf8"));
+  assert.ok(fs.statSync(hook).mode & 0o100);
+
+  fs.writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+  const foreign = spawnSync("bash", [installer, main], { env: cleanEnv(), encoding: "utf8" });
+  assert.equal(foreign.status, 0);
+  assert.match(foreign.stderr, /reference-transaction exists and is not the Greatstone guard/);
+  assert.equal(fs.readFileSync(hook, "utf8"), "#!/bin/sh\nexit 0\n");
+});
+
+test("reference-transaction guard refuses live-* and rc-* tag deletes unless GSAM_ALLOW_TAG_DELETE=1 (GRE-9404)", () => {
+  const { main, other } = makeRepo();
+  const allow = { GSAM_ALLOW_TAG_DELETE: "1" };
+  const tagExists = (name) => git(main, ["rev-parse", "--verify", "-q", `refs/tags/${name}`]).status === 0;
+  for (const name of ["live-x", "rc-x", "rc-y", "other-tag"]) assert.equal(git(main, ["tag", name]).status, 0, `create ${name}`);
+  assert.equal(git(main, ["tag", "-a", "live-annotated", "-m", "notes"]).status, 0);
+
+  // Refused from any worktree, for loose tags and after `git gc` packs them.
+  const live = git(other, ["tag", "-d", "live-x"]);
+  assert.notEqual(live.status, 0);
+  assert.match(live.stderr, /refusing to delete live-x: live-\* and rc-\* tags are shared by every worktree/);
+  assert.notEqual(git(main, ["update-ref", "-d", "refs/tags/rc-y"]).status, 0);
+  const gc = git(main, ["gc", "-q"]);
+  assert.equal(gc.status, 0, gc.stderr);
+  assert.ok(!fs.existsSync(path.join(main, ".git", "refs", "tags", "live-x")), "gc packed the loose tags");
+  assert.notEqual(git(main, ["tag", "-d", "live-x"]).status, 0);
+  assert.notEqual(git(main, ["tag", "-d", "live-annotated"]).status, 0);
+  assert.notEqual(git(main, ["update-ref", "-d", "refs/tags/rc-x"]).status, 0);
+  // A push-style delete: receive-pack in this repo runs the same guard.
+  const pushDelete = git(main, ["push", "--no-verify", "-q", main, ":refs/tags/rc-x"]);
+  assert.notEqual(pushDelete.status, 0);
+  assert.ok(tagExists("live-x") && tagExists("live-annotated") && tagExists("rc-x"));
+
+  assert.equal(git(main, ["tag", "-d", "other-tag"]).status, 0);
+  assert.equal(git(main, ["tag", "-d", "live-x"], cleanEnv(allow)).status, 0);
+  assert.equal(git(main, ["update-ref", "-d", "refs/tags/rc-x"], cleanEnv(allow)).status, 0);
+  assert.equal(git(main, ["push", "--no-verify", "-q", main, ":refs/tags/rc-y"], cleanEnv(allow)).status, 0);
+  assert.ok(!tagExists("live-x") && !tagExists("rc-x") && !tagExists("rc-y") && !tagExists("other-tag"));
+
+  // Creating, moving and fetching tags still work.
+  assert.equal(git(main, ["tag", "rc-new"]).status, 0);
+  assert.equal(git(main, ["commit", "-q", "--allow-empty", "-m", "next"]).status, 0);
+  assert.equal(git(main, ["tag", "-f", "rc-new"]).status, 0);
+  const remote = path.join(path.dirname(main), "upstream");
+  assert.equal(git(main, ["clone", "-q", main, remote]).status, 0);
+  assert.equal(git(remote, ["tag", "live-fetched"]).status, 0);
+  const fetched = git(main, ["fetch", "-q", remote, "refs/tags/*:refs/tags/*"]);
+  assert.equal(fetched.status, 0, fetched.stderr);
+  assert.ok(tagExists("live-fetched"));
+});
