@@ -6550,6 +6550,10 @@ describe("native warm session supervision", () => {
           return result;
         });
 
+      // The checkpoint and state-file work between calls can exceed the 500ms
+      // idle window on a busy host, evicting the warm owner this case relies on.
+      // Hold the window still and advance it only when the idle close is asserted.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         await executePaperclipNativeSession({
           db: leaseDb(first),
@@ -6680,18 +6684,16 @@ describe("native warm session supervision", () => {
           });
         } else {
           expect(firstClose).not.toHaveBeenCalled();
-          await vi.waitFor(
-            () =>
-              expect(firstClose).toHaveBeenCalledWith({
-                reason: "warm native session idle timeout",
-              }),
-            {
-              timeout: 1_500,
-            },
+          await vi.advanceTimersByTimeAsync(
+            first.session.lifecyclePolicy.idleTimeoutMs!,
           );
+          expect(firstClose).toHaveBeenCalledWith({
+            reason: "warm native session idle timeout",
+          });
           if (managedGitHub) expect(githubAccess.stop).toHaveBeenCalledOnce();
         }
       } finally {
+        vi.useRealTimers();
         if (previousStateDirectory === undefined) {
           delete process.env.GSAM_RUNNER_STATE_DIR;
         } else {
