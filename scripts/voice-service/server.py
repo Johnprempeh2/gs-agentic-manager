@@ -4,7 +4,8 @@
               ?prompt=...  optional glossary of names and terms to listen for
               (the company's own words, so "Strata Freight" is not heard as "strata freak").
               "unsure" lists the words the model was least sure it heard.
-  POST /tts   body: {"text": "...", "voice"?: "..."} -> audio/wav
+  POST /tts   body: {"text": "...", "voice"?: "...", "style"?: "note"} -> audio/wav
+              style "note": a voice note, spoken at an easier pace with short pauses
   POST /voice-note  body: audio/wav -> audio/x-caf (Opus, as an iPhone records voice notes)
   GET  /health                                      -> {"ok": true, ...}
 
@@ -17,7 +18,8 @@ Settings (environment):
   GSAM_VOICE_STT_MODEL                default large-v3-turbo
   GSAM_VOICE_DEVICE                   cuda or cpu (default: cuda, falls back to cpu)
   GSAM_VOICE_TTS_VOICE                default bf_emma (others: bf_isabella, bm_george, bm_lewis)
-  GSAM_VOICE_TTS_SPEED                default 1.08
+  GSAM_VOICE_TTS_SPEED                default 1.08 (calls)
+  GSAM_VOICE_NOTE_SPEED               default 0.98 (voice notes, listened to later)
   GSAM_VOICE_SERVICE_TOKEN            when set, every request must send "Authorization: Bearer <token>"
                                       (set the same value as GSAM_VOICE_SPEECH_TOKEN on the GSAM server).
                                       Required whenever the service listens beyond 127.0.0.1.
@@ -44,7 +46,12 @@ STT_MODEL = os.environ.get("GSAM_VOICE_STT_MODEL", "large-v3-turbo")
 DEVICE = os.environ.get("GSAM_VOICE_DEVICE", "cuda")
 VOICE = os.environ.get("GSAM_VOICE_TTS_VOICE", "bf_emma")
 SPEED = float(os.environ.get("GSAM_VOICE_TTS_SPEED", "1.08"))
+NOTE_SPEED = float(os.environ.get("GSAM_VOICE_NOTE_SPEED", "0.98"))
+# Voice notes in Opus: 64 kb/s keeps the voice clear (32 kb/s made it dull).
+NOTE_BITRATE = 64000
 SAMPLE_RATE = 24000
+# Silence between the phrases Kokoro speaks one by one, in a voice note.
+NOTE_PAUSE = np.zeros(int(SAMPLE_RATE * 0.18), dtype=np.float32)
 MAX_BODY = 8 * 1024 * 1024
 TOKEN = os.environ.get("GSAM_VOICE_SERVICE_TOKEN", "").strip()
 # Whisper reads at most about 220 tokens of prompt; keep well inside it.
@@ -110,9 +117,12 @@ def transcribe(audio: bytes, prompt: str = "") -> tuple[str, list[str]]:
         return " ".join(texts).strip(), unsure
 
 
-def synthesize(text: str, voice: str) -> bytes:
+def synthesize(text: str, voice: str, style: str = "call") -> bytes:
+    note = style == "note"
     with tts_lock:
-        chunks = [np.asarray(result.audio, dtype=np.float32) for result in tts_pipeline(text, voice=voice, speed=SPEED) if result.audio is not None]
+        chunks = [np.asarray(result.audio, dtype=np.float32) for result in tts_pipeline(text, voice=voice, speed=NOTE_SPEED if note else SPEED) if result.audio is not None]
+    if note and len(chunks) > 1:
+        chunks = [part for chunk in chunks for part in (chunk, NOTE_PAUSE)][:-1]
     audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
     buffer = io.BytesIO()
     sf.write(buffer, audio, SAMPLE_RATE, format="WAV", subtype="PCM_16")
@@ -127,7 +137,7 @@ def voice_note(wav: bytes) -> bytes:
     buffer = io.BytesIO()
     out = av.open(buffer, mode="w", format="caf")
     stream = out.add_stream("libopus", rate=48000, layout="mono")
-    stream.bit_rate = 32000
+    stream.bit_rate = NOTE_BITRATE
     resampler = av.AudioResampler(format="s16", layout="mono", rate=48000)
     fifo = av.AudioFifo()
 
@@ -222,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     self._json(400, {"error": "text is required"})
                     return
-                audio = synthesize(text, str(payload.get("voice") or VOICE))
+                audio = synthesize(text, str(payload.get("voice") or VOICE), str(payload.get("style") or "call"))
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
                 self.send_header("Content-Length", str(len(audio)))
