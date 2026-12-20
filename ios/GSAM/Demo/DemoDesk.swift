@@ -22,14 +22,14 @@ enum DemoDesk {
     private static let projects = """
     [{"id":"pr1","name":"Innovation Day","status":"in_progress","color":"#10B981","taskCount":17,"doneTaskCount":7},
      {"id":"pr2","name":"GSAM iPhone app","status":"in_progress","color":"#6366F1","taskCount":40,"doneTaskCount":22},
-     {"id":"pr3","name":"Hult telesales","status":"in_progress","color":"#F59E0B","taskCount":12,"doneTaskCount":4},
+     {"id":"pr3","name":"Harbour telesales","status":"in_progress","color":"#F59E0B","taskCount":12,"doneTaskCount":4},
      {"id":"pr4","name":"Website refresh","status":"planned","color":"#8B5CF6","taskCount":8,"doneTaskCount":0}]
     """
 
     private static let ref: [String: String] = [
         "pr1": ##"{"id":"pr1","name":"Innovation Day","urlKey":"innovation-day","color":"#10B981","icon":null}"##,
         "pr2": ##"{"id":"pr2","name":"GSAM iPhone app","urlKey":"gsam-iphone-app","color":"#6366F1","icon":null}"##,
-        "pr3": ##"{"id":"pr3","name":"Hult telesales","urlKey":"hult-telesales","color":"#F59E0B","icon":null}"##,
+        "pr3": ##"{"id":"pr3","name":"Harbour telesales","urlKey":"harbour-telesales","color":"#F59E0B","icon":null}"##,
     ]
 
     private static func action(_ id: String, _ label: String, recommended: Bool = false, path: String) -> String {
@@ -55,11 +55,11 @@ enum DemoDesk {
         let cards = [
             card("i9", kind: "approval", project: "pr2", title: "Release v2026.12.2 to live", decision: "Approve the December release so Everest can ship it tonight.",
                  agent: ("ag1", "Everest"), severity: "high", waited: 5_400, recommendation: "Approve. All 412 checks passed on staging."),
-            card("i11", kind: "approval", project: "pr1", title: "Approve the Innovation Day agenda", decision: "Sign off the agenda so Mica can send it to Hult.",
-                 agent: ("ag2", "Mica"), severity: "medium", waited: 3_600, recommendation: "Approve. Hult asked for it by Friday."),
+            card("i11", kind: "approval", project: "pr1", title: "Approve the Innovation Day agenda", decision: "Sign off the agenda so Mica can send it to Harbour.",
+                 agent: ("ag2", "Mica"), severity: "medium", waited: 3_600, recommendation: "Approve. Harbour asked for it by Friday."),
             card("i12", kind: "review", project: "pr1", title: "Review the opening deck", decision: "Approve the opening deck or ask Mica for changes.",
                  agent: ("ag2", "Mica"), severity: "medium", waited: 14_400, recommendation: nil),
-            card("i13", kind: "approval", project: "pr3", title: "Book 40 more telesales calls", decision: "Approve the next call list for the Hult telesales run.",
+            card("i13", kind: "approval", project: "pr3", title: "Book 40 more telesales calls", decision: "Approve the next call list for the Harbour telesales run.",
                  agent: ("ag3", "Ridge"), severity: "low", waited: 28_800, recommendation: "Approve. Last week converted at 12%."),
             card("i14", kind: "budget", project: nil, title: "Agent spend is at 85% of December", decision: "Raise the December budget or let agents pause at 100%.",
                  agent: ("ag1", "Everest"), severity: "medium", waited: 7_200, recommendation: nil),
@@ -83,7 +83,7 @@ enum DemoDesk {
             item("w2", "December release notes", "report", "approved", project: ("pr2", "GSAM iPhone app"), task: ("GRE-4210", "Release v2026.12.2 to live"), by: "Everest", 9_000,
                  file: #""openPath":"/api/demo/files/w2","contentType":"application/pdf","#),
             item("w3", "Innovation Day agenda", "plan", "draft", project: ("pr1", "Innovation Day"), task: ("GRE-4118", "Plan the day"), by: "Mica", 20_000),
-            item("w4", "Telesales call script v3", "brief", "delivered", project: ("pr3", "Hult telesales"), task: ("GRE-4302", "Rewrite the call script"), by: "Ridge", 90_000),
+            item("w4", "Telesales call script v3", "brief", "delivered", project: ("pr3", "Harbour telesales"), task: ("GRE-4302", "Rewrite the call script"), by: "Ridge", 90_000),
             item("w5", "App Store screenshots", "mockup", "in_review", project: ("pr2", "GSAM iPhone app"), task: ("GRE-4230", "Make the store screenshots"), by: "Mica", 180_000,
                  file: #""openPath":"/api/demo/files/mockup.png","contentType":"image/png","#),
             item("w6", "Monthly agent spend report", "report", "delivered", project: nil, task: ("GRE-4011", "Report December spend"), by: "Everest", 260_000),

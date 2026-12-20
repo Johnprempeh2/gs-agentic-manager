@@ -50,7 +50,7 @@ import UserNotifications
 /// `notifications` opens Settings on Notifications.
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
-/// `newProject` opens Workspace Projects with its New project sheet; `deal` opens the T&EM deal on the New business board.
+/// `newProject` opens Workspace Projects with its New project sheet; `deal` opens the Lumen Events deal on the New business board.
 /// `newcompany` is a customer's brand-new company with "Get started" at 1 of 4; `newcompanydone` has all four done.
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {

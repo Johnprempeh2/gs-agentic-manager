@@ -796,7 +796,7 @@ enum DemoWatch {
     Three gaps stand out for Q1:
 
     1. **Finance**: Summit is at 92% of its budget closing December. A second finance agent for invoicing and payouts frees Summit for forecasting.
-    2. **Client delivery**: Proviso phase 2 and Northwind start in January. One delivery lead agent keeps both on track.
+    2. **Client delivery**: Meridian phase 2 and Northwind start in January. One delivery lead agent keeps both on track.
     3. **Support**: Harbor is paused. A support agent with the help centre and Intercom covers the weekend queue.
 
     Cost: about **$1,450 a month** in model spend, inside the $2,000 you set for new agents. I would hire Finance first.

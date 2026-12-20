@@ -32,7 +32,7 @@ enum DemoProjects {
             return Data((query.contains("projectId=pr1") ? "[" + (tasks.map(\.json) + DemoFocus.sessions).joined(separator: ",") + "]" : openTasks).utf8)
         case "/api/projects/pr1/tree": return Data((wide ? wideTree : tree).utf8)
         case "/api/companies/c1/deliverables/wpd1": return Data(deck.utf8)
-        case "/api/demo/files/opening-deck.md": return Data("# Hult opening deck\n\n1. Why now\n2. **Pricing**\n3. Case studies".utf8)
+        case "/api/demo/files/opening-deck.md": return Data("# Harbour opening deck\n\n1. Why now\n2. **Pricing**\n3. Case studies".utf8)
         default: break
         }
         let parts = path.split(separator: "/").map(String.init)
@@ -64,11 +64,11 @@ enum DemoProjects {
             """
         }
         return "[" + [
-            project("pr1", "Innovation Day", "Hult Innovation Day: the agenda, the pitch decks and live demos of the agents at work.",
+            project("pr1", "Innovation Day", "Harbour Innovation Day: the agenda, the pitch decks and live demos of the agents at work.",
                     status: "in_progress", started: 30, due: 12, done: 7, of: 17, lead: "ag1", color: "#10B981"),
             project("pr2", "GSAM iPhone app", "The native companion to GSAM.", status: "in_progress", started: 64, due: 58, done: 22, of: 40, lead: "ag2", color: "#6366F1"),
-            project("pr3", "Hult telesales automation", "Calls logged and followed up without a person.", status: "in_progress", started: 50, due: 6, done: 4, of: 12, lead: "ag3", color: "#F59E0B"),
-            project("pr4", "Proviso agent rollout", "Agents for Proviso's operations team.", status: "in_progress", started: 70, due: -4, done: 11, of: 14, lead: "ag1", color: "#0EA5E9"),
+            project("pr3", "Harbour telesales automation", "Calls logged and followed up without a person.", status: "in_progress", started: 50, due: 6, done: 4, of: 12, lead: "ag3", color: "#F59E0B"),
+            project("pr4", "Meridian agent rollout", "Agents for Meridian's operations team.", status: "in_progress", started: 70, due: -4, done: 11, of: 14, lead: "ag1", color: "#0EA5E9"),
             project("pr5", "Website refresh", "The new Greatstone site.", status: "planned", started: 9, due: 84, done: 2, of: 18, lead: "ag2", color: "#8B5CF6"),
             project("pr6", "Brand guidelines v2", "Type, colour and voice, written down.", status: "completed", started: 55, due: -9, done: 12, of: 12, lead: "ag2", color: "#84CC16"),
         ].joined(separator: ",") + "]"
@@ -120,7 +120,7 @@ enum DemoProjects {
         DemoTask(id: "k1b", key: "GRE-303", title: "Book the room and AV", status: "todo", agent: "ag3", parent: "k1", due: 8),
         DemoTask(id: "k1c", key: "GRE-304", title: "Venue contract signed", status: "done", agent: "ag1", parent: "k1"),
         DemoTask(id: "k2", key: "GRE-305", title: "Pitch decks", status: "in_progress", agent: "ag2", parent: nil, keyTask: true),
-        DemoTask(id: "k2a", key: "GRE-306", title: "Hult opening deck", status: "in_review", agent: "ag2", parent: "k2", due: 3),
+        DemoTask(id: "k2a", key: "GRE-306", title: "Harbour opening deck", status: "in_review", agent: "ag2", parent: "k2", due: 3),
         DemoTask(id: "k2a1", key: "GRE-307", title: "Pricing slide", status: "done", agent: "ag2", parent: "k2a"),
         DemoTask(id: "k2a2", key: "GRE-308", title: "Case study slides", status: "in_progress", agent: "ag2", parent: "k2a", due: 2, running: true),
         DemoTask(id: "k2b", key: "GRE-309", title: "Partner deck", status: "done", agent: "ag2", parent: "k2"),
@@ -184,7 +184,7 @@ enum DemoProjects {
         switch key {
         case "GRE-306":
             """
-            [{"id":"wpd1","type":"deliverable","provider":"paperclip","title":"Hult opening deck","url":null,"status":"ready_for_review",
+            [{"id":"wpd1","type":"deliverable","provider":"paperclip","title":"Harbour opening deck","url":null,"status":"ready_for_review",
               "summary":"The opening deck, pricing second.","metadata":{"kind":"deck"},"createdAt":"\(DemoExtra.ago(9_000))","updatedAt":"\(DemoExtra.ago(2_000))"}]
             """
         case "GRE-314":
@@ -200,7 +200,7 @@ enum DemoProjects {
         guard key == "GRE-308" else { return "[]" }
         return """
         [{"id":"dcs1","key":"case-studies","title":"Case study notes","format":"markdown","latestRevisionNumber":2,
-          "body":"# Case studies\\n\\n- **Proviso**: 40 hours a week back\\n- **Hult**: every call logged",
+          "body":"# Case studies\\n\\n- **Meridian**: 40 hours a week back\\n- **Harbour**: every call logged",
           "createdByAgentId":"ag2","updatedByAgentId":"ag2","updatedAt":"\(DemoExtra.ago(5_000))"}]
         """
     }
@@ -215,9 +215,9 @@ enum DemoProjects {
 
     private static var deck: String {
         """
-        {"id":"wpd1","title":"Hult opening deck","kind":"deck","stage":"in_review","version":2,"versionCount":2,
+        {"id":"wpd1","title":"Harbour opening deck","kind":"deck","stage":"in_review","version":2,"versionCount":2,
          "summary":"The opening deck, pricing second.","openPath":"/api/demo/files/opening-deck.md","contentType":"text/markdown",
-         "originalFilename":"opening-deck.md","issue":{"id":"k2a","identifier":"GRE-306","title":"Hult opening deck"},
+         "originalFilename":"opening-deck.md","issue":{"id":"k2a","identifier":"GRE-306","title":"Harbour opening deck"},
          "createdByAgent":{"id":"ag2","name":"Mica"},"updatedAt":"\(DemoExtra.ago(2_000))"}
         """
     }

@@ -30,7 +30,7 @@ import Testing
      \(result("w1", "artifact", "Deck v3.pdf", "/GRE/issues/GRE-12#work-product-w1")),
      \(result("f1", "file", "deck.pdf", "/GRE/issues/GRE-12")),
      \(result("organisation:o1", "record", "Northwind", "/GRE/organisations/o1", extra: #","record":{"kind":"organisation","subtitle":"Client in Sales"}"#)),
-     \(result("client:c7", "record", "Proviso phase 2", "/GRE/pipelines/pl1/items/c7", extra: #","record":{"kind":"client","subtitle":null}"#)),
+     \(result("client:c7", "record", "Meridian phase 2", "/GRE/pipelines/pl1/items/c7", extra: #","record":{"kind":"client","subtitle":null}"#)),
      \(result("x1", "hologram", "Something new", "/GRE/holograms/x1"))
     ]}
     """
@@ -171,7 +171,7 @@ import Testing
 
         let groups = SearchHit.grouped(merged)
         #expect(groups.map(\.kind) == [.decision, .agent, .project, .deliverable, .file, .client, .other])
-        #expect(groups.first { $0.kind == .client }?.hits.map(\.title) == ["Northwind", "Proviso phase 2"])
+        #expect(groups.first { $0.kind == .client }?.hits.map(\.title) == ["Northwind", "Meridian phase 2"])
     }
 
     // MARK: Recent searches

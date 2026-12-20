@@ -36,10 +36,10 @@ enum DemoFocus {
         switch issue {
         case "s1":
             [
-                comment("s1c5", "s1", fromJohn: false, "Done: **v3** of the deck is attached. Proviso leads, pricing is slide 2, and it is 12 slides. Mica is polishing the case study slides now; I will post the final by Wednesday noon.", 240),
-                comment("s1c4", "s1", fromJohn: true, "Good. Make the Proviso story the lead case study.", 3_000),
+                comment("s1c5", "s1", fromJohn: false, "Done: **v3** of the deck is attached. Meridian leads, pricing is slide 2, and it is 12 slides. Mica is polishing the case study slides now; I will post the final by Wednesday noon.", 240),
+                comment("s1c4", "s1", fromJohn: true, "Good. Make the Meridian story the lead case study.", 3_000),
                 comment("s1c3", "s1", fromJohn: false, "Here is the talk track so you can rehearse while the slides come together.", 5_400),
-                comment("s1c2", "s1", fromJohn: false, "On it. Mica drafts from last year's deck, and I pull the case studies from Proviso and Hult.", 7_000),
+                comment("s1c2", "s1", fromJohn: false, "On it. Mica drafts from last year's deck, and I pull the case studies from Meridian and Harbour.", 7_000),
                 comment("s1c1", "s1", fromJohn: true, "Get the opening deck ready for Thursday. Pricing second, and keep it to 12 slides.", 7_200),
             ]
         case "s2":
@@ -96,7 +96,7 @@ enum DemoFocus {
             guard issue == "s1" else { return Data("[]".utf8) }
             return Data("""
             [{"id":"dtt1","key":"talk-track","title":"Talk track","format":"markdown","latestRevisionNumber":1,
-              "body":"# Talk track\\n\\n1. Open with the Proviso story\\n2. Pricing, plainly\\n3. Live demo",
+              "body":"# Talk track\\n\\n1. Open with the Meridian story\\n2. Pricing, plainly\\n3. Live demo",
               "createdByAgentId":"ag1","updatedByAgentId":"ag1","updatedAt":"\(ago(5_400))"}]
             """.utf8)
         case "attachments":
