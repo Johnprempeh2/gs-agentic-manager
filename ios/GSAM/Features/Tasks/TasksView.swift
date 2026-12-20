@@ -94,7 +94,9 @@ struct TasksView: View {
     }
 
     private var content: some View {
-        List {
+        // Worked out once per render, not once per row.
+        let threads = model.threads
+        return List {
             VStack(spacing: 10) {
                 SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
                 Picker("Show", selection: $model.filter) {
@@ -110,9 +112,9 @@ struct TasksView: View {
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
 
-            ForEach(model.visible) { row in
+            ForEach(threads.rows) { row in
                 NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1)
+                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id])
                 }
                 .gsHidesDisclosure()
                 .contextMenu { AskAboutButton(AskAbout.task(row)) }
@@ -180,6 +182,12 @@ struct TasksView: View {
                 Label("List", systemImage: "list.bullet").tag(TasksModel.Layout.list)
                 Label("Board", systemImage: "rectangle.split.3x1").tag(TasksModel.Layout.board)
             }
+            if model.layout == .list {
+                // Off by default: the work you asked for, not every step agents take.
+                Toggle(isOn: $model.showsSubtasks) {
+                    Label("Show sub-tasks", systemImage: "list.bullet.indent")
+                }
+            }
         } label: {
             Image(systemName: model.layout == .board ? "rectangle.split.3x1" : "list.bullet")
         }
@@ -246,6 +254,8 @@ struct TasksView: View {
 struct TaskRowView: View {
     let row: TaskRow
     var showsCompany = false
+    /// The sub-tasks folded into this row; nil when there are none.
+    var subtasks: TasksModel.Subtasks? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 16
     @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 56
@@ -276,6 +286,13 @@ struct TaskRowView: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                if let subtasks, subtasks.count > 0 {
+                    // Inline glyph: a Label's icon column leaves a wide gap here.
+                    Text("\(Image(systemName: "arrow.turn.down.right")) \(Self.summary(subtasks))")
+                        .font(GS.font(size: 12, relativeTo: .caption))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                }
                 if typeSize.isAccessibilitySize { time }
             }
             if !typeSize.isAccessibilitySize {
@@ -285,6 +302,12 @@ struct TaskRowView: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+
+    /// "3 sub-tasks · 1 working".
+    static func summary(_ subtasks: TasksModel.Subtasks) -> String {
+        let count = subtasks.count == 1 ? "1 sub-task" : "\(subtasks.count) sub-tasks"
+        return subtasks.working > 0 ? "\(count) · \(subtasks.working) working" : count
     }
 
     private var details: some View {

@@ -221,6 +221,8 @@ struct DemoMode {
         Self.opensTaskEdit = screen == .taskedit
         // Board for the board screen; the list everywhere else.
         UserDefaults.standard.set(screen == .board ? "board" : "list", forKey: TasksModel.layoutKey)
+        // Main tasks only, unless launched with `-tasks.showsSubtasks YES`.
+        UserDefaults.standard.removeObject(forKey: TasksModel.showsSubtasksKey)
         Self.playsBriefing = screen == .briefing
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
@@ -557,7 +559,10 @@ struct DemoTransport: HTTPTransport {
         [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
          {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
          {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
-         {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false}]
+         {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false},
+         {"id":"t6","companyId":"c1","identifier":"GRE-4211","title":"Run the release checks on staging","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run4","updatedAt":"\(ago(900))","lastActivityAt":"\(ago(240))","isUnreadForMe":false,"parentId":"t1"},
+         {"id":"t7","companyId":"c1","identifier":"GRE-4212","title":"Write the release notes","description":null,"status":"todo","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(3_600))","lastActivityAt":null,"isUnreadForMe":false,"parentId":"t1"},
+         {"id":"t8","companyId":"c1","identifier":"GRE-4213","title":"Check the rollback steps","description":null,"status":"todo","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(5_400))","lastActivityAt":null,"isUnreadForMe":false,"parentId":"t6"}]
         """
     }
 

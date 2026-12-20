@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 98...98, date: "2026-12-20", headline: "Tasks shows the work you asked for",
+              changes: [
+                  "The Tasks list now shows your main tasks. The sub-tasks agents create to get them done are folded in, with a line such as \u{201C}3 sub-tasks \u{00B7} 1 working\u{201D}.",
+                  "Turn on \u{201C}Show sub-tasks\u{201D} in the view menu to see every task, as before.",
+                  "Search still finds sub-tasks, and Mine still shows every task assigned to you.",
+              ], tags: [.tasks], tryIt: .tasks),
         Build(builds: 97...97, date: "2026-12-20", headline: "Voice notes that play",
               changes: [
                   "An agent's voice note that won't load now reads the message aloud instead, in pieces so long ones aren't cut off.",
