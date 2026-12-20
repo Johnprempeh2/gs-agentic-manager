@@ -21,7 +21,11 @@ struct ReviewView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     note
-                    preview
+                    // Pictures alone need no empty box above them.
+                    if model.deliverable != nil || model.isLoading || model.workProduct != nil || model.screenshots.isEmpty {
+                        preview
+                    }
+                    screenshots
                 }
                 .padding(16)
                 .padding(.bottom, 24)
@@ -47,6 +51,7 @@ struct ReviewView: View {
                 verdictBar.frame(maxWidth: Adaptive.documentWidth)
             }
         }
+        .environment(\.gsamClient, model.session.client)
         .task { await model.load() }
         .quickLookPreview($quickLook)
         .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded)
@@ -187,6 +192,21 @@ struct ReviewView: View {
         .background(frame.fill(GS.card))
         .overlay(frame.strokeBorder(GS.border))
         .clipShape(frame)
+    }
+
+    /// The task's screenshots, for context on the decision; a tap opens one full screen.
+    @ViewBuilder
+    private var screenshots: some View {
+        if !model.screenshots.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.screenshots.count == 1 ? "Screenshot" : "\(model.screenshots.count) screenshots")
+                    .font(GS.font(.caption2, .bold))
+                    .textCase(.uppercase)
+                    .tracking(0.8)
+                    .foregroundStyle(GS.mutedForeground)
+                FileGallery(files: model.screenshots)
+            }
+        }
     }
 
     private var loading: some View {

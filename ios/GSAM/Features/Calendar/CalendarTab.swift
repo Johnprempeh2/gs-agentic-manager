@@ -2,8 +2,9 @@ import EventKit
 import SwiftUI
 
 /// The Calendar tab: every calendar on the phone (any account John added in
-/// iOS Settings) with GSAM's tasks, routines and goals as a tinted layer.
-/// Day, Week, Month and List; swipe to move; tap an event for its details.
+/// iOS Settings) with John's own GSAM tasks and goals as a tinted layer, and
+/// his agents' work (dashed) when he turns it on. Day, 3 Day, Week, Month and
+/// List; swipe to move, pinch to zoom the hours, tap an event for its details.
 /// The calendar stays on the phone.
 struct CalendarTab: View {
     let session: Session
@@ -63,13 +64,21 @@ struct CalendarTab: View {
                     .accessibilityAction(named: Text(pageName(-1))) { page(-1) }
             }
             .background(GS.background)
-            .navigationTitle(model.selected.formatted(.dateTime.month(.wide).year()))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Today") { go(to: .now) }
                         .fontWeight(.semibold)
                         .disabled(calendar.isDateInToday(model.selected) && model.mode != .month)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Toggle(isOn: Binding(get: { model.showsAgentWork }, set: { model.setShowsAgentWork($0) })) {
+                        Label("Show my agents' work", systemImage: "cpu")
+                    }
+                    .toggleStyle(.button)
+                    .disabled(!model.showsGSAM)
+                    .accessibilityHint("Adds your agents' tasks and routines, dashed")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showsCalendars = true } label: { Label("Calendars", systemImage: "square.stack") }
@@ -97,7 +106,7 @@ struct CalendarTab: View {
             if isDemo, UserDefaults.standard.bool(forKey: "GSAMCalendarSheet") { showsCalendars = true }
             #endif
         }
-        .task(id: model.window) { await model.loadGSAM() }
+        .task(id: model.gsamRequest) { await model.loadGSAM() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
         .sensoryFeedback(.selection, trigger: model.selected)
     }
@@ -107,10 +116,25 @@ struct CalendarTab: View {
         return lead.agent.name
     }
 
+    /// "Sat 19 Dec", "14 – 20 Dec", "Dec 2026".
+    private var title: String {
+        switch model.mode {
+        case .day:
+            return model.selected.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        case .threeDay, .week:
+            let days = model.visibleDays
+            guard let first = days.first, let last = days.last else { return "" }
+            return (first ..< last).formatted(.interval.day().month(.abbreviated))
+        case .month, .list:
+            // "Dec 2026": the wide month runs into the toolbar on a small phone.
+            return model.selected.formatted(.dateTime.month(.abbreviated).year())
+        }
+    }
+
     /// Changes with each page: a new day, week or month slides in.
     private var pageKey: String {
         let unit: Calendar.Component = switch model.mode {
-        case .day: .day
+        case .day, .threeDay: .day
         case .week, .list: .weekOfYear
         case .month: .month
         }
@@ -122,18 +146,14 @@ struct CalendarTab: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            Picker("View", selection: Binding(get: { model.mode }, set: { mode in withAnimation(reduceMotion ? nil : .snappy) { model.mode = mode } })) {
-                ForEach(CalendarMode.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.large)
+            ModeSwitcher(mode: model.mode) { mode in withAnimation(reduceMotion ? nil : .snappy) { model.mode = mode } }
             if model.mode == .day || model.mode == .list {
                 DateStrip(model: model) { date in go(to: date) }
                     // Seven days in a row cannot hold the accessibility sizes.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             if model.gsamFailed, model.showsGSAM {
-                Label("GSAM tasks and routines could not load.", systemImage: "wifi.exclamationmark")
+                Label(model.showsAgentWork ? "GSAM tasks and agents' work could not load." : "Your GSAM tasks could not load.", systemImage: "wifi.exclamationmark")
                     .font(GS.font(.caption))
                     .foregroundStyle(GS.mutedForeground)
             }
@@ -150,14 +170,11 @@ struct CalendarTab: View {
         switch model.mode {
         // A timeline of columns cannot hold the accessibility sizes: it stops
         // at xxxLarge; List and the event sheet keep growing.
-        case .day:
-            TimelineGrid(days: [model.selected], model: model, open: { opened = $0 })
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        case .week:
-            TimelineGrid(days: CalendarMath.week(of: model.selected, calendar: calendar), model: model, open: { opened = $0 })
+        case .day, .threeDay, .week:
+            TimelineGrid(days: model.visibleDays, model: model, open: { opened = $0 })
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         case .month:
-            MonthView(model: model, select: { go(to: $0) }, open: { opened = $0 })
+            MonthView(model: model, select: { openDay($0) })
         case .list:
             AgendaList(model: model, open: { opened = $0 })
         }
@@ -176,6 +193,7 @@ struct CalendarTab: View {
     private func pageName(_ n: Int) -> String {
         let unit = switch model.mode {
         case .day: "day"
+        case .threeDay: "3 days"
         case .week, .list: "week"
         case .month: "month"
         }
@@ -193,11 +211,80 @@ struct CalendarTab: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { model.select(date) }
     }
 
+    /// Month: a tapped day opens in Day.
+    private func openDay(_ date: Date) {
+        direction = date >= model.selected ? 1 : -1
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { model.openDay(date) }
+    }
+
     private func newEvent() {
         if isDemo { return }
         let hour = calendar.component(.hour, from: .now) + 1
         let start = calendar.date(bySettingHour: min(hour, 23), minute: 0, second: 0, of: model.selected) ?? model.selected
         editing = .new(start: start)
+    }
+}
+
+// MARK: Mode switcher
+
+/// Day, 3 Day, Week, Month, List as a branded pill bar; a menu when the
+/// text is too large for five in a row.
+private struct ModeSwitcher: View {
+    let mode: CalendarMode
+    let choose: (CalendarMode) -> Void
+    @Namespace private var pill
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            segments
+            menu
+        }
+    }
+
+    private var segments: some View {
+        HStack(spacing: 2) {
+            ForEach(CalendarMode.allCases) { option in
+                let on = option == mode
+                Button { choose(option) } label: {
+                    Text(option.label)
+                        .font(GS.font(.subheadline, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundStyle(on ? GS.primaryForeground : GS.foreground)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background {
+                            if on { Capsule().fill(GS.primary).matchedGeometryEffect(id: "selected", in: pill) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(GS.card))
+        .overlay(Capsule().strokeBorder(GS.border))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
+    }
+
+    private var menu: some View {
+        Menu {
+            Picker("View", selection: Binding(get: { mode }, set: { choose($0) })) {
+                ForEach(CalendarMode.allCases) { Text($0.label).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text("View: \(mode.label)")
+                Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primaryForeground)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Capsule().fill(GS.primary))
+        }
     }
 }
 
@@ -257,8 +344,31 @@ enum EntryStyle {
         entry.isGSAM ? GS.primary : model.calendar(entry.calendarId)?.color ?? GS.mutedForeground
     }
 
+    /// Phone events in their calendar's colour; John's own GSAM items solid
+    /// in GSAM's tint; agents' work in the same tint, dashed.
+    static func fill(_ entry: CalendarEntry, color: Color) -> Color {
+        entry.isGSAM ? GS.limeWash : color.opacity(0.2)
+    }
+
+    @ViewBuilder
+    static func outline(_ entry: CalendarEntry, shape: some InsettableShape) -> some View {
+        if entry.isAgentWork {
+            shape.strokeBorder(GS.primary.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        } else if entry.isGSAM {
+            shape.strokeBorder(GS.primary.opacity(0.45), lineWidth: 1)
+        }
+    }
+
+    /// The time line in a grid block: "09:15" in narrow columns, "10:00 – 11:00" otherwise.
+    static func blockTime(_ entry: CalendarEntry, short: Bool) -> String {
+        let start = entry.start.formatted(date: .omitted, time: .shortened)
+        if short || entry.kind == .routine { return start }
+        return "\(start) – \(entry.end.formatted(date: .omitted, time: .shortened))"
+    }
+
     @MainActor
     static func calendarName(_ entry: CalendarEntry, model: CalendarModel) -> String {
+        if let agent = entry.agentLabel { return "\(agent) · \(entry.company?.name ?? "GSAM")" }
         if entry.isGSAM { return entry.company?.name ?? "GSAM" }
         return model.calendar(entry.calendarId)?.title ?? "Calendar"
     }

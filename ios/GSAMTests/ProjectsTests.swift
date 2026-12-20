@@ -235,6 +235,44 @@ import Testing
         #expect(layout.edges.contains(TaskMapLayout.Edge(from: map.rootId, to: "b3", stacked: false)))
         #expect(layout.frames[map.rootId]!.minY < layout.frames["b1"]!.minY)
     }
+
+    /// Build 85: a project with many top tasks squeezed its cards into one
+    /// unreadable row. Cards keep their size and gaps; the map wraps instead.
+    @Test func aWideProjectWrapsAndNeverOverlaps() {
+        var nodes = (1 ... 25).map { node("r\($0)") }
+        nodes += (1 ... 30).map { node("s\($0)", parent: "r1") }            // 30 leaves: wrapped rows, not one tall column
+        nodes += (1 ... 30).map { node("t\($0)", parent: "r2") }            // 30 branches: wrapped rows
+        nodes += (1 ... 5).map { node("u\($0)", parent: "r3") }             // 5 leaves: a column
+        nodes += (1 ... 30).map { node("t\($0)a", parent: "t\($0)") }
+        let map = TaskMap.build(TaskTreePayload(nodes: nodes), project: ("pr1", "Wide"))
+        let layout = TaskMapLayout.make(root: map.rootId, children: map.children)
+
+        #expect(layout.frames.count == map.nodes.count)
+        let frames = Array(layout.frames.values)
+        for frame in frames {
+            #expect(frame.size == TaskMapLayout.card)
+            #expect(CGRect(origin: .zero, size: layout.size).contains(frame))
+        }
+        for i in frames.indices {
+            for j in frames.indices where j > i {
+                let a = frames[i], b = frames[j]
+                let dx = max(b.minX - a.maxX, a.minX - b.maxX)
+                let dy = max(b.minY - a.maxY, a.minY - b.maxY)
+                #expect(dx >= TaskMapLayout.gapX - 0.001 || dy >= TaskMapLayout.stackGap - 0.001, "\(a) is too close to \(b)")
+            }
+        }
+        // Grows down, not into a sliver: rows hold to the limit, plus a trunk per wrapped level.
+        #expect(layout.size.width <= TaskMapLayout.maxRowWidth + TaskMapLayout.stackInset * 3)
+        #expect(layout.size.height > layout.size.width)
+        // A wrapped child's line bends round the rows above it; the first row's does not.
+        let r1 = layout.edges.first { $0.from == map.rootId && $0.to == "r1" }
+        let r25 = layout.edges.first { $0.from == map.rootId && $0.to == "r25" }
+        #expect(r1?.via.isEmpty == true)
+        #expect(r25?.via.count == 4)
+        #expect(layout.edges.contains(TaskMapLayout.Edge(from: "r3", to: "u1", stacked: true)))
+        #expect(!layout.edges.contains { $0.from == "r1" && $0.stacked })
+        #expect(TaskMapLayout.make(root: map.rootId, children: map.children) == layout)
+    }
 }
 
 private typealias Reply = FakeTransport.Reply

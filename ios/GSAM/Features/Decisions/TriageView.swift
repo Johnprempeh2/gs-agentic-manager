@@ -463,7 +463,7 @@ private struct TriageCard: View {
                     .foregroundStyle(GS.foreground)
                 let files = card.previewAttachments
                 if !files.isEmpty {
-                    MessageAttachments(files: files, fromMe: false)
+                    FileGallery(files: files)
                 }
                 if let recommendation = card.recommendation, !recommendation.text.isEmpty {
                     HStack(alignment: .top, spacing: 8) {

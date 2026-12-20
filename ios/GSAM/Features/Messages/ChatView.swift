@@ -204,6 +204,13 @@ struct ChatView: View {
                 composerFocused = true
             }
             #if DEBUG
+            if let text = DemoMode.chatSteerSend {
+                DemoMode.chatSteerSend = nil
+                for _ in 0 ..< 100 where !replyIsLive { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .seconds(1))
+                model.draft = text
+                send(asNewMessage: false)
+            }
             if let term = DemoMode.chatFind {
                 DemoMode.chatFind = nil
                 while model.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
@@ -308,6 +315,7 @@ struct ChatView: View {
             issuePrefixes: model.issuePrefixes,
             highlight: highlight(for: message),
             opensFold: findOpen && find?.unfolded.contains(message.id) == true,
+            steerNote: message.steer.map { (ChatSteer.label($0, agent: agentName), ChatSteer.symbol($0)) },
             onRetry: { Task { await model.retry(message) } },
             onSendNow: { Task { await model.sendNow() } },
             onDelete: { model.deleteQueued(message) }
@@ -474,7 +482,7 @@ struct ChatView: View {
                                 model.draft = reply
                                 if smart != nil { composerFocused = true; return }
                                 sentCount += 1
-                                Task { await model.send() }
+                                Task { await model.send(steer: replyIsLive) }
                             } label: {
                                 Text(reply)
                                     .font(GS.font(.subheadline, .semibold))
@@ -496,6 +504,9 @@ struct ChatView: View {
             if !model.pending.isEmpty, !recorder.isActive {
                 PendingAttachmentsRow(model: model)
             }
+            if replyIsLive, model.canSend {
+                steerHint.gsTransition(.opacity)
+            }
             composerCard
         }
         // A solid band under the composer, so messages fade out behind it
@@ -506,6 +517,7 @@ struct ChatView: View {
         }
         .animation(.snappy, value: showsQuickReplies)
         .animation(.snappy, value: model.pending.count)
+        .animation(.snappy, value: replyIsLive && model.canSend)
         .task(id: model.messages.last?.id) {
             if model.conversation.kind == .agent { await smartReplies.update(model.messages) }
         }
@@ -518,7 +530,7 @@ struct ChatView: View {
                     Task {
                         guard let note = await recorder.finish() else { return }
                         sentCount += 1
-                        await model.sendVoiceNote(audio: note.audio, transcript: note.transcript)
+                        await model.sendVoiceNote(audio: note.audio, transcript: note.transcript, steer: replyIsLive)
                     }
                 }
             } else {
@@ -568,9 +580,7 @@ struct ChatView: View {
         }
         if model.canSend {
             Button {
-                dictation.stop()
-                sentCount += 1
-                Task { await model.send() }
+                send(asNewMessage: false)
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 17, weight: .bold))
@@ -581,8 +591,52 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Send")
+            .accessibilityHint(replyIsLive ? (ChatSteer.batches(model.conversation) ? "\(agentName) answers it with the current reply" : "Adds it to \(agentName)'s current reply") : "")
+            // The website's choice: hold Send to keep it for a reply of its own.
+            .contextMenu {
+                if replyIsLive {
+                    if ChatSteer.batches(model.conversation) {
+                        Button("Answer with the current reply", systemImage: "text.bubble") { send(asNewMessage: false) }
+                        // The server still batches chat follow-ups sent during a turn (GRE-9244).
+                        Button { send(asNewMessage: true) } label: {
+                            Label("Send as a new message", systemImage: "arrow.up.circle")
+                            Text("\(agentName) may still answer it with the others")
+                        }
+                    } else {
+                        Button("Add to the current reply", systemImage: "arrow.turn.down.right") { send(asNewMessage: false) }
+                        Button("Send as a new message", systemImage: "arrow.up.circle") { send(asNewMessage: true) }
+                    }
+                }
+            }
+            .accessibilityAction(named: "Send as a new message") { send(asNewMessage: true) }
             .transition(.scale.combined(with: .opacity))
         }
+    }
+
+    private func send(asNewMessage: Bool) {
+        dictation.stop()
+        sentCount += 1
+        let steer = ChatSteer.steers(replyStatus.status, asNewMessage: asNewMessage)
+        Task { await model.send(steer: steer) }
+    }
+
+    /// The agent is writing a reply now (from the chat's live run).
+    private var replyIsLive: Bool { ChatSteer.steers(replyStatus.status, asNewMessage: false) }
+
+    /// Who is replying: the agent, or a focus session's lead.
+    private var agentName: String {
+        model.conversation.isFocus ? model.conversation.agentId.flatMap { model.conversation.names[$0] } ?? model.conversation.name
+            : model.conversation.name
+    }
+
+    /// Above the composer while the agent replies: what Send will do.
+    private var steerHint: some View {
+        Label(ChatSteer.hint(batches: ChatSteer.batches(model.conversation), agent: agentName), systemImage: "arrow.turn.down.right")
+            .font(GS.font(.caption))
+            .foregroundStyle(GS.mutedForeground)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
     }
 }
 
@@ -611,6 +665,8 @@ struct MessageBubble: View {
     var highlight: ChatFind.Highlight? = nil
     /// Find's current match is in this folded reply: it opens.
     var opensFold = false
+    /// Sent during a reply: what became of it, and its symbol.
+    var steerNote: (text: String, symbol: String)? = nil
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
@@ -661,6 +717,12 @@ struct MessageBubble: View {
             .accessibilityAction(named: "Copy") { copy() }
             if message.status.isInOutbox {
                 OutboxStatusLabel(status: message.status, onDelete: onDelete)
+            } else if let steerNote, !message.status.isFailed {
+                Label(steerNote.text, systemImage: steerNote.symbol)
+                    .font(GS.font(.caption))
+                    .foregroundStyle(GS.mutedForeground)
+                    .padding(.trailing, 4)
+                    .accessibilityAddTraits(.updatesFrequently)
             } else if case let .failed(reason) = message.status {
                 Button(action: onRetry) {
                     Label("Not sent. Tap to try again.", systemImage: "exclamationmark.circle.fill")

@@ -94,6 +94,7 @@ struct DecisionsView: View {
                 #if DEBUG
                 if DemoMode.explainDemo { expandedId = model.phoneCards.first?.id }
                 if DemoMode.opensTriage { DemoMode.opensTriage = false; showsTriage = true }
+                if DemoMode.opensReviewCard { DemoMode.opensReviewCard = false; reviewing = model.phoneCards.first { $0.card.opensReview } }
                 #endif
                 openNotifiedCard()
             }
@@ -492,7 +493,7 @@ struct DecisionCardView: View {
             // What the agent attached: screenshots, documents, pages (APP-21).
             let files = card.previewAttachments
             if !files.isEmpty {
-                MessageAttachments(files: files, fromMe: false)
+                FileGallery(files: files)
             }
 
             if isExpanded {

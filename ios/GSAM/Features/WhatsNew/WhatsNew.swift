@@ -56,6 +56,10 @@ enum WhatsNew {
 
     // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
     static let all: [Entry] = [
+        Entry(build: 96, symbol: "arrow.triangle.merge", title: "Add to what your agent is doing",
+              detail: "Send a follow-up while an agent is replying and it's answered with that reply.", link: .link(.messages)),
+        Entry(build: 95, symbol: "calendar.day.timeline.left", title: "A calendar that's yours",
+              detail: "Day, 3 Day, Week and Month views with pinch to zoom. Agents' work stays hidden unless you ask.", link: .link(.calendar)),
         Entry(build: 92, symbol: "sun.max", title: "Today puts your work first",
               detail: "Decisions, sessions and meetings lead. Your team's activity folds into one line.", link: .link(.today)),
         Entry(build: 91, symbol: "arrow.uturn.forward.circle", title: "Pick up where you left off",

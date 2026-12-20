@@ -79,6 +79,9 @@ final class ReviewModel {
     /// The file, saved for PDFKit or Quick Look.
     private(set) var file: URL?
     private(set) var fileText: String?
+    /// The task's screenshots: its pictures, as attachments, artifacts and
+    /// the card's own, once each. Shown under the work, or as it.
+    private(set) var screenshots: [ChatAttachment] = []
     private(set) var isLoading = true
     private(set) var previewError: String?
     private(set) var working = false
@@ -148,7 +151,51 @@ final class ReviewModel {
             let companyId = company.id
             Task { try? await client.wsMarkDeliverableOpened(companyId: companyId, id: item.id) }
         }
+        async let shots: Void = fetchScreenshots()
         await fetchFile()
+        await shots
+    }
+
+    private func fetchScreenshots() async {
+        let cardImages = card?.previewAttachments ?? []
+        screenshots = Self.screenshots(attachments: [], products: [], cardImages: cardImages, excluding: deliverable?.openPath)
+        guard let issueId = card?.task?.id ?? deliverable?.issue?.id else { return }
+        let client = session.client
+        // Either list may fail on its own; the pictures from the other still show.
+        async let attachments = try? client.attachments(issueId: issueId)
+        async let products = try? client.taskWorkProducts(issueId: issueId)
+        let (files, artifacts) = await (attachments ?? [], products ?? [])
+        screenshots = Self.screenshots(attachments: files, products: artifacts, cardImages: cardImages, excluding: deliverable?.openPath)
+    }
+
+    /// Every picture once: an artifact names its attachment, a card picture
+    /// its asset, and the handed-over file is already shown above.
+    nonisolated static func screenshots(attachments: [ChatAttachment], products: [TaskWorkProduct],
+                                        cardImages: [ChatAttachment], excluding shown: String?) -> [ChatAttachment] {
+        var seen = Set(shown.map { [$0] } ?? [])
+        var result: [ChatAttachment] = []
+        func add(_ file: ChatAttachment, keys: [String?]) {
+            let keys = keys.compactMap { $0 } + [file.contentPath]
+            guard file.isImage, !keys.contains(where: seen.contains) else { return }
+            seen.formUnion(keys)
+            result.append(file)
+        }
+        for file in attachments {
+            add(file, keys: ["attachment:\(file.id)", file.assetId.map { "asset:\($0)" }])
+        }
+        for product in products {
+            guard let path = product.meta("contentPath") ?? product.meta("openPath") else { continue }
+            let attachmentId = product.meta("attachmentId")
+            let file = ChatAttachment(id: attachmentId ?? "product-\(product.id)", issueCommentId: nil,
+                                      contentType: product.meta("contentType") ?? "", byteSize: nil,
+                                      originalFilename: product.meta("originalFilename") ?? product.title, contentPath: path)
+            add(file, keys: [attachmentId.map { "attachment:\($0)" }])
+        }
+        for file in cardImages {
+            let assetId = file.id.hasPrefix("asset-") ? String(file.id.dropFirst(6)) : nil
+            add(file, keys: [assetId.map { "asset:\($0)" }])
+        }
+        return result
     }
 
     nonisolated static func reviewCard(in cards: [DecisionCard], issueId: String) -> DecisionCard? {
