@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 95...95, date: "2026-12-20", headline: "A calendar that's yours",
+              changes: [
+                  "The calendar shows only your own work by default. Turn on \u{201C}Show my agents' work\u{201D} to see theirs, labelled with each agent.",
+                  "New Day, 3 Day, Week, Month and List views with a now line, side-by-side events and an all-day strip.",
+                  "Pinch to zoom the hours in Day, 3 Day and Week. Tap a day in Month to open it.",
+              ], tags: [.today], tryIt: .calendar),
         Build(builds: 94...94, date: "2026-12-19", headline: "Task maps you can read, and every screenshot in a review",
               changes: [
                   "Big task maps no longer squash cards into one row: rows wrap and the map opens on the main goal at a readable size.",
