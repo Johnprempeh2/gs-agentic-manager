@@ -52,6 +52,11 @@ final class InboxModel: FreshLoading {
     var actionError: String?
     /// The last archived row, for Undo.
     private(set) var lastArchived: TaskRow?
+    /// Everything that archive took: the row and its folded sub-tasks.
+    @ObservationIgnored private var lastArchivedThread: [TaskRow] = []
+    /// Off: a sub-task's update shows on its main task. Tasks' "Show sub-tasks"
+    /// sets it; Updates has no menu of its own.
+    var showsSubtasks: Bool
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
@@ -60,23 +65,51 @@ final class InboxModel: FreshLoading {
     @ObservationIgnored var freshness = Freshness()
     var freshnessKey: String { "\(filter)" }
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, defaults: UserDefaults = .standard) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        // Read only: Tasks owns the setting.
+        showsSubtasks = defaults.bool(forKey: TasksModel.showsSubtasksKey)
     }
 
     var unreadCount: Int { unreadRows.count }
 
     /// Unread rows, newest first: what Catch me up reads.
     var unreadRows: [TaskRow] {
-        guard case let .loaded(rows) = state else { return [] }
-        return rows.filter { $0.task.isUnreadForMe == true }
+        threads.rows.filter { $0.task.isUnreadForMe == true }
     }
 
     /// Rows grouped by day, newest first: Today, Yesterday, then dates.
     var sections: [(title: String, rows: [TaskRow])] {
-        guard case let .loaded(rows) = state else { return [] }
-        return Self.grouped(rows)
+        Self.grouped(threads.rows)
+    }
+
+    /// The rows on screen, newest first. Unless "Show sub-tasks" is on, a
+    /// sub-task's update shows on its main task (the nearest loaded ancestor):
+    /// that row takes the newest activity and is unread if any of them is.
+    /// `folded` holds the sub-tasks behind each main row, by its id.
+    var threads: (rows: [TaskRow], folded: [String: [TaskRow]]) {
+        guard case let .loaded(loaded) = state else { return ([], [:]) }
+        var rows = loaded
+        var folded: [String: [TaskRow]] = [:]
+        if !showsSubtasks {
+            (rows, folded) = loaded.threads()
+            for index in rows.indices {
+                guard let subtasks = folded[rows[index].id] else { continue }
+                let thread = [rows[index]] + subtasks
+                let newest = thread.map(\.task.activityAt).max()
+                rows[index].task.lastActivityAt = newest
+                rows[index].task.isUnreadForMe = thread.contains { $0.task.isUnreadForMe == true }
+            }
+        }
+        // Unread also loads the rest, so a main task can carry its sub-tasks' news.
+        if filter == .unread { rows = rows.filter { $0.task.isUnreadForMe == true } }
+        return (rows.sorted { $0.task.activityAt > $1.task.activityAt }, folded)
+    }
+
+    /// "Updates in 2 sub-tasks".
+    nonisolated static func summary(_ count: Int) -> String {
+        count == 1 ? "Updates in 1 sub-task" : "Updates in \(count) sub-tasks"
     }
 
     nonisolated static func sectionSymbol(_ title: String) -> String {
@@ -121,7 +154,12 @@ final class InboxModel: FreshLoading {
                     group.addTask {
                         async let agents = client.agents(companyId: company.id)
                         async let items = client.inbox(companyId: company.id, unreadOnly: filter == .unread, includeArchived: filter == .recent)
-                        return (index, company, try await agents, try await items)
+                        // Unread also needs the main tasks it folds sub-tasks into, read or not.
+                        async let rest = filter == .unread
+                            ? client.inbox(companyId: company.id, unreadOnly: false, includeArchived: false) : []
+                        let unread = try await items
+                        let ids = Set(unread.map(\.id))
+                        return (index, company, try await agents, try await unread + rest.filter { !ids.contains($0.id) })
                     }
                 }
                 var results: [(Int, Company, [Agent], [TaskItem])] = []
@@ -134,9 +172,7 @@ final class InboxModel: FreshLoading {
                 var names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
                 names[me] = myName
                 let byId = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                rows += items
-                    .filter { filter != .unread || $0.isUnreadForMe == true }
-                    .map { TaskRow(company: company, task: $0, agent: $0.assigneeAgentId.flatMap { byId[$0] }, names: names) }
+                rows += items.map { TaskRow(company: company, task: $0, agent: $0.assigneeAgentId.flatMap { byId[$0] }, names: names) }
             }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
             loadedFilter = filter
@@ -151,50 +187,75 @@ final class InboxModel: FreshLoading {
         }
     }
 
+    /// A main row reads as one: reading it also reads the unread sub-tasks
+    /// folded into it. Marking it unread marks only the main task. The Unread
+    /// filter drops it once nothing in it is unread.
     func setRead(_ read: Bool, _ row: TaskRow) async {
-        update(row.id) { $0.task = $0.task.with(unread: !read) }
-        do {
-            if read { try await session.client.markRead(issueId: row.id) } else { try await session.client.markUnread(issueId: row.id) }
-            if read, filter == .unread { remove(row.id) }
-        } catch GSAMError.signedOut {
-            onSessionEnded()
-        } catch {
-            update(row.id) { $0.task = $0.task.with(unread: read) }
-            actionError = "Could not mark it \(read ? "read" : "unread"). \(error.localizedDescription)"
+        let subtasks = read ? (threads.folded[row.id] ?? []).filter { $0.task.isUnreadForMe == true } : []
+        for id in [row.id] + subtasks.map(\.id) {
+            guard await setRead(read, id: id) else { return }
         }
     }
 
-    func archive(_ row: TaskRow) async {
-        remove(row.id)
-        lastArchived = row
+    private func setRead(_ read: Bool, id: String) async -> Bool {
+        update(id) { $0.task.isUnreadForMe = !read }
         do {
-            try await session.client.archiveFromInbox(issueId: row.id)
+            if read { try await session.client.markRead(issueId: id) } else { try await session.client.markUnread(issueId: id) }
+            return true
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            return false
+        } catch {
+            update(id) { $0.task.isUnreadForMe = read }
+            actionError = "Could not mark it \(read ? "read" : "unread"). \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Archives the row's whole thread: the task and the sub-tasks folded
+    /// into it, so none of them pops up as a row of its own. Undo brings
+    /// them all back.
+    func archive(_ row: TaskRow) async {
+        // The rows as loaded, not as threaded, so Undo puts back what was there.
+        guard case let .loaded(rows) = state, let row = rows.first(where: { $0.id == row.id }) else { return }
+        let thread = [row] + (threads.folded[row.id] ?? [])
+        let ids = Set(thread.map(\.id))
+        state = .loaded(rows.filter { !ids.contains($0.id) })
+        lastArchived = row
+        lastArchivedThread = thread
+        do {
+            for task in thread { try await session.client.archiveFromInbox(issueId: task.id) }
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            lastArchived = nil
+            clearUndo()
             await load()
             actionError = "Could not archive it. \(error.localizedDescription)"
         }
     }
 
     func undoArchive() async {
-        guard let row = lastArchived else { return }
-        lastArchived = nil
+        let thread = lastArchivedThread
+        guard !thread.isEmpty else { return }
+        clearUndo()
         if case var .loaded(rows) = state {
-            rows.append(row)
+            let ids = Set(rows.map(\.id))
+            rows += thread.filter { !ids.contains($0.id) }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
         }
-        try? await session.client.unarchiveFromInbox(issueId: row.id)
+        for task in thread { try? await session.client.unarchiveFromInbox(issueId: task.id) }
     }
 
-    func clearUndo() { lastArchived = nil }
+    func clearUndo() {
+        lastArchived = nil
+        lastArchivedThread = []
+    }
 
-    /// Marks everything shown as read.
+    /// Marks everything loaded as read.
     func markAllRead() async {
         guard case let .loaded(rows) = state else { return }
         for row in rows where row.task.isUnreadForMe == true {
-            await setRead(true, row)
+            guard await setRead(true, id: row.id) else { return }
         }
     }
 
@@ -208,15 +269,5 @@ final class InboxModel: FreshLoading {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         change(&rows[index])
         state = .loaded(rows)
-    }
-}
-
-extension TaskItem {
-    func with(unread: Bool) -> TaskItem {
-        TaskItem(
-            id: id, companyId: companyId, identifier: identifier, title: title, description: description,
-            status: status, priority: priority, assigneeAgentId: assigneeAgentId, assigneeUserId: assigneeUserId,
-            executionRunId: executionRunId, updatedAt: updatedAt, lastActivityAt: lastActivityAt, isUnreadForMe: unread
-        )
     }
 }

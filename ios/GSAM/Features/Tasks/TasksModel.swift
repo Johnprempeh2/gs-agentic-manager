@@ -61,7 +61,14 @@ final class TasksModel: FreshLoading {
         let status: String
     }
 
+    /// Hidden sub-tasks under a main task: how many, and how many an agent is on now.
+    struct Subtasks: Equatable, Sendable {
+        var count = 0
+        var working = 0
+    }
+
     static let layoutKey = "tasks.layout"
+    static let showsSubtasksKey = "tasks.showsSubtasks"
 
     private(set) var state: LoadState<[TaskRow]> = .loading
     private(set) var agents: [CompanyAgents] = []
@@ -73,6 +80,11 @@ final class TasksModel: FreshLoading {
     var layout: Layout {
         // Only a real change: this also runs in init (see CalendarModel.mode).
         didSet { if defaults.string(forKey: Self.layoutKey) != layout.rawValue { defaults.set(layout.rawValue, forKey: Self.layoutKey) } }
+    }
+    /// Off: the list shows the main tasks, each summing up the sub-tasks agents made for it.
+    var showsSubtasks: Bool {
+        // Only a real change: this also runs in init (see layout).
+        didSet { if defaults.bool(forKey: Self.showsSubtasksKey) != showsSubtasks { defaults.set(showsSubtasks, forKey: Self.showsSubtasksKey) } }
     }
     /// The last move, while Undo shows.
     var lastMove: Move?
@@ -90,6 +102,7 @@ final class TasksModel: FreshLoading {
         self.onSessionEnded = onSessionEnded
         self.defaults = defaults
         layout = defaults.string(forKey: Self.layoutKey).flatMap(Layout.init) ?? .list
+        showsSubtasks = defaults.bool(forKey: Self.showsSubtasksKey)
     }
 
     /// What is loaded: the board shows its columns whatever the filter.
@@ -98,15 +111,31 @@ final class TasksModel: FreshLoading {
     /// The statuses on screen; a task moved outside them leaves.
     private var shownStatuses: [String] { layout == .board ? TaskBoard.statuses : filter.statuses }
 
-    var visible: [TaskRow] {
-        guard case let .loaded(rows) = state else { return [] }
+    var visible: [TaskRow] { threads.rows }
+
+    /// What each shown main task stands for, by its id; empty when nothing is hidden.
+    var subtasks: [String: Subtasks] { threads.subtasks }
+
+    /// The rows on screen. A search looks through every row, sub-tasks too;
+    /// otherwise the list keeps the main tasks (no parent, or a parent not
+    /// loaded) and counts each sub-task under its nearest shown ancestor.
+    /// The board and "Show sub-tasks" keep every row.
+    var threads: (rows: [TaskRow], subtasks: [String: Subtasks]) {
+        guard case let .loaded(rows) = state else { return ([], [:]) }
         let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return rows }
-        return rows.filter {
-            $0.task.title.localizedCaseInsensitiveContains(query)
-                || ($0.task.identifier?.localizedCaseInsensitiveContains(query) ?? false)
-                || ($0.assigneeName?.localizedCaseInsensitiveContains(query) ?? false)
+        guard query.isEmpty else {
+            return (rows.filter {
+                $0.task.title.localizedCaseInsensitiveContains(query)
+                    || ($0.task.identifier?.localizedCaseInsensitiveContains(query) ?? false)
+                    || ($0.assigneeName?.localizedCaseInsensitiveContains(query) ?? false)
+            }, [:])
         }
+        guard layout == .list, !showsSubtasks else { return (rows, [:]) }
+        // Your own work is never background.
+        let keepsMine = filter == .mine
+        let me = session.account.userId
+        let threads = rows.threads { keepsMine && $0.task.assigneeUserId == me }
+        return (threads.main, threads.folded.mapValues { Subtasks(count: $0.count, working: $0.count(where: \.isWorking)) })
     }
 
     /// Loads the current filter. A filter change shows the spinner; a pull
@@ -311,6 +340,35 @@ final class TasksModel: FreshLoading {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         change(&rows[index])
         state = .loaded(rows)
+    }
+}
+
+extension [TaskRow] {
+    /// Main tasks in their order, and the sub-tasks folded into each, by its id.
+    /// A row is main with no parent, a parent not loaded, or when `keeps` says
+    /// so; any other row folds into its nearest main ancestor. Tasks and
+    /// Updates both thread their lists through this.
+    func threads(keeping keeps: (TaskRow) -> Bool = { _ in false }) -> (main: [TaskRow], folded: [String: [TaskRow]]) {
+        let byId = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func isMain(_ row: TaskRow) -> Bool {
+            guard let parent = row.task.parentId, byId[parent] != nil else { return true }
+            return keeps(row)
+        }
+        var folded: [String: [TaskRow]] = [:]
+        var stranded = Set<String>()
+        for row in self where !isMain(row) {
+            var ancestor = row
+            var reached = false
+            // Bounded, so a parent loop in bad data can't spin.
+            for _ in 0 ..< count {
+                guard let parent = ancestor.task.parentId.flatMap({ byId[$0] }) else { break }
+                ancestor = parent
+                if isMain(ancestor) { reached = true; break }
+            }
+            // A loop with no main task in it keeps its rows, so nothing vanishes.
+            if reached { folded[ancestor.id, default: []].append(row) } else { stranded.insert(row.id) }
+        }
+        return (filter { isMain($0) || stranded.contains($0.id) }, folded)
     }
 }
 
