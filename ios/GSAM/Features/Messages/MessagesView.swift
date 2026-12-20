@@ -1,0 +1,437 @@
+import SwiftUI
+
+/// Messages: every chat with agents and people, newest first. Built for one
+/// hand: search pulls down from the top, New message sits by the thumb.
+struct MessagesView: View {
+    @Bindable var model: ConversationsModel
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var path: [Conversation] = []
+    @State private var showingNewMessage = false
+    /// The lead picker or the hire page, from the empty screen.
+    @State private var link: AppLink?
+    @FocusState private var searchFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .background(GS.background)
+                .navigationTitle("Messages")
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                }
+                .navigationDestination(for: Conversation.self) { conversation in
+                    ChatView(
+                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                        showsCompany: session.companies.count > 1
+                    )
+                    .onAppear { model.markOpened(conversation.id) }
+                    .onDisappear { Task { await model.load() } }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    // Out of the way while searching, so it never covers results over the keyboard.
+                    if model.search.isEmpty, !searchFocused { newMessageButton }
+                }
+                .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
+                .sheet(isPresented: $showingNewMessage) {
+                    NewMessageSheet(model: model) { conversation in
+                        showingNewMessage = false
+                        path.append(conversation)
+                    }
+                }
+        }
+        .onChange(of: model.pendingAgentId) { openPendingChat() }
+        .alert("Pin not saved", isPresented: Binding(get: { model.pinError != nil }, set: { if !$0 { model.pinError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.pinError ?? "")
+        }
+        .task {
+            await model.loadIfStale()
+            openPendingChat()
+            #if DEBUG
+            if DemoMode.opensFirstChat, let first = model.visible.first {
+                DemoMode.opensFirstChat = false
+                path.append(first)
+            }
+            if let id = DemoMode.opensAgentChat {
+                DemoMode.opensAgentChat = nil
+                model.pendingAgentId = id
+                openPendingChat()
+            }
+            if DemoMode.opensNewMessage {
+                DemoMode.opensNewMessage = false
+                showingNewMessage = true
+            }
+            #endif
+        }
+    }
+
+    /// Any agent to message, in any company.
+    private var hasAgents: Bool { model.agents.contains { !$0.agents.isEmpty } }
+
+    /// Opens the agent chat a widget asked for, over whatever was open.
+    private func openPendingChat() {
+        if let chat = model.takePendingChat() { path = [chat] }
+    }
+
+    /// One List from the first frame, with loading and errors laid over it.
+    /// Search is the list's first row rather than the bar's search drawer:
+    /// on iOS 27 an always-shown drawer forces the small title.
+    private var content: some View {
+        List {
+            SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+            // Pinned chats on top (the lead first), then the rest; one list while searching.
+            let rows = model.visible
+            let pinned = model.search.isEmpty ? rows.filter(\.isPinned) : []
+            let others = pinned.isEmpty ? rows : rows.filter { !$0.isPinned }
+            if !pinned.isEmpty {
+                Section {
+                    ForEach(pinned, content: row)
+                } header: {
+                    sectionHeader("Pinned", symbol: "pin.fill")
+                }
+                Section {
+                    ForEach(others, content: row)
+                } header: {
+                    if !others.isEmpty { sectionHeader("All chats", symbol: nil) }
+                }
+            } else {
+                ForEach(others, content: row)
+            }
+            // Room so the last row clears the New message button.
+            Color.clear.frame(height: buttonClearance)
+                .listRowBackground(GS.background)
+                .listRowSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
+        .refreshable { await model.load() }
+        .overlay { stateOverlay }
+    }
+
+    private func row(_ conversation: Conversation) -> some View {
+        NavigationLink(value: conversation) {
+            ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
+        }
+        .gsHidesDisclosure()
+        .listRowSeparator(.hidden)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if conversation.unreadCount > 0 {
+                Button {
+                    Task { await model.markRead(conversation) }
+                } label: {
+                    Label("Read", systemImage: "envelope.open")
+                }
+                .tint(GS.primary)
+            }
+            if model.canTogglePin(conversation) {
+                pinButton(conversation).tint(GS.live)
+            }
+        }
+        .contextMenu {
+            pinButton(conversation).disabled(!model.canTogglePin(conversation))
+        }
+        .accessibilityActions {
+            if model.canTogglePin(conversation) { pinButton(conversation) }
+        }
+        .gsTransition(.move(edge: .top).combined(with: .opacity))
+        .listRowBackground(GS.background)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+    }
+
+    private func pinButton(_ conversation: Conversation) -> some View {
+        Button {
+            Task { await model.togglePin(conversation) }
+        } label: {
+            if conversation.isPinned {
+                Label("Unpin", systemImage: "pin.slash")
+            } else if model.canTogglePin(conversation) {
+                Label("Pin", systemImage: "pin")
+            } else {
+                Label("Pin (up to \(ChatPins.cap))", systemImage: "pin")
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String, symbol: String?) -> some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(title)
+        }
+        .font(GS.font(.footnote, .semibold))
+        .foregroundStyle(GS.mutedForeground)
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var stateOverlay: some View {
+        switch model.state {
+        case .loading:
+            ProgressView()
+        case let .failed(message):
+            GSEmptyState(title: "Could not load messages", symbol: "wifi.exclamationmark", message: message) {
+                Button("Try again") { Task { await model.load() } }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+        case .loaded:
+            if model.visible.isEmpty {
+                if model.search.isEmpty {
+                    let action = FirstRun.messagesAction(hasAgents: hasAgents)
+                    GSEmptyState(
+                        title: "Your agents will appear here",
+                        symbol: "person.2.wave.2",
+                        message: hasAgents ? "Choose the agent that leads your team, and its chat opens here." : "Chat with your lead agent and the team it hires. Start by adding your first agent."
+                    ) {
+                        Button(action == .hireAgent ? "Hire an agent" : "Choose a lead agent") {
+                            link = action.link(prefix: session.companies.first?.issuePrefix)
+                        }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                        .accessibilityHint(action == .hireAgent ? "Opens on the web" : "")
+                    }
+                } else {
+                    GSEmptyState(
+                        title: "No results for \u{201C}\(model.search)\u{201D}",
+                        symbol: "magnifyingglass",
+                        message: "Check the spelling or try a name."
+                    )
+                    .padding(.top, 60)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
+            }
+        }
+    }
+
+    private var newMessageButton: some View {
+        Button {
+            showingNewMessage = true
+        } label: {
+            Label("New message", systemImage: "plus")
+                .font(GS.font(.body, .semibold))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        // Grows with text size, but never into a wall over the list.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
+        .disabled(model.agents.isEmpty)
+    }
+}
+
+struct ConversationRow: View {
+    let conversation: Conversation
+    var showsCompany = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            regular
+        }
+    }
+
+    /// At the largest text sizes: name, then message, then time, full width.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Avatar(name: conversation.name, symbol: conversation.kind == .group ? "person.2" : nil,
+                       imagePath: conversation.avatarPath, size: 44, live: conversation.isWorking)
+                    .dynamicTypeSize(.large)
+                if conversation.unreadCount > 0 {
+                    CountBadge(count: conversation.unreadCount)
+                }
+                if conversation.muted {
+                    Image(systemName: "bell.slash").foregroundStyle(GS.mutedForeground).accessibilityLabel("Muted")
+                }
+                OutboxClock(conversationId: conversation.id)
+            }
+            HStack(spacing: 6) {
+                Text(conversation.name)
+                    .font(GS.font(.body, .bold))
+                    .foregroundStyle(GS.foreground)
+                if conversation.isPinned { PinMark() }
+            }
+            Text(conversation.subtitle)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                .lineLimit(3)
+            if conversation.isWorking { WorkingCaption() }
+            if let at = conversation.lastMessageAt {
+                Text(ChatTime.listLabel(for: at))
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var regular: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Avatar(
+                name: conversation.name,
+                symbol: conversation.kind == .group ? "person.2" : nil,
+                imagePath: conversation.avatarPath,
+                size: 44,
+                live: conversation.isWorking
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(conversation.name)
+                        .font(GS.font(size: 15, conversation.unreadCount > 0 ? .bold : .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(1)
+                    if conversation.isPinned { PinMark() }
+                    Spacer(minLength: 8)
+                    if let at = conversation.lastMessageAt {
+                        Text(ChatTime.listLabel(for: at))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .font(GS.font(size: 12, conversation.unreadCount > 0 ? .semibold : .regular, relativeTo: .caption))
+                            .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                    }
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    Text(conversation.subtitle)
+                        .font(GS.font(size: 14, relativeTo: .subheadline))
+                        .foregroundStyle(conversation.unreadCount > 0 ? GS.foreground : GS.mutedForeground)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    OutboxClock(conversationId: conversation.id)
+                    if conversation.muted {
+                        Image(systemName: "bell.slash")
+                            .font(.footnote)
+                            .foregroundStyle(GS.mutedForeground)
+                            .accessibilityLabel("Muted")
+                    }
+                    if conversation.unreadCount > 0 {
+                        CountBadge(count: conversation.unreadCount)
+                    }
+                }
+                if conversation.isWorking { WorkingCaption() }
+                if showsCompany {
+                    Text(conversation.company.name)
+                        .font(GS.font(size: 12, relativeTo: .caption))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+            }
+        }
+        .frame(minHeight: 52)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The small pin by a pinned chat's name; VoiceOver reads "Pinned".
+private struct PinMark: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(GS.font(size: 10, relativeTo: .caption2))
+            .foregroundStyle(GS.mutedForeground)
+            .accessibilityLabel("Pinned")
+    }
+}
+
+/// "Working…" under a chat whose agent is busy right now.
+private struct WorkingCaption: View {
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text("Working")
+            Image(systemName: "ellipsis")
+                .symbolEffect(.variableColor.iterative, isActive: motion.allows(visible: true))
+                .foregroundStyle(GS.live)
+        }
+        .accessibilityElement(children: .ignore)
+        .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+        .foregroundStyle(GS.primary)
+        .accessibilityLabel("Working now")
+    }
+}
+
+/// The emerald (day) or lime (night) filled button the website uses for the yes.
+/// Disabled, it turns muted with muted text and a hairline, rather than fading
+/// the lime away, so it stays readable in dark mode (APP-15).
+struct GSPrimaryButtonStyle: ButtonStyle {
+    enum Kind { case rounded, capsule }
+    var shape: Kind = .rounded
+    @Environment(\.isEnabled) private var isEnabled
+
+    static func colors(enabled: Bool) -> (fill: Color, text: Color) {
+        enabled ? (GS.primary, GS.primaryForeground) : (GS.muted, GS.mutedForeground)
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let colors = Self.colors(enabled: isEnabled)
+        return configuration.label
+            .font(GS.font(.body, .semibold))
+            .foregroundStyle(colors.text)
+            .padding(.horizontal, shape == .rounded ? 16 : 0)
+            .frame(minHeight: shape == .rounded ? 44 : nil)
+            .background {
+                if shape == .capsule {
+                    Capsule().fill(colors.fill)
+                        .overlay { if !isEnabled { Capsule().strokeBorder(GS.border) } }
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(colors.fill)
+                        .overlay { if !isEnabled { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border) } }
+                }
+            }
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension Conversation: Hashable {
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// A search box that scrolls with the list, so the large title stays large.
+struct SearchField: View {
+    @Binding var text: String
+    let prompt: String
+    /// Owned by the screen, so it can move things out of the keyboard's way.
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(GS.mutedForeground)
+            TextField(prompt, text: $text)
+                .font(GS.font(size: 16, relativeTo: .body))
+                .focused(focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(GS.card))
+        .overlay(Capsule().strokeBorder(GS.border))
+        .contentShape(Rectangle())
+        .onTapGesture { focused.wrappedValue = true }
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -1,0 +1,365 @@
+import Foundation
+
+// The Workspace screens' shapes: clients (CRM organisations), pipelines and
+// their deals (cases), projects, goals and deliverables. Only `id` and a
+// title are required; everything else is optional so a server that adds,
+// drops or nulls a field never breaks the list. Dates that may be plain days
+// (target dates) stay strings.
+
+// MARK: Clients
+
+struct WSContact: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let role: String?
+    let email: String?
+    let phone: String?
+}
+
+/// One pipeline an organisation has a deal in, and where that deal stands.
+struct WSOrgPipeline: Decodable, Equatable, Hashable, Sendable {
+    let caseId: String?
+    let pipelineId: String?
+    let pipelineName: String?
+    let stageId: String?
+    let stageName: String?
+    let stageKind: String?
+    let terminalKind: String?
+}
+
+struct WSOrganisation: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let status: String?
+    let website: String?
+    let industry: String?
+    let country: String?
+    let domain: String?
+    let phone: String?
+    let email: String?
+    let tags: [String]?
+    let updatedAt: Date?
+    let keyContacts: [WSContact]?
+    let contactCount: Int?
+    let pipelines: [WSOrgPipeline]?
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// The organisation detail: the organisation and all its contacts. Reads
+/// either `{organisation, contacts}` or the organisation's own fields with
+/// `contacts` beside them.
+struct WSOrganisationDetail: Decodable, Equatable, Sendable {
+    let organisation: WSOrganisation
+    let contacts: [WSContact]
+
+    private enum Keys: String, CodingKey { case organisation, contacts }
+
+    init(organisation: WSOrganisation, contacts: [WSContact]) {
+        self.organisation = organisation
+        self.contacts = contacts
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        organisation = try container.decodeIfPresent(WSOrganisation.self, forKey: .organisation)
+            ?? WSOrganisation(from: decoder)
+        contacts = try container.decodeIfPresent([WSContact].self, forKey: .contacts) ?? []
+    }
+}
+
+// MARK: Pipelines
+
+struct WSStage: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let key: String
+    let name: String
+    let kind: String?
+    let position: Int?
+    let openCaseCount: Int?
+}
+
+struct WSPipeline: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let key: String?
+    let name: String
+    let description: String?
+    let stageCount: Int?
+    let openCaseCount: Int?
+    let attentionCount: Int?
+    let lastActivityAt: Date?
+    let archivedAt: Date?
+    let stages: [WSStage]?
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// A deal.
+struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let summary: String?
+    var stageId: String
+    let caseKey: String?
+    let organisationId: String?
+    var version: Int
+    let updatedAt: Date?
+    /// A change an agent suggested that waits on a person.
+    var pendingSuggestion: JSONValue?
+    /// The pipeline's own fields (intake form answers).
+    var fields: [String: JSONValue]?
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(stageId)
+        hasher.combine(version)
+    }
+}
+
+struct WSStageRef: Decodable, Equatable, Hashable, Sendable {
+    let id: String
+    let key: String?
+    let name: String?
+    var kind: String?
+}
+
+/// A deal on the board, with when it reached its stage.
+struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    var `case`: WSCase
+    var stage: WSStageRef?
+    var stageEnteredAt: Date?
+
+    var id: String { `case`.id }
+
+    /// Waits on a person: a pending suggestion or a review stage (the
+    /// server's own `attentionCount` rule).
+    var needsYou: Bool { `case`.pendingSuggestion != nil || stage?.kind == "review" }
+
+    /// In its stage for more than two weeks.
+    func isStale(now: Date = Date()) -> Bool {
+        guard let entered = stageEnteredAt else { return false }
+        return now.timeIntervalSince(entered) > 14 * 86_400
+    }
+
+    /// The deal's value, when its fields carry one ("value", "amount" or
+    /// "dealValue", with an optional "currency" code).
+    var amount: (value: Double, currency: String?)? {
+        guard let fields = `case`.fields,
+              let value = ["value", "amount", "dealValue", "deal_value"].lazy.compactMap({ fields[$0]?.wsNumber }).first
+        else { return nil }
+        if case let .string(code) = fields["currency"], code.count == 3 { return (value, code.uppercased()) }
+        return (value, nil)
+    }
+}
+
+private struct WSTransitionResult: Decodable {
+    let `case`: WSCase?
+}
+
+// MARK: Projects
+
+struct WSProject: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let urlKey: String?
+    let name: String
+    let description: String?
+    let status: String?
+    let leadAgentId: String?
+    let targetDate: String?
+    let color: String?
+    let taskCount: Int?
+    let doneTaskCount: Int?
+    let archivedAt: Date?
+    let updatedAt: Date?
+    /// Projects have no start date on the server; the timeline starts here.
+    var createdAt: Date? = nil
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// Done share of its tasks, 0...1; nil when it has none.
+    var progress: Double? {
+        guard let total = taskCount, total > 0 else { return nil }
+        return min(1, Double(doneTaskCount ?? 0) / Double(total))
+    }
+}
+
+// MARK: Goals
+
+struct WSGoalProgress: Decodable, Equatable, Sendable {
+    let percent: Double?
+    let done: Int?
+    let open: Int?
+    let blocked: Int?
+    let total: Int?
+}
+
+/// The worst KPI status in a goal's branch (green, amber or red).
+struct WSRagRollup: Decodable, Equatable, Sendable {
+    let status: String?
+}
+
+struct WSMilestone: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let identifier: String?
+    let title: String
+    let status: String?
+}
+
+struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let description: String?
+    let level: String?
+    let status: String?
+    let parentId: String?
+    let targetDate: String?
+    /// Numbers may arrive as strings (Postgres numerics).
+    let targetValue: JSONValue?
+    let currentValue: JSONValue?
+    let unit: String?
+    let progress: WSGoalProgress?
+    let ragRollup: WSRagRollup?
+    /// Detail only.
+    let subGoals: [WSGoal]?
+    let milestones: [WSMilestone]?
+    /// For the timeline: the agent who owns it, and where its bar starts
+    /// (the KPI baseline date when it has one, else when it was made).
+    var ownerAgentId: String? = nil
+    var baselineDate: String? = nil
+    var createdAt: Date? = nil
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var target: Double? { targetValue?.wsNumber }
+    var current: Double? { currentValue?.wsNumber }
+
+    /// Progress 0...1: the KPI's reading against its target when it is a KPI,
+    /// else the server's task-based percent.
+    var fraction: Double? {
+        if let target, target != 0, let current { return max(0, min(1, current / target)) }
+        guard let percent = progress?.percent else { return nil }
+        return max(0, min(1, percent / 100))
+    }
+}
+
+extension JSONValue {
+    var wsNumber: Double? {
+        switch self {
+        case let .number(value): value
+        case let .string(text): Double(text)
+        default: nil
+        }
+    }
+}
+
+// MARK: Deliverables
+
+struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    struct IssueRef: Decodable, Equatable, Sendable {
+        let id: String
+        let identifier: String?
+        let title: String?
+    }
+
+    struct NamedRef: Decodable, Equatable, Sendable {
+        let id: String
+        let name: String?
+    }
+
+    let id: String
+    let title: String
+    let summary: String?
+    let kind: String?
+    let status: String?
+    let stage: String?
+    /// A live site, for link deliverables.
+    let url: String?
+    /// The file, on the GSAM API.
+    let openPath: String?
+    let contentType: String?
+    let originalFilename: String?
+    let screenshotPath: String?
+    let issue: IssueRef?
+    let project: NamedRef?
+    let createdByAgent: NamedRef?
+    let updatedAt: Date?
+    /// Which version this is, of `versionCount`.
+    var version: Int? = nil
+    var versionCount: Int? = nil
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// Where it opens: the live site, else the file. Never the GSAM website.
+    var href: String? { url ?? openPath }
+    var canOpen: Bool { href != nil || issue != nil }
+}
+
+struct WSDeliverablePage: Decodable, Equatable, Sendable {
+    let deliverables: [WSDeliverable]
+    let total: Int?
+}
+
+// MARK: Requests
+
+extension GSAMClient {
+    func wsOrganisations(companyId: String) async throws -> [WSOrganisation] {
+        try await send("GET", "/api/companies/\(companyId)/organisations")
+    }
+
+    func wsOrganisation(companyId: String, id: String) async throws -> WSOrganisationDetail {
+        try await send("GET", "/api/companies/\(companyId)/organisations/\(id)")
+    }
+
+    func wsPipelines(companyId: String) async throws -> [WSPipeline] {
+        try await send("GET", "/api/companies/\(companyId)/pipelines")
+    }
+
+    func wsPipeline(id: String) async throws -> WSPipeline {
+        try await send("GET", "/api/pipelines/\(id)")
+    }
+
+    /// Open deals only.
+    func wsDeals(pipelineId: String) async throws -> [WSCaseRow] {
+        try await send("GET", "/api/pipelines/\(pipelineId)/cases", query: ["terminal": "false"])
+    }
+
+    /// Moves a deal. A 409 means it changed since `expectedVersion` (or is
+    /// blocked); answers with the moved deal when the server sends it.
+    func wsMoveDeal(id: String, toStageKey: String, expectedVersion: Int) async throws -> WSCase? {
+        let body: [String: JSONValue] = ["toStageKey": .string(toStageKey), "expectedVersion": .number(Double(expectedVersion))]
+        let result: WSTransitionResult = try await send("POST", "/api/cases/\(id)/transition", rawBody: try JSONEncoder().encode(body))
+        return result.case
+    }
+
+    func wsProjects(companyId: String) async throws -> [WSProject] {
+        try await send("GET", "/api/companies/\(companyId)/projects")
+    }
+
+    func wsProjectTasks(companyId: String, projectId: String) async throws -> [TaskItem] {
+        try await send("GET", "/api/companies/\(companyId)/issues", query: [
+            "view": "compact", "projectId": projectId, "limit": "100",
+        ])
+    }
+
+    func wsGoals(companyId: String) async throws -> [WSGoal] {
+        try await send("GET", "/api/companies/\(companyId)/goals")
+    }
+
+    func wsGoal(id: String) async throws -> WSGoal {
+        try await send("GET", "/api/goals/\(id)")
+    }
+
+    func wsDeliverables(companyId: String, kind: String? = nil) async throws -> WSDeliverablePage {
+        var query = ["sort": "newest", "limit": "50"]
+        if let kind { query["kind"] = kind }
+        return try await send("GET", "/api/companies/\(companyId)/deliverables", query: query)
+    }
+
+    func wsDeliverable(companyId: String, id: String) async throws -> WSDeliverable {
+        try await send("GET", "/api/companies/\(companyId)/deliverables/\(id)")
+    }
+
+    func wsMarkDeliverableOpened(companyId: String, id: String) async throws {
+        let _: Ignored = try await send("POST", "/api/companies/\(companyId)/deliverables/\(id)/opened")
+    }
+}

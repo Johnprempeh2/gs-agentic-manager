@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Keys Xcode cannot generate from build settings. Merged with the generated Info.plist. -->
+	<!-- HTTPS only through Apple's own networking: no export-compliance question on each TestFlight build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- Montserrat, the Greatstone brand typeface, as on the website (GSAM/Fonts). -->
+	<key>UIAppFonts</key>
+	<array>
+		<string>Montserrat-Regular.ttf</string>
+		<string>Montserrat-Medium.ttf</string>
+		<string>Montserrat-SemiBold.ttf</string>
+		<string>Montserrat-Bold.ttf</string>
+	</array>
+	<!-- Launch in the brand stone (dark: charcoal) instead of a white flash. -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<!-- fetch: background refresh keeps alerts, Live Activity, widgets and badge current (GSAM/Notifications/BackgroundRefresh).
+	     remote-notification: a silent push (content-available) runs the same refresh.
+	     audio: a voice call with an agent keeps going when the screen locks (GSAM/Features/Voice). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>audio</string>
+		<string>remote-notification</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.greatstone.gsam.refresh</string>
+	</array>
+	<!-- gsam://decisions and friends, from the widgets. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.greatstone.gsam</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>gsam</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Agents at work on the Lock Screen and in the Dynamic Island. -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- Agent messages show the agent's face and name, like iMessage (GSAMNotify). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
+</dict>
+</plist>

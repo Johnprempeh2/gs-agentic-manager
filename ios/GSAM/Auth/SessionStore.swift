@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import UIKit
+import UserNotifications
 
 /// A signed-in GSAM session: who John is, which companies he can see, and a
 /// client that sends his token.
@@ -34,21 +36,37 @@ final class SessionStore {
 
     @ObservationIgnored private let tokenStore: TokenStore
     @ObservationIgnored private let transport: HTTPTransport
+    @ObservationIgnored private let cache: ResponseCache?
+    /// Chat messages waiting to send; cleared with the sign-in.
+    @ObservationIgnored private let outbox: Outbox?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let protectedDataAvailable: @MainActor () -> Bool
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingChallenge: (client: GSAMClient, challenge: CLIAuthChallenge)?
+    /// Signed in from the saved account because the server did not answer;
+    /// checked with the server again once it does.
+    @ObservationIgnored private(set) var isOfflineSession = false
 
     static let serverAddressKey = "gsam.serverAddress"
+    /// Who signed in last (id, name, email), for opening the app offline.
+    /// Never the token: that stays in the token store.
+    static let savedAccountKey = "gsam.savedAccount"
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
         transport: HTTPTransport = URLSession.shared,
         defaults: UserDefaults = .standard,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        cache: ResponseCache? = nil,
+        outbox: Outbox? = nil,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     ) {
+        self.protectedDataAvailable = protectedDataAvailable
         self.tokenStore = tokenStore
         self.transport = transport
+        self.cache = cache
+        self.outbox = outbox
         self.defaults = defaults
         self.sleep = sleep
         serverAddress = defaults.string(forKey: Self.serverAddressKey) ?? ""
@@ -73,24 +91,85 @@ final class SessionStore {
     // MARK: Restore
 
     func restore() async {
+        if defaults.string(forKey: Self.serverAddressKey) == nil, protectedDataAvailable() {
+            forgetStaleSignIn()
+        }
         guard case let .success(url) = validatedServerURL(), let token = try? tokenStore.read() else {
             state = .signedOut(message: nil)
             return
         }
-        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport))
+        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache), offlineFallback: true)
     }
 
-    private func loadSession(client: GSAMClient) async {
-        do {
-            async let account = client.account()
-            async let companies = client.companies()
-            state = try await .signedIn(Session(client: client, account: account, companies: companies))
-        } catch GSAMError.signedOut {
-            try? tokenStore.delete()
-            state = .signedOut(message: GSAMError.signedOut.localizedDescription)
-        } catch {
+    /// No saved address means a fresh install: deleting the app clears its
+    /// settings, but the Keychain keeps the old token and the widgets' copy.
+    /// Nothing can use that token without the address, yet the widgets, share
+    /// sheet and notification extension would, so both go. A sign-in saves the
+    /// address before the token, so this never removes a new sign-in. Skipped
+    /// while the phone is locked, when the settings may only look empty.
+    private func forgetStaleSignIn() {
+        try? tokenStore.delete()
+        WidgetBridge.publish(server: nil, token: nil)
+    }
+
+    private func loadSession(client: GSAMClient, offlineFallback: Bool = false) async {
+        // Both answers, even when one fails, so an offline start can use the saved companies.
+        async let accountRead = Self.result { try await client.account() }
+        async let companiesRead = Self.result { try await client.companies() }
+        let (account, companies) = await (accountRead, companiesRead)
+        switch (account, companies) {
+        case let (.success(account), .success(companies)):
+            saveAccount(account)
+            isOfflineSession = false
+            state = .signedIn(Session(client: client, account: account, companies: companies))
+        case (.failure(GSAMError.signedOut), _), (_, .failure(GSAMError.signedOut)):
+            sessionEnded()
+        case let (.failure(GSAMError.cannotReach), .success(companies)) where offlineFallback:
+            // No network at a cold start: the saved account and the saved
+            // company list open Home with the Offline banner. Changes still
+            // go to the server, and fail, until it answers.
+            if let saved = savedAccount() {
+                isOfflineSession = true
+                state = .signedIn(Session(client: client, account: saved, companies: companies))
+            } else {
+                state = .unreachable(message: GSAMError.cannotReach.localizedDescription)
+            }
+        case let (.failure(error), _), let (_, .failure(error)):
             state = .unreachable(message: error.localizedDescription)
         }
+    }
+
+    private nonisolated static func result<T: Sendable>(_ read: @Sendable () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await read()) } catch { return .failure(error) }
+    }
+
+    /// After an offline start, once the server answers again: check the
+    /// sign-in. A 401 signs out; no answer yet keeps the offline session.
+    func revalidate() async {
+        guard isOfflineSession, case let .signedIn(session) = state else { return }
+        do {
+            async let account = session.client.account()
+            async let companies = session.client.companies()
+            let fresh = try await Session(client: session.client, account: account, companies: companies)
+            saveAccount(fresh.account)
+            isOfflineSession = false
+            if fresh != session { state = .signedIn(fresh) }
+        } catch GSAMError.signedOut {
+            sessionEnded()
+        } catch {}
+    }
+
+    private func saveAccount(_ account: Account) {
+        defaults.set(try? JSONEncoder().encode(account), forKey: Self.savedAccountKey)
+    }
+
+    private func savedAccount() -> Account? {
+        defaults.data(forKey: Self.savedAccountKey).flatMap { try? JSONDecoder().decode(Account.self, from: $0) }
+    }
+
+    private func forgetAccount() {
+        defaults.removeObject(forKey: Self.savedAccountKey)
+        isOfflineSession = false
     }
 
     // MARK: Sign in
@@ -106,7 +185,7 @@ final class SessionStore {
             state = .signedOut(message: reason.localizedDescription)
             return
         }
-        let client = GSAMClient(baseURL: url, transport: transport)
+        let client = GSAMClient(baseURL: url, transport: transport, cache: cache)
         let challenge: CLIAuthChallenge
         do {
             challenge = try await client.createSignInChallenge()
@@ -202,17 +281,52 @@ final class SessionStore {
         cancelPolling()
         if case let .signedIn(session) = state {
             // Best effort: the token is gone from the phone either way.
+            await RemotePush.unregister(client: session.client)
             try? await session.client.revokeCurrentToken()
         }
-        try? tokenStore.delete()
+        clearLocalData()
         state = .signedOut(message: nil)
     }
 
     /// A screen got 401: the token expired or was revoked on the server.
+    /// The server already dropped it, so there is nothing to unregister.
     func sessionEnded() {
-        try? tokenStore.delete()
+        cancelPolling()
+        clearLocalData()
         state = .signedOut(message: GSAMError.signedOut.localizedDescription)
     }
+
+    /// Everything the sign-in left on the phone, for sign-out and a 401 alike:
+    /// the token (the app's and the widgets'), the saved account, saved
+    /// answers, the outbox, iPhone search, the Live Activity, alerts waiting or
+    /// shown (the daily rhythm too), the badge, recent searches, pictures and
+    /// the lead chat unpinned on this phone.
+    private func clearLocalData() {
+        WidgetBridge.publish(server: nil, token: nil)
+        Spotlight.clear()
+        LiveActivityController.endAll()
+        try? tokenStore.delete()
+        forgetAccount()
+        cache?.clear()
+        outbox?.clear()
+        RecentSearches(defaults: defaults).clear()
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
+            defaults.removeObject(forKey: key)
+        }
+        let alerts = UNUserNotificationCenter.current()
+        alerts.removeAllPendingNotificationRequests()
+        alerts.removeAllDeliveredNotifications()
+        alerts.setBadgeCount(0, withCompletionHandler: nil)
+        AvatarCache.shared.images.removeAllObjects()
+        URLCache.shared.removeAllCachedResponses()
+        try? FileManager.default.removeItem(at: PreviewFiles.folder)
+    }
+}
+
+/// Deliverables and chat files saved for Quick Look and the review screen.
+/// One folder, so sign-out deletes them all.
+enum PreviewFiles {
+    static var folder: URL { FileManager.default.temporaryDirectory.appending(path: "gsam-previews") }
 }
 
 enum SignInError: Error, Equatable, LocalizedError {
@@ -236,7 +350,7 @@ enum SignInError: Error, Equatable, LocalizedError {
         case .expired:
             "Sign-in timed out. Try again."
         case .keychain:
-            "The phone could not save your sign-in. Try again."
+            "This device could not save your sign-in. Try again."
         }
     }
 }

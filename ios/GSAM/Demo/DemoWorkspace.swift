@@ -1,0 +1,174 @@
+#if DEBUG
+import Foundation
+
+/// Sample answers for the Workspace screens. Nil means "not mine".
+enum DemoWorkspace {
+    static func body(path: String, method: String, empty: Bool) -> String? {
+        let ago = DemoExtra.ago
+        if method == "POST" {
+            if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
+            if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            return nil
+        }
+        switch path {
+        case "/api/companies/c1/organisations":
+            return empty ? "[]" : organisations(ago)
+        case let p where p.hasPrefix("/api/companies/c1/organisations/"):
+            let id = String(p.split(separator: "/").last ?? "")
+            return organisationDetail(id: id, ago)
+        case "/api/companies/c1/pipelines":
+            return empty ? "[]" : "[\(pipeline(withStages: true, ago))]"
+        case "/api/pipelines/p1":
+            return pipeline(withStages: true, ago)
+        case "/api/pipelines/p1/cases":
+            return empty ? "[]" : deals(ago)
+        case "/api/companies/c1/projects":
+            return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
+        case "/api/companies/c1/goals":
+            return empty ? "[]" : "[\(goals.joined(separator: ","))]"
+        case let p where p.hasPrefix("/api/goals/"):
+            return goalDetail
+        case "/api/companies/c1/deliverables":
+            return empty ? #"{"deliverables":[],"total":0}"# : deliverables(ago)
+        default:
+            return nil
+        }
+    }
+
+    private static func organisations(_ ago: (TimeInterval) -> String) -> String {
+        """
+        [{"id":"o1","name":"Harbour Business School","status":"client","website":"https://harbour.example","industry":"Education","country":"United Kingdom",
+          "domain":"harbour.example","phone":"+44 20 7946 0123","email":"partners@harbour.example","tags":["Innovation Day","Telesales"],"updatedAt":"\(ago(3600))",
+          "keyContacts":[{"id":"k1","name":"Sarah Okafor","role":"Head of Partnerships","email":"sarah@harbour.example","phone":"+44 7700 900123"}],"contactCount":3,
+          "pipelines":[{"caseId":"d4","pipelineId":"p1","pipelineName":"New business","stageId":"s4","stageName":"Negotiation"}]},
+         {"id":"o2","name":"Meridian","status":"client","website":"meridian.example","industry":"Professional services","country":"United Kingdom",
+          "updatedAt":"\(ago(86_400))","keyContacts":[{"id":"k2","name":"Daniel Mensah","role":"Managing Director"}],"contactCount":1},
+         {"id":"o3","name":"Lumen Events","status":"prospect","industry":"Events","country":"Ghana","domain":"lumen.example","updatedAt":"\(ago(7200))",
+          "pipelines":[{"caseId":"d2","pipelineId":"p1","pipelineName":"New business","stageId":"s3","stageName":"Proposal"}]},
+         {"id":"o4","name":"Northwind Logistics","status":"target","industry":"Logistics","country":"Netherlands"},
+         {"id":"o5","name":"Ashford Capital","status":"former","industry":"Finance","country":"United Kingdom"}]
+        """
+    }
+
+    private static func organisationDetail(id: String, _ ago: (TimeInterval) -> String) -> String {
+        let all = (try? JSONSerialization.jsonObject(with: Data(organisations(ago).utf8)) as? [[String: Any]]) ?? []
+        var org = all.first { $0["id"] as? String == id } ?? all.first ?? [:]
+        org["contacts"] = [
+            ["id": "k1", "name": "Sarah Okafor", "role": "Head of Partnerships", "email": "sarah@example.com", "phone": "+44 7700 900123"],
+            ["id": "k3", "name": "James Whitfield", "role": "Programme Director", "email": "james@example.com"],
+            ["id": "k4", "name": "Amara Boateng", "role": "Events Lead", "phone": "+44 7700 900456"],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: org)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    private static func pipeline(withStages: Bool, _ ago: (TimeInterval) -> String) -> String {
+        """
+        {"id":"p1","key":"new-business","name":"New business","description":"From first conversation to signed work.",
+         "stageCount":5,"openCaseCount":6,"attentionCount":2,"lastActivityAt":"\(ago(1800))","archivedAt":null,
+         "stages":[{"id":"s1","key":"lead","name":"Lead","position":0,"openCaseCount":2},
+                   {"id":"s2","key":"qualified","name":"Qualified","position":1,"openCaseCount":1},
+                   {"id":"s3","key":"proposal","name":"Proposal","position":2,"openCaseCount":2},
+                   {"id":"s4","key":"negotiation","name":"Negotiation","position":3,"openCaseCount":1},
+                   {"id":"s5","key":"won","name":"Won","kind":"terminal","position":4,"openCaseCount":0}]}
+        """
+    }
+
+    private static func deals(_ ago: (TimeInterval) -> String) -> String {
+        let stageNames = ["s1": "Lead", "s2": "Qualified", "s3": "Proposal", "s4": "Negotiation"]
+        func deal(_ id: String, _ key: String, _ title: String, _ summary: String, _ stage: String, _ seconds: TimeInterval,
+                  org: String, extra: String = "") -> String {
+            """
+            {"case":{"id":"\(id)","title":"\(title)","summary":"\(summary)","stageId":"\(stage)","caseKey":"\(key)","version":1,
+              "organisationId":"\(org)","updatedAt":"\(ago(seconds))"\(extra)},
+             "stage":{"id":"\(stage)","name":"\(stageNames[stage] ?? "")"},"stageEnteredAt":"\(ago(seconds))"}
+            """
+        }
+        return "[" + [
+            deal("d1", "NB-14", "Northwind AI readiness review", "Intro call booked with their COO.", "s1", 18 * 86_400, org: "o4"),
+            deal("d6", "NB-17", "Ashford Capital re-engagement", "Former client; new CFO keen to talk.", "s1", 5 * 3600, org: "o5"),
+            deal("d5", "NB-12", "Meridian agent rollout, phase 2", "Scope agreed in principle.", "s2", 4 * 86_400, org: "o2",
+                 extra: #","pendingSuggestion":{"toStageKey":"proposal"}"#),
+            deal("d2", "NB-09", "Lumen Events event operations", "Proposal sent; waiting on budget sign-off.", "s3", 6 * 86_400, org: "o3",
+                 extra: #","pendingSuggestion":{"toStageKey":"negotiation"},"fields":{"amount":"12500","currency":"GBP"}"#),
+            deal("d3", "NB-11", "Harbour telesales automation", "Second draft of the Q1 proposal.", "s3", 86_400, org: "o1"),
+            deal("d4", "NB-05", "Harbour Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400, org: "o1",
+                 extra: #","fields":{"value":48000,"currency":"GBP"}"#),
+        ].joined(separator: ",") + "]"
+    }
+
+    private static let projects = """
+    [{"id":"pr1","urlKey":"innovation-day","name":"Innovation Day","description":"Harbour Innovation Day: agenda, decks and live demos.",
+      "status":"in_progress","targetDate":"2027-01-22","taskCount":24,"doneTaskCount":17},
+     {"id":"pr2","urlKey":"gsam-iphone","name":"GSAM iPhone app","description":"The native companion to GSAM.",
+      "status":"in_progress","targetDate":"2027-02-14","taskCount":40,"doneTaskCount":22},
+     {"id":"pr3","name":"Website refresh","status":"planned","taskCount":8,"doneTaskCount":0},
+     {"id":"pr4","name":"Meridian onboarding","status":"completed","taskCount":12,"doneTaskCount":12}]
+    """
+
+    /// Dates around today, so the statuses hold whenever the demo runs:
+    /// on track, at risk, late, done and ongoing.
+    private static var timelineProjects: String {
+        let ago = DemoExtra.ago
+        func day(_ offset: Int) -> String {
+            let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        }
+        func project(_ id: String, _ name: String, status: String, started: Int, due: Int?, done: Int, of total: Int, lead: String, color: String) -> String {
+            let target = due.map { #""targetDate":"\#(day($0))","# } ?? ""
+            return """
+            {"id":"\(id)","name":"\(name)","status":"\(status)",\(target)"createdAt":"\(ago(TimeInterval(started) * 86_400))",
+             "taskCount":\(total),"doneTaskCount":\(done),"leadAgentId":"\(lead)","color":"\(color)"}
+            """
+        }
+        return "[" + [
+            project("pr1", "Innovation Day", status: "in_progress", started: 42, due: 29, done: 15, of: 25, lead: "ag1", color: "#10B981"),
+            project("pr2", "GSAM iPhone app", status: "in_progress", started: 64, due: 58, done: 22, of: 40, lead: "ag2", color: "#6366F1"),
+            project("pr3", "Harbour telesales automation", status: "in_progress", started: 50, due: 6, done: 4, of: 12, lead: "ag3", color: "#F59E0B"),
+            project("pr4", "Meridian agent rollout", status: "in_progress", started: 70, due: -4, done: 11, of: 14, lead: "ag1", color: "#0EA5E9"),
+            project("pr5", "Lumen Events event operations", status: "in_progress", started: 24, due: 3, done: 3, of: 10, lead: "ag2", color: "#F43F5E"),
+            project("pr6", "Website refresh", status: "planned", started: 9, due: 84, done: 2, of: 18, lead: "ag2", color: "#8B5CF6"),
+            project("pr7", "Brand guidelines v2", status: "completed", started: 55, due: -9, done: 12, of: 12, lead: "ag2", color: "#84CC16"),
+            project("pr8", "Weekly ops reporting", status: "in_progress", started: 30, due: nil, done: 6, of: 9, lead: "ag3", color: "#14B8A6"),
+            project("pr9", "Agent knowledge base", status: "in_progress", started: 12, due: nil, done: 2, of: 10, lead: "ag1", color: "#A855F7"),
+        ].joined(separator: ",") + "]"
+    }
+
+    private static let goals = [
+        #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"2027-03-31","targetValue":"5","currentValue":"3","unit":"clients","ragRollup":{"status":"green","red":0,"amber":0,"green":1},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
+        #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"2027-02-14","ragRollup":{"status":"amber","red":0,"amber":1,"green":0},"progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
+        #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
+        #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","targetValue":20,"currentValue":14,"unit":"calls","progress":{"percent":70,"done":7,"open":3,"blocked":0,"total":10}}"#,
+        #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
+    ]
+
+    private static var goalDetail: String {
+        let detail = goals[0].dropLast()
+        return detail + #","subGoals":[\#(goals[3])],"milestones":[{"id":"m1","identifier":"GRE-210","title":"Harbour renewal signed","status":"done"},{"id":"m2","identifier":"GRE-233","title":"Lumen Events proposal accepted","status":"in_progress"},{"id":"m3","identifier":"GRE-240","title":"Northwind discovery call","status":"todo"}]}"#
+    }
+
+    private static func deliverables(_ ago: (TimeInterval) -> String) -> String {
+        func item(_ id: String, _ title: String, _ kind: String, _ stage: String, _ project: String, _ seconds: TimeInterval, file: String = "") -> String {
+            """
+            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)",\(file)"issue":{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header"},
+             "project":{"id":"pr1","name":"\(project)"},"createdByAgent":{"id":"ag2","name":"Mica"},"updatedAt":"\(ago(seconds))"}
+            """
+        }
+        let items = [
+            item("w1", "Innovation Day deck", "deck", "in_review", "Innovation Day", 3600,
+                 file: #""openPath":"/api/demo/files/w1","contentType":"application/vnd.openxmlformats-officedocument.presentationml.presentation","#),
+            item("w2", "Q1 proposal for Harbour", "proposal", "approved", "Innovation Day", 5 * 3600,
+                 file: #""openPath":"/api/demo/files/w2","contentType":"application/pdf","#),
+            item("w3", "Lumen Events event operations brief", "brief", "draft", "New business", 86_400),
+            item("w4", "iPhone app onboarding mockup", "mockup", "delivered", "GSAM iPhone app", 2 * 86_400,
+                 file: #""openPath":"/api/demo/files/mockup.png","contentType":"image/png","#),
+            item("w5", "Monthly agent spend report", "report", "delivered", "Operations", 3 * 86_400,
+                 file: #""openPath":"/api/demo/files/w5","originalFilename":"agent-spend.xlsx","#),
+            item("w7", "Event microsite", "prototype", "in_review", "Innovation Day", 4 * 86_400,
+                 file: #""url":"https://example.com","#),
+            item("w6", "Follow-up email to Meridian", "email", "draft", "Meridian onboarding", 4 * 86_400),
+        ]
+        return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(items.count)}"#
+    }
+}
+#endif

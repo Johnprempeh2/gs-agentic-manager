@@ -1,0 +1,496 @@
+import Foundation
+import Security
+
+// Compiled into the widget extension, the share extension and the app (see
+// the GSAMWidgets folder's membership exceptions in the project), so the app opens exactly
+// the links the widgets make and the tests can check the widgets' rules.
+// Data and logic only: no WidgetKit. The one network call (a widget button's
+// action) takes its sender, so the tests can fake it.
+
+/// The links widgets open: `gsam://decisions`, `gsam://agent/<id>`…
+/// `gsam://agent/lead` means the lead agent, whoever it is.
+enum DeepLink: Equatable, Sendable {
+    /// `inbox` opens Tasks on Updates (the Inbox tab became that segment).
+    case decisions, inbox, messages, tasks, today, calendar, projects
+    /// Projects, opened on one project (`gsam://projects/<id>`).
+    case project(String)
+    /// Today, playing "Your briefing".
+    case briefing
+    /// Tasks, with New task open.
+    case newTask
+    /// Today, playing the "Your week" recap.
+    case week
+    /// Decisions, opened on one card.
+    case decision(String)
+    case agent(String)
+    /// A group or direct chat, by its task id.
+    case chat(String)
+    /// Any GSAM web path (`/GRE/issues/GRE-12`), opened as an app screen.
+    case open(String)
+
+    static let lead = "lead"
+
+    init(url: URL) {
+        switch url.host() {
+        case "decisions": self = .decisions
+        case "inbox": self = .inbox
+        case "messages": self = .messages
+        case "tasks": self = .tasks
+        case "calendar": self = .calendar
+        case "projects":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .project($0) } ?? .projects
+        case "briefing": self = .briefing
+        case "new-task": self = .newTask
+        case "week": self = .week
+        case "decision":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .decision($0) } ?? .decisions
+        case "open":
+            let href = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "href" }?.value
+            self = href.map { .open($0) } ?? .today
+        case "agent":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .agent($0) } ?? .messages
+        case "chat":
+            let id = url.pathComponents.first { $0 != "/" }
+            self = id.map { .chat($0) } ?? .messages
+        // `gsam://settings/<section>`: AppLink opens the settings screen.
+        case "settings": self = .open(url.absoluteString)
+        default: self = .today
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .decisions: URL(string: "gsam://decisions")!
+        case .inbox: URL(string: "gsam://inbox")!
+        case .messages: URL(string: "gsam://messages")!
+        case .tasks: URL(string: "gsam://tasks")!
+        case .calendar: URL(string: "gsam://calendar")!
+        case .projects: URL(string: "gsam://projects")!
+        case .today: URL(string: "gsam://today")!
+        case .briefing: URL(string: "gsam://briefing")!
+        case .newTask: URL(string: "gsam://new-task")!
+        case .week: URL(string: "gsam://week")!
+        case let .project(id):
+            URL(string: "gsam://projects/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
+        case let .decision(id):
+            URL(string: "gsam://decision/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
+        case let .agent(id):
+            URL(string: "gsam://agent/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? DeepLink.lead)")!
+        case let .chat(id):
+            URL(string: "gsam://chat/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
+        case let .open(href):
+            {
+                var parts = URLComponents(string: "gsam://open")!
+                parts.queryItems = [URLQueryItem(name: "href", value: href)]
+                return parts.url!
+            }()
+        }
+    }
+}
+
+/// The words on the Lock Screen widgets. Pure, so the tests can check them.
+enum LockText {
+    /// "3 decisions · 2 working", "1 decision", "All clear · 2 working".
+    static func inline(decisions: Int, working: Int? = nil) -> String {
+        let head = decisions == 0 ? "All clear" : decisions == 1 ? "1 decision" : "\(decisions) decisions"
+        guard let working, working > 0 else { return head }
+        return "\(head) · \(working) working"
+    }
+
+    /// The top decision's title and "N waiting", or "Nothing needs you".
+    static func rectangular(count: Int, top: String?) -> (title: String, detail: String?) {
+        guard count > 0 else { return ("Nothing needs you", nil) }
+        let short = oneLine(top ?? "")
+        return (short.isEmpty ? "Decisions" : short, "\(count) waiting")
+    }
+
+    /// Whitespace collapsed to single spaces, cut to `limit` characters with "…".
+    static func oneLine(_ text: String, limit: Int = 80) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > limit ? line.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…" : line
+    }
+}
+
+/// The one rule for a deliverable review card, shared by the app
+/// (DecisionCard.opensReview), the widgets and the notification extension:
+/// it opens the review screen, never a one-tap Approve.
+enum ReviewCard {
+    /// The notification category for a review card: Review opens the app, no Approve.
+    static let notificationCategory = "GSAM_DECISION_REVIEW"
+
+    /// A review (by kind or by its review row) of a task, with a verdict the
+    /// server offers this person (`verdictIds`: enabled request actions).
+    static func opensReview(kind: String?, hasReviewItem: Bool, hasTask: Bool, verdictIds: [String]) -> Bool {
+        (kind == "review" || hasReviewItem) && hasTask && verdictIds.contains { $0 == "approve" || $0 == "request_changes" }
+    }
+}
+
+/// Just enough of the Decisions feed for a widget.
+struct WCard: Decodable, Sendable {
+    struct Action: Decodable, Sendable {
+        struct Request: Decodable, Sendable {
+            let method: String
+            let path: String
+            let body: [String: AnyJSON]?
+            let clientRequestId: Bool?
+        }
+        let id: String
+        let label: String
+        let type: String
+        let recommended: Bool?
+        let disabledReason: String?
+        let requests: [Request]
+        let input: AnyJSON?
+    }
+    struct Recommendation: Decodable, Sendable { let text: String; let actionId: String? }
+    struct Ref: Decodable, Sendable { let name: String }
+    /// An attention row behind the card: a question card carries the agent's question here.
+    struct Item: Decodable, Sendable {
+        struct Subject: Decodable, Sendable {
+            struct Metadata: Decodable, Sendable { let kind: String?; let issueId: String? }
+            let metadata: Metadata?
+        }
+        struct Related: Decodable, Sendable { let id: String }
+        let sourceKind: String
+        let subject: Subject
+        let relatedIssue: Related?
+    }
+
+    let id: String
+    var kind: String? = nil
+    let title: String
+    let severity: String
+    let recommendation: Recommendation?
+    let waiting: Ref?
+    let actions: [Action]
+    let atDesk: AnyJSON?
+    var items: [Item]? = nil
+    var task: AnyJSON? = nil
+
+    /// A review card: Review opens the app, as DecisionCard.opensReview.
+    var opensReview: Bool {
+        ReviewCard.opensReview(
+            kind: kind, hasReviewItem: (items ?? []).contains { $0.sourceKind == "review" },
+            hasTask: task != nil && task != .null,
+            verdictIds: actions.filter { $0.type == "request" && $0.disabledReason == nil }.map(\.id)
+        )
+    }
+
+    /// The agent asked questions: answered in the app (DecisionCard.questionRef).
+    var isQuestion: Bool {
+        (items ?? []).contains {
+            $0.sourceKind == "issue_thread_interaction" && $0.subject.metadata?.kind == "ask_user_questions"
+                && ($0.subject.metadata?.issueId ?? $0.relatedIssue?.id) != nil
+        }
+    }
+
+    /// The app asks before a high or critical yes (DecisionCard.needsConfirmation).
+    var needsConfirmation: Bool { severity == "high" || severity == "critical" }
+
+    /// The card's filled button, picked as the app's `primaryAction` picks it:
+    /// never one that stops or tables the task.
+    var primary: Action? {
+        let usable = actions.filter { $0.disabledReason == nil && !["cancel_task", "not_now"].contains($0.id) }
+        return usable.first { $0.id == recommendation?.actionId }
+            ?? usable.first { $0.recommended == true }
+            ?? usable.first { $0.id == "approve" }
+            ?? usable.first { $0.type == "request" && $0.id != "dismiss" && $0.id != "open" }
+    }
+
+    /// The yes a widget may send in one tap: a plain request with nothing to
+    /// type that the app would not confirm first. Questions and reviews open the app.
+    var widgetOneTap: Action? {
+        guard !isQuestion, !opensReview, !needsConfirmation, let pick = primary, pick.isPlainRequest else { return nil }
+        return pick
+    }
+
+    /// Not now, in one tap from a widget.
+    var widgetNotNow: Action? {
+        actions.first { $0.id == "not_now" && $0.disabledReason == nil && $0.isPlainRequest }
+    }
+
+    /// An action a widget button may run: only these two, never anything else.
+    func widgetAction(_ id: String) -> Action? {
+        [widgetOneTap, widgetNotNow].compactMap { $0 }.first { $0.id == id }
+    }
+
+    var isApproval: Bool { kind == "approval" }
+    var isAtPhone: Bool { atDesk == nil || atDesk == .null }
+
+    static let severityRank = ["critical": 0, "high": 1, "medium": 2, "low": 3]
+
+    /// Cards for the phone (not desk-only), most urgent first.
+    static func ordered(_ cards: [WCard]) -> [WCard] {
+        cards.filter(\.isAtPhone).sorted { (severityRank[$0.severity] ?? 4) < (severityRank[$1.severity] ?? 4) }
+    }
+}
+
+extension WCard.Action {
+    var isPlainRequest: Bool { type == "request" && (input == nil || input == .null) && id != "cancel_task" }
+}
+
+struct WFeed: Decodable, Sendable { let cards: [WCard] }
+
+/// Runs a widget button's action, as the app's DecisionsModel.run does: it reads
+/// the card again (it may have been decided elsewhere) and sends its requests in order.
+enum WidgetActionRunner {
+    typealias Send = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    static func run(actionId: String, cardId: String, companyId: String, server: URL, token: String, send: Send) async -> Bool {
+        func request(_ method: String, _ path: String, body: [String: AnyJSON]? = nil) -> URLRequest {
+            let path = path.hasPrefix("/api/") ? path : "/api" + path
+            var request = URLRequest(url: server.appending(path: path), timeoutInterval: 15)
+            request.httpMethod = method
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try? JSONEncoder().encode(body)
+            }
+            return request
+        }
+        func ok(_ response: URLResponse) -> Bool { (200 ..< 300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) }
+
+        guard let action = await card(cardId: cardId, companyId: companyId, server: server, token: token, send: send)?.widgetAction(actionId)
+        else { return false }
+        let requestId = UUID().uuidString.lowercased()
+        for step in action.requests {
+            var body = step.body ?? [:]
+            if step.clientRequestId == true { body["clientRequestId"] = .string(requestId) }
+            guard let (_, response) = try? await send(request(step.method, step.path, body: body)), ok(response) else { return false }
+        }
+        return true
+    }
+}
+
+extension WidgetActionRunner {
+    /// One card from its company's feed, read fresh; nil when it is gone or unreachable.
+    static func card(cardId: String, companyId: String, server: URL, token: String, send: Send) async -> WCard? {
+        var request = URLRequest(url: server.appending(path: "/api/companies/\(companyId)/decisions-feed"), timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await send(request), (200 ..< 300).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
+              let feed = try? JSONDecoder().decode(WFeed.self, from: data)
+        else { return nil }
+        return feed.cards.first { $0.id == cardId }
+    }
+}
+
+/// Any JSON, passed back to the server untouched.
+indirect enum AnyJSON: Codable, Equatable, Sendable {
+    case string(String), number(Double), bool(Bool), object([String: AnyJSON]), array([AnyJSON]), null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([AnyJSON].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: AnyJSON].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case let .string(v): try c.encode(v)
+        case let .number(v): try c.encode(v)
+        case let .bool(v): try c.encode(v)
+        case let .object(v): try c.encode(v)
+        case let .array(v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+}
+
+/// Where a path from the server's data (an avatar, a file) may be fetched with
+/// the token: only on the GSAM server itself. An absolute or `//host` URL that
+/// names another host, scheme or port gives nil, so the token never leaves.
+enum SameServer {
+    static func url(_ path: String, server: URL) -> URL? {
+        guard let url = URL(string: path, relativeTo: server)?.absoluteURL,
+              url.scheme?.lowercased() == server.scheme?.lowercased(),
+              url.host()?.lowercased() == server.host()?.lowercased(),
+              url.port == server.port
+        else { return nil }
+        return url
+    }
+}
+
+/// Just enough of an agent for a widget.
+struct WAgent: Decodable, Sendable {
+    let id: String
+    let name: String
+    let title: String?
+    let status: String?
+    var role: String? = nil
+    let reportsTo: String?
+    let avatarUrl: String?
+
+    var isWorking: Bool { status == "running" }
+    var isPaused: Bool { status == "paused" }
+
+    /// The gem at widget size, as the app asks for it.
+    var avatarPath: String? {
+        guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
+        return parts.string
+    }
+
+    static func lead(of agents: [WAgent], preferring id: String? = nil) -> WAgent? { agents.lead(preferring: id) }
+}
+
+/// What picking the lead needs to know about an agent.
+protocol OrgMember {
+    var id: String { get }
+    var role: String? { get }
+    var status: String? { get }
+    var reportsTo: String? { get }
+}
+
+extension WAgent: OrgMember {}
+
+extension Array where Element: OrgMember {
+    /// The lead, as the server picks it (`resolveExecutives`): the `ceo` agent, else the top
+    /// of the chart with the most direct reports, else the first agent with no manager.
+    var lead: Element? {
+        let live = filter { $0.status != "terminated" }
+        if let ceo = live.first(where: { $0.role == "ceo" }) { return ceo }
+        let reports = Dictionary(grouping: live.compactMap(\.reportsTo), by: { $0 }).mapValues(\.count)
+        // Swift's sort is stable, so ties keep the server's order.
+        return live.filter { $0.reportsTo == nil }.sorted { (reports[$0.id] ?? 0) > (reports[$1.id] ?? 0) }.first
+    }
+
+    /// The lead the company picked (`defaultChatAgentId`) when it can chat,
+    /// else `lead`. Mirrors the server's `resolveDefaultChatAgent`.
+    func lead(preferring id: String?) -> Element? {
+        if let id, let chosen = first(where: { $0.id == id }),
+           !["terminated", "paused", "pending_approval"].contains(chosen.status ?? "") {
+            return chosen
+        }
+        return lead
+    }
+}
+
+/// Just enough of a task for a widget.
+struct WTask: Decodable, Sendable {
+    let id: String
+    let title: String
+    let status: String
+    let assigneeAgentId: String?
+    let executionRunId: String?
+
+    /// What an agent is on now: its task in progress, else one with a live run.
+    static func current(for agentId: String, in tasks: [WTask]) -> WTask? {
+        let mine = tasks.filter { $0.assigneeAgentId == agentId }
+        return mine.first { $0.status == "in_progress" } ?? mine.first { $0.executionRunId != nil }
+    }
+}
+
+extension WAgent {
+    /// "Working on …", "Working", "Paused" or "Idle".
+    func statusLine(task: WTask?) -> String {
+        if isPaused { return "Paused" }
+        if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
+        return "Idle"
+    }
+}
+
+/// The sign-in the app shares with its widgets and share extension through the shared Keychain
+/// group: server address and token. They only read it.
+struct WidgetCredential: Codable, Sendable {
+    let server: URL
+    let token: String
+
+    static let service = "com.greatstone.gsam.widget"
+
+    static func read() -> WidgetCredential? {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode(WidgetCredential.self, from: $0) }
+    }
+}
+
+/// The Keychain group the app shares with its extensions. Before the first
+/// unlock after a restart it reads nothing, so every widget shows signed out.
+enum SharedKeychain {
+    static func read(_ service: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+}
+
+// MARK: Projects widget
+
+/// What the Projects widget shows: up to four projects the app picked when
+/// Projects last loaded (pins first, then the busiest). Names, counts and one
+/// blocker line only: no server address, no token. The app keeps it in the
+/// shared Keychain group beside the sign-in (WidgetBridge), readable after
+/// first unlock, and removes it on sign out. The widget never goes online for it.
+struct ProjectsSnapshot: Codable, Equatable, Sendable {
+    struct Project: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        /// "#RRGGBB", as the server keeps it.
+        var color: String? = nil
+        let done: Int
+        let total: Int
+        /// on_track, at_risk, late or done; nil for a cancelled project.
+        var health: String? = nil
+        /// The soonest open task's due date, else the project's target date.
+        var due: Date? = nil
+        var blocker: Blocker? = nil
+
+        var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
+        var doneText: String { total == 0 ? "No tasks yet" : "\(done) of \(total) done" }
+    }
+
+    /// What holds a project up: the task to open and who must act.
+    struct Blocker: Codable, Equatable, Sendable {
+        /// The task's title on one line.
+        let text: String
+        let taskId: String
+        /// "you", or the agent's name ("a person", "an agent" when unknown).
+        var waitingOn: String? = nil
+
+        var isYou: Bool { waitingOn == "you" }
+
+        /// "Waiting on you: Approve the copy", or the title alone when nobody is named.
+        var line: String { waitingOn.map { "Waiting on \($0): \(text)" } ?? text }
+
+        /// The task screen, through the app's own task link.
+        var url: URL { DeepLink.open("/issues/\(taskId)").url }
+    }
+
+    var projects: [Project]
+
+    static let service = "com.greatstone.gsam.widget.projects"
+    static let limit = 4
+
+    static func read() -> ProjectsSnapshot? {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode(ProjectsSnapshot.self, from: $0) }
+    }
+}
+
+/// What the Projects widget shows, from the sign-in and the snapshot.
+enum ProjectsWidgetState: Equatable, Sendable {
+    case signedOut, empty
+    case projects([ProjectsSnapshot.Project])
+
+    static func make(signedIn: Bool, snapshot: ProjectsSnapshot?) -> ProjectsWidgetState {
+        guard signedIn else { return .signedOut }
+        guard let projects = snapshot?.projects, !projects.isEmpty else { return .empty }
+        return .projects(Array(projects.prefix(ProjectsSnapshot.limit)))
+    }
+
+    /// Read on the device: the timeline provider's one source.
+    static func load() -> ProjectsWidgetState {
+        make(signedIn: WidgetCredential.read() != nil, snapshot: ProjectsSnapshot.read())
+    }
+}

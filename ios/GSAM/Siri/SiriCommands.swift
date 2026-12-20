@@ -19,6 +19,7 @@ struct SiriError: Error, Equatable, CustomLocalizedStringResourceConvertible {
 struct SiriCommands: Sendable {
     let client: GSAMClient
     var now: @Sendable () -> Date = { Date() }
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     /// How many approval items Siri reads out.
     static let itemsToRead = 3
@@ -121,6 +122,67 @@ struct SiriCommands: Sendable {
         return answer
     }
 
+    // MARK: "Brief me in GSAM"
+
+    /// Today's one-line brief, then the decision that waits longest on you.
+    func brief() async throws -> String {
+        let client = client
+        let perCompany = try await forEachCompany { company in
+            async let feed = client.decisionsFeed(companyId: company.id)
+            async let agents = client.agents(companyId: company.id)
+            async let blocked = client.blockedWork(companyId: company.id)
+            return try await (feed.cards.filter { $0.atDesk == nil }, agents, blocked.totalBlocked)
+        }
+        let cards = perCompany.flatMap(\.result.0)
+        let working = perCompany.flatMap(\.result.1).filter(\.isWorking).count
+        let blocked = perCompany.reduce(0) { $0 + $1.result.2 }
+        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0)
+        if let top = DecisionsModel.ordered(perCompany.flatMap { entry in entry.result.0.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }).first {
+            answer += " First up: \(Self.sentence(top.card.title))"
+            if let recommendation = top.card.recommendation?.text, !recommendation.isEmpty {
+                answer += " \(top.card.recommendation?.by?.name ?? "The agent") says: \(Self.sentence(recommendation))"
+            }
+        }
+        return answer
+    }
+
+    // MARK: "Approve the top decision in GSAM"
+
+    /// What Siri says instead of approving a review card: it needs looking at.
+    static let reviewRefusal = "Open GSAM to review it."
+
+    /// The decision one tap can settle (or a review, which Siri refuses), most severe first, or nil.
+    func topApprovable() async throws -> CompanyDecision? {
+        let client = client
+        let perCompany = try await forEachCompany { company in
+            try await client.decisionsFeed(companyId: company.id).cards
+        }
+        let all = perCompany.flatMap { entry in entry.result.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }
+        return DecisionsModel.ordered(all).first {
+            $0.card.atDesk == nil && ($0.card.opensReview || $0.card.primaryAction?.input == nil && $0.card.primaryAction?.type == "request")
+        }
+    }
+
+    /// What Siri says instead of a high or critical yes: that needs Face ID in the app.
+    static let faceIDRefusal = "It needs Face ID. Open GSAM to decide it."
+
+    /// Approves the card, only with the action a notification's one tap may run
+    /// (DecisionAlerts.oneTapAction): never a review, a high or critical yes, or cancel_task.
+    func approve(_ decision: CompanyDecision) async throws -> String {
+        if decision.card.opensReview { return "\(Self.sentence(decision.card.title)) \(Self.reviewRefusal)" }
+        guard decision.card.primaryAction?.type == "request" else { return "There is nothing to approve." }
+        guard let action = DecisionAlerts.oneTapAction(decision.card) else {
+            return "\(Self.sentence(decision.card.title)) \(Self.faceIDRefusal)"
+        }
+        let requestId = UUID().uuidString.lowercased()
+        for request in action.requests {
+            var body = request.body
+            if request.clientRequestId == true { body["clientRequestId"] = .string(requestId) }
+            try await client.perform(request, body: body)
+        }
+        return "Done. \(action.label): \(Self.sentence(decision.card.title))"
+    }
+
     // MARK: "Add a GSAM task"
 
     /// Creates a real task in the company John chose.
@@ -133,6 +195,98 @@ struct SiriCommands: Sendable {
             return "\(name) already exists: \(issue.title). I did not add it again."
         }
         return "Added \(name) in \(company.name): \(issue.title)."
+    }
+
+    // MARK: "Tell Everest in GSAM"
+
+    /// Every agent John can message, the lead of each company first.
+    func agents() async throws -> [(company: Company, agent: Agent)] {
+        try await forEachCompany { company in try await self.client.agents(companyId: company.id) }
+            .flatMap { pair in
+                let leadId = pair.result.lead(preferring: pair.company.defaultChatAgentId)?.id
+                return pair.result.filter { $0.status != "terminated" }
+                    .map { (company: pair.company, agent: $0, rank: $0.id == leadId ? 0 : 1) }
+            }
+            .sorted { ($0.rank, $0.agent.name) < ($1.rank, $1.agent.name) }
+            .map { (company: $0.company, agent: $0.agent) }
+    }
+
+    /// Sends `message` into John's chat with the agent (made on first use).
+    /// With no agent named, it goes to the lead agent.
+    func tell(agentId: String?, message: String) async throws -> String {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw SiriError(message: "What should I tell them?") }
+        let target = try await agent(agentId)
+        let chat = try await client.openAgentChat(companyId: target.company.id, agentId: target.agent.id)
+        _ = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
+        return "Sent to \(target.agent.name)."
+    }
+
+    /// The agent named, else the lead.
+    private func agent(_ agentId: String?) async throws -> (company: Company, agent: Agent) {
+        let all = try await agents()
+        guard let target = agentId.flatMap({ id in all.first { $0.agent.id == id } }) ?? all.first else {
+            throw SiriError(message: "No agent can take messages yet.")
+        }
+        return target
+    }
+
+    // MARK: "Ask Everest in GSAM"
+
+    struct Answer: Equatable, Sendable {
+        let agent: Agent
+        let companyId: String
+        let question: String
+        /// The reply as it should sound; nil when it did not come in time.
+        let reply: String?
+        /// What Siri says.
+        let spoken: String
+    }
+
+    /// How long Siri waits for a reply, and how often it looks.
+    static let askWait: TimeInterval = 25
+    static let askEvery: Duration = .seconds(2)
+    /// About 40 seconds of speech.
+    static let replyLimit = 600
+
+    /// Sends `question` into John's chat with the agent (the lead when none is
+    /// named), then checks the chat every 2 s for up to 25 s for the agent's reply.
+    func ask(agentId: String?, question: String) async throws -> Answer {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw SiriError(message: "What do you want to ask?") }
+        let target = try await agent(agentId)
+        let chat = try await client.openAgentChat(companyId: target.company.id, agentId: target.agent.id)
+        let asked = try await client.postComment(issueId: chat.id, body: text, clientRequestId: UUID().uuidString)
+
+        let deadline = now().addingTimeInterval(Self.askWait)
+        while now() < deadline {
+            try await sleep(Self.askEvery)
+            let newer: [ChatComment]
+            do {
+                newer = try await client.comments(issueId: chat.id, after: asked.id)
+            } catch GSAMError.signedOut {
+                throw GSAMError.signedOut
+            } catch {
+                continue // A dropped check: try again on the next one.
+            }
+            if let reply = newer.first(where: {
+                $0.authorType == "agent" && $0.deletedAt == nil && $0.id != asked.id && $0.createdAt >= asked.createdAt
+            }) {
+                var spoken = Self.spokenReply(reply.body)
+                if spoken.isEmpty { spoken = "\(target.agent.name) replied. It's in your chat." }
+                return Answer(agent: target.agent, companyId: target.company.id, question: text, reply: spoken, spoken: spoken)
+            }
+        }
+        let waiting = "\(target.agent.name) is working on it. I'll let you know when they reply."
+        return Answer(agent: target.agent, companyId: target.company.id, question: text, reply: nil, spoken: waiting)
+    }
+
+    /// A chat message as Siri should read it: no markdown, links or IDs, and
+    /// about 600 characters at most, the rest left in the chat.
+    static func spokenReply(_ body: String) -> String {
+        let full = BriefingScript.clean(body, limit: .max)
+        guard full.count > replyLimit else { return sentence(full) }
+        return sentence(BriefingScript.clean(body, limit: replyLimit)) + " I put the rest in your chat."
     }
 
     // MARK: Helpers

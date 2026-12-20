@@ -1,0 +1,122 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+/// Today's "Next meetings": what shows, the Join link, and what Prep sends.
+@Suite struct MeetingsTests {
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+
+    func meeting(_ id: String, in hours: Double, for minutes: Double = 30, allDay: Bool = false, declined: Bool = false) -> Meeting {
+        let start = now.addingTimeInterval(hours * 3600)
+        return Meeting(id: id, title: id, start: start, end: start.addingTimeInterval(minutes * 60), isAllDay: allDay, declined: declined)
+    }
+
+    struct FakeCalendar: CalendarSource {
+        var access: CalendarAccess
+        var grants = true
+        var all: [Meeting]
+        func requestAccess() async -> Bool { grants }
+        func events(from: Date, to: Date) -> [Meeting] { all }
+    }
+
+    // MARK: Filtering
+
+    @Test @MainActor func showsTheNextThreeInTwentyFourHoursWithoutAllDayOrDeclined() {
+        let events = [
+            meeting("later", in: 5),
+            meeting("ended", in: -1),
+            meeting("ongoing", in: -0.25),
+            meeting("allDay", in: 1, for: 24 * 60, allDay: true),
+            meeting("declined", in: 2, declined: true),
+            meeting("soon", in: 1),
+            meeting("tomorrowNight", in: 25),
+            meeting("evening", in: 8),
+        ]
+        let model = MeetingsModel(source: FakeCalendar(access: .granted, all: events))
+        model.refresh(now: now)
+        #expect(model.state == .loaded(Meeting.upcoming(events, now: now)))
+        #expect(Meeting.upcoming(events, now: now).map(\.id) == ["ongoing", "soon", "later"])
+        #expect(Meeting.upcoming(Array(events.prefix(1)), now: now).map(\.id) == ["later"])
+    }
+
+    @Test @MainActor func accessIsAskedOnlyOnTapAndARefusalSaysSo() async {
+        let model = MeetingsModel(source: FakeCalendar(access: .notAsked, grants: false, all: [meeting("soon", in: 1)]))
+        model.refresh(now: now)
+        #expect(model.state == .notAsked)
+        await model.ask(now: now)
+        #expect(model.state == .denied)
+
+        let allowed = MeetingsModel(source: FakeCalendar(access: .notAsked, grants: true, all: [meeting("soon", in: 1)]))
+        await allowed.ask(now: now)
+        #expect(allowed.state == .loaded([meeting("soon", in: 1)]))
+    }
+
+    // MARK: Meeting links
+
+    @Test func findsZoomTeamsAndMeetLinks() {
+        var zoom = meeting("z", in: 1)
+        zoom.location = "https://us02web.zoom.us/j/81234567890?pwd=abc"
+        #expect(zoom.meetingLink?.service == .zoom)
+        #expect(zoom.meetingLink?.url.absoluteString == "https://us02web.zoom.us/j/81234567890?pwd=abc")
+        #expect(zoom.place == "Zoom")
+
+        var teams = meeting("t", in: 1)
+        teams.location = "Room 4"
+        teams.notes = "Join on your computer:\nhttps://teams.microsoft.com/l/meetup-join/19%3ameeting_abc"
+        #expect(teams.meetingLink?.service == .teams)
+        #expect(teams.place == "Room 4")
+
+        var meet = meeting("m", in: 1)
+        meet.url = URL(string: "https://meet.google.com/abc-defg-hij")
+        #expect(meet.meetingLink?.service == .meet)
+        #expect(meet.meetingLink?.url.host() == "meet.google.com")
+
+        var none = meeting("n", in: 1)
+        none.location = "Dishoom, King's Cross"
+        none.notes = "Agenda at https://docs.example.com/agenda and zoom.us is not a link here"
+        #expect(none.meetingLink == nil)
+        #expect(none.place == "Dishoom, King's Cross")
+    }
+
+    // MARK: Prep
+
+    @Test func thePrepMessageListsWhoAndCutsTheNotes() {
+        var m = meeting("Northwind pricing review", in: 1, for: 90)
+        m.attendees = ["Ben Carter", "ana@northwind.example"]
+        m.notes = "  " + String(repeating: "a", count: 600) + "  "
+        let text = m.prepMessage(locale: Locale(identifier: "en_GB"), timeZone: TimeZone(identifier: "UTC")!)
+        let time = m.start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(identifier: "en_GB"), timeZone: TimeZone(identifier: "UTC")!))
+        #expect(text == "Please prepare me for my meeting: Northwind pricing review at \(time), 1 hour 30 minutes. With: Ben Carter, ana@northwind.example. Notes: \(String(repeating: "a", count: 500)). Give me a short brief: who they are, what we last discussed, open items, and two questions to ask.")
+
+        let bare = meeting("Standup", in: 1, for: 15).prepMessage()
+        #expect(!bare.contains("With:") && !bare.contains("Notes:"))
+        #expect(bare.contains(", 15 minutes."))
+        #expect(Meeting.duration(3600) == "1 hour")
+        var dotted = meeting("Lunch", in: 1)
+        dotted.notes = "Bring the deck."
+        #expect(dotted.prepMessage().contains("Notes: Bring the deck. Give me"))
+    }
+
+    @Test func prepGoesToTheLeadsChat() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/agents", json: """
+        [{"id":"ag0","name":"Atlas","title":"CEO","role":"ceo","status":"idle","reportsTo":null},
+         {"id":"ag1","name":"Everest","title":"Chief of Staff","role":"general","status":"idle","reportsTo":"ag0"}]
+        """)
+        transport.on("GET /api/companies/c2/agents", json: "[]")
+        transport.on("POST /api/companies/c1/chats/", json: #"{"id":"chat1"}"#)
+        transport.on("POST /api/issues/chat1/comments", json: SiriAskTests.comment(id: "q1", author: "user", body: "x", at: "2026-11-06T10:00:00Z"), status: 201)
+        transport.on("GET /api/companies", json: """
+        [{"id":"c1","name":"Greatstone International","issuePrefix":"GRE","defaultChatAgentId":"ag1"},{"id":"c2","name":"Second Co","issuePrefix":"SEC"}]
+        """)
+        let text = meeting("Northwind", in: 1).prepMessage()
+
+        let said = try await MeetingsModel.sendPrep(text, client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport))
+
+        #expect(said == "Sent to Everest.")
+        #expect(transport.sent.contains { $0.httpMethod == "POST" && $0.url?.path() == "/api/companies/c1/chats/ag1" })
+        let posted = try #require(transport.sent.first { $0.httpMethod == "POST" && $0.url?.path() == "/api/issues/chat1/comments" })
+        let body = try JSONDecoder().decode([String: String].self, from: try #require(posted.httpBody))
+        #expect(body["body"] == text)
+    }
+}

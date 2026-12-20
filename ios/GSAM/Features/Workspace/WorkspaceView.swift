@@ -1,0 +1,1193 @@
+import SwiftUI
+
+/// The Workspace area: the company's clients, pipelines, projects, goals and
+/// deliverables, each a screen of its own.
+enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
+    case clients, pipelines, projects, goals, deliverables
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .clients: "Clients"
+        case .pipelines: "Pipelines"
+        case .projects: "Projects"
+        case .goals: "Goals"
+        case .deliverables: "Deliverables"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .clients: "building.2"
+        case .pipelines: "rectangle.split.3x1"
+        case .projects: "folder"
+        case .goals: "target"
+        case .deliverables: "shippingbox"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .clients: "Organisations and contacts"
+        case .pipelines: "Deals, stage by stage"
+        case .projects: "Work and its progress"
+        case .goals: "Targets and how they track"
+        case .deliverables: "Reports, decks and proposals"
+        }
+    }
+}
+
+/// One Workspace screen, pushed inside the caller's NavigationStack.
+struct WorkspaceDestinationView: View {
+    let destination: WorkspaceDestination
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+
+    init(destination: WorkspaceDestination, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.destination = destination
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+    }
+
+    var body: some View {
+        Group {
+            switch destination {
+            case .clients: WSClientsView(session: session, onSessionEnded: onSessionEnded)
+            case .pipelines: WSPipelinesView(session: session, onSessionEnded: onSessionEnded)
+            case .projects: WSProjectsView(session: session, onSessionEnded: onSessionEnded)
+            case .goals: WSGoalsView(session: session, onSessionEnded: onSessionEnded)
+            case .deliverables: WSDeliverablesView(session: session, onSessionEnded: onSessionEnded)
+            }
+        }
+        .background(GS.background)
+        .navigationTitle(destination.title)
+        .navigationBarTitleDisplayMode(.large)
+        .environment(\.gsamClient, session.client)
+    }
+}
+
+// MARK: Shared pieces
+
+/// Filter chips in one scrolling row: word and count, the chosen one filled.
+struct WSChips: View {
+    struct Chip: Identifiable {
+        /// "" is "All".
+        let id: String
+        let label: String
+        var count: Int?
+        var symbol: String?
+        /// A dot in this colour before the label (a project's own colour).
+        var dot: Color?
+    }
+
+    let chips: [Chip]
+    @Binding var selection: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(chips) { chip in
+                    let selected = chip.id == selection
+                    Button {
+                        withAnimation(.snappy) { selection = chip.id }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if let dot = chip.dot {
+                                Circle().fill(dot).frame(width: 8, height: 8)
+                                    .overlay(Circle().strokeBorder(GS.border))
+                            }
+                            if let symbol = chip.symbol {
+                                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+                            }
+                            Text(chip.label).font(GS.font(.subheadline, .semibold))
+                            if let count = chip.count {
+                                Text("\(count)")
+                                    .font(GS.font(.caption, .bold))
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
+                                    .opacity(0.75)
+                            }
+                        }
+                        .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(selected ? GS.primary : GS.card))
+                        .overlay(Capsule().strokeBorder(selected ? Color.clear : GS.border))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(chip.count.map { "\(chip.label), \($0)" } ?? chip.label)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        // The first chip lines up with the 16pt margin; the last can scroll
+        // clear of the fade, so none is left cut mid-word.
+        .contentMargins(.leading, 16, for: .scrollContent)
+        .contentMargins(.trailing, 40, for: .scrollContent)
+        .scrollClipDisabled()
+        .mask {
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 32)
+            }
+            .padding(.vertical, -8)
+        }
+    }
+}
+
+/// A status word with its glyph on a soft wash: never colour alone.
+struct WSPill: View {
+    let text: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+            Text(text).font(GS.font(size: 12, .semibold, relativeTo: .caption))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        // 0.07: status text on a stronger wash falls under 4.5:1 on the stone background.
+        .background(Capsule().fill(color.opacity(0.07)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.45)))
+        .fixedSize()
+    }
+}
+
+/// Done over total as a ring, the percent inside.
+struct WSProgressRing: View {
+    let fraction: Double?
+    var size: CGFloat = 44
+    var lineWidth: CGFloat = 5
+
+    var body: some View {
+        ZStack {
+            // Visible at 0% in both modes.
+            Circle().stroke(GS.mutedForeground.opacity(0.22), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: fraction ?? 0)
+                .stroke(GS.primary, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.smooth, value: fraction)
+            if let percent, percent >= 100 {
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.34, weight: .bold))
+                    .foregroundStyle(GS.primary)
+            } else {
+                Text(percent.map { "\($0)%" } ?? "–")
+                    .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.24))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                    .padding(.horizontal, lineWidth + 2)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(GS.foreground)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel(percent.map { $0 >= 100 ? "All done" : "\($0) percent done" } ?? "No tasks yet")
+    }
+
+    /// 100 only when all done, so the tick never shows early.
+    private var percent: Int? { fraction.map { $0 >= 1 ? 100 : min(99, Int(($0 * 100).rounded())) } }
+}
+
+/// Loading, failed, switched off and empty, for any Workspace list.
+struct WSListOverlay<Item: Equatable & Identifiable & Sendable>: View where Item.ID == String {
+    let model: WorkspaceListModel<Item>
+    let noun: String
+    /// After the screen's own search and filters.
+    let isEmpty: Bool
+    let isFiltered: Bool
+    let emptySymbol: String
+    let emptyMessage: String
+
+    var body: some View {
+        switch model.state {
+        case .loading:
+            ProgressView()
+        case let .failed(message):
+            GSEmptyState(title: "Could not load \(noun)", symbol: "wifi.exclamationmark", message: message) {
+                Button("Try again") { Task { await model.load() } }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+        case .loaded:
+            if model.isOff {
+                GSEmptyState(
+                    title: "\(noun.capitalized) are off for this company",
+                    symbol: "power.circle",
+                    message: "They are switched off in this company's GSAM settings. Once they are on, pull to refresh."
+                )
+            } else if isEmpty {
+                if isFiltered {
+                    GSEmptyState(title: "No \(noun) match", symbol: "magnifyingglass", message: "Try another word or filter.")
+                } else {
+                    GSEmptyState(title: "No \(noun) yet", symbol: emptySymbol, message: emptyMessage)
+                }
+            }
+        }
+    }
+}
+
+/// A target date ("2027-01-15" or a full timestamp) as "15 Jan" or "15 Jan 2028".
+enum WSDay {
+    static func label(_ text: String?) -> String? {
+        guard let text, let date = date(text) else { return nil }
+        let sameYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+        return sameYear
+            ? date.formatted(.dateTime.day().month(.abbreviated))
+            : date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    static func date(_ text: String) -> Date? {
+        if let date = ISO8601.parse(text) { return date }
+        let parts = text.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+}
+
+/// A list row's standard look.
+extension View {
+    func wsRow() -> some View {
+        listRowBackground(GS.background)
+            .listRowSeparatorTint(GS.border)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+    }
+
+    func wsHeaderRow() -> some View {
+        listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+struct WSSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(GS.font(.footnote, .bold))
+            .foregroundStyle(GS.mutedForeground)
+            .textCase(nil)
+    }
+}
+
+/// A card for detail screens.
+struct WSCard<Content: View>: View {
+    var title: String?
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title {
+                Text(title)
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+    }
+}
+
+// MARK: Clients
+
+extension WSOrganisation {
+    var statusLabel: String {
+        switch status {
+        case "client": "Client"
+        case "prospect": "Prospect"
+        case "target": "Target"
+        case "former": "Former"
+        default: (status ?? "Unknown").capitalized
+        }
+    }
+
+    var statusSymbol: String {
+        switch status {
+        case "client": "checkmark.seal.fill"
+        case "prospect": "sparkles"
+        case "target": "scope"
+        case "former": "clock.arrow.circlepath"
+        default: "circle"
+        }
+    }
+
+    var statusColor: Color {
+        switch status {
+        case "client": GS.status("done")
+        case "prospect": GS.status("in_progress")
+        case "target": GS.status("todo")
+        default: GS.status("backlog")
+        }
+    }
+
+    var place: String? {
+        let parts = [industry, country].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var websiteURL: URL? {
+        guard let site = (website ?? domain)?.trimmingCharacters(in: .whitespaces), !site.isEmpty else { return nil }
+        return URL(string: site.contains("://") ? site : "https://\(site)")
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty
+            || name.localizedCaseInsensitiveContains(query)
+            || (industry ?? "").localizedCaseInsensitiveContains(query)
+            || (domain ?? "").localizedCaseInsensitiveContains(query)
+            || (tags ?? []).contains { $0.localizedCaseInsensitiveContains(query) }
+            || (keyContacts ?? []).contains { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+enum WSContactLink {
+    static func phone(_ number: String?) -> URL? {
+        guard let digits = number?.filter({ "+0123456789".contains($0) }), !digits.isEmpty else { return nil }
+        return URL(string: "tel:\(digits)")
+    }
+
+    static func email(_ address: String?) -> URL? {
+        guard let address = address?.trimmingCharacters(in: .whitespaces), address.contains("@") else { return nil }
+        return URL(string: "mailto:\(address)")
+    }
+}
+
+struct WSClientsView: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var model: WorkspaceListModel<WSOrganisation>
+    @State private var search = ""
+    @State private var status = ""
+    @FocusState private var searchFocused: Bool
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _model = State(initialValue: .clients(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
+    private var visible: [CompanySection<WSOrganisation>] {
+        model.sections.compactMap { section in
+            let items = section.items.filter { (status.isEmpty || $0.status == status) && $0.matches(query) }
+            return items.isEmpty ? nil : CompanySection(company: section.company, items: items)
+        }
+    }
+
+    private var chips: [WSChips.Chip] {
+        let all = model.sections.flatMap(\.items)
+        func count(_ status: String) -> Int { all.filter { $0.status == status }.count }
+        return [
+            .init(id: "", label: "All", count: all.count),
+            .init(id: "client", label: "Clients", count: count("client")),
+            .init(id: "prospect", label: "Prospects", count: count("prospect")),
+            .init(id: "target", label: "Targets", count: count("target")),
+        ]
+    }
+
+    var body: some View {
+        List {
+            if !model.isOff {
+                VStack(spacing: 10) {
+                    SearchField(text: $search, prompt: "Search clients", focused: $searchFocused)
+                        .padding(.horizontal, 16)
+                    WSChips(chips: chips, selection: $status)
+                }
+                .wsHeaderRow()
+            }
+            ForEach(visible) { section in
+                Section {
+                    ForEach(section.items) { org in
+                        NavigationLink(value: WSLink(company: section.company, item: org)) {
+                            WSClientRow(org: org)
+                        }
+                        .gsHidesDisclosure()
+                        .wsRow()
+                    }
+                } header: {
+                    if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .refreshable { await model.load() }
+        .overlay {
+            WSListOverlay(
+                model: model, noun: "clients", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !status.isEmpty,
+                emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
+            )
+        }
+        .task { await model.load() }
+        .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
+            WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .modifier(NewItemButton(label: "New client", isEnabled: !model.isOff, reload: model.load) { created in
+            NewClientSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
+    }
+}
+
+struct WSClientRow: View {
+    let org: WSOrganisation
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                Avatar(name: org.name, size: 42)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                // At accessibility sizes the pill drops under the name, which
+                // then gets the full width and never truncates.
+                let big = typeSize.isAccessibilitySize
+                let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                layout {
+                    Text(org.name)
+                        .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .lineLimit(big ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: big)
+                    if !big { Spacer(minLength: 0) }
+                    WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor)
+                }
+                if let place = org.place {
+                    Text(place)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(big ? nil : 1)
+                }
+                if let deal = org.pipelines?.first, let stage = deal.stageName {
+                    Label {
+                        Text("\(deal.pipelineName.map { "\($0) · " } ?? "")\(stage)")
+                    } icon: {
+                        Image(systemName: "rectangle.split.3x1")
+                    }
+                    .font(GS.font(size: 13, .medium, relativeTo: .footnote))
+                    .foregroundStyle(GS.primary)
+                    .lineLimit(big ? nil : 1)
+                }
+                if let contact = org.keyContacts?.first {
+                    let more = max(0, (org.contactCount ?? org.keyContacts?.count ?? 1) - 1)
+                    Text("\(contact.name)\(contact.role.map { ", \($0)" } ?? "")\(more > 0 ? " +\(more)" : "")")
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(big ? nil : 1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct WSClientDetailView: View {
+    let link: WSLink<WSOrganisation>
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var detail: WSOrganisationDetail?
+    @State private var error: String?
+
+    private var org: WSOrganisation { detail?.organisation ?? link.item }
+    private var contacts: [WSContact] { detail?.contacts ?? org.keyContacts ?? [] }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 8) {
+                    Avatar(name: org.name, size: 80)
+                    Text(org.name)
+                        .font(GS.font(.title2, .bold))
+                        .foregroundStyle(GS.foreground)
+                    WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor)
+                    if let place = org.place {
+                        Text(place).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+
+                actions
+
+                if let error {
+                    Text(error)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.destructive)
+                }
+
+                if let deals = org.pipelines, !deals.isEmpty {
+                    WSCard(title: "Deals") {
+                        ForEach(Array(deals.enumerated()), id: \.offset) { _, deal in
+                            HStack {
+                                Text(deal.pipelineName ?? "Pipeline")
+                                    .font(GS.font(.subheadline, .semibold))
+                                    .foregroundStyle(GS.foreground)
+                                Spacer()
+                                if let stage = deal.stageName {
+                                    WSPill(text: stage, symbol: deal.terminalKind == nil ? "arrow.right.circle" : "flag.checkered", color: GS.primary)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+
+                WSCard(title: "People (\(contacts.count))") {
+                    if contacts.isEmpty {
+                        Text(detail == nil && error == nil ? "Loading…" : "No contacts yet.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                    }
+                    ForEach(contacts) { contact in
+                        WSContactRow(contact: contact)
+                        if contact.id != contacts.last?.id { Divider().overlay(GS.border) }
+                    }
+                }
+
+                if let tags = org.tags, !tags.isEmpty {
+                    WSCard(title: "Tags") {
+                        Text(tags.joined(separator: " · "))
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.foreground)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background(GS.background)
+        .navigationTitle(org.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            WSActionLink(title: "Call", symbol: "phone.fill", url: WSContactLink.phone(org.phone ?? contacts.first?.phone))
+            WSActionLink(title: "Email", symbol: "envelope.fill", url: WSContactLink.email(org.email ?? contacts.first?.email))
+            WSActionLink(title: "Website", symbol: "safari.fill", url: org.websiteURL)
+        }
+    }
+
+    private func load() async {
+        do {
+            detail = try await session.client.wsOrganisation(companyId: link.company.id, id: link.item.id)
+            error = nil
+        } catch is CancellationError {
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            self.error = "Could not load the latest details. \(error.localizedDescription)"
+        }
+    }
+}
+
+/// A big tappable action that opens the phone, Mail or Safari; dimmed when
+/// there is nothing to open.
+private struct WSActionLink: View {
+    let title: String
+    let symbol: String
+    let url: URL?
+
+    var body: some View {
+        let label = VStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
+            Text(title).font(GS.font(.footnote, .semibold))
+        }
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .foregroundStyle(url == nil ? GS.mutedForeground : GS.primary)
+        .gsGlass(cornerRadius: 16, interactive: url != nil)
+        .opacity(url == nil ? 0.5 : 1)
+
+        if let url {
+            Link(destination: url) { label }
+                .accessibilityHint(url.scheme == "tel" ? "Calls" : url.scheme == "mailto" ? "Writes an email" : "Opens the website")
+        } else {
+            label
+                .accessibilityElement(children: .combine)
+                .accessibilityValue("Not on file")
+        }
+    }
+}
+
+private struct WSContactRow: View {
+    let contact: WSContact
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(contact.name)
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                if let role = contact.role, !role.isEmpty {
+                    Text(role).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if let url = WSContactLink.phone(contact.phone) {
+                iconLink(url, symbol: "phone.fill", label: "Call \(contact.name)")
+            }
+            if let url = WSContactLink.email(contact.email) {
+                iconLink(url, symbol: "envelope.fill", label: "Email \(contact.name)")
+            }
+        }
+    }
+
+    private func iconLink(_ url: URL, symbol: String, label: String) -> some View {
+        Link(destination: url) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(GS.limeWash))
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: Projects
+
+extension WSProject {
+    /// Task status hue, label and glyph for a project status.
+    var statusParts: (label: String, symbol: String, color: Color) {
+        switch status {
+        case "in_progress": ("In progress", "circle.lefthalf.filled", GS.status("in_progress"))
+        case "planned": ("Planned", "calendar", GS.status("todo"))
+        case "completed": ("Completed", "checkmark.circle.fill", GS.status("done"))
+        case "cancelled": ("Cancelled", "xmark.circle", GS.status("backlog"))
+        default: ("Backlog", "circle.dashed", GS.status("backlog"))
+        }
+    }
+
+    var progressLine: String {
+        var parts: [String] = []
+        if let total = taskCount, total > 0 { parts.append("\(doneTaskCount ?? 0) of \(total) tasks done") }
+        else { parts.append("No tasks yet") }
+        if let due = WSDay.label(targetDate) { parts.append("due \(due)") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct WSProjectsView: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var model: WorkspaceListModel<WSProject>
+    @State private var search = ""
+    @AppStorage(WSLayout.projectsKey) private var layout = WSLayout.list
+    @FocusState private var searchFocused: Bool
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _model = State(initialValue: .projects(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
+    private var visible: [CompanySection<WSProject>] {
+        model.sections.compactMap { section in
+            let items = section.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+            return items.isEmpty ? nil : CompanySection(company: section.company, items: items)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if layout == .timeline {
+                WSTimelineView(entries: TimelineEntry.make(visible) { TimelineItem(project: $0) }, session: session)
+            } else {
+                list
+            }
+        }
+        .refreshable { await model.load() }
+        .overlay {
+            WSListOverlay(
+                model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
+            )
+        }
+        .task { await model.load() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
+        .navigationDestination(for: WSLink<WSProject>.self) { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .modifier(NewItemButton(label: "New project", reload: model.load) { created in
+            NewProjectSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
+    }
+
+    private var list: some View {
+        List {
+            SearchField(text: $search, prompt: "Search projects", focused: $searchFocused)
+                .padding(.horizontal, 16)
+                .wsHeaderRow()
+            ForEach(visible) { section in
+                Section {
+                    ForEach(section.items) { project in
+                        NavigationLink(value: WSLink(company: section.company, item: project)) {
+                            WSProjectRow(project: project)
+                        }
+                        .gsHidesDisclosure()
+                        .contextMenu { AskAboutButton(AskAbout.project(WSLink(company: section.company, item: project))) }
+                        .wsRow()
+                    }
+                } header: {
+                    if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+struct WSProjectRow: View {
+    let project: WSProject
+
+    var body: some View {
+        let status = project.statusParts
+        HStack(spacing: 14) {
+            WSProgressRing(fraction: project.progress, size: 48)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(project.name)
+                    .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(2)
+                WSPill(text: status.label, symbol: status.symbol, color: status.color)
+                Text(project.progressLine)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct WSProjectDetailView: View {
+    let link: WSLink<WSProject>
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var tasks: LoadState<[TaskRow]> = .loading
+
+    private var project: WSProject { link.item }
+
+    var body: some View {
+        let status = project.statusParts
+        List {
+            VStack(spacing: 12) {
+                WSProgressRing(fraction: project.progress, size: 96, lineWidth: 9)
+                Text(project.name)
+                    .font(GS.font(.title2, .bold))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.center)
+                WSPill(text: status.label, symbol: status.symbol, color: status.color)
+                Text(project.progressLine)
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+                if let description = project.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
+                    Text(description)
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(6)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+            .gsGlass(cornerRadius: 24)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
+
+            switch tasks {
+            case .loading:
+                ProgressView().frame(maxWidth: .infinity).wsRow().listRowSeparator(.hidden)
+            case let .failed(message):
+                GSEmptyState(title: "Could not load tasks", symbol: "wifi.exclamationmark", message: message) {
+                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                }
+                .frame(maxWidth: .infinity)
+                .wsRow()
+                .listRowSeparator(.hidden)
+            case let .loaded(items):
+                Section {
+                    if items.isEmpty {
+                        Text("No tasks in this project yet.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                            .wsRow()
+                    }
+                    // Opens natively; the stack that shows this screen pushes TaskRow.
+                    ForEach(items) { row in
+                        NavigationLink(value: row) { TaskRowView(row: row, showsCompany: false) }
+                            .gsHidesDisclosure()
+                            .wsRow()
+                    }
+                } header: {
+                    WSSectionHeader(title: "Tasks (\(items.count))")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(GS.background)
+        .navigationTitle(project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            let client = session.client
+            async let items = client.wsProjectTasks(companyId: link.company.id, projectId: project.id)
+            async let agents = client.agents(companyId: link.company.id)
+            let order = ["in_progress", "blocked", "in_review", "todo", "backlog", "done", "cancelled"]
+            func rank(_ task: TaskItem) -> Int { order.firstIndex(of: task.status) ?? 3 }
+            let sorted = try await items.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.activityAt > $1.activityAt }
+            let team = try await agents
+            tasks = .loaded(sorted.map { TaskRow(company: link.company, task: $0, agents: team, account: session.account) })
+        } catch is CancellationError {
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            tasks = .failed(message: error.localizedDescription)
+        }
+    }
+}
+
+// MARK: Goals
+
+extension WSGoal {
+    var statusParts: (label: String, symbol: String, color: Color) {
+        switch status {
+        case "active": ("Active", "bolt.circle.fill", GS.status("in_progress"))
+        case "planned": ("Planned", "calendar", GS.status("todo"))
+        case "achieved": ("Achieved", "checkmark.seal.fill", GS.status("done"))
+        case "cancelled": ("Cancelled", "xmark.circle", GS.status("backlog"))
+        default: ("Draft", "pencil.circle", GS.status("backlog"))
+        }
+    }
+
+    /// Red, amber or green as a word and a glyph, never colour alone.
+    var rag: (label: String, symbol: String, color: Color)? {
+        switch ragRollup?.status {
+        case "green": ("On track", "checkmark.circle.fill", GS.status("done"))
+        case "amber": ("At risk", "exclamationmark.triangle.fill", GS.status("todo"))
+        case "red": ("Off track", "xmark.octagon.fill", GS.destructive)
+        default: nil
+        }
+    }
+
+    /// "420 of 1,000 leads", for a KPI goal.
+    var kpiLine: String? {
+        guard let target else { return nil }
+        let unitText = unit.map { " \($0)" } ?? ""
+        return "\((current ?? 0).formatted(.number.precision(.fractionLength(0 ... 1)))) of \(target.formatted(.number.precision(.fractionLength(0 ... 1))))\(unitText)"
+    }
+
+    var taskLine: String? {
+        guard let progress, let total = progress.total, total > 0 else { return nil }
+        return "\(progress.done ?? 0) of \(total) tasks done"
+    }
+
+    /// Why the status reads as it does, from what the goal carries:
+    /// blocked tasks and how near the target date is. Nil when done or
+    /// when there is nothing to say.
+    func reason(now: Date = Date()) -> String? {
+        guard status != "achieved", status != "cancelled" else { return nil }
+        var parts: [String] = []
+        if let blocked = progress?.blocked, blocked > 0 { parts.append("\(blocked) blocked") }
+        if let text = targetDate, let due = WSDay.date(text) {
+            let calendar = Calendar.current
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: due)).day ?? 0
+            let due: String = switch days {
+            case ..<0: "due date passed"
+            case 0: "due today"
+            case 1: "due tomorrow"
+            case 2 ..< 14: "due in \(days) days"
+            case 14 ..< 70: "due in \(days / 7) weeks"
+            default: "due in \(days / 30) months"
+            }
+            parts.append(due)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || title.localizedCaseInsensitiveContains(query) || (description ?? "").localizedCaseInsensitiveContains(query)
+    }
+}
+
+struct WSGoalsView: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var model: WorkspaceListModel<WSGoal>
+    @State private var search = ""
+    @AppStorage(WSLayout.goalsKey) private var layout = WSLayout.list
+    @FocusState private var searchFocused: Bool
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _model = State(initialValue: .goals(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
+    private var visible: [CompanySection<WSGoal>] {
+        model.sections.compactMap { section in
+            let items = section.items.filter { $0.matches(query) }
+            return items.isEmpty ? nil : CompanySection(company: section.company, items: items)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if layout == .timeline {
+                WSTimelineView(entries: TimelineEntry.make(visible) { TimelineItem(goal: $0) }, session: session)
+            } else {
+                list
+            }
+        }
+        .refreshable { await model.load() }
+        .overlay {
+            WSListOverlay(
+                model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
+            )
+        }
+        .task { await model.load() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
+        .navigationDestination(for: WSLink<WSGoal>.self) { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .modifier(NewItemButton(label: "New goal", reload: model.load) { created in
+            NewGoalSheet(session: session, onCreated: created)
+        } destination: { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        })
+    }
+
+    private var list: some View {
+        List {
+            SearchField(text: $search, prompt: "Search goals", focused: $searchFocused)
+                .padding(.horizontal, 16)
+                .wsHeaderRow()
+            ForEach(visible) { section in
+                Section {
+                    ForEach(section.items) { goal in
+                        NavigationLink(value: WSLink(company: section.company, item: goal)) {
+                            WSGoalRow(goal: goal)
+                        }
+                        .gsHidesDisclosure()
+                        .contextMenu { AskAboutButton(AskAbout.goal(WSLink(company: section.company, item: goal))) }
+                        .wsRow()
+                    }
+                } header: {
+                    if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+/// A goal's progress as a neutral bar: the status lives on the pill, in
+/// words, so the bar never argues with it.
+struct WSGoalBar: View {
+    let goal: WSGoal
+    var height: CGFloat = 8
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(GS.border)
+                    Capsule()
+                        .fill(GS.primary.opacity(0.6))
+                        .frame(width: proxy.size.width * (goal.fraction ?? 0))
+                        .animation(.smooth, value: goal.fraction)
+                }
+            }
+            .frame(height: height)
+            Text(goal.fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
+                .font(GS.font(.footnote, .bold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(GS.foreground)
+                .frame(minWidth: 40, alignment: .trailing)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue(goal.fraction.map { "\(Int(($0 * 100).rounded())) percent" } ?? "Not measured yet")
+    }
+}
+
+struct WSGoalRow: View {
+    let goal: WSGoal
+
+    var body: some View {
+        let status = goal.statusParts
+        VStack(alignment: .leading, spacing: 8) {
+            Text(goal.title)
+                .font(GS.font(size: 15, .bold, relativeTo: .subheadline))
+                .foregroundStyle(GS.foreground)
+                .lineLimit(3)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { statusAndReason(status) }
+                VStack(alignment: .leading, spacing: 4) { statusAndReason(status) }
+            }
+            WSGoalBar(goal: goal)
+            let details = [goal.kpiLine ?? goal.taskLine, WSDay.label(goal.targetDate).map { "by \($0)" }].compactMap { $0 }
+            if !details.isEmpty {
+                Text(details.joined(separator: " · "))
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func statusAndReason(_ status: (label: String, symbol: String, color: Color)) -> some View {
+        if let rag = goal.rag {
+            WSPill(text: rag.label, symbol: rag.symbol, color: rag.color)
+        } else {
+            WSPill(text: status.label, symbol: status.symbol, color: status.color)
+        }
+        if let reason = goal.reason() {
+            Text(reason)
+                .font(GS.font(.footnote, .medium))
+                .foregroundStyle(GS.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct WSGoalDetailView: View {
+    let link: WSLink<WSGoal>
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @State private var detail: WSGoal?
+    @State private var error: String?
+
+    private var goal: WSGoal { detail ?? link.item }
+
+    var body: some View {
+        let status = goal.statusParts
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        WSPill(text: status.label, symbol: status.symbol, color: status.color)
+                        if let rag = goal.rag { WSPill(text: rag.label, symbol: rag.symbol, color: rag.color) }
+                        if let level = goal.level { Text(level.capitalized).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground) }
+                    }
+                    Text(goal.title)
+                        .font(GS.font(.title2, .bold))
+                        .foregroundStyle(GS.foreground)
+                    if let reason = goal.reason() {
+                        Text(reason).font(GS.font(.subheadline, .medium)).foregroundStyle(GS.foreground)
+                    }
+                    WSGoalBar(goal: goal, height: 12)
+                    ForEach([goal.kpiLine, goal.taskLine, WSDay.label(goal.targetDate).map { "Target date \($0)" }].compactMap { $0 }, id: \.self) { line in
+                        Text(line).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .gsGlass(cornerRadius: 24)
+
+                if let error {
+                    Text(error).font(GS.font(.footnote)).foregroundStyle(GS.destructive)
+                }
+
+                if let description = goal.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
+                    WSCard(title: "About") {
+                        Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+                    }
+                }
+
+                if let subGoals = goal.subGoals, !subGoals.isEmpty {
+                    WSCard(title: "Sub-goals (\(subGoals.count))") {
+                        ForEach(subGoals) { sub in
+                            NavigationLink(value: WSLink(company: link.company, item: sub)) {
+                                WSGoalRow(goal: sub).padding(.vertical, 6).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if sub.id != subGoals.last?.id { Divider().overlay(GS.border) }
+                        }
+                    }
+                }
+
+                if let milestones = goal.milestones, !milestones.isEmpty {
+                    let done = milestones.filter { $0.status == "done" }.count
+                    WSCard(title: "Milestones (\(done) of \(milestones.count) done)") {
+                        ForEach(milestones) { milestone in
+                            let status = milestone.status ?? "todo"
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Image(systemName: TaskItem.statusSymbol(status))
+                                    .foregroundStyle(GS.status(status))
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(milestone.title)
+                                        .font(GS.font(.subheadline, .semibold))
+                                        .foregroundStyle(GS.foreground)
+                                        .strikethrough(status == "cancelled")
+                                    Text("\(milestone.identifier.map { "\($0) · " } ?? "")\(TaskItem.statusLabel(status))")
+                                        .font(GS.font(.footnote))
+                                        .foregroundStyle(GS.mutedForeground)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background(GS.background)
+        .navigationTitle(goal.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            detail = try await session.client.wsGoal(id: link.item.id)
+            error = nil
+        } catch is CancellationError {
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            self.error = "Could not load sub-goals and milestones. \(error.localizedDescription)"
+        }
+    }
+}

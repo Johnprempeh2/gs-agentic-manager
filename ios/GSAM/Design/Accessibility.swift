@@ -1,0 +1,100 @@
+import Foundation
+import SwiftUI
+
+/// Words VoiceOver reads, built from what the screen shows.
+enum Spoken {
+    /// "2 hours", "5 minutes": the largest unit, in full words.
+    static func age(_ seconds: TimeInterval) -> String {
+        Duration.seconds(max(60, seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
+    }
+
+    /// "1 minute, 5 seconds" for a clock that runs, so it is read as a time and not "1 colon 05".
+    static func clock(_ seconds: TimeInterval) -> String {
+        Duration.seconds(max(0, seconds.rounded())).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+    }
+}
+
+extension DecisionCard {
+    /// One line for VoiceOver: what tapping yes does, to what, how risky,
+    /// who asks and how long it has waited. The colour stripe's severity is
+    /// otherwise not spoken. "Approve: Hire a designer, high risk, from Everest, waiting 2 hours".
+    func spokenSummary(company: String? = nil, now: Date = .now) -> String {
+        // A desk card cannot be decided here: name its kind, not a yes it has not got.
+        let verb = atDesk == nil ? primaryAction?.label ?? kindLabel : kindLabel
+        var parts = ["\(verb): \(title)", "\(severity.rawValue) risk"]
+        if let by = waiting?.name ?? recommendation?.by?.name { parts.append("from \(by)") }
+        if let company { parts.append("in \(company)") }
+        parts.append("waiting \(Spoken.age(now.timeIntervalSince(waitingSinceOrActivity)))")
+        return parts.joined(separator: ", ")
+    }
+
+    /// What is asked, why, and the agent's pick: read after the summary.
+    var spokenDetail: String {
+        var parts = [decision, "Why: \(why.text)"]
+        if let recommendation, !recommendation.text.isEmpty {
+            parts.append("\(recommendation.by?.name ?? "The agent") recommends: \(recommendation.text)")
+        }
+        return parts.joined(separator: ". ")
+    }
+}
+
+extension Spoken {
+    /// "1 event", "3 events": a count with its noun, singular for one.
+    static func count(_ n: Int, _ noun: String, plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? noun : plural ?? noun + "s")"
+    }
+
+    /// "7 of 17 done. 5 in progress, 3 blocked, 2 not started": a progress bar or ring read out.
+    static func progress(_ progress: TaskMap.Progress) -> String {
+        guard progress.total > 0 else { return "No tasks yet" }
+        let parts = [(progress.done, "done"), (progress.active, "in progress"), (progress.blocked, "blocked"), (progress.notStarted, "not started")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return "\(progress.done) of \(progress.total) done. " + parts.joined(separator: ", ")
+    }
+}
+
+extension TaskMap.Node {
+    /// A task map card read out: key, title, status, owner, what it waits on.
+    /// "GRE-12, Book the venue, Blocked, Everest has it, waiting on 2 tasks, on the critical path".
+    func spokenLabel(agent: String?, kids: Int = 0, onPath: Bool = false, pinned: Bool = false) -> String {
+        var parts = [identifier, title, TaskItem.statusLabel(status)].compactMap { $0 }
+        if let agent { parts.append("\(agent) has it") }
+        else if userId != nil { parts.append("a person has it") }
+        else { parts.append("no one has it yet") }
+        if !isFinished, !blockedBy.isEmpty { parts.append("waiting on \(Spoken.count(blockedBy.count, "task"))") }
+        if kids > 0 { parts.append(Spoken.count(kids, "sub-task")) }
+        if onPath { parts.append("on the critical path") }
+        if pinned { parts.append("pinned") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A row at normal text sizes; a column at the accessibility sizes, so
+/// nothing is squeezed or cut at the largest text.
+struct GSAdaptiveStack<Content: View>: View {
+    var horizontal: VerticalAlignment = .center
+    var vertical: HorizontalAlignment = .leading
+    var spacing: CGFloat? = nil
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: vertical, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: horizontal, spacing: spacing))
+        layout { content }
+    }
+}
+
+private struct GSLineLimit: ViewModifier {
+    let lines: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+    func body(content: Content) -> some View {
+        content.lineLimit(typeSize.isAccessibilitySize ? nil : lines)
+    }
+}
+
+extension View {
+    /// `.lineLimit(_:)` that lifts at the accessibility text sizes, so the words wrap instead of being cut.
+    func gsLineLimit(_ lines: Int) -> some View { modifier(GSLineLimit(lines: lines)) }
+}

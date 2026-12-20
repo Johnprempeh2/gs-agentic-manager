@@ -7,6 +7,11 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var status = 200
         var body = "{}"
         var error: Error?
+        var headers: [String: String]?
+        /// The server takes this long to answer (cancellable).
+        var delay: Duration?
+        /// Raw bytes (audio) instead of `body`.
+        var data: Data?
     }
 
     private let lock = NSLock()
@@ -38,9 +43,10 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
             if replies.count > 1 { routes[index].replies.removeFirst() }
             return replies[0]
         }
+        if let delay = reply.delay { try await Task.sleep(for: delay) }
         if let error = reply.error { throw error }
-        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: nil)!
-        return (Data(reply.body.utf8), response)
+        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
+        return (reply.data ?? Data(reply.body.utf8), response)
     }
 }
 
@@ -78,4 +84,18 @@ enum Fixtures {
     """
 
     static let emptyBlocked = #"{"totalBlocked":0,"oldestWaitingSince":null,"items":[],"truncated":false,"rootCauses":[]}"#
+}
+
+extension UserDefaults {
+    /// Empty settings for one test, so nothing saved on the simulator (such as
+    /// a demo's Tasks board layout) leaks into it.
+    static var fresh: UserDefaults { UserDefaults(suiteName: "test-\(UUID().uuidString)")! }
+}
+
+extension Outbox {
+    /// An empty outbox in its own folder, so one test's waiting messages never
+    /// reach another (the app's `.shared` one lives on the simulator).
+    static var fresh: Outbox {
+        Outbox(directory: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-test-\(UUID().uuidString)"))
+    }
 }
