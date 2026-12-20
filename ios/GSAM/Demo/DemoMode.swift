@@ -16,7 +16,7 @@ import UserNotifications
 /// `week` plays the "Your week" recap with a busy week; add `-GSAMWeekCard 2` to start on a card.
 /// `chat` opens Everest's chat; add `-GSAMDraft "text"` to start with it typed.
 /// `chatqueued` opens Mica's chat with John's message queued for 2 min and "Ask Everest instead"; `chatstarting` has its run starting.
-/// `chatsteer` opens Everest's chat while it drafts a deck; John's second message joins the current reply.
+/// `chatsteer` opens Everest's chat while it drafts a deck; John's second message is answered with the current reply.
 /// `outbox` opens Everest's chat with one message waiting to send and one GSAM refused.
 /// `board` opens Tasks as a board, with a fuller set of tasks.
 /// `review` opens Mica's Markdown brief on the review screen, with Approve and Request changes.
@@ -342,7 +342,7 @@ struct DemoTransport: HTTPTransport {
         if let data = DemoChatFind.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET", body: request.httpBody) {
+        if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoReplyStatus.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {

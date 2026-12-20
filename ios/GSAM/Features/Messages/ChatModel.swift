@@ -222,10 +222,10 @@ final class ChatModel {
         // The message carries the text agents read; the files go on it.
         let body = text.isEmpty ? Self.filesBody(files) : text
         let requestId = UUID().uuidString
-        messages.append(Message(id: requestId, body: body, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steer ? .adding : nil))
+        messages.append(Message(id: requestId, body: body, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steerNote(steer)))
         guard let commentId = await deliver(body, requestId: requestId, files: files) else { return }
         await upload(files, to: commentId)
-        if steer { await steerIntoReply(commentId) }
+        if steer, !ChatSteer.batches(conversation) { await steerIntoReply(commentId) }
     }
 
     /// The message text for files sent without words ("📎 photo.jpg").
@@ -237,10 +237,17 @@ final class ChatModel {
     @discardableResult
     func post(_ text: String, steer: Bool = false) async -> Bool {
         let requestId = UUID().uuidString
-        messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steer ? .adding : nil))
+        messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steerNote(steer)))
         guard let commentId = await deliver(text, requestId: requestId) else { return false }
-        if steer { await steerIntoReply(commentId) }
+        if steer, !ChatSteer.batches(conversation) { await steerIntoReply(commentId) }
         return true
+    }
+
+    /// The note a message sent during a reply starts with: an agent chat's
+    /// batch, or a steer still on its way.
+    private func steerNote(_ steer: Bool) -> ChatSteer.Note? {
+        guard steer else { return nil }
+        return ChatSteer.batches(conversation) ? .batched : .sending
     }
 
     /// Hands a posted message to the agent's running turn. It is already
@@ -253,7 +260,7 @@ final class ChatModel {
             do {
                 guard let body = try await session.client.queuedComments(issueId: issueId).steerBody(for: commentId) else { break }
                 try await session.client.steerQueuedComment(issueId: issueId, commentId: commentId, body: body)
-                note = .accepted
+                note = .added
                 break
             } catch GSAMError.server(status: 409, _) {
                 continue
@@ -276,11 +283,11 @@ final class ChatModel {
     func sendVoiceNote(audio: Data, transcript: String, steer: Bool = false) async -> Bool {
         let text = Self.voiceNoteBody(transcript: transcript)
         let requestId = UUID().uuidString
-        messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steer ? .adding : nil))
+        messages.append(Message(id: requestId, body: text, createdAt: Date(), fromMe: true, author: nil, status: .sending, steer: steerNote(steer)))
         let note = ChatUpload(data: audio, filename: "voice-note.m4a", contentType: "audio/mp4")
         guard let commentId = await deliver(text, requestId: requestId, files: [note]) else { return false }
         let uploaded = await upload([note], to: commentId)
-        if steer { await steerIntoReply(commentId) }
+        if steer, !ChatSteer.batches(conversation) { await steerIntoReply(commentId) }
         return uploaded
     }
 
@@ -356,7 +363,7 @@ final class ChatModel {
             let files = undelivered.removeValue(forKey: message.id) ?? []
             if let commentId = await deliver(message.body, requestId: message.id, files: files) {
                 if !files.isEmpty { await upload(files, to: commentId) }
-                if message.steer != nil { await steerIntoReply(commentId) }
+                if message.steer == .sending { await steerIntoReply(commentId) }
             }
         }
     }

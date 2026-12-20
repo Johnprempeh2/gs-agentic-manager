@@ -6,18 +6,34 @@ import Foundation
 // says whether that run can take it now (`steeringDisposition: "available"`),
 // and `POST /api/issues/:id/queued-comments/:commentId/steer` with
 // `{queueId, revision, targetRunId}` hands it to the running turn. Anything
-// else (unsupported runner, agent chats, the run ended, a 409) leaves it
-// queued: the message is already posted, so nothing is lost.
+// else (unsupported runner, the run ended, a 409) leaves it queued: the
+// message is already posted, so nothing is lost. Agent chats never steer (the
+// server refuses conversations); their follow-ups wait as one batch that the
+// next turn answers together (GRE-9244), so the app does not try.
 
 /// What a message sent during a reply became.
 enum ChatSteer {
     enum Note: Equatable, Sendable {
-        /// Sent while the agent works: joining its current reply.
-        case adding
+        /// Sent while the agent works: asking its running turn to take it.
+        case sending
         /// The running turn took it.
-        case accepted
+        case added
         /// The run could not take it: it waits for the next reply.
         case queued
+        /// An agent chat's follow-up: answered with the others in the next turn.
+        case batched
+    }
+
+    /// Agent chats are conversations: the server answers their follow-ups
+    /// together at the next turn and never steers them.
+    static func batches(_ conversation: Conversation) -> Bool {
+        conversation.kind == .agent && !conversation.isFocus && !conversation.id.hasPrefix("task:")
+    }
+
+    /// Above the composer while the agent replies.
+    static func hint(batches: Bool, agent: String) -> String {
+        batches ? "\(agent) will answer these together · hold Send for a new message"
+            : "Joins \(agent)'s current reply · hold Send for a new message"
     }
 
     /// A new message steers while the agent is on a reply, unless John chose a new message.
@@ -31,17 +47,19 @@ enum ChatSteer {
 
     static func label(_ note: Note, agent: String) -> String {
         switch note {
-        case .adding: "Added to the current reply"
-        case .accepted: "\(agent) is taking this into account"
+        case .sending: "Sending to \(agent)…"
+        case .added: "Added to the current reply"
         case .queued: "Queued for the next reply"
+        case .batched: "\(agent) will answer this with the current reply"
         }
     }
 
     static func symbol(_ note: Note) -> String {
         switch note {
-        case .adding: "arrow.turn.down.right"
-        case .accepted: "checkmark.circle"
+        case .sending: "ellipsis"
+        case .added: "arrow.turn.down.right"
         case .queued: "clock"
+        case .batched: "text.bubble"
         }
     }
 }

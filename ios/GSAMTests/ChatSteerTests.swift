@@ -16,6 +16,15 @@ import Testing
         )
     }
 
+    /// A focus session: a task the lead works on, which can steer.
+    var focus: Conversation {
+        Conversation(
+            id: "focus:chat1", kind: .agent, company: session.companies[0], name: "Opening deck", agentId: "ag1", issueId: "chat1",
+            lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false, unreadCount: 0, muted: false, names: ["ag1": "Everest"]
+        )
+    }
+
+    /// Everest's chat: a conversation, which never steers.
     var everest: Conversation {
         Conversation(
             id: "agent:ag1", kind: .agent, company: session.companies[0], name: "Everest", agentId: "ag1", issueId: "chat1",
@@ -42,8 +51,8 @@ import Testing
         (try? JSONSerialization.jsonObject(with: request?.httpBody ?? Data()) as? [String: String]) ?? [:]
     }
 
-    func chat() -> ChatModel {
-        let chat = ChatModel(conversation: everest, session: session, outbox: .fresh)
+    func chat(_ conversation: Conversation? = nil) -> ChatModel {
+        let chat = ChatModel(conversation: conversation ?? focus, session: session, outbox: .fresh)
         chat.draft = "Five slides"
         return chat
     }
@@ -61,8 +70,8 @@ import Testing
         #expect(json(steer.first) == ["queueId": "wake7", "revision": "r1", "targetRunId": "run7"])
         #expect(chat.messages.map(\.id) == ["c2"])
         #expect(chat.messages.first?.status == .sent)
-        #expect(chat.messages.first?.steer == .accepted)
-        #expect(ChatSteer.label(.accepted, agent: "Everest") == "Everest is taking this into account")
+        #expect(chat.messages.first?.steer == .added)
+        #expect(ChatSteer.label(.added, agent: "Everest") == "Added to the current reply")
     }
 
     @Test func aRefusedSteerLeavesTheMessageQueuedForTheNextReply() async {
@@ -84,7 +93,7 @@ import Testing
     }
 
     @Test func anUnsupportedRunnerIsNeverAskedToSteer() async {
-        // Agent chats answer "unsupported": no steer request, queued for the next reply.
+        // A runner that cannot steer answers "unsupported": no steer request.
         transport.on("GET /api/issues/chat1/queued-comments", Self.queue("unsupported"))
         transport.on("POST /api/issues/chat1/comments", Self.posted)
         let chat = chat()
@@ -93,6 +102,39 @@ import Testing
 
         #expect(requests("POST", "/steer").isEmpty)
         #expect(chat.messages.first?.steer == .queued)
+    }
+
+    @Test func anAgentChatBatchesWithoutAskingToSteer() async {
+        transport.on("POST /api/issues/chat1/comments", Self.posted)
+        let chat = chat(everest)
+
+        await chat.send(steer: true)
+
+        #expect(requests("GET", "/queued-comments").isEmpty)
+        #expect(requests("POST", "/steer").isEmpty)
+        #expect(chat.messages.map(\.id) == ["c2"])
+        #expect(chat.messages.first?.steer == .batched)
+        #expect(ChatSteer.label(.batched, agent: "Everest") == "Everest will answer this with the current reply")
+        #expect(ChatSteer.hint(batches: true, agent: "Everest") == "Everest will answer these together · hold Send for a new message")
+        #expect(!ChatSteer.batches(focus))
+    }
+
+    @Test func steeringShowsSendingUntilTheRunTakesIt() async {
+        var slowSteer = Self.queue("temporarily_unavailable", holds: false)
+        slowSteer.delay = .milliseconds(500)
+        transport.on("POST /api/issues/chat1/queued-comments/c2/steer", slowSteer)
+        transport.on("GET /api/issues/chat1/queued-comments", Self.queue("available"))
+        transport.on("POST /api/issues/chat1/comments", Self.posted)
+        let chat = chat()
+
+        let posting = Task { await chat.post("Five slides", steer: true) }
+        // Posted, and the steer request is out but not answered.
+        for _ in 0 ..< 100 where requests("POST", "/steer").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.messages.map(\.id) == ["c2"])
+        #expect(chat.messages.first?.steer == .sending)
+        #expect(ChatSteer.label(.sending, agent: "Everest") == "Sending to Everest…")
+        _ = await posting.value
+        #expect(chat.messages.first?.steer == .added)
     }
 
     @Test func anIdleAgentGetsAnOrdinaryMessage() async {
@@ -130,13 +172,13 @@ import Testing
             Issue.record("Expected a failed send, got \(chat.messages)")
             return
         }
-        #expect(failed.steer == .adding)
+        #expect(failed.steer == .sending)
         await chat.retry(failed)
 
         let keys = requests("POST", "/chat1/comments").map { json($0)["clientRequestId"] }
         #expect(keys.count == 2)
         #expect(keys[0] != nil && keys[0] == keys[1])
-        #expect(chat.messages.first?.steer == .accepted)
+        #expect(chat.messages.first?.steer == .added)
     }
 
     @Test func noConnectionSendsItLaterAsAnOrdinaryMessage() async {

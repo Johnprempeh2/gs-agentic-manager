@@ -588,12 +588,21 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Send")
-            .accessibilityHint(replyIsLive ? "Adds it to \(agentName)'s current reply" : "")
+            .accessibilityHint(replyIsLive ? (ChatSteer.batches(model.conversation) ? "\(agentName) answers it with the current reply" : "Adds it to \(agentName)'s current reply") : "")
             // The website's choice: hold Send to keep it for a reply of its own.
             .contextMenu {
                 if replyIsLive {
-                    Button("Add to the current reply", systemImage: "arrow.turn.down.right") { send(asNewMessage: false) }
-                    Button("Send as a new message", systemImage: "arrow.up.circle") { send(asNewMessage: true) }
+                    if ChatSteer.batches(model.conversation) {
+                        Button("Answer with the current reply", systemImage: "text.bubble") { send(asNewMessage: false) }
+                        // The server still batches chat follow-ups sent during a turn (GRE-9244).
+                        Button { send(asNewMessage: true) } label: {
+                            Label("Send as a new message", systemImage: "arrow.up.circle")
+                            Text("\(agentName) may still answer it with the others")
+                        }
+                    } else {
+                        Button("Add to the current reply", systemImage: "arrow.turn.down.right") { send(asNewMessage: false) }
+                        Button("Send as a new message", systemImage: "arrow.up.circle") { send(asNewMessage: true) }
+                    }
                 }
             }
             .accessibilityAction(named: "Send as a new message") { send(asNewMessage: true) }
@@ -619,7 +628,7 @@ struct ChatView: View {
 
     /// Above the composer while the agent replies: what Send will do.
     private var steerHint: some View {
-        Label("Joins \(agentName)'s current reply · hold Send for a new message", systemImage: "arrow.turn.down.right")
+        Label(ChatSteer.hint(batches: ChatSteer.batches(model.conversation), agent: agentName), systemImage: "arrow.turn.down.right")
             .font(GS.font(.caption))
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(2)
