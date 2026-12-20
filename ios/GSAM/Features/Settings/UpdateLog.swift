@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 96...96, date: "2026-12-20", headline: "Follow-ups join the reply in progress",
+              changes: [
+                  "In an agent chat, messages you send while the agent is replying are answered together with that reply.",
+                  "In focus sessions, where the agent supports it, a follow-up steers the reply it is writing now.",
+                  "Hold Send to send it as a new message instead.",
+              ], tags: [.chat], tryIt: .messages),
         Build(builds: 95...95, date: "2026-12-20", headline: "A calendar that's yours",
               changes: [
                   "The calendar shows only your own work by default. Turn on \u{201C}Show my agents' work\u{201D} to see theirs, labelled with each agent.",
