@@ -41,12 +41,23 @@ struct GSAMCalendarItem: Decodable, Equatable, Sendable {
     var status: String
     var closed = false
     var agentName: String?
+    /// Who owns it (GRE-9241): a person, an agent, or neither on an older server.
+    var assigneeUserId: String?
+    var assigneeAgentId: String?
     var goalTitle: String?
     /// Routine run times that day, HH:MM in `timeZone`.
     var times: [String] = []
     var runCount = 0
     var timeZone: String?
+
+    /// An agent's task, goal or routine rather than the person's own. Routines
+    /// are always agent work; an older server sends no owner ids, so a task
+    /// with an agent's name and no person is an agent's.
+    var isAgentWork: Bool { kind == "routine" || assigneeAgentId != nil || (assigneeUserId == nil && agentName != nil) }
 }
+
+/// `scope` for the company calendar: the person's own work, or everyone's.
+enum CalendarScope: String, Sendable { case mine, all }
 
 struct CompanyCalendarResponse: Decodable, Sendable {
     let items: [GSAMCalendarItem]
@@ -54,8 +65,8 @@ struct CompanyCalendarResponse: Decodable, Sendable {
 
 extension GSAMClient {
     /// Task due dates, goal dates and routine runs from `from` to `to` (YYYY-MM-DD, at most 62 days).
-    func companyCalendar(companyId: String, from: String, to: String) async throws -> CompanyCalendarResponse {
-        try await send("GET", "/api/companies/\(companyId)/calendar", query: ["from": from, "to": to])
+    func companyCalendar(companyId: String, from: String, to: String, scope: CalendarScope) async throws -> CompanyCalendarResponse {
+        try await send("GET", "/api/companies/\(companyId)/calendar", query: ["from": from, "to": to, "scope": scope.rawValue])
     }
 }
 
@@ -78,6 +89,10 @@ struct CalendarEntry: Identifiable, Equatable, Sendable {
     var company: Company?
 
     var isGSAM: Bool { kind != .event }
+    /// An agent's work: drawn dashed and labelled with the agent.
+    var isAgentWork: Bool { item?.isAgentWork == true }
+    /// The agent's name, for agent work only.
+    var agentLabel: String? { isAgentWork ? item?.agentName : nil }
     var calendarId: String? { meeting?.calendarId }
 
     var symbol: String {
@@ -147,12 +162,15 @@ enum CalendarLayers {
 
     /// The phone's events (from calendars John shows, declined ones left out)
     /// and, when the GSAM layer is on, GSAM's items: all-day first, then by time.
-    static func merge(events: [Meeting], gsam: [CalendarEntry], hidden: Set<String>, showsGSAM: Bool) -> [CalendarEntry] {
+    static func merge(events: [Meeting], gsam: [CalendarEntry], hidden: Set<String>, showsGSAM: Bool, showsAgentWork: Bool = true) -> [CalendarEntry] {
         let phone = events
             .filter { !$0.declined && !($0.calendarId.map(hidden.contains) ?? false) }
             .map { CalendarEntry(id: "event:\($0.id):\($0.start.timeIntervalSince1970)", title: $0.title, start: $0.start, end: $0.end,
                                  isAllDay: $0.isAllDay, kind: .event, meeting: $0) }
-        return (phone + (showsGSAM ? gsam : [])).sorted {
+        // Agent work is left out at once when turned off, before the reload lands
+        // (and if an older server ignored `scope=mine`).
+        let ours = showsGSAM ? gsam.filter { showsAgentWork || !$0.isAgentWork } : []
+        return (phone + ours).sorted {
             if $0.isAllDay != $1.isAllDay { return $0.isAllDay }
             if $0.start != $1.start { return $0.start < $1.start }
             return $0.title.localizedStandardCompare($1.title) == .orderedAscending
@@ -163,11 +181,12 @@ enum CalendarLayers {
 // MARK: Date maths
 
 enum CalendarMode: String, CaseIterable, Identifiable, Sendable {
-    case day, week, month, list
+    case day, threeDay, week, month, list
     var id: String { rawValue }
     var label: String {
         switch self {
         case .day: "Day"
+        case .threeDay: "3 Day"
         case .week: "Week"
         case .month: "Month"
         case .list: "List"
@@ -215,11 +234,20 @@ enum CalendarMath {
     /// The day, week or month before or after.
     static func step(_ date: Date, mode: CalendarMode, by n: Int, calendar: Calendar) -> Date {
         let component: Calendar.Component = switch mode {
-        case .day: .day
+        case .day, .threeDay: .day
         case .week, .list: .weekOfYear
         case .month: .month
         }
-        return calendar.date(byAdding: component, value: n, to: date) ?? date
+        return calendar.date(byAdding: component, value: mode == .threeDay ? 3 * n : n, to: date) ?? date
+    }
+
+    /// The columns of the time grid: the day, three days from it, or its week.
+    static func visibleDays(_ date: Date, mode: CalendarMode, calendar: Calendar) -> [Date] {
+        switch mode {
+        case .threeDay: days(from: date, count: 3, calendar: calendar)
+        case .week: week(of: date, calendar: calendar)
+        default: [calendar.startOfDay(for: date)]
+        }
     }
 
     /// Entries that touch `day` (an all-day or overnight one shows on each of its days).
@@ -238,6 +266,22 @@ enum CalendarMath {
         let listEnd = calendar.date(byAdding: .day, value: 22, to: calendar.startOfDay(for: date)) ?? gridEnd
         let cap = calendar.date(byAdding: .day, value: 61, to: start) ?? gridEnd
         return DateInterval(start: start, end: min(max(gridEnd, listEnd), cap))
+    }
+}
+
+/// Pinch to zoom the time grid: points per hour, before text scaling.
+enum CalendarZoom {
+    static let range: ClosedRange<CGFloat> = 40 ... 160
+    static let standard: CGFloat = 56
+
+    /// `base` pinched by `scale`, kept in range.
+    static func zoom(_ base: CGFloat, by scale: CGFloat) -> CGFloat {
+        min(range.upperBound, max(range.lowerBound, base * scale))
+    }
+
+    /// Where a pinch settles: the nearest 4 points, so rows line up.
+    static func settle(_ height: CGFloat) -> CGFloat {
+        zoom((height / 4).rounded() * 4, by: 1)
     }
 }
 
@@ -294,6 +338,9 @@ final class CalendarModel {
     static let gsamKey = "calendar.showsGSAM"
     static let newEventKey = "calendar.newEventCalendarId"
     static let modeKey = "calendar.mode"
+    static let agentWorkKey = "calendar.showsAgentWork"
+    /// The last pinch, kept for this launch only (no settings write).
+    private static var sessionHourHeight = CalendarZoom.standard
 
     private(set) var permission: Permission = .notAsked
     var selected: Date
@@ -305,12 +352,21 @@ final class CalendarModel {
     private(set) var calendars: [DeviceCalendar] = []
     var hidden: Set<String> { didSet { if Set(defaults.stringArray(forKey: Self.hiddenKey) ?? []) != hidden { defaults.set(Array(hidden).sorted(), forKey: Self.hiddenKey) } } }
     var showsGSAM: Bool { didSet { if defaults.object(forKey: Self.gsamKey) as? Bool != showsGSAM { defaults.set(showsGSAM, forKey: Self.gsamKey) } } }
+    /// "Show my agents' work". Off: only the person's own GSAM work
+    /// (`scope=mine`). Written only by `setShowsAgentWork`, never in init.
+    private(set) var showsAgentWork: Bool
+    /// Points per hour in the time grid, before text scaling.
+    var hourHeight: CGFloat { didSet { Self.sessionHourHeight = hourHeight } }
     var newEventCalendarId: String? { didSet { if defaults.string(forKey: Self.newEventKey) != newEventCalendarId { defaults.set(newEventCalendarId, forKey: Self.newEventKey) } } }
     private(set) var events: [Meeting] = []
     private(set) var gsam: [CalendarEntry] = []
     private(set) var gsamFailed = false
     private(set) var window: DateInterval?
-    private var gsamWindow: DateInterval?
+    private var loaded: GSAMRequest?
+
+    /// What `loadGSAM` reads; a change reloads.
+    struct GSAMRequest: Hashable { let window: DateInterval; let scope: CalendarScope }
+    var gsamRequest: GSAMRequest? { window.map { GSAMRequest(window: $0, scope: showsAgentWork ? .all : .mine) } }
 
     @ObservationIgnored let source: CalendarSource
     @ObservationIgnored let session: Session?
@@ -327,10 +383,30 @@ final class CalendarModel {
         hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
         showsGSAM = defaults.object(forKey: Self.gsamKey) as? Bool ?? true
         newEventCalendarId = defaults.string(forKey: Self.newEventKey)
+        showsAgentWork = defaults.bool(forKey: Self.agentWorkKey)
+        hourHeight = Self.sessionHourHeight
+    }
+
+    /// John flipped "Show my agents' work": save it, and the next load asks for that scope.
+    func setShowsAgentWork(_ on: Bool) {
+        guard on != showsAgentWork else { return }
+        showsAgentWork = on
+        defaults.set(on, forKey: Self.agentWorkKey)
+    }
+
+    /// The days the time grid shows.
+    var visibleDays: [Date] { CalendarMath.visibleDays(selected, mode: mode, calendar: calendar) }
+
+    /// A tapped day in Month opens that day.
+    func openDay(_ date: Date) {
+        mode = .day
+        select(date)
     }
 
     /// Everything to draw in the loaded window.
-    var entries: [CalendarEntry] { CalendarLayers.merge(events: events, gsam: gsam, hidden: hidden, showsGSAM: showsGSAM) }
+    var entries: [CalendarEntry] {
+        CalendarLayers.merge(events: events, gsam: gsam, hidden: hidden, showsGSAM: showsGSAM, showsAgentWork: showsAgentWork)
+    }
 
     func entries(on day: Date) -> [CalendarEntry] { CalendarMath.entries(entries, on: day, calendar: calendar) }
 
@@ -367,23 +443,25 @@ final class CalendarModel {
         refresh()
     }
 
-    /// GSAM's tasks, routines and goals for the window, from every company.
+    /// GSAM's tasks, routines and goals for the window, from every company:
+    /// John's own, or everyone's when he shows his agents' work.
     func loadGSAM() async {
-        guard let session, let window, gsamWindow != window else { return }
+        guard let session, let request = gsamRequest, loaded != request else { return }
+        let window = request.window, scope = request.scope
         let from = CalendarMath.iso(window.start, calendar: calendar)
         let to = CalendarMath.iso(window.end.addingTimeInterval(-1), calendar: calendar)
         let client = session.client
         do {
             let pairs = try await withThrowingTaskGroup(of: [(Company, GSAMCalendarItem)].self) { group in
                 for company in session.companies {
-                    group.addTask { try await client.companyCalendar(companyId: company.id, from: from, to: to).items.map { (company, $0) } }
+                    group.addTask { try await client.companyCalendar(companyId: company.id, from: from, to: to, scope: scope).items.map { (company, $0) } }
                 }
                 var all: [(Company, GSAMCalendarItem)] = []
                 for try await items in group { all += items }
                 return all
             }
             gsam = CalendarLayers.entries(pairs, calendar: calendar)
-            gsamWindow = window
+            loaded = request
             gsamFailed = false
         } catch is CancellationError {
         } catch {

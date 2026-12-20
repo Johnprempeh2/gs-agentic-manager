@@ -41,7 +41,8 @@ import UserNotifications
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
 /// `focussession` opens the opening-deck session with its thread and two deliverables.
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
-/// Add `-GSAMCalendarMode day|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet.
+/// Add `-GSAMCalendarMode day|threeDay|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet,
+/// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 /// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
@@ -259,6 +260,7 @@ struct DemoMode {
         // `-GSAMCalendarMode month` picks the view; week otherwise.
         if screen == .calendar { UserDefaults.standard.set(UserDefaults.standard.string(forKey: "GSAMCalendarMode") ?? CalendarMode.week.rawValue, forKey: CalendarModel.modeKey) }
         UserDefaults.standard.removeObject(forKey: CalendarModel.hiddenKey)
+        if screen == .calendar { UserDefaults.standard.set(UserDefaults.standard.bool(forKey: "GSAMCalendarAgents"), forKey: CalendarModel.agentWorkKey) }
         NotificationRouter.shared.pendingLink = link
         if screen == .meetings { UserDefaults.standard.set(true, forKey: MeetingsModel.showKey) }
         // Timeline for the timeline screen; the list everywhere else.
@@ -387,7 +389,7 @@ struct DemoTransport: HTTPTransport {
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
                 : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
-            body = DemoCalendarTab.gsamJSON()
+            body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))
         } else if screen == .error || screen == .offline {
             throw URLError(.cannotConnectToHost)
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {

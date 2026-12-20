@@ -71,19 +71,28 @@ struct DemoCalendarTab: CalendarSource {
         return calendar.dateComponents([.day], from: today, to: date).day ?? 0
     }
 
-    /// The server's company calendar for the demo: due dates and routine runs around today.
-    static func gsamJSON(calendar: Calendar = .current) -> String {
+    /// The server's company calendar for the demo: John's own due dates, and
+    /// with `mine` off his agents' tasks and routine runs too, around today.
+    static func gsamJSON(mine: Bool = false, calendar: Calendar = .current) -> String {
         let today = calendar.startOfDay(for: .now)
         func day(_ n: Int) -> String { CalendarMath.iso(calendar.date(byAdding: .day, value: n, to: today)!, calendar: calendar) }
         let zone = calendar.timeZone.identifier
         func task(_ id: String, _ key: String, _ title: String, _ n: Int, _ agent: String, closed: Bool = false) -> String {
-            #"{"kind":"task","id":"\#(id)","date":"\#(day(n))","title":"\#(title)","identifier":"\#(key)","status":"\#(closed ? "done" : "in_progress")","closed":\#(closed),"agentName":"\#(agent)","goalTitle":null,"times":[],"runCount":0,"timeZone":null}"#
+            #"{"kind":"task","id":"\#(id)","date":"\#(day(n))","title":"\#(title)","identifier":"\#(key)","status":"\#(closed ? "done" : "in_progress")","closed":\#(closed),"agentName":"\#(agent)","assigneeUserId":null,"assigneeAgentId":"a-\#(agent)","goalTitle":null,"times":[],"runCount":0,"timeZone":null}"#
+        }
+        func johns(_ id: String, _ key: String, _ title: String, _ n: Int) -> String {
+            #"{"kind":"task","id":"\#(id)","date":"\#(day(n))","title":"\#(title)","identifier":"\#(key)","status":"todo","closed":false,"agentName":null,"assigneeUserId":"u1","assigneeAgentId":null,"goalTitle":null,"times":[],"runCount":0,"timeZone":null}"#
         }
         func routine(_ id: String, _ title: String, _ n: Int, _ times: [String], _ agent: String) -> String {
             let list = times.map { "\"\($0)\"" }.joined(separator: ",")
-            return #"{"kind":"routine","id":"\#(id)","date":"\#(day(n))","title":"\#(title)","identifier":null,"status":"active","closed":false,"agentName":"\#(agent)","goalTitle":null,"times":[\#(list)],"runCount":\#(times.count),"timeZone":"\#(zone)"}"#
+            return #"{"kind":"routine","id":"\#(id)","date":"\#(day(n))","title":"\#(title)","identifier":null,"status":"active","closed":false,"agentName":"\#(agent)","assigneeUserId":null,"assigneeAgentId":"a-\#(agent)","goalTitle":null,"times":[\#(list)],"runCount":\#(times.count),"timeZone":"\#(zone)"}"#
         }
-        let items = [
+        let own = [
+            johns("m1", "GRE-4282", "Sign off the Northwind proposal", 0),
+            johns("m2", "GRE-4290", "Approve year-end bonuses", 2),
+            #"{"kind":"goal","id":"g1","date":"\#(day(6))","title":"Close Q4 at £1.2m","identifier":null,"status":"active","closed":false,"agentName":null,"assigneeUserId":"u1","assigneeAgentId":null,"goalTitle":null,"times":[],"runCount":0,"timeZone":null}"#,
+        ]
+        let agents = [
             task("t1", "GRE-4240", "Verify the December invoices", 0, "Everest"),
             task("t2", "GRE-4251", "Northwind proposal deck", -2, "Mica"),
             task("t3", "GRE-4263", "Ship iPhone build 79", 2, "Everest"),
@@ -96,8 +105,8 @@ struct DemoCalendarTab: CalendarSource {
             routine("r1", "Morning brief", -4, ["07:30"], "Everest"),
             routine("r2", "Pipeline sweep", 0, ["16:00"], "Leah"),
             routine("r3", "Inbox watch", 0, (8...19).map { String(format: "%02d:00", $0) }, "Everest"),
-            #"{"kind":"goal","id":"g1","date":"\#(day(6))","title":"Close Q4 at £1.2m","identifier":null,"status":"active","closed":false,"agentName":null,"goalTitle":null,"times":[],"runCount":0,"timeZone":null}"#,
         ]
+        let items = mine ? own : own + agents
         return #"{"from":"\#(day(-7))","to":"\#(day(40))","items":[\#(items.joined(separator: ","))]}"#
     }
 }

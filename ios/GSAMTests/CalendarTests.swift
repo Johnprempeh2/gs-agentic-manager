@@ -219,3 +219,147 @@ import Testing
         #expect(meetings.state == .denied)
     }
 }
+
+/// Calendar 2: John's own work by default, his agents' on request; the
+/// 3-day and week grid, pinch zoom, where Day opens, and Month to Day.
+@MainActor
+@Suite struct CalendarScopeTests {
+    let transport = FakeTransport()
+    let calendar = CalendarTests.london
+
+    var session: Session {
+        let decoder = GSAMClient.decoder
+        return Session(
+            client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport),
+            account: try! decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
+            companies: [Company(id: "c1", name: "Greatstone International", issuePrefix: "GRE")]
+        )
+    }
+
+    func date(_ iso: String, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        calendar.date(bySettingHour: hour, minute: minute, second: 0, of: CalendarMath.day(iso, calendar: calendar)!)!
+    }
+
+    static let items = """
+    {"from":"2026-11-30","to":"2027-01-10","scope":"all","items":[
+     {"kind":"task","id":"m","date":"2026-12-18","title":"Mine","identifier":"GRE-1","status":"todo","closed":false,"times":[],"runCount":0,"agentName":null,"assigneeUserId":"u1","assigneeAgentId":null},
+     {"kind":"task","id":"a","date":"2026-12-18","title":"Agent's","identifier":"GRE-2","status":"todo","closed":false,"times":[],"runCount":0,"agentName":"Everest","assigneeUserId":null,"assigneeAgentId":"a1"},
+     {"kind":"routine","id":"r","date":"2026-12-18","title":"Brief","status":"active","closed":false,"agentName":"Everest","times":["07:30"],"runCount":1,"timeZone":"Europe/London"}
+    ]}
+    """
+
+    func scopes() -> [String] {
+        transport.sent.compactMap { request in
+            URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "scope" }?.value
+        }
+    }
+
+    @Test func asksForMineByDefaultAndAllWhenAgentsAreOn() async {
+        transport.on("GET /api/companies/c1/calendar", json: Self.items)
+        let defaults = UserDefaults(suiteName: "calendar-scope-\(UUID())")!
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: session, defaults: defaults,
+                                  calendar: calendar, now: date("2026-12-18", 10))
+        model.refresh()
+        await model.loadGSAM()
+        #expect(scopes() == ["mine"])
+        // Even if a server ignored the scope, agents' work stays hidden.
+        #expect(model.entries.filter(\.isGSAM).map(\.title) == ["Mine"])
+
+        model.setShowsAgentWork(true)
+        await model.loadGSAM()
+        #expect(scopes() == ["mine", "all"])
+        let gsam = model.entries.filter(\.isGSAM)
+        #expect(Set(gsam.map(\.title)) == ["Mine", "Agent's", "Brief"])
+        // Agents' work is labelled with the agent; John's own is not.
+        #expect(gsam.first { $0.title == "Agent's" }?.agentLabel == "Everest")
+        #expect(gsam.first { $0.title == "Mine" }?.agentLabel == nil)
+        #expect(EntryStyle.calendarName(gsam.first { $0.title == "Brief" }!, model: model) == "Everest · Greatstone International")
+
+        // Turning it off hides them at once, then asks for mine again.
+        model.setShowsAgentWork(false)
+        #expect(model.entries.filter(\.isGSAM).map(\.title) == ["Mine"])
+        await model.loadGSAM()
+        #expect(scopes() == ["mine", "all", "mine"])
+    }
+
+    @Test func agentToggleIsSavedOnlyWhenChanged() {
+        let defaults = UserDefaults(suiteName: "calendar-agents-\(UUID())")!
+        var writes = 0
+        let watch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in writes += 1 }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        for _ in 0 ..< 3 { _ = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar) }
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar)
+        #expect(model.showsAgentWork == false && writes == 0)
+        model.setShowsAgentWork(false)
+        #expect(writes == 0)
+        model.setShowsAgentWork(true)
+        #expect(writes == 1)
+        model.setShowsAgentWork(true)
+        #expect(writes == 1)
+        // Pinching the hours is for this launch only: no settings write.
+        model.hourHeight = 120
+        #expect(writes == 1)
+        #expect(CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: nil, defaults: defaults, calendar: calendar).showsAgentWork)
+    }
+
+    @Test func overlapsSplitIntoColumnsAndRejoin() {
+        func event(_ id: String, _ start: Date, _ minutes: Double) -> CalendarEntry {
+            CalendarEntry(id: id, title: id, start: start, end: start.addingTimeInterval(minutes * 60), isAllDay: false, kind: .event)
+        }
+        // a overlaps b and c; b and c don't overlap each other, so c reuses b's column.
+        let entries = [event("a", date("2026-12-18", 9), 120), event("b", date("2026-12-18", 9), 30),
+                       event("c", date("2026-12-18", 10), 30), event("d", date("2026-12-18", 12), 15), event("e", date("2026-12-18", 12, 5), 5)]
+        let slots = TimelineLayout.slots(entries)
+        #expect(slots["a"] == .init(column: 0, columns: 2))
+        #expect(slots["b"] == .init(column: 1, columns: 2))
+        #expect(slots["c"] == .init(column: 1, columns: 2))
+        // A 5-minute event still counts as 15 minutes tall, so it sits beside d.
+        #expect(slots["d"] == .init(column: 0, columns: 2) && slots["e"] == .init(column: 1, columns: 2))
+    }
+
+    @Test func zoomStaysBetween40And160Points() {
+        #expect(CalendarZoom.zoom(56, by: 2) == 112)
+        #expect(CalendarZoom.zoom(56, by: 10) == 160)
+        #expect(CalendarZoom.zoom(56, by: 0.1) == 40)
+        #expect(CalendarZoom.settle(57.9) == 56)
+        #expect(CalendarZoom.settle(170) == 160)
+        #expect(CalendarZoom.settle(38) == 40)
+    }
+
+    @Test func dayOpensAboutTheCurrentHour() {
+        let now = date("2026-12-18", 14, 40)
+        let late = [CalendarEntry(id: "x", title: "x", start: date("2026-12-19", 16), end: date("2026-12-19", 17), isAllDay: false, kind: .event)]
+        #expect(TimelineGrid.startHour(days: [date("2026-12-18")], entries: [], now: now, calendar: calendar) == 13)
+        // Today in a week too; early in the morning it starts at midnight.
+        #expect(TimelineGrid.startHour(days: CalendarMath.week(of: now, calendar: calendar), entries: late, now: date("2026-12-18", 0, 30), calendar: calendar) == 0)
+        // Another day: an hour before its first event, else 7 am.
+        #expect(TimelineGrid.startHour(days: [date("2026-12-19")], entries: late, now: now, calendar: calendar) == 15)
+        #expect(TimelineGrid.startHour(days: [date("2026-12-20")], entries: [], now: now, calendar: calendar) == 7)
+        // Late at night it stops short of the bottom.
+        #expect(TimelineGrid.startHour(days: [date("2026-12-18")], entries: [], now: date("2026-12-18", 23, 50), calendar: calendar) == 22)
+    }
+
+    @Test func threeDayAndWeekColumnsAndPaging() {
+        let wednesday = date("2025-12-31", 15)
+        let three = CalendarMath.visibleDays(wednesday, mode: .threeDay, calendar: calendar)
+        #expect(three.map { CalendarMath.iso($0, calendar: calendar) } == ["2025-12-31", "2026-01-01", "2026-01-02"])
+        #expect(CalendarMath.visibleDays(wednesday, mode: .week, calendar: calendar).count == 7)
+        #expect(CalendarMath.visibleDays(wednesday, mode: .day, calendar: calendar) == [date("2025-12-31")])
+        // 3 Day pages three days at a time, across the clocks going forward.
+        #expect(CalendarMath.iso(CalendarMath.step(date("2026-03-28"), mode: .threeDay, by: 1, calendar: calendar), calendar: calendar) == "2026-03-31")
+        #expect(CalendarMath.iso(CalendarMath.step(date("2026-03-28"), mode: .threeDay, by: -1, calendar: calendar), calendar: calendar) == "2026-03-25")
+        #expect(CalendarMath.iso(CalendarMath.step(wednesday, mode: .week, by: 1, calendar: calendar), calendar: calendar) == "2026-01-07")
+        #expect(CalendarMode.allCases.map(\.label) == ["Day", "3 Day", "Week", "Month", "List"])
+    }
+
+    @Test func tappingADayInMonthOpensDay() {
+        let defaults = UserDefaults(suiteName: "calendar-month-\(UUID())")!
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: nil, defaults: defaults,
+                                  calendar: calendar, now: date("2026-12-18"))
+        model.mode = .month
+        model.openDay(date("2026-12-24", 9))
+        #expect(model.mode == .day)
+        #expect(model.selected == date("2026-12-24"))
+        #expect(model.visibleDays == [date("2026-12-24")])
+    }
+}

@@ -21,7 +21,7 @@ struct CalendarPermissionCard: View {
                 .foregroundStyle(GS.mutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
             if permission == .notAsked {
-                Label("Agents add meetings and due dates here as they work.", systemImage: "sparkles")
+                Label("Your GSAM tasks show here too; your agents' work is a tap away.", systemImage: "sparkles")
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -54,11 +54,11 @@ struct CalendarPermissionCard: View {
     private var message: String {
         switch permission {
         case .notAsked:
-            "iCloud, Google, Outlook and any account on this iPhone, beside your agents' due dates. Your calendar stays on this device."
+            "iCloud, Google, Outlook and any account on this iPhone, beside your own GSAM tasks. Your calendar stays on this device."
         case .writeOnly:
             "To show your events, open Settings › Apps › GSAM › Calendars and choose Full Access."
         case .denied, .granted:
-            "To show your events, open Settings › Apps › GSAM › Calendars and choose Full Access. Your agents' due dates still show."
+            "To show your events, open Settings › Apps › GSAM › Calendars and choose Full Access. Your GSAM tasks still show."
         }
     }
 }
@@ -271,9 +271,15 @@ struct CalendarsSheet: View {
                 }
                 SettingsSection {
                     Toggle(isOn: $model.showsGSAM) {
-                        SettingsLabel(title: "Tasks, routines and goals", symbol: "sparkles", subtitle: "Due dates and scheduled agent work, tinted")
+                        SettingsLabel(title: "My tasks and goals", symbol: "sparkles", subtitle: "What you own in GSAM, tinted")
                     }
                     .tint(GS.primary)
+                    // Saved only when John flips it (never in an init or a view body).
+                    Toggle(isOn: Binding(get: { model.showsAgentWork }, set: { model.setShowsAgentWork($0) })) {
+                        SettingsLabel(title: "Show my agents' work", symbol: "cpu", subtitle: "Their tasks and scheduled routines, dashed and labelled with the agent")
+                    }
+                    .tint(GS.primary)
+                    .disabled(!model.showsGSAM)
                 } header: {
                     Text("GSAM")
                 }
