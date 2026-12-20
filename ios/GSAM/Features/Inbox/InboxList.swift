@@ -47,7 +47,9 @@ struct InboxList: View {
     }
 
     private var content: some View {
-        List {
+        // Worked out once per render, not once per row.
+        let threads = model.threads
+        return List {
             Picker("Show", selection: $model.filter) {
                 ForEach(InboxModel.Filter.allCases) { filter in
                     Text(filter.label).tag(filter)
@@ -62,11 +64,11 @@ struct InboxList: View {
 
             InboxCatchUp(rows: model.unreadRows)
 
-            ForEach(model.sections, id: \.title) { section in
+            ForEach(InboxModel.grouped(threads.rows), id: \.title) { section in
                 Section {
                     ForEach(section.rows) { row in
                         NavigationLink(value: row) {
-                            InboxRow(row: row, showsCompany: session.companies.count > 1)
+                            InboxRow(row: row, showsCompany: session.companies.count > 1, subtasks: threads.folded[row.id]?.count)
                         }
                         // Opening it reads it, as the Inbox did.
                         .simultaneousGesture(TapGesture().onEnded {
@@ -182,6 +184,8 @@ struct InboxList: View {
 struct InboxRow: View {
     let row: TaskRow
     var showsCompany = false
+    /// How many sub-tasks' updates show on this row.
+    var subtasks: Int? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -190,7 +194,7 @@ struct InboxRow: View {
                 .frame(width: 8, height: 8)
                 .padding(.top, 7)
                 .accessibilityHidden(true)
-            TaskRowView(row: row, showsCompany: showsCompany)
+            TaskRowView(row: row, showsCompany: showsCompany, subtasks: subtasks.map(InboxModel.summary))
                 .fontWeight(row.task.isUnreadForMe == true ? .semibold : nil)
         }
         .accessibilityElement(children: .combine)

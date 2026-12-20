@@ -131,26 +131,11 @@ final class TasksModel: FreshLoading {
             }, [:])
         }
         guard layout == .list, !showsSubtasks else { return (rows, [:]) }
-        let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Your own work is never background.
+        let keepsMine = filter == .mine
         let me = session.account.userId
-        func isMain(_ row: TaskRow) -> Bool {
-            guard let parent = row.task.parentId, byId[parent] != nil else { return true }
-            // Your own work is never background.
-            return filter == .mine && row.task.assigneeUserId == me
-        }
-        var subtasks: [String: Subtasks] = [:]
-        for row in rows where !isMain(row) {
-            var ancestor = row
-            // Bounded, so a parent loop in bad data can't spin.
-            for _ in 0 ..< rows.count {
-                guard let parent = ancestor.task.parentId.flatMap({ byId[$0] }) else { break }
-                ancestor = parent
-                if isMain(ancestor) { break }
-            }
-            subtasks[ancestor.id, default: Subtasks()].count += 1
-            if row.isWorking { subtasks[ancestor.id, default: Subtasks()].working += 1 }
-        }
-        return (rows.filter(isMain), subtasks)
+        let threads = rows.threads { keepsMine && $0.task.assigneeUserId == me }
+        return (threads.main, threads.folded.mapValues { Subtasks(count: $0.count, working: $0.count(where: \.isWorking)) })
     }
 
     /// Loads the current filter. A filter change shows the spinner; a pull
@@ -355,6 +340,35 @@ final class TasksModel: FreshLoading {
         guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         change(&rows[index])
         state = .loaded(rows)
+    }
+}
+
+extension [TaskRow] {
+    /// Main tasks in their order, and the sub-tasks folded into each, by its id.
+    /// A row is main with no parent, a parent not loaded, or when `keeps` says
+    /// so; any other row folds into its nearest main ancestor. Tasks and
+    /// Updates both thread their lists through this.
+    func threads(keeping keeps: (TaskRow) -> Bool = { _ in false }) -> (main: [TaskRow], folded: [String: [TaskRow]]) {
+        let byId = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func isMain(_ row: TaskRow) -> Bool {
+            guard let parent = row.task.parentId, byId[parent] != nil else { return true }
+            return keeps(row)
+        }
+        var folded: [String: [TaskRow]] = [:]
+        var stranded = Set<String>()
+        for row in self where !isMain(row) {
+            var ancestor = row
+            var reached = false
+            // Bounded, so a parent loop in bad data can't spin.
+            for _ in 0 ..< count {
+                guard let parent = ancestor.task.parentId.flatMap({ byId[$0] }) else { break }
+                ancestor = parent
+                if isMain(ancestor) { reached = true; break }
+            }
+            // A loop with no main task in it keeps its rows, so nothing vanishes.
+            if reached { folded[ancestor.id, default: []].append(row) } else { stranded.insert(row.id) }
+        }
+        return (filter { isMain($0) || stranded.contains($0.id) }, folded)
     }
 }
 

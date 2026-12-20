@@ -218,12 +218,13 @@ import Testing
         model.freshness.mark(model.freshnessKey)
         await model.loadIfStale()
         #expect(fake.sent.count == 2)
-        model.filter = model.filter == .unread ? .mine : .unread
+        model.filter = .unread
         await model.loadIfStale()
-        // The issues again; the agents are still fresh in the session's store.
-        #expect(count("/issues") == 2)
+        // The issues again (Unread asks for the unread ones and the rest, for
+        // their main tasks); the agents are still fresh in the session's store.
+        #expect(count("/issues") == 3)
         #expect(count("/agents") == 1)
-        #expect(fake.sent.count == 3)
+        #expect(fake.sent.count == 4)
     }
 }
 

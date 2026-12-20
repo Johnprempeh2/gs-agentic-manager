@@ -82,6 +82,8 @@ struct TasksView: View {
         .onChange(of: model.opensNewTask, initial: true) { _, opens in
             if opens { model.opensNewTask = false; showingNewTask = true }
         }
+        // One switch for both lists: Updates has no menu of its own.
+        .onChange(of: model.showsSubtasks) { _, shows in inbox?.showsSubtasks = shows }
         .sensoryFeedback(.success, trigger: statusChanges)
         #if DEBUG
         .onChange(of: model.visible.map(\.id)) { _, ids in
@@ -114,7 +116,7 @@ struct TasksView: View {
 
             ForEach(threads.rows) { row in
                 NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id])
+                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
                 }
                 .gsHidesDisclosure()
                 .contextMenu { AskAboutButton(AskAbout.task(row)) }
@@ -254,8 +256,8 @@ struct TasksView: View {
 struct TaskRowView: View {
     let row: TaskRow
     var showsCompany = false
-    /// The sub-tasks folded into this row; nil when there are none.
-    var subtasks: TasksModel.Subtasks? = nil
+    /// The line for sub-tasks folded into this row ("3 sub-tasks"); nil when there are none.
+    var subtasks: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var glyph: CGFloat = 16
     @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 56
@@ -286,9 +288,9 @@ struct TaskRowView: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                if let subtasks, subtasks.count > 0 {
+                if let subtasks {
                     // Inline glyph: a Label's icon column leaves a wide gap here.
-                    Text("\(Image(systemName: "arrow.turn.down.right")) \(Self.summary(subtasks))")
+                    Text("\(Image(systemName: "arrow.turn.down.right")) \(subtasks)")
                         .font(GS.font(size: 12, relativeTo: .caption))
                         .foregroundStyle(GS.mutedForeground)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)

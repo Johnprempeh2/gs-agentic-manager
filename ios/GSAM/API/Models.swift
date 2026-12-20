@@ -367,7 +367,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Set while an agent is working on it right now.
     let executionRunId: String?
     let updatedAt: Date
-    let lastActivityAt: Date?
+    var lastActivityAt: Date?
     var isUnreadForMe: Bool?
     /// When it was marked done; nil on servers that leave it out.
     var completedAt: Date? = nil
