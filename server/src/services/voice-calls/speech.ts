@@ -24,7 +24,7 @@ export interface SpeechClient {
   provider: "local" | "openai";
   health(): Promise<{ ok: boolean; detail?: string }>;
   transcribe(audio: Buffer, contentType: string, opts?: TranscribeOptions): Promise<Transcript>;
-  /** style "note": a relaxed voice note rather than a quick answer on a call (hosted speech only). */
+  /** style "note": a relaxed voice note rather than a quick answer on a call (local: a slower pace). */
   synthesize(text: string, signal?: AbortSignal, opts?: { style?: "call" | "note" }): Promise<{ audio: Buffer; contentType: string }>;
   /** Encodes a WAV as an Opus CAF voice note, where the service can; null where it cannot. */
   voiceNote?(wav: Buffer, signal?: AbortSignal): Promise<Buffer | null>;
@@ -70,11 +70,12 @@ export function createLocalSpeechClient(
       const unsure = Array.isArray(body.unsure) ? body.unsure.filter((word): word is string => typeof word === "string").slice(0, 20) : [];
       return { text: (body.text ?? "").trim(), unsure };
     },
-    async synthesize(text, signal) {
+    async synthesize(text, signal, synthOpts = {}) {
       const response = await fetchImpl(`${root}/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(opts.voice ? { text, voice: opts.voice } : { text }),
+        // A service started before styles existed ignores "style" and speaks at call pace.
+        body: JSON.stringify({ text, ...(opts.voice ? { voice: opts.voice } : {}), ...(synthOpts.style === "note" ? { style: "note" } : {}) }),
         signal,
       });
       if (!response.ok) throw new Error(`Text to speech failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
