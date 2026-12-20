@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 101...101, date: "2026-12-20", headline: "Web pages in chat no longer flash blank",
+              changes: [
+                  "A web page sent in chat keeps its globe until the page is ready, then fades in, instead of showing an empty box for a few seconds. If the page can\u{2019}t load, the globe stays and a tap still opens it.",
+              ], tags: [.chat, .fixes]),
         Build(builds: 100...100, date: "2026-12-20", headline: "Easier to read at large text sizes",
               changes: [
                   "The Calendar title no longer cuts off to \u{201C}Sun 20 D\u{2026}\u{201D} on a small phone or at large text. It shrinks to fit instead.",
