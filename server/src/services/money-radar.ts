@@ -1,6 +1,6 @@
-import { and, eq, inArray, isNull, max } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { crmFiles, crmTimelineEntries, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { crmFiles, crmTimelineEntries, organisationContacts, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { WEBSITE_ENQUIRIES_PIPELINE_KEY } from "./website/enquiries.js";
 
 /**
@@ -89,6 +89,28 @@ export interface MoneyRadarClient {
   id: string;
   name: string;
   lastActivityAt: Date;
+  /** Came in from a CRM import, so its own timestamps are the import day, not a real touch (GRE-9324). */
+  imported?: boolean;
+  /** People linked to the organisation. */
+  contactCount?: number;
+  /** Newest real touch: CRM history for it or its cases, or a person or agent on its cases. Null when none. */
+  realLastActivityAt?: Date | null;
+}
+
+/**
+ * The last time we really touched a client. An imported client with no linked
+ * person and no history is only a name from the import: nobody can write it a
+ * check-in, so it is not on the radar (GRE-9324). Null means leave it off.
+ */
+function clientLastTouch(client: MoneyRadarClient): Date | null {
+  if (!client.imported) return client.lastActivityAt;
+  if (client.realLastActivityAt) return client.realLastActivityAt;
+  return (client.contactCount ?? 0) > 0 ? client.lastActivityAt : null;
+}
+
+/** A test entry someone sent through a web form ("Contact Form - ... TEST PLEASE IGNORE", GRE-9324). */
+function isTestEntry(...values: Array<string | null>) {
+  return values.some((value) => value !== null && value.toLowerCase().includes("test please ignore"));
 }
 
 function num(value: unknown): number | null {
@@ -180,7 +202,9 @@ function scoreOf(kind: MoneyRadarKind, value: number | null, quietDays: number) 
 export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = new Date(), clients: readonly MoneyRadarClient[] = []): MoneyRadar {
   const findings: MoneyRadarFinding[] = [];
   for (const client of clients) {
-    const quietDays = Math.max(0, Math.floor((now.getTime() - client.lastActivityAt.getTime()) / DAY_MS));
+    const lastTouch = clientLastTouch(client);
+    if (!lastTouch) continue;
+    const quietDays = Math.max(0, Math.floor((now.getTime() - lastTouch.getTime()) / DAY_MS));
     if (quietDays < MONEY_RADAR_THRESHOLDS.clientQuietDays) continue;
     findings.push({
       kind: "client_gone_quiet",
@@ -210,6 +234,7 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
     const value = num(row.fields.dealValue) ?? num(row.fields.value) ?? num(row.fields.amount);
     const currency = text(row.fields.dealCurrency) ?? text(row.fields.currency);
     const contact = text(row.fields.contactPerson) ?? text(row.fields.contactName) ?? text(row.fields.email);
+    if (isTestEntry(row.title, contact, text(row.fields.contactName), text(row.fields.email))) continue;
     const base = {
       caseId: row.id,
       title: row.title,
@@ -312,6 +337,55 @@ export function classifyMoneyRadar(rows: readonly MoneyRadarCase[], now: Date = 
 }
 
 export function moneyRadarService(db: Db) {
+  /**
+   * Per organisation: how many people are linked, and the newest real touch
+   * (CRM history on it or its cases, or a person or agent acting on its cases).
+   */
+  async function clientTouches(companyId: string) {
+    const contacts = new Map<string, number>();
+    const contactRows = await db
+      .select({ organisationId: organisationContacts.organisationId, n: count() })
+      .from(organisationContacts)
+      .where(and(eq(organisationContacts.companyId, companyId), isNull(organisationContacts.archivedAt), isNotNull(organisationContacts.organisationId)))
+      .groupBy(organisationContacts.organisationId);
+    for (const row of contactRows) if (row.organisationId) contacts.set(row.organisationId, Number(row.n));
+
+    const caseOrg = and(eq(pipelineCases.companyId, companyId), isNotNull(pipelineCases.organisationId));
+    const dated = await Promise.all([
+      db.select({ organisationId: crmTimelineEntries.organisationId, at: max(crmTimelineEntries.occurredAt) })
+        .from(crmTimelineEntries)
+        .where(and(eq(crmTimelineEntries.companyId, companyId), isNotNull(crmTimelineEntries.organisationId)))
+        .groupBy(crmTimelineEntries.organisationId),
+      db.select({ organisationId: pipelineCases.organisationId, at: max(crmTimelineEntries.occurredAt) })
+        .from(crmTimelineEntries)
+        .innerJoin(pipelineCases, eq(pipelineCases.id, crmTimelineEntries.caseId))
+        .where(and(eq(crmTimelineEntries.companyId, companyId), caseOrg))
+        .groupBy(pipelineCases.organisationId),
+      db.select({ organisationId: crmFiles.organisationId, at: max(crmFiles.addedAt) })
+        .from(crmFiles)
+        .where(and(eq(crmFiles.companyId, companyId), isNotNull(crmFiles.organisationId)))
+        .groupBy(crmFiles.organisationId),
+      db.select({ organisationId: pipelineCases.organisationId, at: max(crmFiles.addedAt) })
+        .from(crmFiles)
+        .innerJoin(pipelineCases, eq(pipelineCases.id, crmFiles.caseId))
+        .where(and(eq(crmFiles.companyId, companyId), caseOrg))
+        .groupBy(pipelineCases.organisationId),
+      db.select({ organisationId: pipelineCases.organisationId, at: max(pipelineCaseEvents.createdAt) })
+        .from(pipelineCaseEvents)
+        .innerJoin(pipelineCases, eq(pipelineCases.id, pipelineCaseEvents.caseId))
+        .where(and(eq(pipelineCaseEvents.companyId, companyId), inArray(pipelineCaseEvents.actorType, ["user", "agent"]), caseOrg))
+        .groupBy(pipelineCases.organisationId),
+    ]);
+    const lastTouch = new Map<string, Date>();
+    for (const row of dated.flat()) {
+      if (!row.organisationId || !row.at) continue;
+      const at = new Date(row.at);
+      const known = lastTouch.get(row.organisationId);
+      if (!known || at > known) lastTouch.set(row.organisationId, at);
+    }
+    return { contacts, lastTouch };
+  }
+
   return {
     async scan(companyId: string, opts: { limit?: number; now?: Date } = {}): Promise<MoneyRadar> {
       const rows = await db
@@ -387,18 +461,25 @@ export function moneyRadarService(db: Db) {
       });
       // Clients: the latest of the organisation's own update and any case of theirs.
       const clientRows = await db
-        .select({ id: organisations.id, name: organisations.name, updatedAt: organisations.updatedAt, caseAt: max(pipelineCases.updatedAt) })
+        .select({ id: organisations.id, name: organisations.name, source: organisations.source, updatedAt: organisations.updatedAt, caseAt: max(pipelineCases.updatedAt) })
         .from(organisations)
         .leftJoin(pipelineCases, and(eq(pipelineCases.organisationId, organisations.id), eq(pipelineCases.companyId, companyId)))
         .where(and(eq(organisations.companyId, companyId), eq(organisations.status, "client"), isNull(organisations.archivedAt), eq(organisations.isTestClient, false)))
-        .groupBy(organisations.id, organisations.name, organisations.updatedAt);
+        .groupBy(organisations.id, organisations.name, organisations.source, organisations.updatedAt);
       const openByOrganisation = new Set(rows.map((row) => row.organisationId).filter(Boolean));
-      const clients: MoneyRadarClient[] = clientRows
-        .filter((row) => !openByOrganisation.has(row.id))
-        .map((row) => {
-          const caseAt = row.caseAt ? new Date(row.caseAt) : null;
-          return { id: row.id, name: row.name, lastActivityAt: caseAt && caseAt > row.updatedAt ? caseAt : row.updatedAt };
-        });
+      const quietClients = clientRows.filter((row) => !openByOrganisation.has(row.id));
+      const touches = quietClients.some((row) => row.source !== "manual") ? await clientTouches(companyId) : null;
+      const clients: MoneyRadarClient[] = quietClients.map((row) => {
+        const caseAt = row.caseAt ? new Date(row.caseAt) : null;
+        return {
+          id: row.id,
+          name: row.name,
+          lastActivityAt: caseAt && caseAt > row.updatedAt ? caseAt : row.updatedAt,
+          imported: row.source !== "manual",
+          contactCount: touches?.contacts.get(row.id) ?? 0,
+          realLastActivityAt: touches?.lastTouch.get(row.id) ?? null,
+        };
+      });
       const radar = classifyMoneyRadar(cases, opts.now, clients);
       const limit = Math.max(1, Math.min(opts.limit ?? 25, 200));
       return { ...radar, findings: radar.findings.slice(0, limit) };

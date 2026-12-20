@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crmTimelineEntries, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
+import { crmTimelineEntries, organisationContacts, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { classifyMoneyRadar, moneyRadarService, type MoneyRadarCase } from "../services/money-radar.js";
 import {
   describeEmbeddedPostgres,
@@ -166,6 +166,15 @@ describe("money radar", () => {
     expect(radar.findings.find((f) => f.caseId === "imported")).toMatchObject({ kind: "deal_gone_quiet", quietDays: 116 });
     expect(radar.findings.find((f) => f.caseId === "native")).toMatchObject({ kind: "deal_gone_quiet", quietDays: 20 });
   });
+
+  it("drops web-form test entries marked TEST PLEASE IGNORE (GRE-9324)", () => {
+    const radar = classifyMoneyRadar([
+      row({ id: "title", title: "Contact Form - ICANDY TEST PLEASE IGNORE", stageName: "Stand by", lastActivityAt: daysAgo(243) }),
+      row({ id: "contact", title: "Contact Form - Website", lastActivityAt: daysAgo(30), fields: { contactName: "Test please ignore" } }),
+      row({ id: "real", title: "Contact Form - Acme", lastActivityAt: daysAgo(30) }),
+    ], NOW);
+    expect(radar.findings.map((f) => f.caseId)).toEqual(["real"]);
+  });
 });
 
 describe("relationship radar", () => {
@@ -178,11 +187,28 @@ describe("relationship radar", () => {
     expect(radar.findings[0]).toMatchObject({ kind: "client_gone_quiet", caseId: null, organisationId: "o1", quietDays: 50 });
     expect(radar.counts.client_gone_quiet).toBe(1);
   });
+
+  it("skips imported clients with no person and no history, and dates the rest by their last real touch (GRE-9324)", () => {
+    const imported = { imported: true, lastActivityAt: daysAgo(62) };
+    const radar = classifyMoneyRadar([], NOW, [
+      // Only a name from the import: nobody to write to and nothing to refer to.
+      { ...imported, id: "empty", name: "Just Retirement", contactCount: 0, realLastActivityAt: null },
+      // A real client with a contact and an old activity: still flagged, dated by that activity.
+      { ...imported, id: "real", name: "Aura Bank", contactCount: 2, realLastActivityAt: daysAgo(200) },
+      // History but no linked person: still flagged from the history, not the import.
+      { ...imported, id: "history", name: "Corazon", contactCount: 0, realLastActivityAt: daysAgo(90) },
+      // Recent real touch: not quiet even though the import looks old.
+      { ...imported, id: "warm", name: "Busy Ltd", contactCount: 1, realLastActivityAt: daysAgo(5) },
+    ]);
+    expect(radar.findings.map((f) => [f.organisationId, f.quietDays])).toEqual([["real", 200], ["history", 90]]);
+  });
 });
 
 describeEmbeddedPostgres("money radar scan", () => {
   const ctx = useEmbeddedPostgres("gsam-money-radar-", {
     resetEach: async (db) => {
+      await db.delete(crmTimelineEntries);
+      await db.delete(organisationContacts);
       await db.delete(pipelineCaseEvents);
       await db.delete(pipelineCases);
       await db.delete(pipelineStages);
@@ -233,5 +259,20 @@ describeEmbeddedPostgres("money radar scan", () => {
 
     const radar = await moneyRadarService(ctx.db).scan(companyId);
     expect(radar.findings.map((f) => [f.caseId, f.kind])).toEqual([[live!.id, "deal_gone_quiet"]]);
+  });
+
+  it("leaves out imported clients with no person and no history (GRE-9324)", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Radar");
+    const imported = new Date(Date.now() - 62 * 86_400_000);
+    const [empty, real] = await ctx.db.insert(organisations).values([
+      { companyId, name: "Imported Shell", status: "client", source: "pipedrive", externalId: "1", updatedAt: imported },
+      { companyId, name: "Imported Real", status: "client", source: "pipedrive", externalId: "2", updatedAt: imported },
+    ]).returning();
+    await ctx.db.insert(organisationContacts).values({ companyId, organisationId: real!.id, name: "Ama", source: "pipedrive", externalId: "p1" });
+    await ctx.db.insert(crmTimelineEntries).values({ companyId, source: "pipedrive", externalId: "a1", kind: "activity", organisationId: real!.id, occurredAt: new Date(Date.now() - 200 * 86_400_000) });
+
+    const radar = await moneyRadarService(ctx.db).scan(companyId);
+    expect(radar.findings.map((f) => [f.organisationId, f.quietDays])).toEqual([[real!.id, 200]]);
+    expect(radar.findings.some((f) => f.organisationId === empty!.id)).toBe(false);
   });
 });
