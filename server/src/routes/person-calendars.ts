@@ -36,7 +36,7 @@ export function personCalendarRoutes(db: Db, opts: { service?: MeetingAutopilotS
 
   router.get("/agents/me/calendars/upcoming", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read people's calendars");
     const hours = typeof req.query.hours === "string" ? Number(req.query.hours) : undefined;
     res.json(await calendars.upcoming(companyId, agentId, {
       userId: typeof req.query.userId === "string" && req.query.userId ? req.query.userId : undefined,

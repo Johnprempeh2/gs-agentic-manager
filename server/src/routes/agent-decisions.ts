@@ -28,7 +28,7 @@ export function agentDecisionRoutes(db: Db, opts: { service?: AgentDecisionServi
 
   router.get("/agents/me/decisions", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read the decision journal");
     const limit = Number(req.query.limit);
     res.json(await decisions.list(companyId, agentId, {
       userId: queryUser(req),
@@ -49,7 +49,7 @@ export function agentDecisionRoutes(db: Db, opts: { service?: AgentDecisionServi
 
   router.get("/agents/me/decisions/lessons", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read decision lessons");
     res.json(await decisions.lessons(companyId, agentId, { userId: queryUser(req) }));
   });
 

@@ -87,7 +87,7 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
   /** What lands: per person, how often and how fast they answer this agent's messages, and advice. */
   router.get("/agents/me/messages/insights", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read message insights");
     const raw = typeof req.query.days === "string" ? Number(req.query.days) : undefined;
     res.json(await outreachInsightsService(db).forAgent(companyId, agentId, { days: raw !== undefined && Number.isFinite(raw) ? raw : undefined }));
   });
@@ -99,7 +99,7 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
   // Ask the company, get a chart (ideas lab): numbers shaped for /agents/me/charts.
   router.get("/agents/me/numbers", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read company numbers");
     const metric = String(req.query.metric ?? "");
     if (!(COMPANY_NUMBER_METRICS as readonly string[]).includes(metric)) {
       throw badRequest(`metric must be one of ${COMPANY_NUMBER_METRICS.join(", ")}`);
@@ -115,7 +115,7 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
   // Self-healing org (ideas lab): failing agents and stuck work, each with the fix to try first.
   router.get("/agents/me/org-health", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read org health");
     const raw = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
     const limit = raw !== undefined && Number.isFinite(raw) ? raw : undefined;
     res.json(await orgHealthService(db).scan(companyId, { limit }));
@@ -123,7 +123,7 @@ export function agentMessageRoutes(db: Db, opts: { service?: AgentMessageService
 
   router.get("/agents/me/money-radar", async (req, res) => {
     const { agentId, companyId } = agentActor(req);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "read the money radar");
     const raw = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
     const limit = raw !== undefined && Number.isFinite(raw) ? raw : undefined;
     res.json(await moneyRadarService(db).scan(companyId, { limit }));
