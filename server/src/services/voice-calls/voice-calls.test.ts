@@ -220,6 +220,9 @@ describe("speech providers", () => {
     const spoken = await client.synthesize("Hi");
     expect([...spoken.audio]).toEqual([1, 2, 3]);
     expect(seen[2]).toContain('"voice":"bm_george"');
+    expect(seen[2]).not.toContain('"style"');
+    await client.synthesize("Hi", undefined, { style: "note" });
+    expect(seen[3]).toContain('"style":"note"');
   });
 
   it("local: falls back to plain /stt when an older voice service does not know the word list", async () => {

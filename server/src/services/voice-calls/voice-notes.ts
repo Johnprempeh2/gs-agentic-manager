@@ -60,8 +60,8 @@ export function readWav(wav: Buffer): Pcm {
   throw new Error("Speech audio has no samples");
 }
 
-/** Joins WAV clips of one format into one. */
-export function joinPcm(clips: Pcm[]): Pcm {
+/** Joins WAV clips of one format into one, with `gapMs` of silence between them. */
+export function joinPcm(clips: Pcm[], gapMs = 0): Pcm {
   if (clips.length === 0) throw new Error("No speech to join");
   const [first] = clips;
   for (const clip of clips) {
@@ -69,7 +69,43 @@ export function joinPcm(clips: Pcm[]): Pcm {
       throw new Error("Speech clips differ in format");
     }
   }
-  return { ...first, data: Buffer.concat(clips.map((clip) => clip.data)) };
+  const gap = Buffer.alloc(Math.round((first.sampleRate * gapMs) / 1000) * first.channels * 2);
+  return { ...first, data: Buffer.concat(clips.flatMap((clip, index) => (index === 0 ? [clip.data] : [gap, clip.data]))) };
+}
+
+/** A breath between the pieces a long note is spoken in, so sentences do not run together (GRE-9363). */
+export const VOICE_NOTE_GAP_MS = 350;
+/** Speech level a phone plays comfortably: about -18 dBFS RMS (GRE-9363). */
+const TARGET_RMS = 0.126 * 32767;
+/** Highest peak after the boost: -1 dBFS, so nothing clips. */
+const PEAK_CEILING = 0.89 * 32767;
+/** Never boost more than 12 dB, so a near-silent clip does not turn into hiss. */
+const MAX_GAIN = 4;
+
+/**
+ * Brings quiet speech up to phone level. The local voice speaks at about
+ * -24 LUFS, which sounds thin and far away on an iPhone speaker. Only boosts,
+ * never past -1 dBFS peak.
+ */
+export function louder(pcm: Pcm): Pcm {
+  const count = Math.floor(pcm.data.length / 2);
+  if (count === 0) return pcm;
+  let peak = 0;
+  let sumSquares = 0;
+  for (let index = 0; index < count; index += 1) {
+    const sample = pcm.data.readInt16LE(index * 2);
+    peak = Math.max(peak, Math.abs(sample));
+    sumSquares += sample * sample;
+  }
+  const rms = Math.sqrt(sumSquares / count);
+  if (peak === 0) return pcm;
+  const gain = Math.min(TARGET_RMS / rms, PEAK_CEILING / peak, MAX_GAIN);
+  if (gain <= 1.01) return pcm;
+  const data = Buffer.alloc(count * 2);
+  for (let index = 0; index < count; index += 1) {
+    data.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(pcm.data.readInt16LE(index * 2) * gain))), index * 2);
+  }
+  return { ...pcm, data };
 }
 
 /** Core Audio Format, linear PCM, little-endian 16-bit samples: what Messages plays as a voice note. */
@@ -146,9 +182,12 @@ export function isOpusCaf(audio: Buffer): boolean {
   return audio.length > 32 && audio.toString("ascii", 0, 4) === "caff" && audio.toString("ascii", 28, 32) === "opus";
 }
 
+/** Opus bitrate for voice notes: 64 kb/s keeps the voice clear; 32 kb/s made it dull (GRE-9363). */
+export const VOICE_NOTE_OPUS_BITRATE = "64k";
+
 /**
- * Opus in CAF with FFmpeg, when it is installed on this machine: about a
- * fifteenth of the size of plain PCM, and exactly what Messages records.
+ * Opus in CAF with FFmpeg, when it is installed on this machine: about an
+ * eighth of the size of plain PCM, and exactly what Messages records.
  */
 export async function ffmpegOpusVoiceNote(wav: Buffer, ffmpegPath = process.env.GSAM_FFMPEG_PATH?.trim() || "ffmpeg"): Promise<Buffer | null> {
   const dir = await mkdtemp(path.join(tmpdir(), "gsam-voice-note-"));
@@ -157,7 +196,7 @@ export async function ffmpegOpusVoiceNote(wav: Buffer, ffmpegPath = process.env.
     const output = path.join(dir, "out.caf");
     await writeFile(input, wav);
     const ok = await new Promise<boolean>((resolve) => {
-      const child = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", output], { stdio: "ignore" });
+      const child = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-c:a", "libopus", "-b:a", VOICE_NOTE_OPUS_BITRATE, "-ar", "48000", "-ac", "1", output], { stdio: "ignore" });
       const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
       child.on("error", () => { clearTimeout(timer); resolve(false); });
       child.on("close", (code) => { clearTimeout(timer); resolve(code === 0); });
@@ -189,13 +228,14 @@ export async function synthesizeVoiceNote(
     const { audio } = await speech.synthesize(chunk, signal, { style: "note" });
     clips.push(readWav(audio));
   }
-  const pcm = joinPcm(clips);
-  // Compressed Opus first: from the voice service, then FFmpeg here; plain PCM if neither can.
+  const pcm = louder(joinPcm(clips, VOICE_NOTE_GAP_MS));
+  // Compressed Opus first: FFmpeg here (at our bitrate), then the voice
+  // service (for installs without FFmpeg); plain PCM if neither can.
   const wav = pcmToWav(pcm);
-  const fromService = await speech.voiceNote?.(wav, signal).catch(() => null);
-  if (fromService && isOpusCaf(fromService)) return fromService;
   const fromFfmpeg = await (options.encode ?? ffmpegOpusVoiceNote)(wav);
   if (fromFfmpeg) return fromFfmpeg;
+  const fromService = await speech.voiceNote?.(wav, signal).catch(() => null);
+  if (fromService && isOpusCaf(fromService)) return fromService;
   return pcmToCaf(pcm);
 }
 
