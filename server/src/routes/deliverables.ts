@@ -158,6 +158,48 @@ export function deliverableRoutes(
     if (!decision.allowed) throw forbidden("This agent cannot add deliverables to this issue");
   }
 
+  /**
+   * A deliverable belongs to a project (John, 20 Dec). A task with no project
+   * takes its nearest ancestor's, through the normal issue update, so the
+   * deliverable is filed with the rest of that project's work. With no
+   * ancestor project it stays "Not in a project" for a person to file.
+   */
+  async function adoptAncestorProject<T extends { id: string; companyId: string; projectId: string | null; parentId: string | null; identifier?: string | null }>(
+    req: Request,
+    issue: T,
+  ): Promise<T> {
+    if (issue.projectId || !issue.parentId) return issue;
+    const projectId = await svc.ancestorProjectId(issue.companyId, issue.parentId);
+    if (!projectId) return issue;
+    try {
+      const updated = await issuesSvc.update(issue.id, { projectId, companyGuard: issue.companyId });
+      if (!updated) return issue;
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId: issue.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        agentApiKeyId: actor.agentApiKeyId,
+        action: "issue.updated",
+        entityType: "issue",
+        entityId: issue.id,
+        details: {
+          projectId,
+          identifier: issue.identifier ?? null,
+          source: "deliverable_project_inherited",
+          changes: { projectId: { from: null, to: projectId } },
+        },
+      });
+      return { ...issue, projectId };
+    } catch (err) {
+      // The deliverable still registers; it shows as "Not in a project".
+      logger.warn({ err, issueId: issue.id, projectId }, "deliverable project inheritance failed");
+      return issue;
+    }
+  }
+
   async function logRegistered(
     req: Request,
     deliverable: { id: string; companyId: string; issue: { id: string }; key: string; version: number },
@@ -300,14 +342,15 @@ export function deliverableRoutes(
   });
 
   router.post("/issues/:id/deliverables", validate(createDeliverableSchema), async (req, res) => {
-    const issue = await getAccessibleResource(req, res, issuesSvc.getById(req.params.id as string), "Issue not found");
-    if (!issue) return;
-    await assertAgentMayChangeIssue(req, issue);
+    const accessible = await getAccessibleResource(req, res, issuesSvc.getById(req.params.id as string), "Issue not found");
+    if (!accessible) return;
+    await assertAgentMayChangeIssue(req, accessible);
     const { attachmentId, url, ...fields } = req.body as import("@greatstone/shared").CreateDeliverable;
-    const attachment = attachmentId ? await svc.getAttachment(issue.companyId, attachmentId) : null;
-    if (attachmentId && (!attachment || attachment.issueId !== issue.id)) {
+    const attachment = attachmentId ? await svc.getAttachment(accessible.companyId, attachmentId) : null;
+    if (attachmentId && (!attachment || attachment.issueId !== accessible.id)) {
       throw unprocessable("attachmentId must be an attachment on this issue. Upload it first with POST /api/companies/{companyId}/issues/{issueId}/attachments.");
     }
+    const issue = await adoptAncestorProject(req, accessible);
     const actor = getActorInfo(req);
     // Only an agent's own run counts as the creating run.
     const runId = actor.actorType === "agent" && actor.runId && actor.agentId
@@ -367,14 +410,15 @@ export function deliverableRoutes(
     }
     const attachment = await svc.getAttachment(companyId, attachmentId);
     if (!attachment) throw notFound("Artifact not found");
-    const issue = await issuesSvc.getById(attachment.issueId);
-    if (!issue || issue.companyId !== companyId) throw notFound("Issue not found");
+    const found = await issuesSvc.getById(attachment.issueId);
+    if (!found || found.companyId !== companyId) throw notFound("Issue not found");
     // Marking the file a deliverable already shows is a no-op, not a new version.
     const existing = await svc.findLatestByAttachment(companyId, attachment.id);
     if (existing) {
       res.status(200).json(existing);
       return;
     }
+    const issue = await adoptAncestorProject(req, found);
     const { artifactId: _artifactId, ...fields } = body;
     const deliverable = await svc.register({
       issue,

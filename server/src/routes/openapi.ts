@@ -5211,6 +5211,11 @@ registry.registerPath({
   path: "/api/issues/{id}/heartbeat-context",
   tags: ["issues"],
   summary: "Get issue heartbeat context",
+  description:
+    "Compact wake context: issue state, ancestors, project, goal, comment cursor, attachments and review context. " +
+    "When the issue is in a project, `projectDeliverables` lists up to 10 of that project's newest deliverables " +
+    "(latest version each, same company only) with `title`, `key`, `kind`, `version`, `stage`, `issueIdentifier`, " +
+    "`contentPath` to open it and `detailPath` for its details and versions. Empty when the issue has no project.",
   request: { params: z.object({ id: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
