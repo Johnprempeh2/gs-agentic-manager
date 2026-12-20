@@ -280,7 +280,8 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let originalFilename: String?
     let screenshotPath: String?
     let issue: IssueRef?
-    let project: NamedRef?
+    /// Its task's project; nil when the task is in none. Set here after Add to project.
+    var project: NamedRef?
     let createdByAgent: NamedRef?
     let updatedAt: Date?
     /// Which version this is, of `versionCount`.
@@ -295,8 +296,16 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
 }
 
 struct WSDeliverablePage: Decodable, Equatable, Sendable {
+    struct Facets: Decodable, Equatable, Sendable {
+        /// Every project with a deliverable in the company, whatever the filter.
+        var projects: [WSDeliverable.NamedRef]?
+    }
+
     let deliverables: [WSDeliverable]
     let total: Int?
+    /// Where the next page starts; nil on the last.
+    var nextOffset: Int? = nil
+    var facets: Facets? = nil
 }
 
 // MARK: Requests
@@ -349,9 +358,14 @@ extension GSAMClient {
         try await send("GET", "/api/goals/\(id)")
     }
 
-    func wsDeliverables(companyId: String, kind: String? = nil) async throws -> WSDeliverablePage {
-        var query = ["sort": "newest", "limit": "50"]
+    /// Newest first. `limit` is at most 200 (DELIVERABLES_MAX_LIMIT on the server).
+    func wsDeliverables(companyId: String, kind: String? = nil, projectId: String? = nil, search: String? = nil,
+                        limit: Int = 50, offset: Int = 0) async throws -> WSDeliverablePage {
+        var query = ["sort": "newest", "limit": "\(min(limit, 200))"]
         if let kind { query["kind"] = kind }
+        if let projectId { query["projectId"] = projectId }
+        if let search, !search.isEmpty { query["q"] = String(search.prefix(160)) }
+        if offset > 0 { query["offset"] = "\(offset)" }
         return try await send("GET", "/api/companies/\(companyId)/deliverables", query: query)
     }
 
