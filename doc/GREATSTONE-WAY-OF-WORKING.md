@@ -68,7 +68,13 @@ to it.
    On 5 Oct 2026 two Storybook servers from finished runs had run for 15 and
    22 hours, 2.2 and 2.5 GB each, in worktrees that were already deleted.
 4. **Commit.** Small commits with plain-English messages that say what changed
-   and why. Stage files by name; never `git add -A` or `git add .`.
+   and why. Stage files by name; never `git add -A` or `git add .`. Two runs
+   can share one worktree, and a plain `git commit` takes everything in the
+   index, including files another run staged. So commit with
+   `git commit -m "..." -- <paths>` so only the files you name go in, then
+   check `git show --stat HEAD` before you push. On 19 Dec 2026 commit
+   `c771cd7ba0` on the GRE-82 branch also carried `doc/upstream-watch.txt`,
+   staged by Delta's daily check run in the same worktree (GRE-9356).
 5. **Pull request.** First run `git fetch origin` and merge `origin/main` into
    your branch, and fix any conflicts on your branch. Do this again if `main`
    moves before review. Several runs of one agent now work in parallel (this
