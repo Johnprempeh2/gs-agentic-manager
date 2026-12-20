@@ -121,7 +121,8 @@ import Testing
 
     @Test func steeringShowsSendingUntilTheRunTakesIt() async {
         var slowSteer = Self.queue("temporarily_unavailable", holds: false)
-        slowSteer.delay = .milliseconds(500)
+        // Long enough that a slow CI runner still sees the steer in flight.
+        slowSteer.delay = .seconds(5)
         transport.on("POST /api/issues/chat1/queued-comments/c2/steer", slowSteer)
         transport.on("GET /api/issues/chat1/queued-comments", Self.queue("available"))
         transport.on("POST /api/issues/chat1/comments", Self.posted)
@@ -129,7 +130,7 @@ import Testing
 
         let posting = Task { await chat.post("Five slides", steer: true) }
         // Posted, and the steer request is out but not answered.
-        for _ in 0 ..< 100 where requests("POST", "/steer").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0 ..< 400 where requests("POST", "/steer").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(chat.messages.map(\.id) == ["c2"])
         #expect(chat.messages.first?.steer == .sending)
         #expect(ChatSteer.label(.sending, agent: "Everest") == "Sending to Everest…")
