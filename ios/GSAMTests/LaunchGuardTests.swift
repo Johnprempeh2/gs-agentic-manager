@@ -37,6 +37,7 @@ import UIKit
 
     /// Anything an init started has had time to reach the transport.
     func requestsAfterInits() async -> Int {
+        // Deliberate fixed pause: checks that nothing is sent, so there is no condition to wait for.
         try? await Task.sleep(for: .milliseconds(300))
         return transport.sent.count
     }

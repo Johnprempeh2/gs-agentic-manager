@@ -222,7 +222,7 @@ import Testing
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        for _ in 0 ..< 200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        await eventually { condition() }
         #expect(condition())
     }
 }

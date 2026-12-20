@@ -130,7 +130,7 @@ import Testing
 
         let posting = Task { await chat.post("Five slides", steer: true) }
         // Posted, and the steer request is out but not answered.
-        for _ in 0 ..< 400 where requests("POST", "/steer").isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        await eventually { !requests("POST", "/steer").isEmpty }
         #expect(chat.messages.map(\.id) == ["c2"])
         #expect(chat.messages.first?.steer == .sending)
         #expect(ChatSteer.label(.sending, agent: "Everest") == "Sending to Everest…")
