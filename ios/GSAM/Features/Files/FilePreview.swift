@@ -117,6 +117,7 @@ struct FilePreviewCard: View {
     @State private var opening: ChatAttachment?
     @State private var page: URL?
     @State private var pageTitle: String?
+    @State private var pageState = WebLoadState.loading
 
     private var ink: Color { fromMe ? GS.bubbleOutText : GS.foreground }
 
@@ -146,10 +147,15 @@ struct FilePreviewCard: View {
                 Rectangle().fill(GS.card)
                     .frame(height: 150)
                     .overlay {
-                        if let page {
-                            SafeHTMLView(file: page, interactive: false)
-                        } else {
+                        // The globe stays until the page has drawn, then the page fades in;
+                        // a page that fails keeps the globe (a tap still opens it).
+                        if pageState != .loaded {
                             Image(systemName: "globe").font(.system(size: 28)).foregroundStyle(GS.mutedForeground)
+                        }
+                        if let page {
+                            SafeHTMLView(file: page, interactive: false, state: $pageState)
+                                .opacity(pageState == .loaded ? 1 : 0)
+                                .animation(.easeOut(duration: 0.25), value: pageState)
                         }
                     }
                     .clipped()
@@ -310,6 +316,16 @@ private struct FilePreviewPresenter: ViewModifier {
 
 // MARK: HTML
 
+/// A web view's first load: the page shows only once it is `loaded`.
+enum WebLoadState: Equatable {
+    case loading, loaded, failed
+
+    /// Only the first load counts; a later link or a stopped navigation changes nothing.
+    mutating func end(ok: Bool) {
+        if self == .loading { self = ok ? .loaded : .failed }
+    }
+}
+
 struct HTMLPage: Identifiable, Equatable {
     let file: URL
     let title: String
@@ -320,10 +336,21 @@ struct HTMLPage: Identifiable, Equatable {
 struct HTMLFileViewer: View {
     let page: HTMLPage
     @Environment(\.dismiss) private var dismiss
+    @State private var state = WebLoadState.loading
 
     var body: some View {
         NavigationStack {
-            SafeHTMLView(file: page.file)
+            SafeHTMLView(file: page.file, state: $state)
+                .opacity(state == .loaded ? 1 : 0)
+                .animation(.easeOut(duration: 0.25), value: state)
+                .overlay {
+                    switch state {
+                    case .loading: ProgressView()
+                    case .failed: ContentUnavailableView("Could not show this page", systemImage: "globe",
+                                                         description: Text("Share it to open it in another app."))
+                    case .loaded: EmptyView()
+                    }
+                }
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle(page.title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -344,6 +371,9 @@ struct SafeHTMLView: UIViewRepresentable {
     let file: URL
     /// False for the small preview on a card: no taps, no scrolling.
     var interactive = true
+    /// Loading until the first load ends; callers keep the page hidden till then
+    /// (a web view is a blank box while it loads).
+    var state: Binding<WebLoadState>?
 
     enum Policy: Equatable { case allow, openInSafari, block }
 
@@ -374,6 +404,7 @@ struct SafeHTMLView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(folder: file.deletingLastPathComponent()) }
 
     func makeUIView(context: Context) -> WKWebView {
+        context.coordinator.state = state
         let view = WKWebView(frame: .zero, configuration: Self.configuration())
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
@@ -386,11 +417,22 @@ struct SafeHTMLView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.state = state }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let folder: URL
+        var state: Binding<WebLoadState>?
         init(folder: URL) { self.folder = folder }
+
+        private func ended(ok: Bool) {
+            guard var value = state?.wrappedValue else { return }
+            value.end(ok: ok)
+            state?.wrappedValue = value
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { ended(ok: true) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { ended(ok: false) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { ended(ok: false) }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

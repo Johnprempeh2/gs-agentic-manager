@@ -136,6 +136,22 @@ import WebKit
         #expect(FilePreviewFiles.localURL(for: files[2]).pathExtension == "docx")
     }
 
+    // MARK: Web page loading
+
+    @Test func aPageShowsOnlyOnceItsFirstLoadEnds() {
+        var state = WebLoadState.loading
+        state.end(ok: true)
+        #expect(state == .loaded)
+        state.end(ok: false) // a later stopped navigation keeps the page
+        #expect(state == .loaded)
+
+        var broken = WebLoadState.loading
+        broken.end(ok: false)
+        #expect(broken == .failed)
+        broken.end(ok: true)
+        #expect(broken == .failed)
+    }
+
     // MARK: Sending
 
     @Test(arguments: [

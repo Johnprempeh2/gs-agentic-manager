@@ -85,6 +85,7 @@ struct WSChips: View {
     @Binding var selection: String
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(chips) { chip in
@@ -119,9 +120,13 @@ struct WSChips: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(chip.count.map { "\(chip.label), \($0)" } ?? chip.label)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                    .id(chip.id)
                 }
             }
         }
+        // A chosen chip off the edge (a saved pick, Not in a project) scrolls into view.
+        .onChange(of: selection) { _, id in withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+        .onAppear { proxy.scrollTo(selection, anchor: .center) }
         // The first chip lines up with the 16pt margin; the last can scroll
         // clear of the fade, so none is left cut mid-word.
         .contentMargins(.leading, 16, for: .scrollContent)
@@ -133,6 +138,7 @@ struct WSChips: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 32)
             }
             .padding(.vertical, -8)
+        }
         }
     }
 }
@@ -198,8 +204,12 @@ struct WSProgressRing: View {
 }
 
 /// Loading, failed, switched off and empty, for any Workspace list.
-struct WSListOverlay<Item: Equatable & Identifiable & Sendable>: View where Item.ID == String {
-    let model: WorkspaceListModel<Item>
+struct WSListOverlay: View {
+    enum Phase { case loading, failed(String), loaded }
+
+    let phase: Phase
+    let isOff: Bool
+    let retry: @MainActor () async -> Void
     let noun: String
     /// After the screen's own search and filters.
     let isEmpty: Bool
@@ -207,17 +217,37 @@ struct WSListOverlay<Item: Equatable & Identifiable & Sendable>: View where Item
     let emptySymbol: String
     let emptyMessage: String
 
+    init<Item>(model: WorkspaceListModel<Item>, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+        phase = switch model.state {
+        case .loading: .loading
+        case let .failed(message): .failed(message)
+        case .loaded: .loaded
+        }
+        (isOff, retry) = (model.isOff, { await model.load() })
+        (self.noun, self.isEmpty, self.isFiltered, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, isFiltered, emptySymbol, emptyMessage)
+    }
+
+    init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+        phase = switch feed.state {
+        case .loading: .loading
+        case let .failed(message): .failed(message)
+        case .loaded: .loaded
+        }
+        (isOff, retry) = (feed.isOff, { await feed.load() })
+        (self.noun, self.isEmpty, self.isFiltered, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, isFiltered, emptySymbol, emptyMessage)
+    }
+
     var body: some View {
-        switch model.state {
+        switch phase {
         case .loading:
             ProgressView()
         case let .failed(message):
             GSEmptyState(title: "Could not load \(noun)", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.load() } }
+                Button("Try again") { Task { await retry() } }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.isOff {
+            if isOff {
                 GSEmptyState(
                     title: "\(noun.capitalized) are off for this company",
                     symbol: "power.circle",

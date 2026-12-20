@@ -93,8 +93,15 @@ struct DeskDeliverableRow: View {
         .accessibilityHint(deliverable.canOpen ? "Opens it" : "Nothing to open yet")
     }
 
-    /// "GRE-4101 · Pick the new board header".
+    /// "Deck · GRE-4101 · Pick the new board header": its kind, then its task.
     private var taskLine: String? {
+        let kind = deliverable.kind.map { _ in WSDeliverable.kindLabel(deliverable.kind) }
+        let parts = [kind, deliverable.issue?.identifier, deliverable.issue?.title].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "GRE-4101 · Pick the new board header", for the spoken label.
+    private var spokenTask: String? {
         guard let issue = deliverable.issue else { return nil }
         let parts = [issue.identifier, issue.title].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -102,10 +109,125 @@ struct DeskDeliverableRow: View {
 
     private var spoken: String {
         var parts = [WSDeliverable.kindLabel(deliverable.kind), deliverable.title]
-        if let task = taskLine { parts.append("for \(task)") }
+        if let task = spokenTask { parts.append("for \(task)") }
         if let project { parts.append(project.name) }
         if let who = deliverable.createdByAgent?.name { parts.append("by \(who)") }
         if let updated = deliverable.updatedAt { parts.append(updated.formatted(.relative(presentation: .named))) }
         return parts.joined(separator: ", ")
+    }
+}
+
+extension WSLink where Item == WSDeliverable {
+    /// Desk and a project open a deliverable the same way: a file or a live
+    /// site on the review screen (nil here), anything else as its task,
+    /// marked opened for the Recently opened sort.
+    @MainActor
+    func taskLink(client: GSAMClient) -> AppLink? {
+        guard !item.opensOnReview, let issue = item.issue else { return nil }
+        let (companyId, id) = (company.id, item.id)
+        Task { try? await client.wsMarkDeliverableOpened(companyId: companyId, id: id) }
+        return .task(prefix: company.issuePrefix, id: issue.id)
+    }
+}
+
+/// Under a deliverable in no project: opens the project picker.
+struct AddToProjectButton: View {
+    let working: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if working { ProgressView().controlSize(.small) } else { Image(systemName: "folder.badge.plus") }
+                Text(working ? "Adding…" : "Add to project")
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(working)
+        .padding(.leading, 4)
+    }
+}
+
+/// The company's projects, pinned first; picking one puts the deliverable's
+/// task in it.
+struct AddToProjectSheet: View {
+    let deliverable: WSLink<WSDeliverable>
+    let projects: [DeskProject]
+    let onPick: (DeskProject) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if projects.isEmpty {
+                        Text("This company has no projects yet. Make one in Projects first.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                    }
+                    ForEach(projects, id: \.id) { project in
+                        Button { onPick(project) } label: {
+                            HStack(spacing: 10) {
+                                Circle().fill(Color(projectHex: project.color)).frame(width: 10, height: 10)
+                                    .accessibilityHidden(true)
+                                Text(project.name)
+                                    .font(GS.font(.body, .medium))
+                                    .foregroundStyle(GS.foreground)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Puts its task in \(project.name)")
+                    }
+                } header: {
+                    Text("\u{201C}\(deliverable.item.title)\u{201D} and the rest of its task\u{2019}s work move to the project you pick.")
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .textCase(nil)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
+            .navigationTitle("Add to project")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// After a page of deliverables: Load more with how many are left, or why it failed.
+struct DeliverablesMoreRow: View {
+    let feed: DeliverablesFeed
+
+    var body: some View {
+        if let problem = feed.moreProblem {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .font(GS.font(.footnote, .medium))
+                .foregroundStyle(GS.destructive)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if feed.hasMore {
+            Button { Task { await feed.loadMore() } } label: {
+                HStack(spacing: 8) {
+                    if feed.loadingMore { ProgressView().controlSize(.small) }
+                    Text(feed.loadingMore ? "Loading…" : "Load more · \(feed.remaining) left")
+                }
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(feed.loadingMore)
+        }
     }
 }

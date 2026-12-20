@@ -3,18 +3,22 @@ import Foundation
 
 /// `-GSAMDemo desk` and `deskdeliverables`: Desk over decisions and
 /// deliverables in three projects, with Innovation Day pinned and one
-/// company-level card in no project.
+/// company-level card in no project. `deskunlinked` opens Deliverables on
+/// Not in a project with Add to project open on the monthly spend report.
 enum DemoDesk {
-    static func covers(_ screen: DemoMode.Screen) -> Bool { screen == .desk || screen == .deskdeliverables }
+    static func covers(_ screen: DemoMode.Screen) -> Bool { [.desk, .deskdeliverables, .deskunlinked].contains(screen) }
+
+    /// `deskunlinked`: Desk opens Add to project on the first unlinked deliverable.
+    nonisolated(unsafe) static var opensAddToProject = false
 
     /// The demo server's answers; nil means "not mine".
-    static func response(path: String, method: String) -> Data? {
+    static func response(path: String, query: String, method: String) -> Data? {
         guard method == "GET" else { return nil }
         switch path {
         case "/api/companies/c1/decisions-feed": return Data(feed.utf8)
         case "/api/companies/c1/projects": return Data(projects.utf8)
         case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1"],"projectMemberships":{}}"#.utf8)
-        case "/api/companies/c1/deliverables": return Data(deliverables.utf8)
+        case "/api/companies/c1/deliverables": return Data(deliverables(query: query).utf8)
         default: return nil
         }
     }
@@ -67,7 +71,7 @@ enum DemoDesk {
         return #"{"count":\#(cards.count),"assignableAgents":[{"id":"ag1","name":"Everest"},{"id":"ag2","name":"Mica"},{"id":"ag3","name":"Ridge"}],"cards":[\#(cards.joined(separator: ","))]}"#
     }
 
-    private static var deliverables: String {
+    private static func deliverables(query: String) -> String {
         let ago = DemoExtra.ago
         func item(_ id: String, _ title: String, _ kind: String, _ stage: String, project: (String, String)?, task: (String, String), by: String,
                   _ seconds: TimeInterval, file: String = "") -> String {
@@ -87,8 +91,31 @@ enum DemoDesk {
             item("w5", "App Store screenshots", "mockup", "in_review", project: ("pr2", "GSAM iPhone app"), task: ("GRE-4230", "Make the store screenshots"), by: "Mica", 180_000,
                  file: #""openPath":"/api/demo/files/mockup.png","contentType":"image/png","#),
             item("w6", "Monthly agent spend report", "report", "delivered", project: nil, task: ("GRE-4011", "Report December spend"), by: "Everest", 260_000),
+            item("w7", "Website refresh site map", "plan", "approved", project: ("pr4", "Website refresh"), task: ("GRE-4410", "Map the new site"), by: "Mica", 340_000),
         ]
-        return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(items.count)}"#
+        let projects = ["w1": "pr1", "w2": "pr2", "w3": "pr1", "w4": "pr3", "w5": "pr2", "w7": "pr4"]
+        let facets = [("pr1", "Innovation Day"), ("pr2", "GSAM iPhone app"), ("pr3", "Harbour telesales"), ("pr4", "Website refresh")]
+        return page(items.enumerated().map { ($0.element, projects["w\($0.offset + 1)"]) }, query: query, facets: facets)
+    }
+
+    /// One page of `items` as the server answers it: `projectId`, `q`,
+    /// `limit` and `offset` honoured, with the total, `nextOffset` and the
+    /// project facets (every project, whatever the filter).
+    static func page(_ items: [(json: String, project: String?)], query: String, facets: [(String, String)]) -> String {
+        var params: [String: String] = [:]
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+            if parts.count == 2 { params[parts[0]] = parts[1].replacingOccurrences(of: "+", with: " ") }
+        }
+        var kept = items
+        if let project = params["projectId"] { kept = kept.filter { $0.project == project } }
+        if let words = params["q"], !words.isEmpty { kept = kept.filter { $0.json.localizedCaseInsensitiveContains(words) } }
+        let limit = Int(params["limit"] ?? "") ?? 60
+        let offset = Int(params["offset"] ?? "") ?? 0
+        let shown = Array(kept.dropFirst(offset).prefix(limit))
+        let next = offset + shown.count < kept.count ? "\(offset + shown.count)" : "null"
+        let facetJSON = facets.map { #"{"id":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
+        return #"{"deliverables":[\#(shown.map(\.json).joined(separator: ","))],"total":\#(kept.count),"nextOffset":\#(next),"facets":{"brands":[],"agents":[],"projects":[\#(facetJSON)]}}"#
     }
 }
 #endif

@@ -9,13 +9,14 @@ typealias DeskProject = DecisionCard.Item.ProjectRef
 enum DeskFilter {
     /// The "All" chip; also what an unknown saved choice falls back to.
     static let all = ""
-    /// The "No project" chip.
+    /// The "No project" chip ("Not in a project" on Deliverables).
     static let none = "none"
 
     struct Chip: Equatable, Identifiable, Sendable {
         let id: String
         let label: String
-        let count: Int
+        /// Nil when not known yet (a project's deliverables not loaded).
+        let count: Int?
         var color: String? = nil
         var pinned = false
     }
@@ -51,6 +52,27 @@ enum DeskFilter {
         let loose = items.filter { $0 == nil }.count
         return [Chip(id: all, label: "All", count: items.count)] + pinned + others
             + (loose > 0 ? [Chip(id: none, label: "No project", count: loose)] : [])
+    }
+
+    /// Deliverables' chips: All, then every project the server says has a
+    /// deliverable (its facets, not just the loaded page), pinned first, then
+    /// by name, then Not in a project when some are unlinked. A count shows
+    /// once that chip's total is known.
+    static func deliverableChips(facets: [DeskProject], starred: Set<String>, projects: [String: DeskProject],
+                                 totals: [String: Int], unlinked: Int) -> [Chip] {
+        let byName = facets.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        func chip(_ facet: DeskProject) -> Chip {
+            let known = projects[facet.id]
+            return Chip(id: facet.id, label: known?.name ?? facet.name, count: totals[facet.id], color: known?.color, pinned: starred.contains(facet.id))
+        }
+        let ordered = byName.filter { starred.contains($0.id) } + byName.filter { !starred.contains($0.id) }
+        return [Chip(id: all, label: "All", count: totals[all])] + ordered.map(chip)
+            + (unlinked > 0 ? [Chip(id: none, label: "Not in a project", count: unlinked)] : [])
+    }
+
+    /// Deliverables' chips help with two projects, or with any to link.
+    static func showsDeliverableChips(facets: [DeskProject], unlinked: Int) -> Bool {
+        facets.count >= 2 || (unlinked > 0 && !facets.isEmpty)
     }
 
     /// Chips only help with two or more projects that have something in them.
@@ -93,27 +115,42 @@ extension WSDeliverable {
 }
 
 /// What Desk adds around the decisions: the projects (names, colours, pins),
-/// the chosen project chip, and the recent deliverables.
+/// the chosen project chip, and every deliverable, a page at a time, with
+/// the ones in no project and a way to add them to one.
 @MainActor
 @Observable
 final class DeskModel {
     private(set) var projects: [String: DeskProject] = [:]
+    /// Each company's live projects, pinned first then by name: Add to project's choices.
+    private(set) var companyProjects: [String: [DeskProject]] = [:]
     private(set) var starred: Set<String> = []
     /// The chip the reader picked; read from settings on first load.
     private(set) var selection = DeskFilter.all
-    let deliverables: WorkspaceListModel<WSDeliverable>
+    let deliverables: DeliverablesFeed
+    /// Deliverables whose task is in no project, newest first.
+    private(set) var unlinked: [WSLink<WSDeliverable>] = []
+    /// Each chip's deliverable count once loaded ("" is All).
+    private(set) var totals: [String: Int] = [:]
+    /// Deliverables being added to a project now.
+    private(set) var linking: Set<String> = []
+    /// Why the last Add to project failed.
+    var linkError: String?
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var loadedProjects = false
+    @ObservationIgnored private var loadedUnlinked = false
 
     /// Builds nothing and reads nothing: SwiftUI calls this on every redraw.
     init(session: Session, defaults: UserDefaults = .standard, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         self.defaults = defaults
-        deliverables = .deliverables(session: session, onSessionEnded: onSessionEnded)
+        deliverables = DeliverablesFeed(session: session, onSessionEnded: onSessionEnded)
+        self.onSessionEnded = onSessionEnded
     }
+
+    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
     /// Kept per company (the first one on a multi-company account).
     static func selectionKey(_ companyId: String) -> String { "GSAM.desk.project.\(companyId)" }
@@ -141,21 +178,101 @@ final class DeskModel {
         guard force || !loadedProjects else { return }
         loadedProjects = true
         let client = session.client
-        let found = await withTaskGroup(of: ([WSProject], [String]).self) { group in
+        let found = await withTaskGroup(of: (String, [WSProject], [String]).self) { group in
             for company in session.companies {
                 group.addTask {
                     async let list = try? client.wsProjects(companyId: company.id)
                     async let marks = try? client.projectMemberships(companyId: company.id)
-                    return (await list ?? [], await marks?.starredProjectIds ?? [])
+                    return (company.id, await list ?? [], await marks?.starredProjectIds ?? [])
                 }
             }
-            return await group.reduce(into: [(WSProject, Bool)]()) { result, pair in
-                let stars = Set(pair.1)
+            var result: [(company: String, project: WSProject, pinned: Bool)] = []
+            for await (company, list, marks) in group {
+                let stars = Set(marks)
                 // An archived project keeps its name for old items but no pinned chip.
-                result += pair.0.map { ($0, stars.contains($0.id) && $0.archivedAt == nil) }
+                result += list.map { (company, $0, stars.contains($0.id) && $0.archivedAt == nil) }
+            }
+            return result
+        }
+        func desk(_ project: WSProject) -> DeskProject { DeskProject(id: project.id, name: project.name, color: project.color) }
+        projects = Dictionary(found.map { ($0.project.id, desk($0.project)) }, uniquingKeysWith: { a, _ in a })
+        let pins = Set(found.filter(\.pinned).map(\.project.id))
+        starred = pins
+        companyProjects = Dictionary(grouping: found.filter { $0.project.archivedAt == nil }, by: \.company).mapValues { rows in
+            rows.map { desk($0.project) }.sorted { a, b in
+                let (pa, pb) = (pins.contains(a.id), pins.contains(b.id))
+                return pa != pb ? pa : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }
         }
-        projects = Dictionary(found.map { ($0.0.id, DeskProject(id: $0.0.id, name: $0.0.name, color: $0.0.color)) }, uniquingKeysWith: { a, _ in a })
-        starred = Set(found.filter(\.1).map(\.0.id))
+    }
+
+    // MARK: Deliverables
+
+    /// Loads the chosen chip's deliverables: a project's from the server,
+    /// All's, or (Not in a project) nothing more, the unlinked are loaded.
+    func showDeliverables(_ selection: String, force: Bool = false) async {
+        guard selection != DeskFilter.none else { return }
+        let projectId = selection == DeskFilter.all ? nil : selection
+        let loaded: Bool = if case .loaded = deliverables.state { true } else { false }
+        guard force || !loaded || deliverables.projectId != projectId else { return }
+        deliverables.projectId = projectId
+        await deliverables.load()
+        if case .loaded = deliverables.state, deliverables.projectId == projectId { totals[selection] = deliverables.total }
+    }
+
+    /// Every deliverable in no project, once unless `force`. The server has no
+    /// "no project" filter, so this pages through the whole list.
+    // ponytail: up to 5 pages of 200 per company (1,000); past that some unlinked ones go unseen. Upgrade: a server `projectId=none` filter.
+    func loadUnlinked(force: Bool = false) async {
+        guard force || !loadedUnlinked else { return }
+        loadedUnlinked = true
+        let client = session.client
+        let found = await withTaskGroup(of: [WSLink<WSDeliverable>].self) { group in
+            for company in session.companies {
+                group.addTask {
+                    var result: [WSLink<WSDeliverable>] = []
+                    var offset: Int? = 0
+                    var pages = 0
+                    while let start = offset, pages < 5 {
+                        guard let page = try? await client.wsDeliverables(companyId: company.id, limit: 200, offset: start) else { break }
+                        result += page.deliverables.filter { $0.project == nil }.map { WSLink(company: company, item: $0) }
+                        offset = page.nextOffset
+                        pages += 1
+                    }
+                    return result
+                }
+            }
+            var result: [WSLink<WSDeliverable>] = []
+            for await found in group { result += found }
+            return result
+        }
+        unlinked = DeskFilter.newestFirst(found)
+        totals[DeskFilter.none] = unlinked.count
+    }
+
+    /// Puts the deliverable's task in `project` (the task edit's PATCH). The
+    /// task's deliverables leave Not in a project and show the project.
+    @discardableResult
+    func addToProject(_ link: WSLink<WSDeliverable>, project: DeskProject) async -> Bool {
+        guard let issueId = link.item.issue?.id else {
+            linkError = "“\(link.item.title)” has no task to put in a project."
+            return false
+        }
+        guard !linking.contains(link.id) else { return false }
+        linking.insert(link.id)
+        defer { linking.remove(link.id) }
+        do {
+            try await session.client.updateTask(id: issueId, fields: ["projectId": .string(project.id)])
+            unlinked.removeAll { $0.item.issue?.id == issueId }
+            totals[DeskFilter.none] = unlinked.count
+            totals[project.id] = nil
+            deliverables.setProject(project, forTask: issueId)
+            return true
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            linkError = "“\(link.item.title)” was not added to \(project.name). \(error.localizedDescription)"
+        }
+        return false
     }
 }

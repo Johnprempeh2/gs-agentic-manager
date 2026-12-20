@@ -15,11 +15,14 @@ enum DemoProjects {
     /// The project page opens its background tasks; New session starts with this typed.
     nonisolated(unsafe) static var opensBackground = false
     nonisolated(unsafe) static var newSessionDraft: String?
+    /// `projectdeliverables` scrolls to Deliverables; `projectdeliverablesall` opens See all.
+    nonisolated(unsafe) static var scrollsToDeliverables = false
+    nonisolated(unsafe) static var opensDeliverables = false
 
     /// `-GSAMDemo taskmapwide`: the map of a project with 25 top tasks, one with 30 sub-tasks.
     nonisolated(unsafe) static var wide = false
 
-    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .taskmap, .taskmapwide, .focusproject, .focussession].contains(screen) }
+    static func isMine(_ screen: DemoMode.Screen) -> Bool { [.projectslist, .project, .projectdeliverables, .projectdeliverablesall, .taskmap, .taskmapwide, .focusproject, .focussession].contains(screen) }
 
     /// The demo server's answers; nil means "not mine".
     static func response(path: String, query: String, method: String) -> Data? {
@@ -32,6 +35,7 @@ enum DemoProjects {
             return Data((query.contains("projectId=pr1") ? "[" + (tasks.map(\.json) + DemoFocus.sessions).joined(separator: ",") + "]" : openTasks).utf8)
         case "/api/projects/pr1/tree": return Data((wide ? wideTree : tree).utf8)
         case "/api/companies/c1/deliverables/wpd1": return Data(deck.utf8)
+        case "/api/companies/c1/deliverables": return Data(deliverables(query: query).utf8)
         case "/api/demo/files/opening-deck.md": return Data("# Harbour opening deck\n\n1. Why now\n2. **Pricing**\n3. Case studies".utf8)
         default: break
         }
@@ -213,6 +217,39 @@ enum DemoProjects {
         """
     }
 
+    /// Innovation Day's deliverables, most from finished tasks (the sessions'
+    /// and the agents'), and two in other projects for the facets.
+    private static func deliverables(query: String) -> String {
+        func item(_ id: String, _ title: String, _ kind: String, _ stage: String, task: (String, String, String), by: String,
+                  _ seconds: TimeInterval, project: (String, String) = ("pr1", "Innovation Day")) -> (json: String, project: String?) {
+            let json = """
+            {"id":"\(id)","title":"\(title)","kind":"\(kind)","stage":"\(stage)","issue":{"id":"\(task.0)","identifier":"\(task.1)","title":"\(task.2)"},
+             "project":{"id":"\(project.0)","name":"\(project.1)"},"createdByAgent":{"id":"ag","name":"\(by)"},"updatedAt":"\(DemoExtra.ago(seconds))"}
+            """
+            return (json, project.0)
+        }
+        let deckTask = ("s1", "GRE-320", "Get the opening deck ready for Thursday")
+        let items = [
+            item("pd1", "Opening deck v3", "deck", "in_review", task: deckTask, by: "Everest", 240),
+            item("pd2", "Talk track", "brief", "draft", task: deckTask, by: "Everest", 5_400),
+            item("pd3", "Run of show", "plan", "approved", task: ("k1", "GRE-301", "Agenda and run of show"), by: "Everest", 7_000),
+            item("pd4", "Speaker gift receipts", "report", "delivered", task: ("s3", "GRE-322", "Pick thank-you gifts for the six speakers"), by: "Everest", 172_800),
+            item("pd5", "Partner deck", "deck", "delivered", task: ("k2b", "GRE-309", "Partner deck"), by: "Mica", 200_000),
+            item("pd6", "Pricing slide", "deck", "approved", task: ("k2a1", "GRE-307", "Pricing slide"), by: "Mica", 230_000),
+            item("pd7", "Demo script", "plan", "delivered", task: ("k3d", "GRE-311", "Demo script"), by: "Everest", 260_000),
+            item("pd8", "Feedback survey", "other", "delivered", task: ("k4b", "GRE-317", "Feedback survey"), by: "Ridge", 300_000),
+            item("pd9", "Thank-you email", "brief", "delivered", task: ("k4a", "GRE-316", "Thank-you email"), by: "Everest", 320_000),
+            item("pd10", "Venue contract summary", "report", "delivered", task: ("k1c", "GRE-304", "Venue contract signed"), by: "Everest", 400_000),
+            item("pd11", "Speaker line-up", "brief", "delivered", task: ("k1a", "GRE-302", "Confirm the six speakers"), by: "Ridge", 500_000),
+            item("pd12", "Settings screen mock-up", "mockup", "in_review", task: ("o1", "GRE-401", "Settings screen"), by: "Mica", 900,
+                 project: ("pr2", "GSAM iPhone app")),
+        ]
+        let facets = [("pr1", "Innovation Day"), ("pr2", "GSAM iPhone app")]
+        // Pages of 8 in the demo, so See all shows Load more.
+        let paged = query.replacingOccurrences(of: "limit=50", with: "limit=8")
+        return DemoDesk.page(items, query: paged, facets: facets)
+    }
+
     private static var deck: String {
         """
         {"id":"wpd1","title":"Harbour opening deck","kind":"deck","stage":"in_review","version":2,"versionCount":2,
@@ -261,6 +298,8 @@ enum DemoProjects {
                 DemoProjects.wide = screen == .taskmapwide
                 DemoProjects.opensBackground = UserDefaults.standard.bool(forKey: "GSAMFocusBackground")
                 DemoProjects.newSessionDraft = UserDefaults.standard.string(forKey: "GSAMFocusNew")
+                DemoProjects.scrollsToDeliverables = screen == .projectdeliverables
+                DemoProjects.opensDeliverables = screen == .projectdeliverablesall
                 UserDefaults.standard.set(["k2a2"], forKey: TaskPins.key("c1"))
                 await store.restore()
             }

@@ -20,6 +20,8 @@ struct DecisionsView: View {
     @State private var segment: Segment = .decisions
     /// A deliverable open on the full-screen review.
     @State private var reviewingDeliverable: WSLink<WSDeliverable>?
+    /// A deliverable in no project, choosing one.
+    @State private var addingToProject: WSLink<WSDeliverable>?
     @State private var pending: PendingInput?
     @State private var link: AppLink?
     @State private var decidedCount = 0
@@ -74,18 +76,43 @@ struct DecisionsView: View {
             }
             .reviewToast($toast)
             .task { await desk.loadProjects() }
-            .task(id: segment) {
-                if segment == .deliverables, case .loading = desk.deliverables.state { await desk.deliverables.load() }
+            .task(id: segment == .deliverables ? selection : nil) {
+                guard segment == .deliverables else { return }
+                async let shown: Void = desk.showDeliverables(selection)
+                async let loose: Void = desk.loadUnlinked()
+                _ = await (shown, loose)
             }
             .fullScreenCover(item: $reviewingDeliverable) { target in
                 ReviewView(model: ReviewModel(company: target.company, deliverable: target.item, session: session, onSessionEnded: model.onSessionEnded)) { message in
                     toast = message
-                    Task { await desk.deliverables.load() }
+                    Task { await desk.showDeliverables(selection, force: true) }
                 }
+            }
+            .sheet(item: $addingToProject) { target in
+                AddToProjectSheet(deliverable: target, projects: desk.companyProjects[target.company.id] ?? []) { project in
+                    addingToProject = nil
+                    Task {
+                        if await desk.addToProject(target, project: project) { toast = "Added to \(project.name)" }
+                    }
+                }
+            }
+            .alert("Not added", isPresented: Binding(get: { desk.linkError != nil }, set: { if !$0 { desk.linkError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(desk.linkError ?? "")
             }
             .task {
                 #if DEBUG
                 if DemoMode.opensDeskDeliverables { DemoMode.opensDeskDeliverables = false; segment = .deliverables }
+                if DemoDesk.opensAddToProject {
+                    DemoDesk.opensAddToProject = false
+                    segment = .deliverables
+                    await desk.loadProjects()
+                    await desk.loadUnlinked()
+                    desk.select(DeskFilter.none)
+                    try? await Task.sleep(for: .seconds(1))
+                    addingToProject = desk.unlinked.first
+                }
                 #endif
                 await model.loadIfStale()
                 // A single decision opens on its own: nothing to choose between.
@@ -142,7 +169,13 @@ struct DecisionsView: View {
         .modifier(SwipeContainer())
         .refreshable {
             async let projects: Void = desk.loadProjects(force: true)
-            if segment == .decisions { await model.load() } else { await desk.deliverables.load() }
+            if segment == .decisions {
+                await model.load()
+            } else {
+                async let loose: Void = desk.loadUnlinked(force: true)
+                await desk.showDeliverables(selection, force: true)
+                await loose
+            }
             await projects
         }
         .overlay { overlay }
@@ -177,6 +210,12 @@ struct DecisionsView: View {
     }
 
     private var chips: [DeskFilter.Chip] {
+        if segment == .deliverables {
+            let facets = desk.deliverables.facetProjects
+            guard DeskFilter.showsDeliverableChips(facets: facets, unlinked: desk.unlinked.count) else { return [] }
+            return DeskFilter.deliverableChips(facets: facets, starred: desk.starred, projects: desk.projects,
+                                               totals: desk.totals, unlinked: desk.unlinked.count)
+        }
         let items = segmentProjects
         guard DeskFilter.showsChips(items) else { return [] }
         return DeskFilter.chips(items, starred: desk.starred, projects: desk.projects)
@@ -195,9 +234,12 @@ struct DecisionsView: View {
         return model.deskCards.filter { DeskFilter.keeps(project($0, lookup), selection: selection) }
     }
 
+    /// The server filters by project; this also drops rows left from the
+    /// last chip while the new one loads. Not in a project lists the unlinked.
     private var shownDeliverables: [WSLink<WSDeliverable>] {
         let selection = selection
-        return DeskFilter.newestFirst(desk.deliverables.all).filter { DeskFilter.keeps($0.item.deskProject(desk.projects), selection: selection) }
+        if selection == DeskFilter.none { return desk.unlinked }
+        return desk.deliverables.all.filter { DeskFilter.keeps($0.item.deskProject(desk.projects), selection: selection) }
     }
 
     private var header: some View {
@@ -257,21 +299,37 @@ struct DecisionsView: View {
     }
 
     private var deliverablesList: some View {
-        ForEach(shownDeliverables) { link in
-            Button { open(link) } label: {
-                DeskDeliverableRow(deliverable: link.item, project: link.item.deskProject(desk.projects),
-                                   company: session.companies.count > 1 ? link.company.name : nil)
+        Group {
+            if selection == DeskFilter.none, !desk.unlinked.isEmpty {
+                Text("These aren\u{2019}t in any project yet. Add each to the project it was made for.")
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .disabled(!link.item.canOpen)
-            .contextMenu { AskAboutButton(AskAbout.deliverable(link)) }
+            ForEach(shownDeliverables) { link in
+                VStack(alignment: .leading, spacing: 6) {
+                    Button { open(link) } label: {
+                        DeskDeliverableRow(deliverable: link.item, project: link.item.deskProject(desk.projects),
+                                           company: session.companies.count > 1 ? link.company.name : nil)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!link.item.canOpen)
+                    .contextMenu { AskAboutButton(AskAbout.deliverable(link)) }
+                    if link.item.project == nil, link.item.issue != nil {
+                        AddToProjectButton(working: desk.linking.contains(link.id)) { addingToProject = link }
+                    }
+                }
+            }
+            if selection != DeskFilter.none {
+                DeliverablesMoreRow(feed: desk.deliverables)
+            }
         }
         .padding(.horizontal, 16)
     }
 
     private var deliverablesOverlay: some View {
         WSListOverlay(
-            model: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
+            feed: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
             emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
         )
         .padding(.top, 120)
@@ -279,12 +337,10 @@ struct DecisionsView: View {
 
     /// A file or a live site opens on the review screen; anything else as its task.
     private func open(_ target: WSLink<WSDeliverable>) {
-        let item = target.item
-        if item.opensOnReview {
+        if target.item.opensOnReview {
             reviewingDeliverable = target
-        } else if let issue = item.issue {
-            Task { try? await session.client.wsMarkDeliverableOpened(companyId: target.company.id, id: item.id) }
-            link = .task(prefix: target.company.issuePrefix, id: issue.id)
+        } else if let task = target.taskLink(client: session.client) {
+            link = task
         }
     }
 
