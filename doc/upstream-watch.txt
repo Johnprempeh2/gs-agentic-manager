@@ -39,6 +39,7 @@
 #24300 2026-12-10 server Langfuse credentials reach agent processes (no LANGFUSE use in our tree)
 #25049 2026-12-14 issue create dedup returns an issue the actor cannot read (our route returns the sibling with no issue:read check)
 #25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
+#26277 2026-12-20 agent canAssignTasks=false not enforced (our simple_default still allows assign; tasks:assign_scope and skills:create grants stay)
 decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler not in our tree
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
