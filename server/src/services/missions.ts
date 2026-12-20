@@ -183,7 +183,7 @@ export function missionService(
   /** An agent proposes a mission: one approval card in the person's chat. */
   async function propose(companyId: string, agentId: string, raw: ProposeMission, meta: { runId?: string | null } = {}): Promise<MissionProposalResult> {
     const input = proposeMissionSchema.parse(raw);
-    await messages.assertExecutive(companyId, agentId);
+    await messages.assertExecutive(companyId, agentId, "propose missions");
     await assertStepAgents(companyId, input.steps);
     const names = await peopleNames(companyId, agentId);
     const strangers = [...new Set(input.steps.map((step) => step.userId).filter((id): id is string => Boolean(id) && !names.has(id!)))];
@@ -742,7 +742,7 @@ export const MISSION_CHAT_NOTE = [
 
 export async function missionChatNoteFor(db: Db, companyId: string, agentId: string): Promise<string | null> {
   try {
-    await agentMessageService(db).assertExecutive(companyId, agentId);
+    await agentMessageService(db).assertExecutive(companyId, agentId, "run missions");
     return MISSION_CHAT_NOTE;
   } catch {
     return null;

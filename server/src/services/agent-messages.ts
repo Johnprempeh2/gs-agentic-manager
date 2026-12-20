@@ -129,13 +129,18 @@ export function agentMessageService(
       .where(eq(agents.companyId, companyId));
   }
 
-  /** Throws 403 unless the agent may message people; returns its row. */
-  async function assertExecutive(companyId: string, agentId: string): Promise<OrgRow> {
+  /**
+   * Throws 403 unless the agent may message people; returns its row.
+   * `action` names what a read-only route was asked to do (for example
+   * "read the money radar"), so its 403 reads as an access rule, not a fault.
+   */
+  async function assertExecutive(companyId: string, agentId: string, action?: string): Promise<OrgRow> {
     const rows = await orgChart(companyId);
     const self = rows.find((row) => row.id === agentId);
     if (!self || DEAD_AGENT_STATUSES.includes(self.status)) throw forbidden("This agent is not active");
     const { executiveIds } = resolveExecutives(rows);
     if (executiveIds.has(agentId)) return self;
+    if (action) throw forbidden(`Only Everest, the C-suite and team leads may ${action}. This is an access rule, not a fault.`);
     const above = executiveAbove(rows, agentId, executiveIds);
     throw forbidden(
       above
