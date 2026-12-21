@@ -50,8 +50,8 @@ struct FocusSessionView: View {
             barRow(compact: false)
             barRow(compact: true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 2)
+        .padding(.horizontal, GS.Space.margin)
+        .padding(.vertical, GS.Space.xs)
         .background(GS.background)
         .animation(reduceMotion ? nil : .snappy, value: model.isDone)
     }

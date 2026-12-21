@@ -5,6 +5,7 @@ import Foundation
 /// deliverables in three projects, with Innovation Day pinned and one
 /// company-level card in no project. `deskunlinked` opens Deliverables on
 /// Not in a project with Add to project open on the monthly spend report.
+/// Add `-GSAMDeskEmpty YES` for Deliverables with none yet (its empty state).
 enum DemoDesk {
     static func covers(_ screen: DemoMode.Screen) -> Bool { [.desk, .deskdeliverables, .deskunlinked].contains(screen) }
 
@@ -18,7 +19,12 @@ enum DemoDesk {
         case "/api/companies/c1/decisions-feed": return Data(feed.utf8)
         case "/api/companies/c1/projects": return Data(projects.utf8)
         case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1"],"projectMemberships":{}}"#.utf8)
-        case "/api/companies/c1/deliverables": return Data(deliverables(query: query).utf8)
+        case "/api/companies/c1/deliverables":
+            // `-GSAMDeskEmpty YES`: none yet, for Deliverables' empty state.
+            if UserDefaults.standard.bool(forKey: "GSAMDeskEmpty") {
+                return Data(#"{"deliverables":[],"total":0,"nextOffset":null,"facets":{"brands":[],"agents":[],"projects":[],"unfiledCount":0}}"#.utf8)
+            }
+            return Data(deliverables(query: query).utf8)
         default: return nil
         }
     }

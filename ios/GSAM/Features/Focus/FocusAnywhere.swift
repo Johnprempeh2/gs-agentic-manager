@@ -130,40 +130,30 @@ struct PickUpCard: View {
     let leadName: (TaskItem) -> String
     /// Starred projects, whose sessions come first.
     var pinned: Set<String> = []
+    /// A session shown elsewhere (Today's hero), left off here.
+    var excluding: String?
     let open: (PickUpModel.Row) -> Void
     let newSession: () -> Void
 
     var body: some View {
-        let shown = model.shown(pinned: pinned)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Pick up where you left off")
-                    .font(GS.font(.title3, .bold))
-                    .foregroundStyle(GS.foreground)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button(action: newSession) {
-                    Label("New session", systemImage: "plus")
-                        .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityHint("Starts a focus session with your lead")
-            }
+        let shown = model.shown(pinned: pinned).filter { $0.id != excluding }
+        VStack(alignment: .leading, spacing: GS.Space.s) {
+            GSSectionHeader("Pick up where you left off", actionTitle: "New session", action: newSession)
+                .accessibilityHint("New session starts a focus session with your lead")
             VStack(spacing: 0) {
                 ForEach(shown) { row in
                     Button { open(row) } label: {
                         FocusSessionRow(session: row.session, leadName: leadName(row.session.task), project: row.project.item)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, GS.Space.l)
+                            .padding(.vertical, GS.Space.s)
+                            .frame(minHeight: GS.Size.row)
                     }
                     .buttonStyle(.plain)
                     if row.id != shown.last?.id { Divider().overlay(GS.border).padding(.leading, 66) }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+            .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
         }
     }
 }

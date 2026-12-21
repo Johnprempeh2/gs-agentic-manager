@@ -245,7 +245,7 @@ struct ProjectView: View {
         ScrollViewReader { proxy in
         List {
             header.listRowBackground(GS.background).listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
             sessionsSection
             newSessionSection
             deliverablesSection
@@ -275,6 +275,7 @@ struct ProjectView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .gsScrollEdgeFade()
         .background(GS.background)
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -351,9 +352,9 @@ struct ProjectView: View {
                     .gsLineLimit(2)
             }
         }
-        .padding(14)
+        .padding(GS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .gsGlass(cornerRadius: 20, tint: Color(projectHex: project.color).opacity(0.06))
+        .gsGlass(cornerRadius: GS.Radius.card, tint: Color(projectHex: project.color).opacity(0.06))
         .accessibilityElement(children: .combine)
     }
 

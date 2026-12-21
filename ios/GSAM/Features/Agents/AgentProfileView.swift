@@ -37,7 +37,7 @@ struct AgentDetailView: View {
     var body: some View {
         let row = current
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(spacing: GS.Space.l) {
                 hero(row)
                 actions(row)
                 if let share = row.budgetShare { BudgetCard(agent: row.agent, share: share, paused: row.isPaused) }
@@ -45,8 +45,8 @@ struct AgentDetailView: View {
                 nowSection(row)
                 profileSections
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 32)
+            .padding(.horizontal, GS.Space.margin)
+            .padding(.bottom, GS.Space.xxl)
         }
         .background(alignment: .top) {
             AuroraBackground()
@@ -357,17 +357,10 @@ private struct ProfileSection<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(GS.primary)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.foreground)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: GS.Space.m) {
+            // The shared section header, its note at the end.
+            HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
+                GSSectionHeader(title, symbol: symbol)
                 if let trailing {
                     Text(trailing)
                         .font(GS.font(.caption, .medium))
@@ -376,10 +369,10 @@ private struct ProfileSection<Content: View>: View {
             }
             content
         }
-        .padding(16)
+        .padding(GS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(GS.border))
+        .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
     }
 }
 

@@ -28,6 +28,8 @@ extension GS {
         static let control: CGFloat = 44
         /// The shortest row inside a card.
         static let row: CGFloat = 56
+        /// A row's leading icon in its circle (Today's grouped rows).
+        static let icon: CGFloat = 32
         /// The leading accent inside a card (Desk's severity).
         static let accent: CGFloat = 3
     }
@@ -70,10 +72,44 @@ struct GSSectionHeader: View {
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .font(GS.font(.footnote, .semibold))
-                    .foregroundStyle(GS.primary)
-                    .buttonStyle(.plain)
+                Button(action: action) {
+                    Text(actionTitle)
+                        // A full-size target, however small the words.
+                        .frame(minHeight: GS.Size.control)
+                        .contentShape(Rectangle())
+                }
+                .font(GS.font(.footnote, .semibold))
+                .foregroundStyle(GS.primary)
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: Grouped card
+
+/// Rows on one card, divided: Today's team, tasks and meetings. A row that
+/// draws nothing leaves no gap or divider; no rows, no card. Each row is at
+/// least `Size.row` tall, `Space.l` in from the card's edge.
+struct GSGroupedCard<Content: View>: View {
+    /// Where a divider starts: past the rows' leading icon.
+    var dividerInset: CGFloat = GS.Space.l
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Group(subviews: content) { rows in
+            if !rows.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(rows.indices, id: \.self) { index in
+                        if index > 0 { Divider().overlay(GS.border).padding(.leading, dividerInset) }
+                        rows[index]
+                            .padding(.horizontal, GS.Space.l)
+                            .padding(.vertical, GS.Space.s)
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.row, alignment: .leading)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+                .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
             }
         }
     }
