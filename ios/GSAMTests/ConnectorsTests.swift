@@ -360,6 +360,78 @@ import UIKit
         }
     }
 
+    /// iOS draws every SVG logo as a browser does. The references are WebKit
+    /// drawings from `ios/scripts/brand-logos.py`; a mask or gradient iOS gets
+    /// wrong fails here. Google Drive drawn by iOS scored 41, Docs 23, Sheets 15
+    /// and the Google G 69; logos iOS draws correctly score under 5 (sizes and
+    /// anti-aliasing differ a little). Fix: add the file to `RASTERISE` in the
+    /// script and run it again.
+    @Test func everySVGLogoLooksAsItDoesOnTheWebsite() throws {
+        let bundle = Bundle(for: ReferenceToken.self)
+        var checked = 0
+        for asset in Set(BrandLogos.assets.values).sorted() {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = style == .dark ? "-dark" : ""
+                guard let url = bundle.url(forResource: asset + suffix, withExtension: "png"),
+                      let reference = UIImage(contentsOfFile: url.path) else { continue }
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let image = try #require(UIImage(named: asset, in: .main, compatibleWith: traits))
+                let difference = Self.difference(image, reference)
+                #expect(difference < 8, "\(asset)\(suffix) differs from the website by \(difference)")
+                checked += 1
+            }
+        }
+        #expect(checked > 80)
+    }
+
+    /// Mean difference per colour channel (0–255) of two images drawn to fit
+    /// a 96-pixel square, then averaged in 6-pixel blocks so a sub-pixel
+    /// shift of a thin line does not count; on white and on black, the worse.
+    static func difference(_ a: UIImage, _ b: UIImage) -> Double {
+        let pa = pixels(a), pb = pixels(b)
+        var worst = 0.0
+        for background in [0.0, 255.0] {
+            var sum = 0.0
+            for by in 0..<16 {
+                for bx in 0..<16 {
+                    for c in 0..<3 {
+                        var ca = 0.0, cb = 0.0
+                        for y in by * 6..<by * 6 + 6 {
+                            for x in bx * 6..<bx * 6 + 6 {
+                                let i = (y * 96 + x) * 4
+                                ca += Double(pa[i + c]) + background * (1 - Double(pa[i + 3]) / 255)
+                                cb += Double(pb[i + c]) + background * (1 - Double(pb[i + 3]) / 255)
+                            }
+                        }
+                        sum += abs(ca - cb) / 36
+                    }
+                }
+            }
+            worst = max(worst, sum / (16 * 16 * 3))
+        }
+        return worst
+    }
+
+    /// Premultiplied RGBA, 96 by 96, the image fitted and centred.
+    static func pixels(_ image: UIImage) -> [UInt8] {
+        let side = 96
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            let fit = min(CGFloat(side) / image.size.width, CGFloat(side) / image.size.height)
+            let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+            image.draw(in: CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2, width: size.width, height: size.height))
+        }
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(drawn.cgImage!, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        return bytes
+    }
+
     /// The share of a 48-point tile whose colour differs clearly from the plate.
     static func visibleShare(_ image: UIImage, on plate: UIColor) -> Double {
         let side = 48
@@ -392,3 +464,5 @@ import UIKit
         return Double(differing) / Double(cg.width * cg.height)
     }
 }
+
+private final class ReferenceToken {}

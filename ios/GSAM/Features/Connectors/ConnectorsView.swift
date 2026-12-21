@@ -374,6 +374,7 @@ struct ConnectorCatalogView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                                 Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
+                                    .multilineTextAlignment(.leading)
                             }
                             Spacer()
                             Image(systemName: "plus.circle.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
@@ -439,6 +440,7 @@ struct ConnectSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.name).font(GS.font(.headline, .bold))
                             Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(3)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                 }
