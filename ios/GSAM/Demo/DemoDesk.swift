@@ -98,24 +98,29 @@ enum DemoDesk {
         return page(items.enumerated().map { ($0.element, projects["w\($0.offset + 1)"]) }, query: query, facets: facets)
     }
 
-    /// One page of `items` as the server answers it: `projectId`, `q`,
-    /// `limit` and `offset` honoured, with the total, `nextOffset` and the
-    /// project facets (every project, whatever the filter).
+    /// One page of `items` as the server answers it: `projectId` (a project
+    /// or `none`), `q`, `limit` and `offset` honoured, with the total,
+    /// `nextOffset` and the project facets (every project, whatever the
+    /// filter), each counted under `q`, and the count in no project.
     static func page(_ items: [(json: String, project: String?)], query: String, facets: [(String, String)]) -> String {
         var params: [String: String] = [:]
         for pair in query.split(separator: "&") {
             let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
             if parts.count == 2 { params[parts[0]] = parts[1].replacingOccurrences(of: "+", with: " ") }
         }
-        var kept = items
-        if let project = params["projectId"] { kept = kept.filter { $0.project == project } }
-        if let words = params["q"], !words.isEmpty { kept = kept.filter { $0.json.localizedCaseInsensitiveContains(words) } }
+        var searched = items
+        if let words = params["q"], !words.isEmpty { searched = searched.filter { $0.json.localizedCaseInsensitiveContains(words) } }
+        var kept = searched
+        if let project = params["projectId"] { kept = kept.filter { $0.project == (project == "none" ? nil : project) } }
         let limit = Int(params["limit"] ?? "") ?? 60
         let offset = Int(params["offset"] ?? "") ?? 0
         let shown = Array(kept.dropFirst(offset).prefix(limit))
         let next = offset + shown.count < kept.count ? "\(offset + shown.count)" : "null"
-        let facetJSON = facets.map { #"{"id":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
-        return #"{"deliverables":[\#(shown.map(\.json).joined(separator: ","))],"total":\#(kept.count),"nextOffset":\#(next),"facets":{"brands":[],"agents":[],"projects":[\#(facetJSON)]}}"#
+        let facetJSON = facets.map { facet in
+            #"{"id":"\#(facet.0)","name":"\#(facet.1)","count":\#(searched.filter { $0.project == facet.0 }.count)}"#
+        }.joined(separator: ",")
+        let unfiled = searched.filter { $0.project == nil }.count
+        return #"{"deliverables":[\#(shown.map(\.json).joined(separator: ","))],"total":\#(kept.count),"nextOffset":\#(next),"facets":{"brands":[],"agents":[],"projects":[\#(facetJSON)],"unfiledCount":\#(unfiled)}}"#
     }
 }
 #endif

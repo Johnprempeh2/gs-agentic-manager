@@ -131,6 +131,10 @@ final class DeskModel {
     private(set) var unlinked: [WSLink<WSDeliverable>] = []
     /// Each chip's deliverable count once loaded ("" is All).
     private(set) var totals: [String: Int] = [:]
+    /// The server filters (`projectId=none`) and counts deliverables in no
+    /// project. Nil until a load says; false on an older server, which keeps
+    /// the paged scan in `loadUnlinked`.
+    private(set) var serverCountsUnfiled: Bool?
     /// Deliverables being added to a project now.
     private(set) var linking: Set<String> = []
     /// Why the last Add to project failed.
@@ -208,22 +212,47 @@ final class DeskModel {
 
     // MARK: Deliverables
 
-    /// Loads the chosen chip's deliverables: a project's from the server,
-    /// All's, or (Not in a project) nothing more, the unlinked are loaded.
+    /// Loads the chosen chip's deliverables from the server: All's, a
+    /// project's, or Not in a project's (`projectId=none`). An older server
+    /// has no such filter: there Not in a project lists `unlinked` instead.
     func showDeliverables(_ selection: String, force: Bool = false) async {
-        guard selection != DeskFilter.none else { return }
+        if selection == DeskFilter.none, serverCountsUnfiled != true {
+            // All's first page says whether the server can filter it.
+            if serverCountsUnfiled == nil { await showDeliverables(DeskFilter.all, force: force) }
+            guard serverCountsUnfiled == true else { return }
+        }
         let projectId = selection == DeskFilter.all ? nil : selection
         let loaded: Bool = if case .loaded = deliverables.state { true } else { false }
         guard force || !loaded || deliverables.projectId != projectId else { return }
         deliverables.projectId = projectId
         await deliverables.load()
-        if case .loaded = deliverables.state, deliverables.projectId == projectId { totals[selection] = deliverables.total }
+        if case .loaded = deliverables.state, deliverables.projectId == projectId {
+            serverCountsUnfiled = deliverables.unfiledCount != nil
+            totals[selection] = deliverables.total
+        }
     }
 
-    /// Every deliverable in no project, once unless `force`. The server has no
-    /// "no project" filter, so this pages through the whole list.
-    // ponytail: up to 5 pages of 200 per company (1,000); past that some unlinked ones go unseen. Upgrade: a server `projectId=none` filter.
+    /// The chips' counts: from the server's facets when it sends them (every
+    /// chip, opened or not), else each chip's total once loaded.
+    var chipTotals: [String: Int] {
+        guard serverCountsUnfiled == true, let counts = deliverables.facetCounts else { return totals }
+        var result = counts
+        result[DeskFilter.none] = unlinkedCount
+        result[DeskFilter.all] = counts.values.reduce(unlinkedCount, +)
+        return result
+    }
+
+    /// How many deliverables are in no project.
+    var unlinkedCount: Int {
+        serverCountsUnfiled == true ? deliverables.unfiledCount ?? 0 : unlinked.count
+    }
+
+    /// Every deliverable in no project, once unless `force`, for an older
+    /// server without `projectId=none`: this pages through the whole list.
+    /// Call it after `showDeliverables`, which finds out what the server can do.
+    // ponytail: up to 5 pages of 200 per company (1,000); past that some unlinked ones go unseen. Only until every server has `projectId=none`.
     func loadUnlinked(force: Bool = false) async {
+        guard serverCountsUnfiled != true else { return }
         guard force || !loadedUnlinked else { return }
         loadedUnlinked = true
         let client = session.client
@@ -267,6 +296,8 @@ final class DeskModel {
             totals[DeskFilter.none] = unlinked.count
             totals[project.id] = nil
             deliverables.setProject(project, forTask: issueId)
+            // The server's counts and Not in a project's list move with it.
+            if serverCountsUnfiled == true { await deliverables.load() }
             return true
         } catch GSAMError.signedOut {
             onSessionEnded()
