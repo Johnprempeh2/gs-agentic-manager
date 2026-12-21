@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 @MainActor
@@ -268,4 +269,200 @@ import Testing
         _ = try await client.setConnectorEnabled(held, true)
         #expect(transport.sent.last?.url?.path() == "/api/tool-connections/a/reenable-after-pause")
     }
+
+    // MARK: Logos
+
+    @Test func decodesTheGalleryLogos() throws {
+        let json = """
+        {"apps":[
+          {"slug":"acme","name":"Acme","description":"","categories":[],"methods":[],"branding":{"logoUrl":"https://cdn.example/acme.png","darkLogoUrl":"https://cdn.example/acme-dark.png","accentColor":"#000"}},
+          {"slug":"old","name":"Old Co","description":"","categories":[],"methods":[],"logoUrl":"https://cdn.example/old.png"},
+          {"slug":"both","name":"Both Co","description":"","categories":[],"methods":[],"logoUrl":"https://cdn.example/top.png","branding":{"logoUrl":"https://cdn.example/branding.png"}}
+        ]}
+        """
+        let apps = try GSAMClient.decoder.decode(ConnectorCatalog.self, from: Data(json.utf8)).apps
+        #expect(apps[0].branding?.logoUrl == "https://cdn.example/acme.png")
+        #expect(apps[0].branding?.darkLogoUrl == "https://cdn.example/acme-dark.png")
+        #expect(apps[1].logoUrl == "https://cdn.example/old.png")
+        #expect(apps[0].logo == .remote(light: "https://cdn.example/acme.png", dark: "https://cdn.example/acme-dark.png"))
+        #expect(apps[1].logo == .remote(light: "https://cdn.example/old.png", dark: nil))
+        // branding.logoUrl before the top-level one, as on the website.
+        #expect(apps[2].logo == .remote(light: "https://cdn.example/branding.png", dark: nil))
+    }
+
+    @Test func bundledComesFirstThenBrandingThenTopLevel() {
+        // A bundled brand ignores the server's URLs.
+        #expect(ConnectorLogo.resolve(name: "Gmail", brandKey: "gmail", logoUrl: "https://cdn.example/g.png") == .bundled(asset: "brand-gmail"))
+        // The brand key wins over the display name, the name is tried next.
+        #expect(ConnectorLogo.resolve(name: "Mail (John)", brandKey: "gmail") == .bundled(asset: "brand-gmail"))
+        #expect(ConnectorLogo.resolve(name: "Notion", brandKey: "unknown-key") == .bundled(asset: "brand-notion"))
+        let branded = ConnectorCatalog.App(slug: "acme", name: "Acme", branding: .init(logoUrl: "/api/assets/1/content"), logoUrl: "https://cdn.example/top.png")
+        #expect(branded.logo == .remote(light: "/api/assets/1/content", dark: nil))
+        let topLevel = ConnectorCatalog.App(slug: "acme", name: "Acme", logoUrl: "https://cdn.example/top.png")
+        #expect(topLevel.logo == .remote(light: "https://cdn.example/top.png", dark: nil))
+        // The phone cannot draw a remote SVG, so it keeps the initials.
+        #expect(ConnectorLogo.resolve(name: "Acme", logoUrl: "https://cdn.example/acme.svg") == .initials)
+        #expect(ConnectorLogo.resolve(name: "Acme", logoUrl: "https://cdn.example/acme.svg", darkLogoUrl: "https://cdn.example/dark.png")
+            == .remote(light: "https://cdn.example/dark.png", dark: "https://cdn.example/dark.png"))
+    }
+
+    @Test func namesAndAliasesMatchTheWebsite() {
+        #expect(ConnectorLogo.key("  Google Calendar ") == "google-calendar")
+        #expect(ConnectorLogo.key("O'Reilly") == "o-reilly")
+        #expect(ConnectorLogo.key("AT&T") == "atandt")
+        #expect(ConnectorLogo.key("--You.com--") == "you-com")
+        let cases: [(String, String)] = [
+            ("Google Calendar", "brand-google-calendar"), ("gcal", "brand-google-calendar"), ("GCal", "brand-google-calendar"),
+            ("Google Contacts", "brand-google-people"), ("huggingface", "brand-hugging-face"), ("Hugging Face", "brand-hugging-face"),
+            ("Teams", "brand-microsoft-teams"), ("O'Reilly", "brand-oreilly"), ("You.com", "brand-youcom"),
+            ("Jam", "brand-jam-dev"), ("Grok", "brand-xai"), ("xai", "brand-xai"), ("GitHub", "brand-github"),
+        ]
+        for (name, asset) in cases {
+            #expect(ConnectorLogo.resolve(name: name) == .bundled(asset: asset), "\(name)")
+        }
+    }
+
+    @Test func noLogoMeansInitials() {
+        #expect(ConnectorLogo.resolve(name: "Microsoft 365") == .initials)
+        #expect(ConnectorLogo.resolve(name: "") == .initials)
+        #expect(ConnectorLogo.resolve(name: "Acme", logoUrl: "  ", darkLogoUrl: nil) == .initials)
+        #expect(ConnectorLogo.resolve(name: "Acme", logoUrl: "ftp://example.com/a.png") == .initials)
+    }
+
+    @Test func aConnectorFindsItsLogoByItsGallerySlug() throws {
+        let json = """
+        {"connections":[
+          {"id":"a","name":"Work mail","enabled":true,"config":{"sourceTemplateKey":"gmail"}},
+          {"id":"b","name":"Docs","enabled":true,"transportConfig":{"url":"https://x","sourceTemplateKey":"notion"}},
+          {"id":"c","name":"Slack","enabled":true,"config":{"sourceTemplateKey":42},"transportConfig":"odd"},
+          {"id":"d","name":"Something custom","enabled":true,"config":null}
+        ]}
+        """
+        let list = try GSAMClient.decoder.decode(ConnectorList.self, from: Data(json.utf8)).connections
+        #expect(list.map(\.brandKey) == ["gmail", "notion", nil, nil])
+        #expect(list.map(\.logo) == [.bundled(asset: "brand-gmail"), .bundled(asset: "brand-notion"), .bundled(asset: "brand-slack"), .initials])
+    }
+
+    /// Every bundled logo draws, by day and at night, and stands out from the
+    /// plate it sits on. A new brand whose mark vanishes fails here; give it
+    /// a dark variant on the website or add it to `ConnectorLogo.whitePlate`.
+    @Test func everyBundledLogoDrawsAndCanBeSeen() throws {
+        let assets = Set(BrandLogos.assets.values)
+        #expect(assets.count == BrandLogos.count)
+        for asset in assets.sorted() {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let image = try #require(UIImage(named: asset, in: .main, compatibleWith: traits), "\(asset) \(style.rawValue)")
+                let plate = ConnectorTile.plate(white: ConnectorLogo.whitePlate.contains(asset)).resolvedColor(with: traits)
+                let visible = Self.visibleShare(image, on: plate)
+                #expect(visible > 0.04, "\(asset) in \(style == .dark ? "dark" : "light") mode: \(visible)")
+            }
+        }
+    }
+
+    /// iOS draws every SVG logo as a browser does. The references are WebKit
+    /// drawings from `ios/scripts/brand-logos.py`; a mask or gradient iOS gets
+    /// wrong fails here. Google Drive drawn by iOS scored 41, Docs 23, Sheets 15
+    /// and the Google G 69; logos iOS draws correctly score under 5 (sizes and
+    /// anti-aliasing differ a little). Fix: add the file to `RASTERISE` in the
+    /// script and run it again.
+    @Test func everySVGLogoLooksAsItDoesOnTheWebsite() throws {
+        let bundle = Bundle(for: ReferenceToken.self)
+        var checked = 0
+        for asset in Set(BrandLogos.assets.values).sorted() {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = style == .dark ? "-dark" : ""
+                guard let url = bundle.url(forResource: asset + suffix, withExtension: "png"),
+                      let reference = UIImage(contentsOfFile: url.path) else { continue }
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let image = try #require(UIImage(named: asset, in: .main, compatibleWith: traits))
+                let difference = Self.difference(image, reference)
+                #expect(difference < 8, "\(asset)\(suffix) differs from the website by \(difference)")
+                checked += 1
+            }
+        }
+        #expect(checked > 80)
+    }
+
+    /// Mean difference per colour channel (0–255) of two images drawn to fit
+    /// a 96-pixel square, then averaged in 6-pixel blocks so a sub-pixel
+    /// shift of a thin line does not count; on white and on black, the worse.
+    static func difference(_ a: UIImage, _ b: UIImage) -> Double {
+        let pa = pixels(a), pb = pixels(b)
+        var worst = 0.0
+        for background in [0.0, 255.0] {
+            var sum = 0.0
+            for by in 0..<16 {
+                for bx in 0..<16 {
+                    for c in 0..<3 {
+                        var ca = 0.0, cb = 0.0
+                        for y in by * 6..<by * 6 + 6 {
+                            for x in bx * 6..<bx * 6 + 6 {
+                                let i = (y * 96 + x) * 4
+                                ca += Double(pa[i + c]) + background * (1 - Double(pa[i + 3]) / 255)
+                                cb += Double(pb[i + c]) + background * (1 - Double(pb[i + 3]) / 255)
+                            }
+                        }
+                        sum += abs(ca - cb) / 36
+                    }
+                }
+            }
+            worst = max(worst, sum / (16 * 16 * 3))
+        }
+        return worst
+    }
+
+    /// Premultiplied RGBA, 96 by 96, the image fitted and centred.
+    static func pixels(_ image: UIImage) -> [UInt8] {
+        let side = 96
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            let fit = min(CGFloat(side) / image.size.width, CGFloat(side) / image.size.height)
+            let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+            image.draw(in: CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2, width: size.width, height: size.height))
+        }
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(drawn.cgImage!, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        return bytes
+    }
+
+    /// The share of a 48-point tile whose colour differs clearly from the plate.
+    static func visibleShare(_ image: UIImage, on plate: UIColor) -> Double {
+        let side = 48
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            plate.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            let fit = min(Double(side) / image.size.width, Double(side) / image.size.height)
+            let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+            image.draw(in: CGRect(x: (Double(side) - size.width) / 2, y: (Double(side) - size.height) / 2, width: size.width, height: size.height))
+        }
+        guard let cg = drawn.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 0 }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        plate.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let base = (r * 255, g * 255, b * 255)
+        let info = cg.bitmapInfo.rawValue & CGBitmapInfo.alphaInfoMask.rawValue
+        let alphaFirst = info == CGImageAlphaInfo.premultipliedFirst.rawValue || info == CGImageAlphaInfo.first.rawValue || info == CGImageAlphaInfo.noneSkipFirst.rawValue
+        let bgr = cg.bitmapInfo.contains(.byteOrder32Little)
+        var differing = 0
+        for y in 0..<cg.height {
+            for x in 0..<cg.width {
+                let p = bytes + y * cg.bytesPerRow + x * 4
+                var px = alphaFirst ? (Double(p[1]), Double(p[2]), Double(p[3])) : (Double(p[0]), Double(p[1]), Double(p[2]))
+                if bgr { px = alphaFirst ? (Double(p[2]), Double(p[1]), Double(p[0])) : (Double(p[2]), Double(p[1]), Double(p[0])) }
+                let distance = abs(px.0 - base.0) + abs(px.1 - base.1) + abs(px.2 - base.2)
+                if distance > 90 { differing += 1 }
+            }
+        }
+        return Double(differing) / Double(cg.width * cg.height)
+    }
 }
+
+private final class ReferenceToken {}
