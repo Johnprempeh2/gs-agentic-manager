@@ -267,26 +267,38 @@ extension View {
     func gsScrollEdgeFade() -> some View { modifier(ScrollEdgeFade()) }
 }
 
-/// The scroll view's own bottom inset says how much sits over it (the
-/// floating tab bar, a composer). On iOS 26 and later this fade replaces the
-/// system's bottom scroll-edge effect, which draws the content again inside
-/// the bar, over any fade.
-private struct ScrollEdgeFade: ViewModifier {
-    @State private var inset: CGFloat = 0
+/// The scroll view's bottom safe area is exactly what sits over it (the
+/// floating tab bar, a bar such as Ask Everest, a composer, the home
+/// indicator); its content insets also count content margins. The fade
+/// ramps in over `GS.Space.xl` above the bars and is solid from their top to
+/// the bottom of the screen, so nothing reads through the glass (APP-53: a
+/// ramp across the whole height left cards half-visible under the bars). On
+/// iOS 26 and later it replaces the system's bottom scroll-edge effect, which
+/// draws the content again inside the bar, over any fade.
+struct ScrollEdgeFade: ViewModifier {
+    @State private var bars: CGFloat = 0
+
+    /// Where the gradient turns solid, from its top: the top of the bars.
+    static func solidFrom(bars: CGFloat, ramp: CGFloat = GS.Space.xl) -> CGFloat {
+        let height = bars + ramp
+        return height > 0 ? ramp / height : 1
+    }
 
     func body(content: Content) -> some View {
         hidingSystemEdge(content)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { _, new in inset = new }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bars = $0 }
             .overlay(alignment: .bottom) {
+                let solid = Self.solidFrom(bars: bars)
                 LinearGradient(
                     stops: [
                         .init(color: GS.background.opacity(0), location: 0),
-                        .init(color: GS.background.opacity(0.85), location: 0.45),
+                        .init(color: GS.background.opacity(0.6), location: solid * 0.5),
+                        .init(color: GS.background, location: solid),
                         .init(color: GS.background, location: 1),
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: inset + GS.Space.xl)
+                .frame(height: bars + GS.Space.xl)
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

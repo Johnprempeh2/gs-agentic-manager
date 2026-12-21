@@ -61,7 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
-        Build(builds: 105...105, date: "2026-12-21", headline: "Cleaner screens, one row of controls",
+        Build(builds: 107...107, date: "2026-12-21", headline: "Nothing shows through the bottom bars",
+              changes: [
+                  "On Today, Messages, Desk, Calendar, Projects and in a chat, what you scroll now fades out just above Ask Everest, the tab bar or the message box, and stays hidden behind them all the way to the bottom of the screen. No card text shows through Ask Everest any more, and nothing is at full brightness around the tab bar.",
+              ], tags: [.today, .chat, .decisions, .accessibility, .fixes]),
+        Build(builds: 105...106, date: "2026-12-21", headline: "Cleaner screens, one row of controls",
               changes: [
                   "Projects has one picker under the title: Projects, Tasks and Updates. The filters sit just below as chips, and search stays at the top of Projects and Tasks.",
                   "A task or project you open no longer shows the picker above its own bar.",
