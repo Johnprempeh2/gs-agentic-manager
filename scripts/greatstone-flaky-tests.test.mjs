@@ -74,6 +74,45 @@ test("Swift Testing: a parameterised test, a display name, and a file named only
   ]);
 });
 
+test("ios/scripts/ci-failing-tests.sh keeps the failures that ios.yml's tail -300 cuts off, and they parse (GRE-9427)", () => {
+  // Like main run 50716779017: the failures come early, then over 300 more lines.
+  const xcodebuildLog = [
+    "◇ Test oneListCallNamesManyChats() started.",
+    "✘ Test oneListCallNamesManyChats() recorded an issue at ChatNamesTests.swift:97:9: Expectation failed: (transport.sent.count → 3) == 2",
+    "✘ Test oneListCallNamesManyChats() failed after 34.661 seconds with 1 issue.",
+    "​􀢄 Test launchSettles() failed after 34.689 seconds with 1 issue.",
+    "/ios/GSAMTests/OldTests.swift:12: error: -[GSAMTests.OldTests testOld] : XCTAssertTrue failed",
+    "Test Case '-[GSAMTests.OldTests testOld]' failed (0.010 seconds).",
+    ...Array.from({ length: 400 }, (_, i) => `✔ Test passing${i}() passed after 0.001 seconds.`),
+    "✘ Test run with 403 tests in 1 suite failed after 35.000 seconds with 2 issues.",
+    "** TEST FAILED **",
+  ].join("\n") + "\n";
+  const dir = mkdtempSync(join(tmpdir(), "ios-failing-tests-"));
+  try {
+    const logPath = join(dir, "xcodebuild.log");
+    writeFileSync(logPath, xcodebuildLog);
+    const tail = spawnSync("bash", ["-c", `grep -E "error:|warning:|Test |passed|failed|\\*\\* " "${logPath}" | tail -300`], { encoding: "utf8" });
+    assert.doesNotMatch(tail.stdout, /oneListCallNamesManyChats|launchSettles|testOld/);
+
+    const script = fileURLToPath(new URL("../ios/scripts/ci-failing-tests.sh", import.meta.url));
+    const res = spawnSync("bash", [script, logPath], { encoding: "utf8" });
+    assert.equal(res.status, 0);
+    const printed = res.stdout.split("\n");
+    for (const line of xcodebuildLog.split("\n").slice(1, 6)) assert.ok(printed.includes(line), `missing: ${line}`);
+    assert.ok(!printed.some((line) => line.startsWith("✔") || line.startsWith("◇")));
+
+    const asLogFailed = res.stdout.split("\n").map((line) => `${IOS_JOB}\tUNKNOWN STEP\t2026-12-21T02:48:00.0Z ${line}`).join("\n");
+    assert.deepEqual(parseFailedTests(asLogFailed), [chatNames, launchSettles]);
+
+    writeFileSync(logPath, "✔ Test passing() passed after 0.001 seconds.\n** TEST SUCCEEDED **\n");
+    const clean = spawnSync("bash", [script, logPath], { encoding: "utf8" });
+    assert.equal(clean.status, 0);
+    assert.match(clean.stdout, /\(no failing-test lines\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resolves a Swift test by the file the log names, or by the one file that declares it", () => {
   const swiftPaths = {
     trackedFiles: ["ios/GSAMTests/ChatNamesTests.swift", "ios/GSAMTests/LaunchGuardTests.swift"],
