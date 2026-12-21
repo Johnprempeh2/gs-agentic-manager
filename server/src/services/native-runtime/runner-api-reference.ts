@@ -91,7 +91,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "GET /api/issues/{}/heartbeat-context": {
     "section": "Issues (Tasks)",
-    "description": "Compact context for heartbeat: issue state, ancestor summaries, comment cursor, and `currentExecutionWorkspace` when one is linked"
+    "description": "Compact context for heartbeat: issue state, ancestor summaries, comment cursor, `projectDeliverables` (up to 10 of the project's newest deliverables, with `key`, `version` and `detailPath`), and `currentExecutionWorkspace` when one is linked"
   },
   "GET /api/issues/{}/diagnostics/blockers": {
     "section": "Issues (Tasks)",

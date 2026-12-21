@@ -50,6 +50,8 @@ const VERSION_UNIQUE_INDEX = "issue_work_products_deliverable_version_uq";
 const SEARCH_TEXT_SOURCE_MAX_BYTES = 5 * 1024 * 1024;
 const SEARCH_TEXT_MAX_LENGTH = 20_000;
 const FACET_SCAN_LIMIT = 2_000;
+/** How far up the parent chain a deliverable looks for a project. */
+const MAX_ANCESTOR_DEPTH = 50;
 const TITLE_MAX_LENGTH = 200;
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 
@@ -626,6 +628,27 @@ export function deliverableService(db: Db, storage?: StorageService) {
         .limit(1)
         .then((rows) => rows[0] ?? null);
       return row ? getDetail(companyId, row.id) : null;
+    },
+
+    /**
+     * The project of the nearest ancestor that has one, starting at `parentId`.
+     * Stays in the company, stops at a cycle, and gives up after a bounded depth.
+     */
+    ancestorProjectId: async (companyId: string, parentId: string | null): Promise<string | null> => {
+      const seen = new Set<string>();
+      let currentId = parentId;
+      while (currentId && !seen.has(currentId) && seen.size < MAX_ANCESTOR_DEPTH) {
+        seen.add(currentId);
+        const row = await db
+          .select({ projectId: issues.projectId, parentId: issues.parentId })
+          .from(issues)
+          .where(and(eq(issues.id, currentId), eq(issues.companyId, companyId)))
+          .then((rows) => rows[0] ?? null);
+        if (!row) return null;
+        if (row.projectId) return row.projectId;
+        currentId = row.parentId;
+      }
+      return null;
     },
 
     /**
