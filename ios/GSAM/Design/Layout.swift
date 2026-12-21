@@ -337,6 +337,9 @@ private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
         } else {
             let row = controls
                 .padding(.horizontal, GS.Space.margin)
+                // On iPad, line the row up with readable-width content below it.
+                .frame(maxWidth: Adaptive.readableWidth)
+                .frame(maxWidth: .infinity)
                 .padding(.top, GS.Space.xs)
                 .padding(.bottom, GS.Space.s)
             #if compiler(>=6.2)
