@@ -48,6 +48,7 @@ COPY packages/plugins/plugin-llm-wiki/package.json packages/plugins/plugin-llm-w
 COPY packages/plugins/plugin-workspace-diff/package.json packages/plugins/plugin-workspace-diff/
 COPY patches/ patches/
 COPY scripts/link-plugin-dev-sdk.mjs scripts/
+COPY scripts/git-hooks/postinstall.mjs scripts/git-hooks/
 
 RUN pnpm install --frozen-lockfile
 
