@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 103...103, date: "2026-12-21", headline: "Every project chip shows its count",
+              changes: [
+                  "On Desk\u{2019}s Deliverables, every chip now shows how many deliverables it has before you open it, Not in a project included.",
+                  "Not in a project asks the server for exactly those deliverables, so none are missed however many you have, and Load more works there too.",
+                  "With a server that hasn\u{2019}t been updated yet, the chips work as before.",
+              ], tags: [.decisions, .workspace, .speed]),
         Build(builds: 102...102, date: "2026-12-21", headline: "Connectors show their logos",
               changes: [
                   "Add a connector, the Connect sheet, Connectors and each connector\u{2019}s page now show the brand\u{2019}s logo, the same one as the website, by day and at night.",

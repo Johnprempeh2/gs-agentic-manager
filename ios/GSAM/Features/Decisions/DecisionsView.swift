@@ -79,9 +79,9 @@ struct DecisionsView: View {
             .task { await desk.loadProjects() }
             .task(id: segment == .deliverables ? selection : nil) {
                 guard segment == .deliverables else { return }
-                async let shown: Void = desk.showDeliverables(selection)
-                async let loose: Void = desk.loadUnlinked()
-                _ = await (shown, loose)
+                // In turn: the first load says whether the scan is needed.
+                await desk.showDeliverables(selection)
+                await desk.loadUnlinked()
             }
             .fullScreenCover(item: $reviewingDeliverable) { target in
                 ReviewView(model: ReviewModel(company: target.company, deliverable: target.item, session: session, onSessionEnded: model.onSessionEnded)) { message in
@@ -109,10 +109,12 @@ struct DecisionsView: View {
                     DemoDesk.opensAddToProject = false
                     segment = .deliverables
                     await desk.loadProjects()
+                    await desk.showDeliverables(DeskFilter.none)
                     await desk.loadUnlinked()
                     desk.select(DeskFilter.none)
                     try? await Task.sleep(for: .seconds(1))
-                    addingToProject = desk.unlinked.first
+                    addingToProject = desk.serverCountsUnfiled == true
+                        ? desk.deliverables.all.first { $0.item.project == nil } : desk.unlinked.first
                 }
                 #endif
                 await model.loadIfStale()
@@ -173,9 +175,8 @@ struct DecisionsView: View {
             if segment == .decisions {
                 await model.load()
             } else {
-                async let loose: Void = desk.loadUnlinked(force: true)
                 await desk.showDeliverables(selection, force: true)
-                await loose
+                await desk.loadUnlinked(force: true)
             }
             await projects
         }
@@ -213,9 +214,10 @@ struct DecisionsView: View {
     private var chips: [DeskFilter.Chip] {
         if segment == .deliverables {
             let facets = desk.deliverables.facetProjects
-            guard DeskFilter.showsDeliverableChips(facets: facets, unlinked: desk.unlinked.count) else { return [] }
+            let unlinked = desk.unlinkedCount
+            guard DeskFilter.showsDeliverableChips(facets: facets, unlinked: unlinked) else { return [] }
             return DeskFilter.deliverableChips(facets: facets, starred: desk.starred, projects: desk.projects,
-                                               totals: desk.totals, unlinked: desk.unlinked.count)
+                                               totals: desk.chipTotals, unlinked: unlinked)
         }
         let items = segmentProjects
         guard DeskFilter.showsChips(items) else { return [] }
@@ -236,10 +238,11 @@ struct DecisionsView: View {
     }
 
     /// The server filters by project; this also drops rows left from the
-    /// last chip while the new one loads. Not in a project lists the unlinked.
+    /// last chip while the new one loads. On an older server Not in a
+    /// project lists the scanned unlinked ones.
     private var shownDeliverables: [WSLink<WSDeliverable>] {
         let selection = selection
-        if selection == DeskFilter.none { return desk.unlinked }
+        if selection == DeskFilter.none, desk.serverCountsUnfiled != true { return desk.unlinked }
         return desk.deliverables.all.filter { DeskFilter.keeps($0.item.deskProject(desk.projects), selection: selection) }
     }
 
@@ -301,7 +304,7 @@ struct DecisionsView: View {
 
     private var deliverablesList: some View {
         Group {
-            if selection == DeskFilter.none, !desk.unlinked.isEmpty {
+            if selection == DeskFilter.none, !shownDeliverables.isEmpty {
                 Text("These aren\u{2019}t in any project yet. Add each to the project it was made for.")
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
@@ -321,7 +324,7 @@ struct DecisionsView: View {
                     }
                 }
             }
-            if selection != DeskFilter.none {
+            if selection != DeskFilter.none || desk.serverCountsUnfiled == true {
                 DeliverablesMoreRow(feed: desk.deliverables)
             }
         }
