@@ -75,7 +75,8 @@ enum DemoSettings {
     ]
 
     private static var connectors: [String] {
-        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared",\#($0.json)}"# }
+        // The gallery slug is how each finds its logo; Microsoft 365 has none bundled, so it shows initials.
+        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"},\#($0.json)}"# }
     }
 
     private static func connector(_ id: String) -> String? {
@@ -94,6 +95,12 @@ enum DemoSettings {
       {"slug":"netlify","name":"Netlify","description":"Deploy and manage sites.","categories":["developer"],
        "methods":[{"key":"pat","label":"Personal access token","auth":"api_key","transport":"remote_mcp","whenToUse":"A token from Netlify's user settings.",
          "credentialFields":[{"key":"token","label":"Access token","type":"password","required":true,"secret":true}]}]},
+      {"slug":"slack","name":"Slack","description":"Read and post in channels.","categories":["communication"],"featured":true,
+       "methods":[{"key":"oauth","auth":"oauth","transport":"remote_mcp","whenToUse":"Sign in with your Slack workspace."}]},
+      {"slug":"github","name":"GitHub","description":"Repositories, issues and pull requests.","categories":["developer"],
+       "methods":[{"key":"oauth","auth":"oauth","transport":"remote_mcp","whenToUse":"Sign in with GitHub."}]},
+      {"slug":"google-drive","name":"Google Drive","description":"Find, read and share files.","categories":["productivity","content"],
+       "methods":[{"key":"oauth","label":"Sign in with Google","auth":"oauth","transport":"remote_mcp","whenToUse":"Best for most teams."}]},
       {"slug":"hubspot","name":"HubSpot","description":"Contacts, deals and campaigns.","categories":["crm"],
        "methods":[{"key":"oauth","auth":"oauth","transport":"remote_mcp","whenToUse":"Sign in with HubSpot."}]},
       {"slug":"linear","name":"Linear","description":"Issues and projects.","categories":["developer","productivity"],

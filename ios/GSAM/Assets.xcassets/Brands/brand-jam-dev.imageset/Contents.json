@@ -1,0 +1,25 @@
+{
+  "images": [
+    {
+      "filename": "jam-dev.svg",
+      "idiom": "universal"
+    },
+    {
+      "filename": "jam-dev-dark.svg",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true
+  }
+}

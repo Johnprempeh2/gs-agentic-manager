@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 102...102, date: "2026-12-21", headline: "Connectors show their logos",
+              changes: [
+                  "Add a connector, the Connect sheet, Connectors and each connector\u{2019}s page now show the brand\u{2019}s logo, the same one as the website, by day and at night.",
+                  "The logos are built in, so they show straight away and offline. An app without one keeps its initials.",
+              ], tags: [.settings]),
         Build(builds: 101...101, date: "2026-12-20", headline: "Every project shows what it has made",
               changes: [
                   "A project now lists all its deliverables, finished work included, with the total. See all opens the full list, with search and Load more.",
