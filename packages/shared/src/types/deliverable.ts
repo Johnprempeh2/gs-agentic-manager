@@ -120,10 +120,18 @@ export interface DeliverableDetail extends Deliverable {
   versions: DeliverableVersion[];
 }
 
+/** A project in the filter list, with how many deliverables match the other filters. */
+export interface DeliverableProjectFacet extends DeliverableProjectSummary {
+  /** Deliverables in this project under the request's other filters (the project filter is ignored). */
+  count: number;
+}
+
 export interface DeliverableFacets {
   brands: string[];
   agents: DeliverableAgentSummary[];
-  projects: DeliverableProjectSummary[];
+  projects: DeliverableProjectFacet[];
+  /** Deliverables in no project under the request's other filters (the project filter is ignored). */
+  unfiledCount: number;
 }
 
 export interface DeliverablesResponse {

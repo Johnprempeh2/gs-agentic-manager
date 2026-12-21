@@ -270,7 +270,8 @@ describeEmbeddedPostgres("deliverables", () => {
     expect(result.facets).toEqual({
       brands: ["Acme", "Greatstone"],
       agents: [{ id: agentId, name: "Everest" }, { id: secondAgentId, name: "Summit" }],
-      projects: [{ id: projectId, name: "Board" }],
+      projects: [{ id: projectId, name: "Board", count: 1 }],
+      unfiledCount: 1,
     });
   });
 

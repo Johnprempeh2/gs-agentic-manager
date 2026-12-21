@@ -133,7 +133,8 @@ const optionalDate = z
 export const deliverablesQuerySchema = z.object({
   q: z.string().trim().max(DELIVERABLES_MAX_QUERY_LENGTH).optional(),
   kind: deliverableKindSchema.optional(),
-  projectId: z.string().guid().optional(),
+  /** A project id, or "none" for deliverables in no project. */
+  projectId: z.union([z.literal("none"), z.string().guid()]).optional(),
   agentId: z.string().guid().optional(),
   brand: z.string().trim().min(1).max(80).optional(),
   confidentiality: deliverableConfidentialitySchema.optional(),
