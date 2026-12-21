@@ -2,7 +2,7 @@
 // Flaky test report (GRE-7928, register row 460): which tests failed Fork CI on
 // main and then passed on a later run with no change to their test file.
 //
-//   node scripts/greatstone-flaky-tests.mjs [--days 7] [--json] [--repo owner/name] [--branch main]
+//   node scripts/greatstone-flaky-tests.mjs [--days 7] [--json] [--repo owner/name] [--branch main] [--no-ios]
 //
 // It reads the last N days of Fork CI runs on the branch with `gh`, takes the
 // failed test names from each failed run (and each failed earlier attempt of a
@@ -14,6 +14,11 @@
 // When `git diff` between the failing and the passing commit does not touch
 // the test file, the test is listed: it flipped with no change to it. When the
 // test file changed, the failure counts as fixed and is not listed.
+//
+// The iOS workflow (ios.yml) is read the same way and reported after Fork CI,
+// in the same format, from its Swift Testing "✘ Test name() ..." lines
+// (GRE-9419, register row 838). Its runs are compared only with each other.
+// --no-ios leaves it out.
 //
 // Each `gh` read is tried twice. A run whose log still cannot be read gets a
 // warning on stderr and is listed under "Could not read" (`unread` in --json);
@@ -27,6 +32,7 @@ import { pathToFileURL } from "node:url";
 
 export const REPO = process.env.GS_FLAKY_REPO || "Johnprempeh2/gs-agentic-manager";
 export const WORKFLOW_FILE = "fork-ci.yml";
+export const IOS_WORKFLOW_FILE = "ios.yml";
 const MAX_BUFFER = 1024 * 1024 * 1024;
 
 // `gh run view --log-failed` lines are "<job>\t<step>\t<timestamp> <text>".
@@ -39,8 +45,19 @@ const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
 const VITEST_FAIL = /^\s*FAIL\s+(?:(@?[\w.-]+(?:\/[\w.-]+)?)\s+)?(\S+\.(?:test|spec)\.[cm]?[jt]sx?)(?:\s+\[[^\]]*\])?(?:\s+>\s+(.+?))?\s*$/;
 // Playwright:  "  1) [chromium] › tests/e2e/a.spec.ts:12:3 › suite › test"
 const PLAYWRIGHT_FAIL = /^\s*\d+\)\s+\[[^\]]+\]\s+›\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+\s+›\s+(.+?)\s*$/;
+// Swift Testing (iOS workflow, GRE-9419):
+//              "✘ Test oneListCallNamesManyChats() recorded an issue at ChatNamesTests.swift:97:9: ..."
+//              "✘ Test launchSettles() failed after 34.689 seconds with 1 issue."
+// Only the "recorded an issue" line names the file, and only by its base name.
+// "✘ Test run with 743 tests in 107 suites failed" is the whole run, not a test.
+const SWIFT_FAIL = /^[\u200b\s]*[✘\u{100884}]\s+Test\s+(.+?)(?:\s+with\s+\d+\s+test\s+cases?)?\s+(?:recorded an issue(?:\s+at\s+([^\s:]+\.swift):\d+(?::\d+)?)?|failed\b)/u;
+const SWIFT_RUN_TOTAL = /^run with \d+ tests?\b/;
 
-/** Failed tests named in one `gh run view --log-failed` text: [{ job, pkg, file, name }]. */
+/**
+ * Failed tests named in one `gh run view --log-failed` text: [{ job, pkg, file, name }].
+ * A Swift test also has `swift: true`; its `file` is the base name from the
+ * "recorded an issue at" line, or null when the log does not say.
+ */
 export function parseFailedTests(logText) {
   const seen = new Map();
   for (const raw of String(logText).split("\n")) {
@@ -49,21 +66,29 @@ export function parseFailedTests(logText) {
     const text = (parts.length >= 3 ? parts.slice(2).join("\t") : raw).replace(ANSI, "").replace(/^﻿/, "").replace(TIMESTAMP, "");
     let found = null;
     const vitest = VITEST_FAIL.exec(text);
+    const swift = vitest ? null : SWIFT_FAIL.exec(text);
     if (vitest) {
       const pkg = vitest[1] && !/\.(?:test|spec)\./.test(vitest[1]) ? vitest[1] : null;
       found = { job, pkg, file: vitest[2], name: vitest[3] ?? "(whole file)" };
+    } else if (swift) {
+      if (SWIFT_RUN_TOTAL.test(swift[1])) continue;
+      found = { job, pkg: null, file: swift[2] ?? null, name: swift[1], swift: true };
     } else {
       const pw = PLAYWRIGHT_FAIL.exec(text);
       if (pw) found = { job, pkg: null, file: pw[1], name: pw[2].replace(/\s+›\s+/g, " > ") };
     }
     if (!found) continue;
     const key = testKey(found);
-    if (!seen.has(key)) seen.set(key, found);
+    const had = seen.get(key);
+    if (!had) seen.set(key, found);
+    else if (found.swift && !had.file && found.file) had.file = found.file;
   }
   return [...seen.values()];
 }
 
 export function testKey(t) {
+  // A Swift test is known by its job and name: the file is not always in the log.
+  if (t.swift) return `swift|${t.job}|${t.name}`;
   return `${t.pkg ?? ""}|${t.file}|${t.name}`;
 }
 
@@ -71,8 +96,17 @@ export function testKey(t) {
  * A repo path for a test file as vitest printed it (relative to its package).
  *   packageDirs  { "@greatstone/server": "server", ... }
  *   trackedFiles every `git ls-files` path, for tests printed with no package
+ *   swiftFilesDeclaring (name) => tracked .swift paths that declare the test,
+ *                for a Swift test whose log line gave no file
  */
-export function resolveTestPath(test, { packageDirs = {}, trackedFiles = [] } = {}) {
+export function resolveTestPath(test, { packageDirs = {}, trackedFiles = [], swiftFilesDeclaring = () => [] } = {}) {
+  if (test.swift) {
+    const matches = test.file
+      ? trackedFiles.filter((f) => f === test.file || f.endsWith(`/${test.file}`))
+      : swiftFilesDeclaring(test.name);
+    if (matches.length === 1) return matches[0];
+    return test.file ?? "(no .swift file named in the log)";
+  }
   const dir = test.pkg ? packageDirs[test.pkg] : undefined;
   if (dir !== undefined) return dir ? `${dir}/${test.file}` : test.file;
   const matches = trackedFiles.filter((f) => f === test.file || f.endsWith(`/${test.file}`));
@@ -149,9 +183,9 @@ export function findFlips({ runs, changedFiles, resolvePath = (t) => t.file }) {
 
 const runLabel = (r) => (r.attempt > 1 ? `${r.id} (attempt ${r.attempt})` : String(r.id));
 
-export function formatReport(report, { days, branch, runCount, failedCount }) {
+export function formatReport(report, { days, branch, runCount, failedCount, label = "Fork CI" }) {
   const lines = [];
-  lines.push(`Fork CI on ${branch}, last ${days} days: ${runCount} runs, ${failedCount} failed.`);
+  lines.push(`${label} on ${branch}, last ${days} days: ${runCount} runs, ${failedCount} failed.`);
   if (!report.flips.length) {
     lines.push("No test failed and then passed with no change to its test file.");
   } else {
@@ -185,7 +219,7 @@ export function formatReport(report, { days, branch, runCount, failedCount }) {
 }
 
 export function parseArgs(argv) {
-  const opts = { days: 7, json: false, repo: REPO, branch: "main", workflow: WORKFLOW_FILE };
+  const opts = { days: 7, json: false, repo: REPO, branch: "main", workflow: WORKFLOW_FILE, ios: true };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -199,6 +233,7 @@ export function parseArgs(argv) {
     else if (arg === "--repo") opts.repo = value();
     else if (arg === "--branch") opts.branch = value();
     else if (arg === "--workflow") opts.workflow = value();
+    else if (arg === "--no-ios") opts.ios = false;
     else if (arg === "-h" || arg === "--help") opts.help = true;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -321,7 +356,18 @@ function workspacePaths() {
       // not valid JSON or not in HEAD: skip
     }
   }
-  return { packageDirs, trackedFiles };
+  return { packageDirs, trackedFiles, swiftFilesDeclaring };
+}
+
+/** Tracked .swift files that declare a Swift test: `func name(` or `@Test("display name"`. */
+function swiftFilesDeclaring(name) {
+  const display = /^"(.*)"$/.exec(name);
+  const pattern = display ? `@Test("${display[1]}"` : `func ${name.replace(/\(.*$/, "")}(`;
+  try {
+    return run("git", ["grep", "-l", "-F", pattern, "--", "*.swift"]).split("\n").filter(Boolean);
+  } catch {
+    return []; // git grep exits 1 when nothing matches
+  }
 }
 
 function main() {
@@ -333,7 +379,7 @@ function main() {
     process.exit(2);
   }
   if (opts.help) {
-    process.stdout.write("node scripts/greatstone-flaky-tests.mjs [--days 7] [--json] [--repo owner/name] [--branch main]\n");
+    process.stdout.write("node scripts/greatstone-flaky-tests.mjs [--days 7] [--json] [--repo owner/name] [--branch main] [--no-ios]\n");
     return;
   }
   const gh = ghWithRetry((args) => run("gh", args), { retryDelayMs: Number(process.env.GS_FLAKY_RETRY_MS ?? 2000) });
@@ -349,12 +395,33 @@ function main() {
     process.exit(1);
   }
   const paths = workspacePaths();
-  const report = findFlips({ runs, changedFiles: changedFilesFor(opts.repo, gh), resolvePath: (t) => resolveTestPath(t, paths) });
-  const meta = { days: opts.days, branch: opts.branch, runCount: runs.length, failedCount: runs.filter((r) => r.conclusion === "failure").length };
+  const changedFiles = changedFilesFor(opts.repo, gh);
+  const reportFor = (list) => ({
+    meta: { days: opts.days, branch: opts.branch, runCount: list.length, failedCount: list.filter((r) => r.conclusion === "failure").length },
+    report: findFlips({ runs: list, changedFiles, resolvePath: (t) => resolveTestPath(t, paths) }),
+  });
+  const forkCi = reportFor(runs);
+  // iOS runs are only compared with iOS runs: a passing Fork CI run says
+  // nothing about a Swift test. A failed iOS list is a warning, not an exit.
+  let ios = null;
+  if (opts.ios) {
+    try {
+      ios = reportFor(loadRuns({ ...opts, workflow: IOS_WORKFLOW_FILE }, {
+        gh,
+        warn: (message) => process.stderr.write(`warning: ${message}\n`),
+      }));
+    } catch (error) {
+      process.stderr.write(`warning: could not list iOS runs (gh failed twice): ${firstLine(error)}\n`);
+    }
+  }
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ ...meta, repo: opts.repo, workflow: opts.workflow, ...report }, null, 2)}\n`);
+    const out = { ...forkCi.meta, repo: opts.repo, workflow: opts.workflow, ...forkCi.report };
+    if (ios) out.ios = { ...ios.meta, workflow: IOS_WORKFLOW_FILE, ...ios.report };
+    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   } else {
-    process.stdout.write(`${formatReport(report, meta)}\n`);
+    process.stdout.write(`${formatReport(forkCi.report, forkCi.meta)}\n`);
+    if (ios) process.stdout.write(`\n${formatReport(ios.report, { ...ios.meta, label: "iOS" })}\n`);
+    else if (opts.ios) process.stdout.write("\niOS: could not list runs (see warning).\n");
   }
 }
 

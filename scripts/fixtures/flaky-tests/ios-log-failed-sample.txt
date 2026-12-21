@@ -1,0 +1,24 @@
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:15:03.8751590Z ^[[36;1mgrep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300^[[0m
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5125180Z ✔ Suite CreateTests passed after 34.743 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5164040Z ✔ Suite LockScreenTests passed after 34.743 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5164650Z ​✔ Suite QuestionAnswerTests passed after 34.743 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5165320Z ✔ Test deletingWhenEmptyIsFine() passed after 2.883 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5205590Z ◇ Test coldLaunchIsLockedWhenOn() started.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5206220Z ✘ Test launchSettles() failed after 34.689 seconds with 1 issue.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5206920Z ​✔ Suite SiriIntentTests passed after 49.480 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5268450Z ✔ Test realVoiceNotesStillPlayEvenWhenTheDownloadIsSlow(ext:format:) with 3 test cases passed after 34.689 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5269220Z ✔ Suite BriefingSpeechTests passed after 49.478 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5269850Z ✔ Suite SiriBriefTests passed after 49.399 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5270400Z ◇ Test theTokenStaysOnThisDevice() started.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5271250Z ✔ Test asksTheLeadAndReadsTheReplyThatCameAfterTheQuestion() passed after 34.717 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5271970Z ◇ Test homeRequestsStayParallelAndDeduped() started.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5273270Z ✘ Test oneListCallNamesManyChats() recorded an issue at ChatNamesTests.swift:97:9: Expectation failed: (transport.sent.count → 3) == 2
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5274210Z ✘ Test oneListCallNamesManyChats() failed after 34.661 seconds with 1 issue.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5274880Z ✔ Test noReplyInTimeSaysTheAgentIsOnIt() passed after 34.721 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5275590Z ✔ Suite SiriAskTests passed after 49.495 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.5276060Z ✔ Test theTokenStaysOnThisDevice() passed after 0.042 seconds.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.6187530Z ✘ Suite ChatNamesTests failed after 56.746 seconds with 1 issue.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.6278490Z ✘ Suite PerfHarnessTests failed after 124.193 seconds with 1 issue.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.6280140Z ✘ Test run with 743 tests in 107 suites failed after 124.429 seconds with 2 issues.
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.6281040Z Test session results, code coverage, and logs:
+Build and test (iPhone simulator)	UNKNOWN STEP	2026-12-20T16:24:11.6281620Z ** TEST FAILED **

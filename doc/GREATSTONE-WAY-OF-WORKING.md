@@ -354,7 +354,8 @@ Merging does not change the live app. A version goes live in these steps.
    Keystone may also run `node scripts/greatstone-flaky-tests.mjs --days 7`
    (read-only, `--json` for machines, about a minute): it lists each test that
    failed Fork CI on `main` and then passed on a later run with no change to
-   its test file, with the failing run ids. A test on that list is flaky: open
+   its test file, with the failing run ids, then the same for the iOS
+   workflow's Swift tests (GRE-9419). A test on that list is flaky: open
    a fix task for it rather than rerunning until green (GRE-7928). Tag it:
 
    ```sh
