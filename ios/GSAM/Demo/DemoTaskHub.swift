@@ -18,7 +18,7 @@ enum DemoTaskHub {
         case ("GET", "/api/companies/c1/deliverables/wp1"): Data(deliverable.utf8)
         case ("GET", "/api/demo/files/release-notes.md"): Data(notes.utf8)
         case ("GET", "/api/attachments/pdf1/content"): pdf
-        case ("GET", "/api/attachments/html1/content"): Data(html.utf8)
+        case ("GET", "/api/attachments/html2/content"): Data(html.utf8)
         default: nil
         }
     }
@@ -63,7 +63,7 @@ enum DemoTaskHub {
           "createdByAgentId":"ag3","createdByUserId":null,"createdAt":"\(DemoExtra.ago(4_000))"},
          {"id":"img1","contentType":"image/png","byteSize":120400,"originalFilename":"login-page.png","contentPath":"/api/attachments/img1/content",
           "createdByAgentId":"ag2","createdByUserId":null,"createdAt":"\(DemoExtra.ago(3_600))"},
-         {"id":"html1","contentType":"text/html","byteSize":2100,"originalFilename":"changelog.html","contentPath":"/api/attachments/html1/content",
+         {"id":"html2","contentType":"text/html","byteSize":2100,"originalFilename":"changelog.html","contentPath":"/api/attachments/html2/content",
           "createdByAgentId":"ag1","createdByUserId":null,"createdAt":"\(DemoExtra.ago(3_000))"}]
         """
     }

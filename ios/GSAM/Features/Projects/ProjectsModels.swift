@@ -418,20 +418,6 @@ struct UpcomingDeliverable: Equatable, Identifiable, Sendable {
 }
 
 enum ProjectDeliverables {
-    /// The open tasks most likely to bring a deliverable soon: due soonest,
-    /// then in review, then working, then the rest by latest activity.
-    static func sources(_ tasks: [TaskItem], limit: Int = 8) -> [TaskItem] {
-        func stage(_ task: TaskItem) -> Int {
-            if task.due != nil { return 0 }
-            return ["in_review": 1, "in_progress": 2][task.status] ?? 3
-        }
-        return Array(tasks.filter { !$0.isFinished }.sorted { a, b in
-            if stage(a) != stage(b) { return stage(a) < stage(b) }
-            if let da = a.due, let db = b.due, da != db { return da < db }
-            if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }
-            return a.id < b.id
-        }.prefix(limit))
-    }
 
     /// Soonest due task first (no date last), then newest deliverable.
     static func order(_ entries: [UpcomingDeliverable]) -> [UpcomingDeliverable] {

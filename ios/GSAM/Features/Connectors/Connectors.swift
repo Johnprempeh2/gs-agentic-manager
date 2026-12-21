@@ -30,6 +30,31 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     var requiresReauthorization: Bool? = nil
     /// Set while a company pause holds it off; it comes back one by one.
     var pauseSuspendedAt: Date? = nil
+    /// Only `sourceTemplateKey` is read: the gallery slug its logo is found by.
+    var config: Source? = nil
+    var transportConfig: Source? = nil
+
+    /// Never fails the list: anything odd in the config reads as no key.
+    struct Source: Decodable, Hashable, Sendable {
+        var sourceTemplateKey: String?
+
+        private enum Keys: String, CodingKey { case sourceTemplateKey }
+
+        init(sourceTemplateKey: String? = nil) { self.sourceTemplateKey = sourceTemplateKey }
+
+        init(from decoder: Decoder) throws {
+            sourceTemplateKey = try? decoder.container(keyedBy: Keys.self).decode(String.self, forKey: .sourceTemplateKey)
+        }
+    }
+
+    /// The website's `appConnectionSourceSlug`.
+    var brandKey: String? {
+        [config?.sourceTemplateKey, transportConfig?.sourceTemplateKey]
+            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+    }
+
+    var logo: ConnectorLogo { .resolve(name: name, brandKey: brandKey) }
 
     enum State: String, Equatable, Sendable {
         case connected, needsAttention, off
@@ -126,6 +151,8 @@ struct ConnectorInstalls: Decodable, Equatable, Sendable {
 struct ConnectorCatalog: Decodable, Sendable {
     struct App: Decodable, Identifiable, Equatable, Sendable {
         struct Branding: Decodable, Equatable, Sendable {
+            var logoUrl: String? = nil
+            var darkLogoUrl: String? = nil
             var accentColor: String? = nil
             var backgroundColor: String? = nil
         }
@@ -139,11 +166,16 @@ struct ConnectorCatalog: Decodable, Sendable {
         var categories: [String] = []
         var featured: Bool? = nil
         var branding: Branding? = nil
+        /// Older gallery entries put the logo here.
+        var logoUrl: String? = nil
         var methods: [Method] = []
         var availability: Availability? = nil
 
         var id: String { slug }
         var available: Bool { availability?.available ?? true }
+        var logo: ConnectorLogo {
+            .resolve(name: name, brandKey: slug, logoUrl: branding?.logoUrl ?? logoUrl, darkLogoUrl: branding?.darkLogoUrl)
+        }
     }
 
     struct Method: Decodable, Equatable, Sendable {
@@ -221,6 +253,51 @@ extension ConnectorCatalog {
     var categories: [String] {
         Array(Set(apps.flatMap(\.categories))).sorted { (Self.categoryNames[$0] ?? $0) < (Self.categoryNames[$1] ?? $1) }
     }
+}
+
+/// Which picture a connector tile shows, in the website's order (`AppLogo`):
+/// the bundled brand set first, then the gallery's `branding.logoUrl`, then
+/// its top-level `logoUrl`, with `branding.darkLogoUrl` at night. Initials
+/// when there is none, while a remote one loads, or if it fails.
+enum ConnectorLogo: Equatable, Sendable {
+    case bundled(asset: String)
+    case remote(light: String, dark: String?)
+    case initials
+
+    /// `normalizedProviderKey` in ui/src/lib/app-brand-assets.ts.
+    static func key(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "&", with: "and")
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    static func bundledAsset(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let key = key(value)
+        return key.isEmpty ? nil : BrandLogos.assets[key]
+    }
+
+    static func resolve(name: String, brandKey: String? = nil, logoUrl: String? = nil, darkLogoUrl: String? = nil) -> ConnectorLogo {
+        if let asset = bundledAsset(brandKey) ?? bundledAsset(name) { return .bundled(asset: asset) }
+        let light = raster(logoUrl), dark = raster(darkLogoUrl)
+        guard let first = light ?? dark else { return .initials }
+        return .remote(light: first, dark: dark)
+    }
+
+    /// The phone cannot draw a remote SVG; those keep the initials.
+    private static func raster(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
+              let url = URL(string: text), !url.path.lowercased().hasSuffix(".svg"),
+              url.scheme == nil || url.scheme == "https" || url.scheme == "http"
+        else { return nil }
+        return text
+    }
+
+    /// Brands with no dark variant whose mark is too dark to see at night:
+    /// they sit on a white plate in both modes. `ConnectorsTests` checks
+    /// every bundled logo against its plate, so a new one that vanishes fails.
+    static let whitePlate: Set<String> = ["brand-kernel"]
 }
 
 /// What connecting answered: an OAuth sign-in to open, or nothing more.

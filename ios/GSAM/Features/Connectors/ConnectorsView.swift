@@ -88,7 +88,7 @@ struct ConnectorRow: View {
 
     var body: some View {
         GSAdaptiveStack(spacing: 12) {
-            ConnectorTile(name: connector.name)
+            ConnectorTile(name: connector.name, logo: connector.logo)
             VStack(alignment: .leading, spacing: 2) {
                 Text(connector.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                 Text(connector.detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
@@ -102,19 +102,78 @@ struct ConnectorRow: View {
     }
 }
 
-/// The app's initials on a tile in its own colour, like a Home Screen icon.
+/// The brand's logo on a plate, as the website draws it; the app's initials
+/// on a tile in its own colour when there is no logo or it has not loaded.
 struct ConnectorTile: View {
     let name: String
+    var logo: ConnectorLogo = .initials
     var size: CGFloat = 40
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.gsamClient) private var client
+    @State private var loaded: UIImage?
+
+    /// White by day; at night the muted fill, or white for a dark mark.
+    static func plate(white: Bool) -> UIColor {
+        white ? .white : GS.dynamicUI(light: 0xFFFFFF, dark: 0x1E211E)
+    }
+
+    private var remotePath: String? {
+        guard case let .remote(light, dark) = logo else { return nil }
+        return scheme == .dark ? dark ?? light : light
+    }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        Group {
+            switch logo {
+            case let .bundled(asset):
+                mark(Image(asset), white: ConnectorLogo.whitePlate.contains(asset))
+            case .remote:
+                if let loaded { mark(Image(uiImage: loaded), white: false) } else { initials }
+            case .initials:
+                initials
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(GS.border))
+        .accessibilityHidden(true)
+        .task(id: remotePath) {
+            loaded = nil
+            guard let remotePath else { return }
+            loaded = await Self.image(remotePath, client: client)
+        }
+    }
+
+    private func mark(_ image: Image, white: Bool) -> some View {
+        image.resizable().scaledToFit()
+            .padding(size * 0.17)
+            .frame(width: size, height: size)
+            .background(Color(uiColor: Self.plate(white: white)))
+    }
+
+    private var initials: some View {
         Text(String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased())
             .font(.custom(GS.Weight.bold.rawValue, fixedSize: size * 0.36))
             .foregroundStyle(AvatarTint.ink(for: name))
             .frame(width: size, height: size)
-            .background(AvatarTint.fill(for: name), in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).strokeBorder(GS.border))
-            .accessibilityHidden(true)
+            .background(AvatarTint.fill(for: name))
+    }
+
+    /// From this GSAM server with the app's sign-in, or from anywhere else
+    /// over HTTPS with none. Only a picture iOS can decode (not SVG) shows.
+    static func image(_ path: String, client: GSAMClient?) async -> UIImage? {
+        if let client, SameServer.url(path, server: client.baseURL) != nil {
+            return await AvatarCache.shared.image(path: path, client: client)
+        }
+        guard let url = URL(string: path), url.scheme == "https" else { return nil }
+        if let cached = AvatarCache.shared.images.object(forKey: path as NSString) { return cached }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = await UIImage(data: data)?.byPreparingForDisplay()
+        else { return nil }
+        await AvatarCache.shared.keep(image, for: path)
+        return image
     }
 }
 
@@ -134,7 +193,7 @@ struct ConnectorDetailView: View {
         SettingsScroll {
             Group {
                 VStack(spacing: 10) {
-                    ConnectorTile(name: model.connector.name, size: 64)
+                    ConnectorTile(name: model.connector.name, logo: model.connector.logo, size: 64)
                     Text(model.connector.name).font(GS.font(.title3, .bold))
                     Label(model.connector.state.label, systemImage: model.connector.state.symbol)
                         .font(GS.font(.subheadline, .semibold))
@@ -311,10 +370,11 @@ struct ConnectorCatalogView: View {
                 ForEach(apps) { app in
                     Button { connecting = app } label: {
                         HStack(spacing: 12) {
-                            ConnectorTile(name: app.name)
+                            ConnectorTile(name: app.name, logo: app.logo)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                                 Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
+                                    .multilineTextAlignment(.leading)
                             }
                             Spacer()
                             Image(systemName: "plus.circle.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
@@ -376,10 +436,11 @@ struct ConnectSheet: View {
             SettingsScroll {
                 SettingsSection {
                     HStack(spacing: 14) {
-                        ConnectorTile(name: app.name, size: 52)
+                        ConnectorTile(name: app.name, logo: app.logo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.name).font(GS.font(.headline, .bold))
                             Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(3)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                 }

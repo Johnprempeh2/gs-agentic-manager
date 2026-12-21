@@ -61,6 +61,24 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 102...102, date: "2026-12-21", headline: "Connectors show their logos",
+              changes: [
+                  "Add a connector, the Connect sheet, Connectors and each connector\u{2019}s page now show the brand\u{2019}s logo, the same one as the website, by day and at night.",
+                  "The logos are built in, so they show straight away and offline. An app without one keeps its initials.",
+              ], tags: [.settings]),
+        Build(builds: 101...101, date: "2026-12-20", headline: "Every project shows what it has made",
+              changes: [
+                  "A project now lists all its deliverables, finished work included, with the total. See all opens the full list, with search and Load more.",
+                  "Desk\u{2019}s Deliverables has a chip for every project that has made something, pinned projects first, and loads more as you go.",
+                  "A Not in a project chip lists deliverables that aren\u{2019}t linked to a project yet. Add to project puts each in the right one.",
+                  "A web page sent in chat keeps its globe until the page is ready, then fades in, instead of showing an empty box for a few seconds. If the page can\u{2019}t load, the globe stays and a tap still opens it.",
+              ], tags: [.workspace, .decisions, .chat, .fixes], tryIt: .projects),
+        Build(builds: 100...100, date: "2026-12-20", headline: "Easier to read at large text sizes",
+              changes: [
+                  "The Calendar title no longer cuts off to \u{201C}Sun 20 D\u{2026}\u{201D} on a small phone or at large text. It shrinks to fit instead.",
+                  "In Week view at the largest text sizes, event names no longer break in the middle of a word.",
+                  "On Desk\u{2019}s Deliverables at large text, the time sits under the title and the project, agent and stage each get a line, so none is cut short.",
+              ], tags: [.decisions], tryIt: .calendar),
         Build(builds: 99...99, date: "2026-12-20", headline: "Updates stay on the thread you\u{2019}re working on",
               changes: [
                   "When agents work on the sub-tasks of a task, their news now shows on the main task in Updates, with a line such as \u{201C}Updates in 2 sub-tasks\u{201D}, instead of a row of its own at the top.",

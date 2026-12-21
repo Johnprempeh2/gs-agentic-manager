@@ -10,9 +10,8 @@ final class ProjectModel {
     /// Every task of the project, as loaded.
     private(set) var tasks: [TaskItem] = []
     private(set) var sessions: [FocusSession] = []
-    private(set) var deliverables: [UpcomingDeliverable] = []
-    private(set) var deliverablesLoading = true
-    private(set) var deliverablesProblem: String?
+    /// Every deliverable of the project, finished work included, newest first.
+    let deliverables: DeliverablesFeed
     /// This project's cards, through the chat's decision path (Undo, Face ID, sheets).
     private(set) var needsYou: ChatActionsModel?
     private(set) var creating = false
@@ -26,6 +25,7 @@ final class ProjectModel {
         self.link = link
         self.session = session
         self.onSessionEnded = onSessionEnded
+        deliverables = DeliverablesFeed(session: session, companies: [link.company], projectId: link.item.id, onSessionEnded: onSessionEnded)
     }
 
     private var me: String { session.account.userId }
@@ -117,24 +117,11 @@ final class ProjectModel {
         sessions = ProjectFocus.ordered(sessions.map { $0.with(latest: latest[$0.id], me: me) })
     }
 
-    /// The sessions' deliverables (theirs and their sub-tasks') first, then
-    /// the background tasks most likely to bring one. Newest first.
+    /// The project's deliverables from the server's list (finished tasks'
+    /// too), then each session's count from the rows loaded.
     private func loadDeliverables() async {
-        var sources: [TaskItem] = []
-        var seen = Set<String>()
-        for row in sessions { for task in [row.task] + ProjectFocus.descendants(of: row.id, in: tasks) where seen.insert(task.id).inserted { sources.append(task) } }
-        sources += ProjectDeliverables.sources(tasks.filter { !seen.contains($0.id) })
-        // ponytail: 16 tasks at most (3 calls each); a bigger project's oldest work goes uncounted.
-        let result = await ProjectDeliverables.load(Array(sources.prefix(16)), session: session, onSessionEnded: onSessionEnded)
-        deliverables = result.entries.sorted { ($0.item.date ?? .distantPast) > ($1.item.date ?? .distantPast) }
-        deliverablesProblem = result.problem
-        deliverablesLoading = false
-        sessions = sessions.map { row in
-            var row = row
-            let scope = Set([row.id] + ProjectFocus.descendants(of: row.id, in: tasks).map(\.id))
-            row.deliverables = deliverables.filter { scope.contains($0.task.id) }.count
-            return row
-        }
+        await deliverables.load()
+        sessions = ProjectFocus.withDeliverableCounts(sessions, deliverables: deliverables.all.map(\.item), tasks: tasks)
     }
 
     private func loadDecisions() async {
@@ -236,6 +223,9 @@ struct ProjectView: View {
     @State private var link_: AppLink?
     /// A session a link asked for, opened once the project loads.
     @State private var opening: SessionLink?
+    /// A deliverable open on the review screen.
+    @State private var reviewing: WSLink<WSDeliverable>?
+    @State private var showsAllDeliverables = false
     private let pins = TaskPins.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -249,6 +239,7 @@ struct ProjectView: View {
 
     private var project: WSProject { link.item }
     static let backgroundAnchor = "project-background"
+    static let deliverablesAnchor = "project-deliverables"
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -263,6 +254,16 @@ struct ProjectView: View {
         }
         #if DEBUG
         .task {
+            if DemoProjects.opensDeliverables {
+                DemoProjects.opensDeliverables = false
+                try? await Task.sleep(for: .seconds(1))
+                showsAllDeliverables = true
+            }
+            if DemoProjects.scrollsToDeliverables {
+                DemoProjects.scrollsToDeliverables = false
+                try? await Task.sleep(for: .seconds(2))
+                proxy.scrollTo(Self.deliverablesAnchor, anchor: .top)
+            }
             if DemoProjects.opensBackground {
                 DemoProjects.opensBackground = false
                 showsBackground = true
@@ -294,6 +295,14 @@ struct ProjectView: View {
         }
         .navigationDestination(item: $opened) { route in
             FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(isPresented: $showsAllDeliverables) {
+            ProjectDeliverablesView(project: link, session: session, onSessionEnded: onSessionEnded)
+        }
+        .fullScreenCover(item: $reviewing) { target in
+            ReviewView(model: ReviewModel(company: target.company, deliverable: target.item, session: session, onSessionEnded: onSessionEnded)) { _ in
+                Task { await model.deliverables.load() }
+            }
         }
         .chatActions(model.needsYou) { link_ = $0 }
         .appLink($link_, session: session, onSessionEnded: onSessionEnded)
@@ -446,33 +455,80 @@ struct ProjectView: View {
 
     // MARK: Deliverables
 
+    /// How many rows the project shows before See all.
+    static let deliverablesShown = 4
+
+    /// The project's deliverables, finished work's too: the newest few, the
+    /// total, and See all for the rest.
     @ViewBuilder
     private var deliverablesSection: some View {
-        let loaded: Bool = if case .loaded = model.state { true } else { false }
-        if !loaded || model.deliverablesLoading {
-            Section {
+        let feed = model.deliverables
+        Section {
+            switch feed.state {
+            case .loading:
                 ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading deliverables")
-            } header: { WSSectionHeader(title: "Deliverables") }
-        } else if !model.deliverables.isEmpty || model.deliverablesProblem != nil {
-            Section {
-                ForEach(model.deliverables.prefix(6)) { entry in
-                    TaskDeliverableButton(
-                        item: entry.item, issueId: entry.task.id, company: link.company, names: model.names,
-                        session: session, onSessionEnded: onSessionEnded,
-                        context: [entry.task.identifier, entry.task.due.map { "due \(WSDay.label(date: $0))" }].compactMap { $0 }.joined(separator: " · ")
-                    )
-                    .wsRow()
-                    .gsTransition(.opacity)
-                }
-                if let problem = model.deliverablesProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+            case let .failed(message):
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Could not load deliverables. \(message)", systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.footnote, .medium))
                         .foregroundStyle(GS.destructive)
-                        .wsRow()
+                    Button("Try again") { Task { await feed.load() } }
+                        .font(GS.font(.subheadline, .semibold))
                 }
-            } header: { WSSectionHeader(title: "Deliverables · \(model.deliverables.count)") }
+                .wsRow()
+            case .loaded:
+                if feed.isOff {
+                    Text("Deliverables are switched off for this company.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .wsRow()
+                } else if feed.all.isEmpty {
+                    Text("No deliverables yet. They appear here when the team finishes work in this project.")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .wsRow()
+                } else {
+                    ForEach(feed.all.prefix(Self.deliverablesShown)) { item in
+                        Button { open(item) } label: { DeskDeliverableRow(deliverable: item.item, project: nil) }
+                            .buttonStyle(.plain)
+                            .disabled(!item.item.canOpen)
+                            .contextMenu { AskAboutButton(AskAbout.deliverable(item)) }
+                            .listRowBackground(GS.background)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .gsTransition(.opacity)
+                    }
+                    if feed.total > Self.deliverablesShown {
+                        Button { showsAllDeliverables = true } label: {
+                            HStack {
+                                Text("See all \(feed.total) deliverables")
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").accessibilityHidden(true)
+                            }
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.primary)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .wsRow()
+                    }
+                }
+            }
+        } header: {
+            WSSectionHeader(title: feed.pages.isEmpty ? "Deliverables" : "Deliverables · \(feed.total)")
+                .id(Self.deliverablesAnchor)
+        }
+    }
+
+    /// A file or a live site opens on the review screen; anything else as its task.
+    private func open(_ target: WSLink<WSDeliverable>) {
+        if target.item.opensOnReview {
+            reviewing = target
+        } else if let task = target.taskLink(client: session.client) {
+            link_ = task
         }
     }
 

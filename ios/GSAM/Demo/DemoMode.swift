@@ -31,13 +31,15 @@ import UserNotifications
 /// `report` opens it on the type picker; `reportagent` on Agent behaviour about Mica;
 /// `reportcustomer` on an app problem from a customer's company, bound for Greatstone by email.
 /// `whatsnew` is Today with "What's new in GSAM" open, as after an update from build 39.
-/// `desk` opens Desk with project chips over the decisions (Innovation Day pinned); `deskdeliverables` opens its Deliverables.
+/// `desk` opens Desk with project chips over the decisions (Innovation Day pinned); `deskdeliverables` opens its Deliverables;
+/// `deskunlinked` opens them on Not in a project with Add to project open.
 /// Add `-GSAM.desk.project.c1 pr1` to open it filtered to Innovation Day.
 /// `triage` opens Desk's decisions one at a time on Mica's question card; `answer` also opens its answers.
 /// `answerlist` opens the same way on a card with a confirmation and suggested tasks: Answer shows the checklist.
 /// `newmessage` is Messages with New message open: people, a new group, and agents.
 /// `taskdetail` opens the release task with its deliverables; `taskedit` also opens Edit task.
 /// `projectslist`, `project` and `taskmap` are Projects: the list, Innovation Day, and its task map on what holds it up (a standalone host).
+/// `projectdeliverables` scrolls Innovation Day to its Deliverables; `projectdeliverablesall` opens their See all list.
 /// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
 /// `focussession` opens the opening-deck session with its thread and two deliverables.
@@ -46,7 +48,7 @@ import UserNotifications
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
-/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `updatelog` the Update log.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `updatelog` the Update log.
 /// `notifications` opens Settings on Notifications.
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
@@ -55,7 +57,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, focusproject, focussession, focustoday, focusnew, voicelong
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -176,11 +178,11 @@ struct DemoMode {
     var tab: HomeView.Tab {
         if let raw = UserDefaults.standard.string(forKey: "GSAMTab"), let tab = HomeView.Tab(rawValue: raw) { return tab }
         return switch screen {
-        case .decisions, .explain, .triage, .answer, .answerlist, .desk, .deskdeliverables, .reviewshots: .needsYou
+        case .decisions, .explain, .triage, .answer, .answerlist, .desk, .deskdeliverables, .deskunlinked, .reviewshots: .needsYou
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .settings, .connectors, .connectorDetail, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
+        case .settings, .connectors, .connectorDetail, .connectorCatalog, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
         case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
@@ -200,14 +202,16 @@ struct DemoMode {
         Self.explainDemo = screen == .explain
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensDeskDeliverables = screen == .deskdeliverables
+        DemoDesk.opensAddToProject = screen == .deskunlinked
         // Desk starts on All unless `-GSAM.desk.project.c1` says otherwise.
         UserDefaults.standard.removeObject(forKey: DeskModel.selectionKey("c1"))
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
-        Self.opensSettings = [.settings, .connectors, .connectorDetail, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .connectorCatalog, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
         Self.settingsPage = switch screen {
         case .connectors: [.connectors]
         case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
+        case .connectorCatalog: [.connectors, .connectorCatalog]
         case .updatelog: [.updateLog]
         case .notifications: [.notifications]
         case .applocksettings: [.security]
@@ -360,7 +364,7 @@ struct DemoTransport: HTTPTransport {
         if let data = DemoReplyStatus.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        if DemoDesk.covers(screen), let data = DemoDesk.response(path: path, method: request.httpMethod ?? "GET") {
+        if DemoDesk.covers(screen), let data = DemoDesk.response(path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if screen == .chatactions, let data = DemoChatActions.response(path: path, method: request.httpMethod ?? "GET") {
