@@ -321,7 +321,7 @@ export function Deliverables() {
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
   const deliverables = useMemo(() => data?.pages.flatMap((page) => page.deliverables) ?? [], [data]);
-  const facets = data?.pages[0]?.facets ?? { brands: [], agents: [], projects: [] };
+  const facets = data?.pages[0]?.facets ?? { brands: [], agents: [], projects: [], unfiledCount: 0 };
   const total = data?.pages[0]?.total ?? 0;
   // One card per document (Ben, 13 Oct): versions registered under another
   // key or on another task fold under their newest entry.
@@ -494,7 +494,10 @@ export function Deliverables() {
             label="Project"
             allLabel="All projects"
             value={projectId}
-            options={facets.projects.map((project) => ({ value: project.id, label: project.name }))}
+            options={[
+              ...facets.projects.map((project) => ({ value: project.id, label: project.name })),
+              { value: "none", label: "Not in a project" },
+            ]}
             onChange={(value) => setParam("projectId", value)}
             testId="deliverable-filter-project"
           />

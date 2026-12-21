@@ -5644,7 +5644,7 @@ registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/deliverables",
   tags: ["issues"],
-  summary: "List the latest version of each deliverable. q searches title, summary, task, agent, project, client and site url; each item carries appUrl (direct link in the app) and url (the live site, for link deliverables)",
+  summary: "List the latest version of each deliverable. q searches title, summary, task, agent, project, client and site url; each item carries appUrl (direct link in the app) and url (the live site, for link deliverables). projectId=none lists deliverables in no project. facets.projects[].count and facets.unfiledCount count matches under the other filters, ignoring projectId",
   request: {
     params: z.object({ companyId: z.string() }),
     query: deliverablesQuerySchema,
