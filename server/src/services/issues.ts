@@ -215,6 +215,7 @@ import {
   type ActivityPublication,
 } from "./activity-log.js";
 import { buildIssueChanges } from "./issue-change-receipt.js";
+import { retryDeadlockVictim } from "./transient-lock-contention.js";
 import { projectSafeChatPublication } from "./chat-publication-projection.js";
 import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-interaction-resolution.js";
 import { listOpenBlockedDependents } from "./issue-blocker-handoff.js";
@@ -8249,7 +8250,7 @@ export function issueService(db: Db) {
         })
         .from(issues)
         .where(eq(issues.id, input.issueId))
-        .for("update")
+        .for("no key update")
         .then((rows) => rows[0] ?? null);
       if (!lockedIssue) {
         return { adopted: null, latest: null };
@@ -8265,10 +8266,10 @@ export function issueService(db: Db) {
 
       await Promise.all([
         tx.execute(
-          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.expectedCheckoutRunId} for update`,
+          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.expectedCheckoutRunId} for no key update`,
         ),
         tx.execute(
-          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.actorRunId} for update`,
+          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.actorRunId} for no key update`,
         ),
       ]);
       const [existingRun, actorRun] = await Promise.all([
@@ -8344,11 +8345,15 @@ export function issueService(db: Db) {
       // Lock the issue before the run, like the terminal-lock clears and stale
       // adoption. Locking the run first deadlocks with a concurrent ownership
       // check that holds this issue and waits for this run.
+      // The checkout paths here lock with FOR NO KEY UPDATE, which still
+      // serializes them with each other and with row updates. FOR UPDATE also
+      // blocks foreign-key checks, so a write that references the run and then
+      // the issue (activity, comments) would deadlock with these locks.
       await tx.execute(
-        sql`select ${issues.id} from ${issues} where ${issues.id} = ${input.issueId} for update`,
+        sql`select ${issues.id} from ${issues} where ${issues.id} = ${input.issueId} for no key update`,
       );
       await tx.execute(
-        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.actorRunId} for update`,
+        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${input.actorRunId} for no key update`,
       );
       const actorRun = await tx
         .select({ status: heartbeatRuns.status })
@@ -8397,7 +8402,7 @@ export function issueService(db: Db) {
   ): Promise<boolean> {
     return db.transaction(async (tx) => {
       await tx.execute(
-        sql`select ${issues.id} from ${issues} where ${issues.id} = ${issueId} for update`,
+        sql`select ${issues.id} from ${issues} where ${issues.id} = ${issueId} for no key update`,
       );
       const issue = await tx
         .select({ executionRunId: issues.executionRunId })
@@ -8407,7 +8412,7 @@ export function issueService(db: Db) {
       if (!issue?.executionRunId) return false;
 
       await tx.execute(
-        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.executionRunId} for update`,
+        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.executionRunId} for no key update`,
       );
       const run = await tx
         .select({ status: heartbeatRuns.status })
@@ -8445,7 +8450,7 @@ export function issueService(db: Db) {
   async function clearCheckoutRunIfTerminal(issueId: string): Promise<boolean> {
     return db.transaction(async (tx) => {
       await tx.execute(
-        sql`select ${issues.id} from ${issues} where ${issues.id} = ${issueId} for update`,
+        sql`select ${issues.id} from ${issues} where ${issues.id} = ${issueId} for no key update`,
       );
       const issue = await tx
         .select({
@@ -8458,7 +8463,7 @@ export function issueService(db: Db) {
       if (!issue?.checkoutRunId) return false;
 
       await tx.execute(
-        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.checkoutRunId} for update`,
+        sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.checkoutRunId} for no key update`,
       );
       const run = await tx
         .select({ status: heartbeatRuns.status })
@@ -8472,7 +8477,7 @@ export function issueService(db: Db) {
         issue.executionRunId !== issue.checkoutRunId
       ) {
         await tx.execute(
-          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.executionRunId} for update`,
+          sql`select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.id} = ${issue.executionRunId} for no key update`,
         );
         const executionRun = await tx
           .select({ status: heartbeatRuns.status })
@@ -12215,8 +12220,23 @@ export function issueService(db: Db) {
         };
       };
 
+      // The update locks the task row and then the actor's run row. Run-side
+      // writers can hold the run row and wait on the task, so PostgreSQL may
+      // pick this transaction as a deadlock victim. It rolled back entirely,
+      // so run it again from the request's own state.
+      const patchBeforeUpdate = { ...patch };
+      const queuedPublicationCount = activityPublications.length;
+      const queuedPostCommitActionCount = queuedPostCommitActions.length;
       const result = await (dbOrTx === db
-        ? db.transaction(runUpdate)
+        ? retryDeadlockVictim((attempt) => {
+          if (attempt > 1) {
+            for (const key of Object.keys(patch)) delete patch[key as keyof typeof patch];
+            Object.assign(patch, patchBeforeUpdate);
+            activityPublications.length = queuedPublicationCount;
+            queuedPostCommitActions.length = queuedPostCommitActionCount;
+          }
+          return db.transaction(runUpdate);
+        })
         : runUpdate(dbOrTx));
       if (dbOrTx === db && !postCommitActivityPublications) {
         for (const publication of ownedActivityPublications)

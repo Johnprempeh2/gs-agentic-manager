@@ -45,3 +45,5 @@ ac02de773 taken b1cb8c7dab PR #22516: 400 for a malformed agentId on company act
 #23407 taken 457962fa1c PR #1442 (GRE-8157): Compose Postgres port on loopback only
 #23722 taken 384e2d3a82 PR #1485 (GRE-8388): refuse implicit board access when macOS netstat fails
 #23931 taken 7e69e93be3 PR #1496 (GRE-8553): keep secrets out of failed credential-submission logs
+# 21 Dec sync (GRE-9450): Upstream-PR line with no taken|partial word (history is not rewritten).
+#25342 partial 579a20ea12 PR #1518 (GRE-8794): saved credentials bound to the connection origin
