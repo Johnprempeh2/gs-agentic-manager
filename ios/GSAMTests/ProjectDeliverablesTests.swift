@@ -36,6 +36,12 @@ import Testing
         return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(total ?? items.count),"nextOffset":\#(next.map(String.init) ?? "null"),"facets":{"brands":[],"agents":[],"projects":[\#(projects)]}}"#
     }
 
+    /// A page from a server with `projectId=none` and facet counts.
+    static func countedPage(_ items: [String], total: Int? = nil, counts: [String: Int] = ["pr1": 4, "pr2": 3], unfiled: Int = 2) -> String {
+        let projects = counts.keys.sorted().map { #"{"id":"\#($0)","name":"Project \#($0)","count":\#(counts[$0]!)}"# }.joined(separator: ",")
+        return #"{"deliverables":[\#(items.joined(separator: ","))],"total":\#(total ?? items.count),"nextOffset":null,"facets":{"brands":[],"agents":[],"projects":[\#(projects)],"unfiledCount":\#(unfiled)}}"#
+    }
+
     func query(_ request: URLRequest) -> [String: String] {
         Dictionary((URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                    uniquingKeysWith: { a, _ in a })
@@ -192,5 +198,65 @@ import Testing
         #expect(!added)
         #expect(desk.unlinked.map(\.id) == ["a"])
         #expect(desk.linkError?.contains("Website") == true)
+    }
+    // MARK: A server with projectId=none and counts
+
+    @Test func theServersCountsLabelEveryChipBeforeItIsOpened() async {
+        transport.on("GET /api/companies/c1/deliverables", json: Self.countedPage([Self.item("d1", task: "t1")], total: 9))
+        let desk = DeskModel(session: session, defaults: .fresh)
+        await desk.showDeliverables(DeskFilter.all)
+        #expect(desk.serverCountsUnfiled == true)
+        #expect(desk.unlinkedCount == 2)
+        #expect(desk.chipTotals == ["": 9, "pr1": 4, "pr2": 3, "none": 2])
+        let chips = DeskFilter.deliverableChips(facets: desk.deliverables.facetProjects, starred: [], projects: [:],
+                                                totals: desk.chipTotals, unlinked: desk.unlinkedCount)
+        #expect(chips.map(\.id) == ["", "pr1", "pr2", "none"])
+        #expect(chips.map(\.count) == [9, 4, 3, 2])
+    }
+
+    @Test func notInAProjectAsksTheServerAndSkipsTheScan() async throws {
+        transport.on("GET /api/companies/c1/deliverables", json: Self.countedPage([Self.item("a", task: "t1", project: nil)], total: 2))
+        let desk = DeskModel(session: session, defaults: .fresh)
+        // Chosen first: All's page finds out what the server can do, then the filter.
+        await desk.showDeliverables(DeskFilter.none)
+        #expect(listRequests.count == 2)
+        #expect(query(listRequests[0])["projectId"] == nil)
+        #expect(query(listRequests[1])["projectId"] == "none")
+        #expect(desk.totals[DeskFilter.none] == 2)
+        // No paging through everything.
+        await desk.loadUnlinked()
+        #expect(listRequests.count == 2)
+        #expect(desk.unlinked.isEmpty)
+    }
+
+    @Test func anOlderServerKeepsTheScanAndNeverSendsNone() async {
+        transport.on("GET /api/companies/c1/deliverables", json: Self.page([Self.item("a", task: "t1"), Self.item("b", task: "t2", project: nil, age: 5)], total: 2))
+        let desk = DeskModel(session: session, defaults: .fresh)
+        await desk.showDeliverables(DeskFilter.none)
+        #expect(desk.serverCountsUnfiled == false)
+        #expect(desk.deliverables.facetCounts == nil)
+        #expect(desk.deliverables.unfiledCount == nil)
+        await desk.loadUnlinked()
+        #expect(!listRequests.contains { query($0)["projectId"] == "none" })
+        #expect(desk.unlinked.map(\.id) == ["b"])
+        #expect(desk.unlinkedCount == 1)
+        // Counts only for what was opened, as before.
+        #expect(desk.chipTotals == ["": 2, "none": 1])
+    }
+
+    @Test func addToProjectReloadsTheServersListAndCounts() async throws {
+        transport.on("GET /api/companies/c1/deliverables",
+                     FakeTransport.Reply(body: Self.countedPage([Self.item("a", task: "t1", project: nil)], total: 1)),
+                     FakeTransport.Reply(body: Self.countedPage([Self.item("a", task: "t1", project: nil)], total: 1)),
+                     FakeTransport.Reply(body: Self.countedPage([], total: 0, counts: ["pr1": 4, "pr2": 4], unfiled: 1)))
+        transport.on("PATCH /api/issues/t1", json: "{}")
+        let desk = DeskModel(session: session, defaults: .fresh)
+        await desk.showDeliverables(DeskFilter.none)
+        let target = try #require(desk.deliverables.all.first)
+        #expect(await desk.addToProject(target, project: DeskProject(id: "pr2", name: "Project pr2")))
+        #expect(query(listRequests.last!)["projectId"] == "none")
+        #expect(desk.deliverables.all.isEmpty)
+        #expect(desk.chipTotals["pr2"] == 4)
+        #expect(desk.unlinkedCount == 1)
     }
 }

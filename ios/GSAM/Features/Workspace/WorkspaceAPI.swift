@@ -297,8 +297,16 @@ struct WSDeliverable: Decodable, Equatable, Hashable, Identifiable, Sendable {
 
 struct WSDeliverablePage: Decodable, Equatable, Sendable {
     struct Facets: Decodable, Equatable, Sendable {
+        struct Project: Decodable, Equatable, Sendable {
+            let id: String
+            let name: String?
+            /// Its deliverables under the other filters; nil from a server before counts.
+            var count: Int? = nil
+        }
         /// Every project with a deliverable in the company, whatever the filter.
-        var projects: [WSDeliverable.NamedRef]?
+        var projects: [Project]?
+        /// Deliverables in no project; nil from a server without `projectId=none`.
+        var unfiledCount: Int? = nil
     }
 
     let deliverables: [WSDeliverable]
