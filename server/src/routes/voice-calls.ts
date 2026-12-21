@@ -26,6 +26,7 @@ import { SentenceChunker, speakable } from "../services/voice-calls/speech.js";
 import { VOICE_CALL_TOOLS, runVoiceTool } from "../services/voice-calls/tools.js";
 import { gsamRequest } from "../services/voice-calls/loopback.js";
 import { applyCorrections, brainTurnText, loadVoiceVocabulary, withCorrection } from "../services/voice-calls/vocabulary.js";
+import { viewerPrincipalUserIds } from "../services/board-identity.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 import {
   acceptMcpMessage,
@@ -240,6 +241,7 @@ export function voiceCallRoutes(db: Db, opts: { serverPort: number; env?: NodeJS
       cleanup: credentials.cleanup,
       companyId,
       userId,
+      viewerUserIds: await viewerPrincipalUserIds(db, companyId, userId),
       agentId: agent.id,
       persona: { agentName: agent.name, agentTitle: agent.title, companyName: company?.name ?? "the company", userName: user?.name?.split(/\s+/)[0] ?? null },
       boardKey: { id: key.id, token: key.token },

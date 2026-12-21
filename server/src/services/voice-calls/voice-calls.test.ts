@@ -84,6 +84,7 @@ describe("settings and prompt", () => {
     expect(prompt).toContain("You are Everest, CEO at Greatstone");
     expect(prompt).toContain("with John");
     expect(prompt).toContain("hand_to_agent");
+    expect(prompt).toMatch(/what they need to decide, what is waiting on them.*call waiting_on_me/);
     expect(prompt).not.toMatch(/[–—]/);
   });
 
@@ -187,6 +188,76 @@ describe("call tools", () => {
     expect(calls).toEqual([]);
     expect((await runVoiceTool("decide_approval", { approvalId, decision: "approve", confirmedByPerson: true }, context)).isError).toBe(false);
     expect(calls).toEqual([`POST /approvals/${approvalId}/approve`]);
+  });
+
+  // GRE-9453: "what do I need to decide" must read cards on tasks, not only approvals.
+  describe("waiting_on_me", () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const task = { kind: "issue", id: "i1", companyId: "c1", identifier: "GRE-483", title: "Register", status: "in_review", href: "/GRE/issues/GRE-483" };
+    function card(id: string, overrides: { status?: string; kind?: string; addresseeUserId?: string | null; resolverUserIds?: string[]; hours?: number } = {}) {
+      return {
+        sourceKind: "issue_thread_interaction",
+        subject: {
+          kind: "interaction", id, companyId: "c1", title: `Six yes or no questions ${id}`, identifier: null,
+          status: overrides.status ?? "pending", href: `/GRE/issues/GRE-483#interaction-${id}`,
+          metadata: { kind: overrides.kind ?? "ask_user_questions", issueId: "i1", createdByAgentId: "a2" },
+        },
+        relatedIssue: task,
+        createdAt: hoursAgo(overrides.hours ?? 1),
+        resolverAudience: { addresseeUserId: overrides.addresseeUserId ?? null, resolverUserIds: overrides.resolverUserIds ?? [] },
+      };
+    }
+    function approval(id: string, overrides: { status?: string; routedTo?: unknown; hours?: number } = {}) {
+      return {
+        sourceKind: "approval",
+        routedTo: overrides.routedTo ?? null,
+        subject: { kind: "approval", id, companyId: "c1", title: "Publish the homepage", identifier: null, status: overrides.status ?? "pending", href: `/GRE/approvals/${id}`, metadata: { requestedByAgentId: "a2" } },
+        relatedIssue: null,
+        createdAt: hoursAgo(overrides.hours ?? 1),
+      };
+    }
+    async function waitingOnMe(items: unknown[]) {
+      const calls: string[] = [];
+      const context = ctx({ "/companies/c1/attention": { items }, "/companies/c1/agents": [{ id: "a2", name: "Everest", title: null, status: "idle" }] }, calls);
+      context.viewerUserIds = ["u1", "local-board"];
+      const result = await runVoiceTool("waiting_on_me", {}, context);
+      expect(result.isError).toBe(false);
+      expect(calls).toContain("GET /companies/c1/attention?all=true");
+      return JSON.parse(result.text) as Array<Record<string, unknown>>;
+    }
+
+    it("lists a pending question card on a task, with approvals, newest first", async () => {
+      const result = await waitingOnMe([approval("ap1", { hours: 5 }), card("q1", { hours: 2 })]);
+      expect(result).toEqual([
+        { kind: "questions", task: "GRE-483", taskTitle: "Register", about: "Six yes or no questions q1", from: "Everest", age: "2 hours", link: "/GRE/issues/GRE-483#interaction-q1" },
+        { kind: "approval", about: "Publish the homepage", from: "Everest", age: "5 hours", approvalId: "ap1", link: "/GRE/approvals/ap1" },
+      ]);
+    });
+
+    it("leaves out answered and withdrawn cards", async () => {
+      const result = await waitingOnMe([card("answered", { status: "answered" }), card("withdrawn", { status: "cancelled" }), approval("done", { status: "approved" })]);
+      expect(result).toEqual([]);
+    });
+
+    it("leaves out cards and approvals for another person", async () => {
+      const result = await waitingOnMe([
+        card("theirs", { addresseeUserId: "u2" }),
+        card("their-resolvers", { resolverUserIds: ["u2"] }),
+        card("agent-to-agent", { kind: "ask_agent" }),
+        approval("routed", { routedTo: { userId: "u2", name: "Ben" } }),
+        card("mine", { addresseeUserId: "u1" }),
+        card("legacy-board", { resolverUserIds: ["local-board"], kind: "request_confirmation" }),
+      ]);
+      expect(result.map((item) => item.link)).toEqual([
+        "/GRE/issues/GRE-483#interaction-mine",
+        "/GRE/issues/GRE-483#interaction-legacy-board",
+      ]);
+      expect(result[1]?.kind).toBe("confirmation");
+    });
+
+    it("is empty when nothing waits", async () => {
+      expect(await waitingOnMe([])).toEqual([]);
+    });
   });
 
   it("reports errors to the model instead of throwing", async () => {
