@@ -3,7 +3,7 @@ import Testing
 @testable import GSAM
 
 @MainActor
-@Suite struct DecisionsTests {
+@Suite(.timeLimit(.minutes(5))) struct DecisionsTests {
     let transport = FakeTransport()
 
     var session: Session {
@@ -129,31 +129,43 @@ import Testing
 
     var posts: Int { transport.sent.filter { $0.httpMethod == "POST" }.count }
 
+    /// GRE-9516: these tests waited out a real 30 ms window, then gave up after
+    /// 15 s of wall clock; a CI runner that stalled every test for about 40 s
+    /// failed the first one on each run. The window is now run out by hand
+    /// and the tests await the window and the send, so no clock decides.
     @Test func aHeldDecisionHidesTheCardAndSendsWhenTheWindowRunsOut() async throws {
         let model = await loadedApprovals()
-        model.holdDelay = .milliseconds(30)
+        let timer = HoldTimer()
+        model.holdTimer = { try await timer.sleep($0) }
         let decision = try #require(model.phoneCards.first)
 
         model.hold(decision.card.actions[0], on: decision)
+        let window = try #require(model.holdTask)
 
         #expect(model.phoneCards.isEmpty)
         #expect(model.held?.decision.id == decision.id)
         #expect(posts == 0)
-        await eventually { posts > 0 }
+        timer.runOut()
+        await window.value
+        await model.sending?.value
         #expect(posts == 1)
         #expect(model.held == nil)
     }
 
     @Test func undoBringsTheCardBackAndSendsNothing() async throws {
         let model = await loadedApprovals()
-        model.holdDelay = .milliseconds(30)
+        let timer = HoldTimer()
+        model.holdTimer = { try await timer.sleep($0) }
         let decision = try #require(model.phoneCards.first)
 
         model.hold(decision.card.actions[0], on: decision)
+        let window = try #require(model.holdTask)
         #expect(model.undo()?.id == decision.id)
-        // Deliberate fixed pause: well past the 30 ms hold, so a send would have gone.
-        try await Task.sleep(for: .milliseconds(300))
+        // The window runs out after the undo: nothing may go.
+        timer.runOut()
+        await window.value
 
+        #expect(model.sending == nil)
         #expect(posts == 0)
         #expect(model.held == nil)
         #expect(model.phoneCards.map(\.id) == [decision.id])
@@ -161,19 +173,25 @@ import Testing
 
     @Test func flushSendsNowAndOnlyOnce() async throws {
         let model = await loadedApprovals(["a", "b"])
-        model.holdDelay = .milliseconds(40)
+        let timer = HoldTimer()
+        model.holdTimer = { try await timer.sleep($0) }
         let first = try #require(model.phoneCards.first)
         let second = try #require(model.phoneCards.last)
 
         model.hold(first.card.actions[0], on: first)
+        let firstWindow = try #require(model.holdTask)
         // A newer hold sends the earlier one at once rather than dropping it.
         model.hold(second.card.actions[0], on: second)
+        let firstSend = try #require(model.sending)
+        let secondWindow = try #require(model.holdTask)
         #expect(model.held?.decision.id == second.id)
         await model.flush()?.value
         #expect(model.flush() == nil)
-        await eventually { posts >= 2 }
-        // Deliberate fixed pause: well past the 40 ms hold, so a third send would have gone.
-        try await Task.sleep(for: .milliseconds(300))
+        await firstSend.value
+        // Both windows run out after their sends: no third send.
+        timer.runOut()
+        await firstWindow.value
+        await secondWindow.value
 
         #expect(posts == 2)
         #expect(model.held == nil)
@@ -186,5 +204,33 @@ import Testing
         let now = try #require(card.why.waitingSince).addingTimeInterval(2 * 3600 + 120)
         #expect(card.waitingLabel(now: now).hasPrefix("Waiting 2"))
         #expect(!card.waitingLabel(now: now).contains("ago"))
+    }
+}
+
+/// The Undo window's timer, run by the test: no window runs out until
+/// `runOut()`, and every one started after it runs out at once.
+final class HoldTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ranOut = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func sleep(_ duration: Duration) async throws {
+        await withCheckedContinuation { continuation in
+            let now = lock.withLock { () -> Bool in
+                if ranOut { return true }
+                waiting.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+
+    func runOut() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            ranOut = true
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in all { continuation.resume() }
     }
 }

@@ -46,7 +46,13 @@ final class DecisionsModel: FreshLoading {
     private var hidden: Set<CompanyDecision.ID> = []
     /// How long Undo stays up before the request goes. Tests shorten it.
     @ObservationIgnored var holdDelay: Duration = .seconds(5)
-    @ObservationIgnored private var holdTask: Task<Void, Never>?
+    /// Waits out `holdDelay`. Tests swap in a timer they run out by hand, so
+    /// a slow runner never decides whether the window ran out (GRE-9516).
+    @ObservationIgnored var holdTimer: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// The Undo window running now; tests await it.
+    @ObservationIgnored private(set) var holdTask: Task<Void, Never>?
+    /// The latest send of a held decision; tests await it.
+    @ObservationIgnored private(set) var sending: Task<Void, Never>?
     @ObservationIgnored private var onHeldDone: (@MainActor (Bool) -> Void)?
     /// The request id of a send that failed, by card, action and typed value,
     /// so trying again posts the same message and the server keeps one.
@@ -136,8 +142,9 @@ final class DecisionsModel: FreshLoading {
         held = Held(decision: decision, action: action)
         onHeldDone = onDone
         let delay = holdDelay
+        let timer = holdTimer
         holdTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await timer(delay)
             guard !Task.isCancelled else { return }
             self?.release()
         }
@@ -173,12 +180,14 @@ final class DecisionsModel: FreshLoading {
         // Its own task, so cancelling the timer never cancels the request;
         // iOS gives it time to finish if the app is leaving the screen.
         let background = UIApplication.shared.beginBackgroundTask(withName: "decision")
-        return Task {
+        let send = Task {
             defer { UIApplication.shared.endBackgroundTask(background) }
             let ok = await run(held.action, on: held.decision)
             hidden.remove(held.decision.id)
             done?(ok)
         }
+        sending = send
+        return send
     }
 
     nonisolated static func ordered(_ rows: [CompanyDecision]) -> [CompanyDecision] {
