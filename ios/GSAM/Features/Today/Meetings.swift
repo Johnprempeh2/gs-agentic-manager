@@ -217,6 +217,8 @@ final class MeetingsModel {
 struct MeetingsCard: View {
     let session: Session
     let agents: AgentsModel
+    /// Opens the Calendar tab.
+    var openCalendar: () -> Void = {}
     @State private var model = MeetingsModel(source: Self.source)
     @AppStorage(MeetingsModel.showKey) private var shows = true
     @State private var prepping: Prep?
@@ -241,8 +243,6 @@ struct MeetingsCard: View {
     var body: some View {
         if shows {
             content
-                .padding(16)
-                .gsGlass(cornerRadius: 22)
                 .task { model.refresh() }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
                 .sheet(item: $prepping) { prep in
@@ -251,49 +251,37 @@ struct MeetingsCard: View {
         }
     }
 
-    @ViewBuilder
+    /// One row on Today's grouped card; the meetings, when there are any, under it.
     private var content: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("NEXT MEETINGS")
-                .font(GS.font(.caption2, .bold))
-                .kerning(1.1)
-                .foregroundStyle(GS.mutedForeground)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: GS.Space.s) {
             switch model.state {
             case .notAsked:
-                Text("See your next meetings here, so \(leadName) can prepare you. Your calendar stays on this device.")
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { Task { await model.ask() } } label: {
-                    Label("Show my meetings", systemImage: "calendar")
-                        .font(GS.font(.subheadline, .semibold))
-                        .frame(minHeight: 44)
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "So \(leadName) can prep you") {
+                    action("Show") { Task { await model.ask() } }
+                        .accessibilityLabel("Show my meetings")
+                        .accessibilityHint("Your calendar stays on this device")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(GS.primary)
-                .foregroundStyle(GS.primaryForeground)
             case .denied:
-                HStack(alignment: .firstTextBaseline) {
-                    Text("GSAM can't see your calendar.")
-                        .font(GS.font(.footnote))
-                        .foregroundStyle(GS.mutedForeground)
-                    Spacer(minLength: 4)
-                    Button("Open Settings") {
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "GSAM can't see your calendar") {
+                    action("Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
-                    .font(GS.font(.footnote, .semibold))
-                    .foregroundStyle(GS.primary)
+                    .accessibilityHint("Opens iOS Settings")
                 }
             case let .loaded(meetings) where meetings.isEmpty:
-                Text("No meetings in the next 24 hours.")
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "None in the next 24 hours") {
+                    action("Calendar", run: openCalendar).accessibilityHint("Opens Calendar")
+                }
             case let .loaded(meetings):
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "Next 24 hours · \(meetings.count)") {
+                    action("Calendar", run: openCalendar).accessibilityHint("Opens Calendar")
+                }
                 ForEach(meetings) { meeting in
                     row(meeting)
                     if meeting.id != meetings.last?.id { Divider().overlay(GS.border) }
                 }
+                .padding(.leading, GS.Size.icon + GS.Space.m)
+                .padding(.bottom, GS.Space.xs)
             }
             if let note {
                 Label(note, systemImage: "checkmark.circle.fill")
@@ -312,6 +300,15 @@ struct MeetingsCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sensoryFeedback(.success, trigger: note) { _, new in new != nil }
+    }
+
+    /// The row's one action, in words.
+    private func action(_ title: String, run: @escaping () -> Void) -> some View {
+        Button(title, action: run)
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primary)
+            .frame(minHeight: GS.Size.control)
+            .buttonStyle(.plain)
     }
 
     private func row(_ meeting: Meeting) -> some View {

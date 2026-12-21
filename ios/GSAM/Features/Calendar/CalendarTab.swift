@@ -47,8 +47,8 @@ struct CalendarTab: View {
                 header
                 if model.permission != .granted {
                     CalendarPermissionCard(permission: model.permission) { Task { await model.ask() } }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
+                        .padding(.horizontal, GS.Space.margin)
+                        .padding(.bottom, GS.Space.s)
                 }
                 content
                     .id(pageKey)
@@ -63,41 +63,28 @@ struct CalendarTab: View {
                     .accessibilityAction(named: Text(pageName(1))) { page(1) }
                     .accessibilityAction(named: Text(pageName(-1))) { page(-1) }
             }
-            .background(GS.background)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Today") { go(to: .now) }
-                        .fontWeight(.semibold)
-                        .disabled(calendar.isDateInToday(model.selected) && model.mode != .month)
-                }
-                ToolbarItem(placement: .principal) {
-                    // The inline title cut to "Sun 20 D…" on a small phone and "Dec 2…" at large text:
-                    // shrink it to fit instead, as one line.
-                    Text(title)
-                        .font(GS.font(.headline, .semibold))
-                        .foregroundStyle(GS.foreground)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
+            .gsScreen(title, trailing: {
+                Button("Today") { go(to: .now) }
+                    .fontWeight(.semibold)
+                    .disabled(calendar.isDateInToday(model.selected) && model.mode != .month)
+                Menu {
+                    Button { newEvent() } label: { Label("New event", systemImage: "plus") }
+                    Button { showsCalendars = true } label: { Label("Calendars", systemImage: "square.stack") }
+                        .accessibilityHint("Choose which calendars show")
                     Toggle(isOn: Binding(get: { model.showsAgentWork }, set: { model.setShowsAgentWork($0) })) {
                         Label("Show my agents' work", systemImage: "cpu")
                     }
-                    .toggleStyle(.button)
                     .disabled(!model.showsGSAM)
                     .accessibilityHint("Adds your agents' tasks and routines, dashed")
+                } label: {
+                    Label("More", systemImage: "ellipsis")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsCalendars = true } label: { Label("Calendars", systemImage: "square.stack") }
-                        .accessibilityHint("Choose which calendars show")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { newEvent() } label: { Label("New event", systemImage: "plus") }
-                }
-            }
+                .accessibilityLabel("Calendar options")
+                .accessibilityHint("New event, calendars, and your agents' work")
+            }, controls: {
+                GSPicker("View", selection: Binding(get: { model.mode }, set: { model.mode = $0 }),
+                         options: CalendarMode.allCases.map { .init($0, $0.label) })
+            })
             .sheet(item: $opened) { entry in
                 CalendarEntrySheet(entry: entry, model: model, session: session, leadName: leadName,
                                    canEdit: model.permission == .granted && !isDemo) { editing = .existing($0) }
@@ -126,7 +113,7 @@ struct CalendarTab: View {
         return lead.agent.name
     }
 
-    /// "Sat 19 Dec", "14 – 20 Dec", "Dec 2026".
+    /// The large title: "Sat 19 Dec", "14 – 20 Dec", "December 2026".
     private var title: String {
         switch model.mode {
         case .day:
@@ -136,8 +123,7 @@ struct CalendarTab: View {
             guard let first = days.first, let last = days.last else { return "" }
             return (first ..< last).formatted(.interval.day().month(.abbreviated))
         case .month, .list:
-            // "Dec 2026": the wide month runs into the toolbar on a small phone.
-            return model.selected.formatted(.dateTime.month(.abbreviated).year())
+            return model.selected.formatted(.dateTime.month(.wide).year())
         }
     }
 
@@ -155,8 +141,7 @@ struct CalendarTab: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(spacing: 10) {
-            ModeSwitcher(mode: model.mode) { mode in withAnimation(reduceMotion ? nil : .snappy) { model.mode = mode } }
+        VStack(spacing: GS.Space.s) {
             if model.mode == .day || model.mode == .list {
                 DateStrip(model: model) { date in go(to: date) }
                     // Seven days in a row cannot hold the accessibility sizes.
@@ -168,9 +153,8 @@ struct CalendarTab: View {
                     .foregroundStyle(GS.mutedForeground)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.horizontal, GS.Space.margin)
+        .padding(.bottom, GS.Space.s)
     }
 
     // MARK: Content
@@ -232,69 +216,6 @@ struct CalendarTab: View {
         let hour = calendar.component(.hour, from: .now) + 1
         let start = calendar.date(bySettingHour: min(hour, 23), minute: 0, second: 0, of: model.selected) ?? model.selected
         editing = .new(start: start)
-    }
-}
-
-// MARK: Mode switcher
-
-/// Day, 3 Day, Week, Month, List as a branded pill bar; a menu when the
-/// text is too large for five in a row.
-private struct ModeSwitcher: View {
-    let mode: CalendarMode
-    let choose: (CalendarMode) -> Void
-    @Namespace private var pill
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            segments
-            menu
-        }
-    }
-
-    private var segments: some View {
-        HStack(spacing: 2) {
-            ForEach(CalendarMode.allCases) { option in
-                let on = option == mode
-                Button { choose(option) } label: {
-                    Text(option.label)
-                        .font(GS.font(.subheadline, .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(on ? GS.primaryForeground : GS.foreground)
-                        .padding(.horizontal, 8)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                        .background {
-                            if on { Capsule().fill(GS.primary).matchedGeometryEffect(id: "selected", in: pill) }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Capsule().fill(GS.card))
-        .overlay(Capsule().strokeBorder(GS.border))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("View")
-    }
-
-    private var menu: some View {
-        Menu {
-            Picker("View", selection: Binding(get: { mode }, set: { choose($0) })) {
-                ForEach(CalendarMode.allCases) { Text($0.label).tag($0) }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Text("View: \(mode.label)")
-                Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
-            }
-            .font(GS.font(.subheadline, .semibold))
-            .foregroundStyle(GS.primaryForeground)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(Capsule().fill(GS.primary))
-        }
     }
 }
 

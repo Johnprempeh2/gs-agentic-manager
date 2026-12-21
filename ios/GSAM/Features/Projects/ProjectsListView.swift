@@ -73,6 +73,7 @@ struct ProjectsListView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .gsScrollEdgeFade()
         .background(GS.background)
         .animation(.snappy, value: model.visible.map(\.id))
         .animation(.snappy, value: model.pinned.map(\.id))
@@ -102,9 +103,9 @@ struct ProjectsListView: View {
 
     @ViewBuilder
     private var content: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: GS.Space.s) {
             SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, GS.Space.margin)
             WSChips(chips: ProjectFilter.allCases.map { filter in
                 WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
             }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
@@ -367,16 +368,20 @@ struct ProjectsNavigator: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @Binding var path: [ProjectRoute]
-    /// The list's large title; the Projects tab shows its segments instead.
+    /// The list's large title; the Projects tab shows its picker instead.
     var title: String? = nil
+    /// The Projects tab's Projects | Tasks | Updates picker, on the list
+    /// column's root only (never the detail column).
+    var picker: ProjectsPicker? = nil
     @State private var tasks: TasksModel
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void, path: Binding<[ProjectRoute]>, title: String? = nil) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void, path: Binding<[ProjectRoute]>, title: String? = nil, picker: ProjectsPicker? = nil) {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _path = path
         self.title = title
+        self.picker = picker
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
@@ -413,7 +418,9 @@ struct ProjectsNavigator: View {
 
     @ViewBuilder
     private func titled(_ list: ProjectsListView) -> some View {
-        if let title {
+        if let picker {
+            list.gsScreen("Projects", controls: { picker })
+        } else if let title {
             list.navigationTitle(title).navigationBarTitleDisplayMode(.large)
         } else {
             list

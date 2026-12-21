@@ -121,6 +121,8 @@ struct ChatView: View {
             AccessibilityNotification.Announcement("New reply").post()
         }
         .scrollPosition($scrollPosition)
+        // Messages fade into the background above the composer, not stop at its edge.
+        .gsScrollEdgeFade()
         .onChange(of: findOpen ? find?.currentId : nil) { _, id in
             guard let id else { return }
             withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }

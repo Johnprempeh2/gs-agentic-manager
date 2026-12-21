@@ -43,6 +43,7 @@ import UserNotifications
 /// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
 /// `focussession` opens the opening-deck session with its thread and two deliverables.
+/// Add `-GSAMTodayClear YES` to Today (or `focustoday`) for no decisions: its hero is then the briefing (or the running session).
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|threeDay|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet,
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
@@ -458,7 +459,9 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
             body = request.httpMethod == "GET" ? Self.taskJSON(path) : "{}"
         } else if path.hasSuffix("/decisions-feed") {
-            body = screen == .triage || screen == .answer ? Self.triageDecisions : blank ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
+            // `-GSAMTodayClear YES`: nothing to decide, so Today's hero is a running session or the briefing.
+            let clear = blank || UserDefaults.standard.bool(forKey: "GSAMTodayClear")
+            body = screen == .triage || screen == .answer ? Self.triageDecisions : clear ? #"{"count":0,"assignableAgents":[],"cards":[]}"# : Self.decisions
         } else if path.hasSuffix("/attention") {
             body = blank ? #"{"totalCount":0,"items":[]}"# : Self.attention
         } else if path.hasSuffix("/blocked-work") {

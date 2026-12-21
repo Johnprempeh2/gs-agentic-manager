@@ -297,15 +297,11 @@ extension View {
     }
 }
 
+/// The Workspace screens' section header: the shared `GSSectionHeader`.
 struct WSSectionHeader: View {
     let title: String
 
-    var body: some View {
-        Text(title)
-            .font(GS.font(.footnote, .bold))
-            .foregroundStyle(GS.mutedForeground)
-            .textCase(nil)
-    }
+    var body: some View { GSSectionHeader(title) }
 }
 
 /// A card for detail screens.

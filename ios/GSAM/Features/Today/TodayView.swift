@@ -57,15 +57,22 @@ struct TodayView: View {
         #endif
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(TodaySection.order, id: \.self) { view(for: $0) }
+                VStack(alignment: .leading, spacing: GS.Space.section) {
+                    ForEach(TodaySection.blocks(TodaySection.order), id: \.self) { block in
+                        if block.count == 1, !TodaySection.grouped.contains(block[0]) {
+                            view(for: block[0])
+                        } else {
+                            grouped(block)
+                        }
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 32)
+                .padding(.horizontal, GS.Space.margin)
+                .padding(.bottom, GS.Space.xxl)
             }
-            .contentMargins(.bottom, 24, for: .scrollContent)
+            .contentMargins(.bottom, GS.Space.xl, for: .scrollContent)
             .gsReadableWidth()
             .scrollIndicators(.hidden)
+            .gsScrollEdgeFade()
             // Ask the lead agent, by the thumb; on this screen only, so it
             // never sits under a chat's own composer. A bar, not a plain
             // inset, so the content under it fades instead of showing through.
@@ -73,10 +80,10 @@ struct TodayView: View {
                 AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
                     .frame(minHeight: 48)
                     .fixedSize(horizontal: false, vertical: true)
-                    .gsGlass(cornerRadius: 24, interactive: true)
-                    .frame(maxWidth: Adaptive.readableWidth - 32)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .gsGlass(cornerRadius: GS.Space.xl, interactive: true)
+                    .frame(maxWidth: Adaptive.readableWidth - 2 * GS.Space.margin)
+                    .padding(.horizontal, GS.Space.margin)
+                    .padding(.bottom, GS.Space.s)
             }
             .background { AuroraBackground() }
             .refreshable {
@@ -217,12 +224,14 @@ struct TodayView: View {
                 FirstRunCard(model: firstRun) { perform($0) }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
-        case .decideNext: decideNext
+        case .hero: heroCard
+        case .decideNext: if hero != .decision { youreClear }
         case .pickUp: pickUpCard
-        case .meetings: MeetingsCard(session: session, agents: agents)
-        case .briefing: BriefingCard(session: session, agents: agents, compact: true)
-        case .team: teamToday
+        case .briefing: if hero != .briefing { BriefingCard(session: session, agents: agents, compact: true) }
+        // In the grouped card; `grouped(_:)` draws them.
+        case .team: teamRow
         case .tasks: yourTasks
+        case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
         case .week: WeekEntryCard { week.isPresented = true }
         // The Get started card asks for alerts itself.
         case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
@@ -232,47 +241,16 @@ struct TodayView: View {
         }
     }
 
-    // MARK: Your team today
+    // MARK: The grouped card
 
-    /// The agents' side of the day in one line, opened in place on a tap.
+    /// Your team, Your tasks and Meetings as rows on one card; the team's
+    /// numbers open under it.
     @ViewBuilder
-    private var teamToday: some View {
-        let summary = TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "person.2")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(GS.primary)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(GS.limeWash))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Your team today")
-                        .font(GS.font(.subheadline, .bold))
-                        .foregroundStyle(GS.foreground)
-                    Text(summary)
-                        .font(GS.font(.footnote))
-                        .foregroundStyle(GS.mutedForeground)
-                        .contentTransition(.numericText())
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(GS.mutedForeground)
-                    .rotationEffect(.degrees(teamOpen ? 180 : 0))
-            }
-            .padding(14)
-            .contentShape(Rectangle())
+    private func grouped(_ block: [TodaySection]) -> some View {
+        GSGroupedCard(dividerInset: GS.Space.l + GS.Size.icon + GS.Space.m) {
+            ForEach(block, id: \.self) { view(for: $0) }
         }
-        .buttonStyle(.plain)
-        .gsGlass(cornerRadius: 20, interactive: true)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Your team today")
-        .accessibilityValue("\(summary), \(teamOpen ? "expanded" : "collapsed")")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint(teamOpen ? "Hides the team's numbers" : "Shows the team's numbers, who is working, and your day")
-        if teamOpen {
+        if block.contains(.team), teamOpen {
             Group {
                 pulse
                 workingNow
@@ -280,6 +258,27 @@ struct TodayView: View {
             }
             .transition(.opacity)
         }
+    }
+
+    /// The agents' side of the day in one line, opened in place on a tap.
+    private var teamRow: some View {
+        let summary = TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
+        } label: {
+            TodayRow(symbol: "person.2", title: "Your team today", detail: summary) {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .rotationEffect(.degrees(teamOpen ? 180 : 0))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your team today")
+        .accessibilityValue("\(summary), \(teamOpen ? "expanded" : "collapsed")")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(teamOpen ? "Hides the team's numbers" : "Shows the team's numbers, who is working, and your day")
     }
 
     /// Everything Today shows, at once. Coming back to Today skips what
@@ -332,8 +331,9 @@ struct TodayView: View {
     /// John's latest open focus sessions; nothing at all when he has none.
     @ViewBuilder
     private var pickUpCard: some View {
-        if let pickUp, !pickUp.shown.isEmpty {
-            PickUpCard(model: pickUp, leadName: leadName, pinned: messages.starredProjects) { row in
+        let heroSession: String? = if case let .session(id) = hero { id } else { nil }
+        if let pickUp, pickUp.shown.contains(where: { $0.id != heroSession }) {
+            PickUpCard(model: pickUp, leadName: leadName, pinned: messages.starredProjects, excluding: heroSession) { row in
                 pickUp.markRead(row.id)
                 openSession(SessionLink(task: row.session.task))
             } newSession: {
@@ -370,36 +370,18 @@ struct TodayView: View {
     private var yourTasks: some View {
         let unread = inbox.unreadRows
         return Button { openTasks(unread.isEmpty ? .tasks : .updates) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(GS.primary)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(GS.limeWash))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Your tasks")
-                        .font(GS.font(.subheadline, .bold))
-                        .foregroundStyle(GS.foreground)
-                    Text(unread.isEmpty
-                         ? "Everything you're part of, and what agents are doing."
-                         : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.title)")
-                        .font(GS.font(.footnote))
-                        .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 4)
+            TodayRow(symbol: "checkmark.circle", title: "Your tasks",
+                     detail: unread.isEmpty
+                        ? "Everything you're part of"
+                        : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.title)") {
                 if tasksBadge > 0 { CountBadge(count: tasksBadge) }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(GS.mutedForeground)
                     .accessibilityHidden(true)
             }
-            .padding(14)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .gsGlass(cornerRadius: 20, interactive: true)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens Tasks")
     }
@@ -504,14 +486,81 @@ struct TodayView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.95)))
     }
 
+    // MARK: Hero
+
+    /// What needs John now, by `TodayHero.pick`.
+    private var hero: TodayHero {
+        TodayHero.pick(decisions: phoneCards.count, sessions: pickUp?.shown.map(\.session) ?? [])
+    }
+
+    /// Today's first card, full width: the top decision, a running focus
+    /// session or the briefing.
+    @ViewBuilder
+    private var heroCard: some View {
+        switch hero {
+        case .decision: decideNext
+        case let .session(id):
+            if let row = pickUp?.all.first(where: { $0.id == id }) { sessionHero(row) }
+        case .briefing: BriefingCard(session: session, agents: agents)
+        }
+    }
+
+    /// A focus session the lead is working on right now.
+    private func sessionHero(_ row: PickUpModel.Row) -> some View {
+        VStack(alignment: .leading, spacing: GS.Space.s) {
+            GSSectionHeader("Focus session", symbol: "sparkles", actionTitle: "New session") { newSession = TypedRequest() }
+            Button {
+                pickUp?.markRead(row.id)
+                openSession(SessionLink(task: row.session.task))
+            } label: {
+                VStack(alignment: .leading, spacing: GS.Space.s) {
+                    HStack(spacing: GS.Space.s) {
+                        Circle().fill(GS.live).frame(width: GS.Space.s, height: GS.Space.s)
+                        Text("\(leadName(row.session.task)) is working")
+                            .font(GS.font(.caption, .bold))
+                            .foregroundStyle(GS.live)
+                        Spacer(minLength: GS.Space.xs)
+                        ProjectChip(project: row.project.item)
+                    }
+                    Text(row.session.task.title)
+                        .font(GS.font(.title3, .bold))
+                        .foregroundStyle(GS.foreground)
+                        .multilineTextAlignment(.leading)
+                    if let preview = row.session.preview {
+                        Text(preview)
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Label("Open session", systemImage: "arrow.right")
+                        .labelStyle(.titleAndIcon)
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(minHeight: GS.Size.control)
+                }
+                .padding(GS.Space.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .gsGlass(cornerRadius: GS.Radius.card, tint: GS.primary.opacity(0.08), interactive: true)
+                .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens the session")
+        }
+    }
+
     // MARK: Decide next
 
+    /// The hero for a decision: the top one in full, the next two as rows.
     @ViewBuilder
     private var decideNext: some View {
         let cards = phoneCards
         if let next = cards.first {
-            section("Decide next", trailing: decisions.count > 1 ? "All \(decisions.count)" : nil) { go(.needsYou) }
-            VStack(alignment: .leading, spacing: 10) {
+          VStack(alignment: .leading, spacing: GS.Space.s) {
+            GSSectionHeader("Decide next", count: decisions.count,
+                            actionTitle: decisions.count > 1 ? "See all" : nil) { go(.needsYou) }
+            VStack(alignment: .leading, spacing: GS.Space.m) {
                 // Same spacing as the card, so nothing moves: one element for VoiceOver.
                 VStack(alignment: .leading, spacing: 10) {
                     // Stacked at the largest sizes so "APPROVAL" is not broken mid-word.
@@ -537,7 +586,7 @@ struct TodayView: View {
                             .foregroundStyle(GS.mutedForeground)
                     }
                     Text(next.card.title)
-                        .font(GS.font(.headline, .bold))
+                        .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                     if let text = next.card.recommendation?.text, !text.isEmpty {
                         Label {
@@ -583,35 +632,47 @@ struct TodayView: View {
                     }
                 }
             }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+            .padding(GS.Space.l)
+            .padding(.leading, GS.Size.accent)
+            // The severity as a leading accent inside the card, as on Desk.
+            .background(alignment: .leading) {
+                Rectangle().fill(GS.severity(next.card.severity)).frame(width: GS.Size.accent)
+            }
+            .background(GS.card)
+            .clipShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
             // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             .onTapGesture { focus = FocusedDecision(id: next.id) }
             .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
             upNext(Array(cards.dropFirst().prefix(2)))
-        } else if case .loaded = decisions.state {
-            HStack(spacing: 12) {
+          }
+        }
+    }
+
+    /// Nothing to decide: one line, and Desk.
+    @ViewBuilder
+    private var youreClear: some View {
+        if case .loaded = decisions.state {
+            HStack(spacing: GS.Space.m) {
                 Image(systemName: "checkmark.seal.fill")
-                    .font(.title2)
                     .foregroundStyle(GS.primary)
                     .symbolEffect(.bounce, value: decided)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("You're clear")
-                        .font(GS.font(.headline, .bold))
-                        .foregroundStyle(GS.foreground)
-                    Text("No agent is waiting on you.")
-                        .font(GS.font(.subheadline))
-                        .foregroundStyle(GS.mutedForeground)
-                }
-                Spacer()
+                    .accessibilityHidden(true)
+                Text("You're clear: nothing to decide.")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                Spacer(minLength: GS.Space.xs)
+                Button("Desk") { go(.needsYou) }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(minHeight: GS.Size.control)
+                    .accessibilityHint("Opens Desk")
             }
-            .padding(16)
-            .gsGlass(cornerRadius: 20)
-            .accessibilityElement(children: .combine)
+            .padding(.horizontal, GS.Space.l)
+            .gsGlass(cornerRadius: GS.Radius.card)
         }
     }
 
@@ -658,18 +719,20 @@ struct TodayView: View {
                                 .foregroundStyle(GS.mutedForeground)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, GS.Space.l)
+                        .padding(.vertical, GS.Space.s)
+                        .frame(minHeight: GS.Size.row)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
                     .accessibilityInputLabels([decision.card.title])
                     .accessibilityHint("Opens the decision")
-                    if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, 52) }
+                    if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, GS.Space.l + 28 + 10) }
                 }
             }
-            .gsGlass(cornerRadius: 18)
+            .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
         }
     }
 
@@ -789,7 +852,7 @@ struct TodayView: View {
     private var workspace: some View {
         VStack(alignment: .leading, spacing: 0) {
             section("Workspace", trailing: nil, action: nil)
-                .padding(.bottom, 22)
+                .padding(.bottom, GS.Space.section)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(WorkspaceDestination.allCases) { destination in
                     NavigationLink(value: TodayRoute.workspace(destination)) {
@@ -805,27 +868,11 @@ struct TodayView: View {
         }
     }
 
+    /// The shared section header, held close to what it heads (the stack's
+    /// gap is a section's).
     private func section(_ title: String, trailing: String?, action: (() -> Void)?) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(GS.font(.title3, .bold))
-                .foregroundStyle(GS.foreground)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            if let trailing, let action {
-                Button(action: action) {
-                    HStack(spacing: 3) {
-                        Text(trailing)
-                        Image(systemName: "chevron.right").font(.caption.weight(.bold))
-                    }
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-            }
-        }
-        .padding(.bottom, -12)
+        GSSectionHeader(title, actionTitle: action == nil ? nil : trailing, action: action)
+            .padding(.bottom, GS.Space.s - GS.Space.section)
     }
 }
 
@@ -846,8 +893,71 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, decideNext, pickUp, meetings, briefing, team, tasks, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, pickUp, briefing, team, tasks, meetings, week, alerts, unread, workspace, spend
     static let order = allCases
+
+    /// Compact rows that share one card when they sit next to each other.
+    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings]
+
+    /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
+    static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {
+        var blocks: [[TodaySection]] = []
+        for section in order {
+            if grouped.contains(section), let last = blocks.last?.last, grouped.contains(last) {
+                blocks[blocks.count - 1].append(section)
+            } else {
+                blocks.append([section])
+            }
+        }
+        return blocks
+    }
+}
+
+/// Today's hero: whatever needs John now. A waiting decision first, then a
+/// focus session the lead is working on, else the briefing.
+enum TodayHero: Equatable {
+    case decision
+    case session(String)
+    case briefing
+
+    static func pick(decisions: Int, sessions: [FocusSession]) -> TodayHero {
+        if decisions > 0 { return .decision }
+        if let running = sessions.first(where: { $0.isWorking && !$0.isDone }) { return .session(running.id) }
+        return .briefing
+    }
+}
+
+/// A compact row on Today's grouped card: an icon, a title, one line, and
+/// what sits at the end.
+struct TodayRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: GS.Space.m) {
+            Image(systemName: symbol)
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(width: GS.Size.icon, height: GS.Size.icon)
+                .background(Circle().fill(GS.limeWash))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(GS.font(.subheadline, .bold))
+                    .foregroundStyle(GS.foreground)
+                Text(detail)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2)
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: GS.Space.xs)
+            trailing
+        }
+        .contentShape(Rectangle())
+    }
 }
 
 /// "Your team today": the agents' day in one line, folded by default.

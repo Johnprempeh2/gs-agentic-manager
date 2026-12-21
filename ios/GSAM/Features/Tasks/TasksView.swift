@@ -9,7 +9,10 @@ struct TasksView: View {
     let onSessionEnded: @MainActor () -> Void
     /// Updates (what was the Inbox tab), as a second segment; nil hides it.
     var inbox: InboxModel? = nil
-    @State var section: TasksSection = .tasks
+    @Binding var section: TasksSection
+    /// The Projects tab's segment: when set, the screen is that tab's root,
+    /// titled Projects, with its Projects | Tasks | Updates picker.
+    var segment: Binding<ProjectsHome.Segment>? = nil
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
@@ -114,30 +117,21 @@ struct TasksView: View {
                 try? await Task.sleep(for: .seconds(5))
                 if !Task.isCancelled { model.lastMove = nil }
             }
-            .background(GS.background)
-            .navigationTitle("Tasks")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { AccountMenu() }
-                if inbox != nil {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Show", selection: $section) {
-                            ForEach(TasksSection.allCases) { Text($0.label).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                    }
-                }
+            .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
                 // New task is the button by the thumb; no second one up here.
-                if section == .tasks { ToolbarItem(placement: .topBarTrailing) {
+                if section == .tasks {
                     layoutMenu
                         #if DEBUG
                         .onAppear {
                             if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
                         }
                         #endif
-                } }
-            }
+                }
+            }, controls: {
+                if let segment, inbox != nil {
+                    ProjectsPicker(segment: segment, section: $section)
+                }
+            })
             .overlay(alignment: .bottomTrailing) {
                 if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
             }
@@ -170,20 +164,16 @@ struct TasksView: View {
     private var rows: some View {
         // Worked out once per render, not once per row.
         let threads = model.threads
-        VStack(spacing: 10) {
+        // Search, then the status filter as chips: one tap, and the
+        // chosen one always in sight (a menu would hide it).
+        VStack(spacing: GS.Space.s) {
             SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
-            Picker("Show", selection: $model.filter) {
-                ForEach(TasksModel.Filter.allCases) { filter in
-                    Text(filter.label).tag(filter)
-                }
-            }
-            .pickerStyle(.segmented)
-            .sensoryFeedback(.selection, trigger: model.filter)
-            .controlSize(.large)
+                .padding(.horizontal, GS.Space.margin)
+            WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
+                    selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
+                .sensoryFeedback(.selection, trigger: model.filter)
         }
-        .listRowBackground(GS.background)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+        .wsHeaderRow()
 
         ForEach(threads.rows) { row in
             NavigationLink(value: row) {
@@ -215,6 +205,7 @@ struct TasksView: View {
         list
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .gsScrollEdgeFade()
             .refreshable { await model.load() }
             .overlay { stateOverlay }
     }
@@ -466,7 +457,7 @@ struct TaskDetailView: View {
             ChatView(
                 model: chat,
                 showsCompany: session.companies.count > 1,
-                header: AnyView(VStack(spacing: 12) {
+                header: AnyView(VStack(spacing: GS.Space.section) {
                     TaskCard(
                         row: current,
                         agents: agents,
@@ -595,7 +586,7 @@ struct TaskCard: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GS.Space.m) {
             Text(row.task.title)
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
@@ -708,11 +699,11 @@ struct TaskCard: View {
                 }
             }
         }
-        .padding(16)
+        .padding(GS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
-        .padding(.top, 8)
+        .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+        .padding(.top, GS.Space.s)
     }
 
     private var chevron: some View {

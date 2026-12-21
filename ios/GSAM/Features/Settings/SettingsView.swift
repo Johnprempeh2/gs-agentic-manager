@@ -107,7 +107,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("GSAM \(Self.version) · by Greatstone")
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
+                        .padding(.top, GS.Space.m)
                 }
             }
             .font(GS.font(.body))
@@ -214,8 +214,8 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(18)
-        .gsGlass(cornerRadius: 26, tint: GS.primary.opacity(0.10))
+        .padding(GS.Space.l)
+        .gsGlass(cornerRadius: GS.Radius.card, tint: GS.primary.opacity(0.10))
     }
 
     // MARK: Groups
@@ -450,7 +450,7 @@ struct SettingsLabel: View {
     var opensOnWeb = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: GS.Space.m) {
             SettingsIcon(symbol: symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
@@ -482,8 +482,10 @@ struct SettingsLabel: View {
 
 /// An iOS Settings style tile in the brand colours.
 struct SettingsIcon: View {
+    /// The tile's usual side; rows' dividers start past it.
+    static let size: CGFloat = 30
     let symbol: String
-    var size: CGFloat = 30
+    var size: CGFloat = SettingsIcon.size
 
     var body: some View {
         Image(systemName: symbol)
@@ -559,13 +561,13 @@ struct SettingsScroll<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) { content }
-                .padding(.horizontal, 16)
+            LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
+                .padding(.horizontal, GS.Space.margin)
                 // iPad: a readable column (the chat's 712pt), centred; a phone is narrower.
                 .frame(maxWidth: ChatLayout.columnWidth)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
+                .padding(.top, GS.Space.s)
+                .padding(.bottom, GS.Space.xxl)
         }
         .scrollDismissesKeyboard(.interactively)
         .background { AuroraBackground().ignoresSafeArea() }
@@ -588,28 +590,30 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
     var body: some View {
         Group(subviews: content) { rows in
             if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                // The shared section header's look, lined up with the rows' text.
+                VStack(alignment: .leading, spacing: GS.Space.s) {
                     header
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
-                        .padding(.horizontal, 8)
+                        .textCase(nil)
+                        .padding(.horizontal, GS.Space.l)
                         .accessibilityAddTraits(.isHeader)
                     VStack(spacing: 0) {
                         ForEach(rows.indices, id: \.self) { index in
                             rows[index]
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                                .padding(.vertical, GS.Space.s)
+                                .frame(maxWidth: .infinity, minHeight: GS.Size.row, alignment: .leading)
+                                .padding(.horizontal, GS.Space.l)
                             if index < rows.count - 1 {
-                                Divider().overlay(GS.border).padding(.leading, 58)
+                                Divider().overlay(GS.border).padding(.leading, GS.Space.l + SettingsIcon.size + GS.Space.m)
                             }
                         }
                     }
-                    .gsGlass(cornerRadius: 22)
+                    .gsGlass(cornerRadius: GS.Radius.card)
                     footer
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, GS.Space.l)
                 }
             }
         }

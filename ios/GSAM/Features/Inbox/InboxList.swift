@@ -4,12 +4,6 @@ import SwiftUI
 enum TasksSection: String, CaseIterable, Identifiable, Sendable {
     case tasks, updates
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .tasks: "My tasks"
-        case .updates: "Updates"
-        }
-    }
 }
 
 /// Updates, inside Tasks (it was the Inbox tab): every task John is part of,
@@ -50,17 +44,11 @@ struct InboxList: View {
         // Worked out once per render, not once per row.
         let threads = model.threads
         return List {
-            Picker("Show", selection: $model.filter) {
-                ForEach(InboxModel.Filter.allCases) { filter in
-                    Text(filter.label).tag(filter)
-                }
-            }
-            .pickerStyle(.segmented)
-            .sensoryFeedback(.selection, trigger: model.filter)
-            .controlSize(.large)
-            .listRowBackground(GS.background)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+            // The filter as chips, as on Tasks.
+            WSChips(chips: InboxModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
+                    selection: Binding(get: { model.filter.rawValue }, set: { model.filter = InboxModel.Filter(rawValue: $0) ?? .mine }))
+                .sensoryFeedback(.selection, trigger: model.filter)
+                .wsHeaderRow()
 
             InboxCatchUp(rows: model.unreadRows)
 
@@ -105,16 +93,13 @@ struct InboxList: View {
                         .accessibilityAction(named: "Archive") { archive(row) }
                     }
                 } header: {
-                    Label(section.title, systemImage: InboxModel.sectionSymbol(section.title))
-                        .font(GS.font(.footnote, .bold))
-                        .textCase(.uppercase)
-                        .kerning(0.8)
-                        .foregroundStyle(GS.mutedForeground)
+                    GSSectionHeader(section.title, symbol: InboxModel.sectionSymbol(section.title))
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .gsScrollEdgeFade()
         .refreshable { await model.load() }
         .overlay { stateOverlay }
         .animation(.snappy, value: model.state)

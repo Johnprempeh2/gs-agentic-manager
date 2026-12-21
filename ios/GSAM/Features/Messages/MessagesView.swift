@@ -106,12 +106,11 @@ struct MessagesView: View {
     /// Title, toolbar, the New message button and its sheet: the same in both layouts.
     private func decorated(_ list: some View) -> some View {
         list
-            .background(GS.background)
-            .navigationTitle("Messages")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { AccountMenu() }
-            }
+            // Search is the one control row: pinned under the title, so
+            // it is a thumb away however far the list has scrolled.
+            .gsScreen("Messages", subtitle: model.unreadCount > 0 ? "\(model.unreadCount) unread" : nil, controls: {
+                SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
+            })
             .overlay(alignment: .bottomTrailing) {
                 // Out of the way while searching, so it never covers results over the keyboard.
                 if model.search.isEmpty, !searchFocused { newMessageButton }
@@ -143,14 +142,10 @@ struct MessagesView: View {
     }
 
     /// One List from the first frame, with loading and errors laid over it.
-    /// Search is the list's first row rather than the bar's search drawer:
-    /// on iOS 27 an always-shown drawer forces the small title.
+    /// Search is the screen's control row rather than the bar's search
+    /// drawer: on iOS 27 an always-shown drawer forces the small title.
     @ViewBuilder
     private var rows: some View {
-        SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
-            .listRowBackground(GS.background)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
         // Pinned chats on top (the lead first), then the rest; one list while searching.
         let all = model.visible
         let pinned = model.search.isEmpty ? all.filter(\.isPinned) : []
@@ -159,12 +154,12 @@ struct MessagesView: View {
             Section {
                 ForEach(pinned, content: row)
             } header: {
-                sectionHeader("Pinned", symbol: "pin.fill")
+                GSSectionHeader("Pinned", symbol: "pin.fill")
             }
             Section {
                 ForEach(others, content: row)
             } header: {
-                if !others.isEmpty { sectionHeader("All chats", symbol: nil) }
+                if !others.isEmpty { GSSectionHeader("All chats") }
             }
         } else {
             ForEach(others, content: row)
@@ -179,6 +174,7 @@ struct MessagesView: View {
         list
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .gsScrollEdgeFade()
             .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
             .refreshable { await model.load() }
             .overlay { stateOverlay }
@@ -211,7 +207,7 @@ struct MessagesView: View {
         }
         .gsTransition(.move(edge: .top).combined(with: .opacity))
         .listRowBackground(GS.background)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.s, trailing: GS.Space.margin))
     }
 
     private func pinButton(_ conversation: Conversation) -> some View {
@@ -226,18 +222,6 @@ struct MessagesView: View {
                 Label("Pin (up to \(ChatPins.cap))", systemImage: "pin")
             }
         }
-    }
-
-    private func sectionHeader(_ title: String, symbol: String?) -> some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(title)
-        }
-        .font(GS.font(.footnote, .semibold))
-        .foregroundStyle(GS.mutedForeground)
-        .textCase(nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
