@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/link-plugin-dev-sdk.mjs",
+    "postinstall": "node scripts/link-plugin-dev-sdk.mjs && node scripts/git-hooks/postinstall.mjs",
     "deps:sync": "bash scripts/sync-deps.sh",
     "preflight:workspace-links": "node cli/node_modules/tsx/dist/cli.mjs scripts/ensure-workspace-package-links.ts",
     "dev": "pnpm --filter @greatstone/server exec tsx ../scripts/dev-runner.ts watch",

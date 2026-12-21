@@ -251,3 +251,133 @@ test("reference-transaction guard refuses live-* and rc-* tag deletes unless GSA
   assert.equal(fetched.status, 0, fetched.stderr);
   assert.ok(tagExists("live-fetched"));
 });
+
+const hookNames = ["pre-commit", "pre-push", "reference-transaction"];
+const hooksSourceDir = path.dirname(installer);
+
+/**
+ * A checkout that tracks scripts/git-hooks like the real repo, with
+ * origin/main pointing at that commit: what a fresh agent worktree looks like.
+ */
+function makeCheckout() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gsam-hooks-checkout-")));
+  cleanupDirs.push(root);
+  const target = path.join(root, "scripts", "git-hooks");
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of [...hookNames, "install.sh", "postinstall.mjs"]) {
+    fs.copyFileSync(path.join(hooksSourceDir, name), path.join(target, name));
+  }
+  assert.equal(git(root, ["init", "-q", "-b", "run-branch"]).status, 0);
+  assert.equal(git(root, ["add", "scripts"]).status, 0);
+  assert.equal(git(root, ["commit", "-q", "-m", "init"]).status, 0);
+  assert.equal(git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]).status, 0);
+  return { root, hooksDir: path.join(root, ".git", "hooks"), tracked: target };
+}
+
+function runInstaller(cwd, args, env = {}) {
+  return spawnSync("bash", [path.join(cwd, "scripts", "git-hooks", "install.sh"), ...args], {
+    env: cleanEnv(env),
+    encoding: "utf8",
+  });
+}
+
+function runPostinstall(cwd, env) {
+  return spawnSync(process.execPath, [path.join(cwd, "scripts", "git-hooks", "postinstall.mjs")], {
+    cwd,
+    env: cleanEnv(env),
+    encoding: "utf8",
+  });
+}
+
+// Only the guard's own lines: an agent run's git launcher may add notices.
+function hookLines(result) {
+  return `${result.stdout}${result.stderr}`.split("\n").filter((line) => line.startsWith("git-hooks:"));
+}
+
+function assertHooksMatchTracked({ hooksDir, tracked }) {
+  for (const name of hookNames) {
+    const cmp = spawnSync("cmp", [path.join(tracked, name), path.join(hooksDir, name)], { encoding: "utf8" });
+    assert.equal(cmp.status, 0, `${name}: ${cmp.stdout}${cmp.stderr}`);
+  }
+}
+
+test("drift check is silent when every guard matches and warns when one is stale or missing (GRE-9473)", () => {
+  const checkout = makeCheckout();
+  assert.equal(runInstaller(checkout.root, [checkout.root]).status, 0);
+
+  const clean = runInstaller(checkout.root, ["--check", checkout.root]);
+  assert.equal(clean.status, 0);
+  assert.deepEqual(hookLines(clean), []);
+
+  const prePush = path.join(checkout.hooksDir, "pre-push");
+  const stale = "#!/bin/sh\n# Local guard for the Greatstone repo (old copy).\nexit 0\n";
+  fs.writeFileSync(prePush, stale);
+  fs.rmSync(path.join(checkout.hooksDir, "reference-transaction"));
+  const drift = runInstaller(checkout.root, ["--check", checkout.root]);
+  assert.equal(drift.status, 0, "the check only warns");
+  assert.match(drift.stderr, /warning: .*pre-push differs from origin\/main \(stale guard\)/);
+  assert.match(drift.stderr, /warning: reference-transaction guard is not installed/);
+  assert.doesNotMatch(drift.stderr, /pre-commit/);
+  assert.equal(fs.readFileSync(prePush, "utf8"), stale, "the check changes nothing");
+
+  // A hook that is not ours is the installer's business, not drift.
+  fs.writeFileSync(prePush, "#!/bin/sh\nexit 0\n");
+  assert.equal(runInstaller(checkout.root, [checkout.root]).status, 0);
+  const foreign = runInstaller(checkout.root, ["--check", checkout.root]);
+  assert.deepEqual(hookLines(foreign), []);
+});
+
+test("installer takes the guards from origin/main, so an older or unmerged branch cannot roll them back (GRE-9473)", () => {
+  const checkout = makeCheckout();
+  // The branch carries a different pre-push than origin/main.
+  const branchCopy = path.join(checkout.tracked, "pre-push");
+  fs.appendFileSync(branchCopy, "# branch-only edit\n");
+  assert.equal(git(checkout.root, ["commit", "-q", "-am", "branch edit"]).status, 0);
+
+  const install = runInstaller(checkout.root, [checkout.root]);
+  assert.equal(install.status, 0, install.stderr);
+  const mainCopy = git(checkout.root, ["show", "origin/main:scripts/git-hooks/pre-push"]).stdout;
+  assert.equal(fs.readFileSync(path.join(checkout.hooksDir, "pre-push"), "utf8"), mainCopy);
+
+  // An empty GSAM_GIT_HOOKS_REF uses the files next to the script.
+  const local = runInstaller(checkout.root, [checkout.root], { GSAM_GIT_HOOKS_REF: "" });
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(fs.readFileSync(path.join(checkout.hooksDir, "pre-push"), "utf8"), fs.readFileSync(branchCopy, "utf8"));
+});
+
+test("postinstall refreshes stale shared guards for the run's own worktree only (GRE-9473)", () => {
+  const checkout = makeCheckout();
+  fs.mkdirSync(checkout.hooksDir, { recursive: true });
+  const prePush = path.join(checkout.hooksDir, "pre-push");
+  fs.writeFileSync(prePush, "#!/bin/sh\n# Local guard for the Greatstone repo (old copy).\nexit 0\n");
+
+  // Not an agent provision (CI, Docker, a person at a terminal): nothing happens.
+  const untouched = runPostinstall(checkout.root, {});
+  assert.equal(untouched.status, 0, untouched.stderr);
+  assert.deepEqual(hookLines(untouched), []);
+  assert.ok(!fs.existsSync(path.join(checkout.hooksDir, "reference-transaction")));
+
+  // Another worktree's provision: still nothing.
+  const elsewhere = runPostinstall(checkout.root, { GSAM_WORKSPACE_WORKTREE_PATH: os.tmpdir() });
+  assert.deepEqual(hookLines(elsewhere), []);
+
+  const provision = runPostinstall(checkout.root, { GSAM_WORKSPACE_WORKTREE_PATH: checkout.root });
+  assert.equal(provision.status, 0, provision.stderr);
+  assert.match(provision.stderr, /installed pre-push guard/);
+  assert.match(provision.stderr, /installed reference-transaction guard/);
+  assert.doesNotMatch(provision.stderr, /warning/);
+  assertHooksMatchTracked(checkout);
+});
+
+test("postinstall never fails the install: it prints why the refresh failed and warns about the missing guards (GRE-9473)", () => {
+  const checkout = makeCheckout();
+  fs.rmSync(checkout.hooksDir, { recursive: true, force: true });
+  fs.writeFileSync(checkout.hooksDir, "not a directory\n");
+
+  const provision = runPostinstall(checkout.root, { GSAM_WORKSPACE_WORKTREE_PATH: checkout.root });
+  assert.equal(provision.status, 0);
+  // The mkdir message differs by platform (macOS names the path, the CI runner does not).
+  assert.match(provision.stderr, /mkdir: /);
+  assert.match(provision.stderr, /git-hooks: guard install failed \(exit 1\); continuing\./);
+  assert.match(provision.stderr, /warning: pre-push guard is not installed/);
+});

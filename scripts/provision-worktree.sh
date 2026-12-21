@@ -80,10 +80,16 @@ mkdir -p "$paperclip_dir"
 
 # Commit and push guards: refuse commits on a branch that is not this run's
 # branch, and pushes to main, tags or deletes. A failed install must not stop
-# the worktree from being provisioned.
+# the worktree from being provisioned, but it must say why, and a guard left
+# missing or stale is named in the log (GRE-9473).
 git_hooks_installer="$worktree_cwd/scripts/git-hooks/install.sh"
 if [[ -f "$git_hooks_installer" ]]; then
-  bash "$git_hooks_installer" "$worktree_cwd" >&2 || echo "git-hooks: guard install failed; continuing." >&2
+  git_hooks_status=0
+  bash "$git_hooks_installer" "$worktree_cwd" >&2 || git_hooks_status=$?
+  if [[ "$git_hooks_status" -ne 0 ]]; then
+    echo "git-hooks: guard install failed (exit $git_hooks_status, see the lines above); continuing." >&2
+  fi
+  bash "$git_hooks_installer" --check "$worktree_cwd" >&2 || true
 fi
 
 base_cli_runner_path="$base_cwd/cli/node_modules/tsx/dist/cli.mjs"
