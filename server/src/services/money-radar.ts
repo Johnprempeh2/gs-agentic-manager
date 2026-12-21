@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, like, max, not, or, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { crmFiles, crmTimelineEntries, organisationContacts, organisations, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines } from "@greatstone/db";
 import { WEBSITE_ENQUIRIES_PIPELINE_KEY } from "./website/enquiries.js";
@@ -351,6 +351,20 @@ export function moneyRadarService(db: Db) {
     for (const row of contactRows) if (row.organisationId) contacts.set(row.organisationId, Number(row.n));
 
     const caseOrg = and(eq(pipelineCases.companyId, companyId), isNotNull(pipelineCases.organisationId));
+    // The Pipedrive import runs as the person who started it, so the "ingested"
+    // and "Moved in Pipedrive" events it writes look like a person on the case
+    // on the import day. They are not a touch (GRE-9429).
+    const importBookkeeping = and(
+      or(
+        like(pipelineCases.caseKey, "pipedrive-%"),
+        sql`${pipelineCases.fields} ->> 'pipedriveDealId' is not null`,
+        sql`${pipelineCases.fields} ->> 'pipedriveLeadId' is not null`,
+      ),
+      or(
+        eq(pipelineCaseEvents.type, "ingested"),
+        sql`coalesce(${pipelineCaseEvents.payload} ->> 'reason', '') = 'Moved in Pipedrive'`,
+      ),
+    )!;
     const dated = await Promise.all([
       db.select({ organisationId: crmTimelineEntries.organisationId, at: max(crmTimelineEntries.occurredAt) })
         .from(crmTimelineEntries)
@@ -373,7 +387,7 @@ export function moneyRadarService(db: Db) {
       db.select({ organisationId: pipelineCases.organisationId, at: max(pipelineCaseEvents.createdAt) })
         .from(pipelineCaseEvents)
         .innerJoin(pipelineCases, eq(pipelineCases.id, pipelineCaseEvents.caseId))
-        .where(and(eq(pipelineCaseEvents.companyId, companyId), inArray(pipelineCaseEvents.actorType, ["user", "agent"]), caseOrg))
+        .where(and(eq(pipelineCaseEvents.companyId, companyId), inArray(pipelineCaseEvents.actorType, ["user", "agent"]), caseOrg, not(importBookkeeping)))
         .groupBy(pipelineCases.organisationId),
     ]);
     const lastTouch = new Map<string, Date>();
