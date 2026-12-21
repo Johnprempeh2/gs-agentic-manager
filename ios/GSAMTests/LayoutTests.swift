@@ -105,4 +105,14 @@ import Testing
         #expect(DecisionCardView.metaLine(project: nil, company: "Greatstone", waiting: "Waiting 1 hr", kind: "Budget")
             == "Greatstone · Waiting 1 hr · Budget")
     }
+
+    /// APP-53: the fade is solid from the top of the bars (Ask Everest, the
+    /// tab bar, a composer) to the bottom, ramping in over the 24 pt above.
+    @Test func scrollEdgeFadeIsSolidFromTheTopOfTheBars() {
+        // 165 pt of bars under a 189 pt gradient: solid from 24 pt down.
+        #expect(abs(ScrollEdgeFade.solidFrom(bars: 165) * (165 + GS.Space.xl) - GS.Space.xl) < 0.001)
+        // No bars (a sheet with no home indicator): the ramp alone, solid only at the edge.
+        #expect(ScrollEdgeFade.solidFrom(bars: 0) == 1)
+        #expect(ScrollEdgeFade.solidFrom(bars: 0, ramp: 0) == 1)
+    }
 }
