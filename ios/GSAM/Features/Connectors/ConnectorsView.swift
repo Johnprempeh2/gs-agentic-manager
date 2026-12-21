@@ -29,7 +29,7 @@ struct ConnectorsView: View {
                         SettingsSection(state.label) {
                             ForEach(rows) { connector in
                                 SettingsLink(value: SettingsRoute.connector(connector)) {
-                                    ConnectorRow(connector: connector)
+                                    ConnectorRow(connector: connector, logo: model.logo(connector))
                                 }
                             }
                         }
@@ -76,6 +76,7 @@ struct ConnectorsView: View {
 
 struct ConnectorRow: View {
     let connector: Connector
+    var logo: ConnectorLogo?
 
     static func color(_ state: Connector.State) -> Color {
         switch state {
@@ -88,7 +89,7 @@ struct ConnectorRow: View {
 
     var body: some View {
         GSAdaptiveStack(spacing: 12) {
-            ConnectorTile(name: connector.name, logo: connector.logo)
+            ConnectorTile(name: connector.name, logo: logo ?? connector.logo)
             VStack(alignment: .leading, spacing: 2) {
                 Text(connector.name).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                 Text(connector.detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
@@ -193,7 +194,7 @@ struct ConnectorDetailView: View {
         SettingsScroll {
             Group {
                 VStack(spacing: 10) {
-                    ConnectorTile(name: model.connector.name, logo: model.connector.logo, size: 64)
+                    ConnectorTile(name: model.connector.name, logo: model.logo, size: 64)
                     Text(model.connector.name).font(GS.font(.title3, .bold))
                     Label(model.connector.state.label, systemImage: model.connector.state.symbol)
                         .font(GS.font(.subheadline, .semibold))
@@ -394,6 +395,7 @@ struct ConnectorCatalogView: View {
             do {
                 all = try await client.connectorCatalog(companyId: companyId)
                 catalog = .loaded(all.apps)
+                ConnectorGallery.shared.keep(all, client: client, companyId: companyId)
             } catch {
                 catalog = .failed(message: error.localizedDescription)
             }

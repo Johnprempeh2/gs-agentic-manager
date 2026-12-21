@@ -54,7 +54,13 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
             .first { !$0.isEmpty }
     }
 
-    var logo: ConnectorLogo { .resolve(name: name, brandKey: brandKey) }
+    var logo: ConnectorLogo { logo(in: nil) }
+
+    /// The bundled logo, else its gallery entry's (found by slug, then name).
+    func logo(in catalog: ConnectorCatalog?) -> ConnectorLogo {
+        let app = catalog?.app(for: self)
+        return .resolve(name: name, brandKey: brandKey, logoUrl: app?.branding?.logoUrl ?? app?.logoUrl, darkLogoUrl: app?.branding?.darkLogoUrl)
+    }
 
     enum State: String, Equatable, Sendable {
         case connected, needsAttention, off
@@ -231,6 +237,13 @@ extension ConnectorCatalog.Method {
 }
 
 extension ConnectorCatalog {
+    /// The gallery entry a connection came from: its template slug, then its name.
+    func app(for connector: Connector) -> App? {
+        let slug = connector.brandKey.map(ConnectorLogo.key), name = ConnectorLogo.key(connector.name)
+        return apps.first { slug != nil && ConnectorLogo.key($0.slug) == slug }
+            ?? apps.first { !name.isEmpty && ConnectorLogo.key($0.name) == name }
+    }
+
     static let categoryNames: [String: String] = [
         "ai": "AI", "analytics": "Analytics", "commerce": "Commerce", "communication": "Communication",
         "content": "Content", "crm": "CRM", "data": "Data", "developer": "Developer",
@@ -298,6 +311,42 @@ enum ConnectorLogo: Equatable, Sendable {
     /// they sit on a white plate in both modes. `ConnectorsTests` checks
     /// every bundled logo against its plate, so a new one that vanishes fails.
     static let whitePlate: Set<String> = ["brand-kernel"]
+}
+
+/// The gallery, kept in memory per server and company once fetched (by Add
+/// a connector or here), so connected apps outside the bundled set find
+/// their logos. Fetched only when one needs it; a failure keeps initials
+/// and the next load tries again. Never written to disk.
+@MainActor
+final class ConnectorGallery {
+    static let shared = ConnectorGallery()
+    private var kept: [String: ConnectorCatalog] = [:]
+    private var asking: [String: Task<ConnectorCatalog?, Never>] = [:]
+
+    private static func key(_ client: GSAMClient, _ companyId: String) -> String { "\(client.baseURL.absoluteString) \(companyId)" }
+
+    func keep(_ catalog: ConnectorCatalog, client: GSAMClient, companyId: String) {
+        kept[Self.key(client, companyId)] = catalog
+    }
+
+    /// Gallery logos for the connectors the bundle lacks, by connector id.
+    func logos(for connectors: [Connector], client: GSAMClient, companyId: String) async -> [String: ConnectorLogo] {
+        let missing = connectors.filter { $0.logo == .initials }
+        guard !missing.isEmpty, let catalog = await catalog(client: client, companyId: companyId) else { return [:] }
+        return Dictionary(missing.map { ($0.id, $0.logo(in: catalog)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func catalog(client: GSAMClient, companyId: String) async -> ConnectorCatalog? {
+        let key = Self.key(client, companyId)
+        if let catalog = kept[key] { return catalog }
+        if let task = asking[key] { return await task.value }
+        let task = Task { try? await client.connectorCatalog(companyId: companyId) }
+        asking[key] = task
+        let catalog = await task.value
+        asking[key] = nil
+        if let catalog { kept[key] = catalog }
+        return catalog
+    }
 }
 
 /// What connecting answered: an OAuth sign-in to open, or nothing more.
@@ -409,21 +458,30 @@ enum ConnectorOAuth {
 final class ConnectorsModel {
     var connectors: LoadState<[Connector]> = .loading
     var query = ""
+    /// Gallery logos for connectors outside the bundled set, by id.
+    var logos: [String: ConnectorLogo] = [:]
     let client: GSAMClient
     let companyId: String
+    let gallery: ConnectorGallery
 
-    init(client: GSAMClient, companyId: String) {
+    init(client: GSAMClient, companyId: String, gallery: ConnectorGallery = .shared) {
         self.client = client
         self.companyId = companyId
+        self.gallery = gallery
     }
 
     func load() async {
         do {
-            connectors = .loaded(try await client.connectors(companyId: companyId))
+            let all = try await client.connectors(companyId: companyId)
+            connectors = .loaded(all)
+            // The list shows first; logos follow.
+            logos = await gallery.logos(for: all, client: client, companyId: companyId)
         } catch {
             connectors = .failed(message: error.localizedDescription)
         }
     }
+
+    func logo(_ connector: Connector) -> ConnectorLogo { logos[connector.id] ?? connector.logo }
 
     /// Needs attention first, then connected, then off; by name inside each.
     var shown: [Connector] {
@@ -448,14 +506,22 @@ final class ConnectorDetailModel {
     var error: String?
     /// Set once it is gone; the screen closes.
     var disconnected = false
+    /// Its gallery logo when the bundle has none.
+    var galleryLogo: ConnectorLogo?
     let client: GSAMClient
     let gate: SensitiveGate
+    let companyId: String?
+    let gallery: ConnectorGallery
 
-    init(connector: Connector, client: GSAMClient, gate: SensitiveGate = SensitiveGate()) {
+    init(connector: Connector, client: GSAMClient, companyId: String? = nil, gate: SensitiveGate = SensitiveGate(), gallery: ConnectorGallery = .shared) {
         self.connector = connector
         self.client = client
+        self.companyId = companyId
         self.gate = gate
+        self.gallery = gallery
     }
+
+    var logo: ConnectorLogo { galleryLogo ?? connector.logo }
 
     /// Only what the server says this person may change.
     var canConfigure: Bool { grants?.capabilities?.canConfigure == true }
@@ -467,6 +533,9 @@ final class ConnectorDetailModel {
         if let fresh = await fresh { connector = fresh }
         self.grants = await grants
         self.installs = await installs
+        if let companyId {
+            galleryLogo = await gallery.logos(for: [connector], client: client, companyId: companyId)[connector.id]
+        }
     }
 
     func test() async {

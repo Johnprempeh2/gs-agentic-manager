@@ -390,7 +390,7 @@ struct SettingsView: View {
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
         case let .connector(connector):
-            if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client), context: context) }
+            if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client, companyId: companyId), context: context) }
         }
     }
 

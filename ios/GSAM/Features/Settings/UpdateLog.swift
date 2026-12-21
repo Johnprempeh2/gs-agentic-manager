@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 104...104, date: "2026-12-21", headline: "More connectors show their logos",
+              changes: [
+                  "A connected app without a built-in logo now shows the one from Add a connector on Connectors and its own page. Its initials show until the logo arrives.",
+              ], tags: [.settings]),
         Build(builds: 103...103, date: "2026-12-21", headline: "Every project chip shows its count",
               changes: [
                   "On Desk\u{2019}s Deliverables, every chip now shows how many deliverables it has before you open it, Not in a project included.",
