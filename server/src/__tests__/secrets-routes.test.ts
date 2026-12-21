@@ -1018,7 +1018,8 @@ describe("secret routes", () => {
       status: "deleted",
     };
     mockSecretService.getById.mockResolvedValue(secret);
-    mockSecretService.remove.mockResolvedValue(secret);
+    const removedRuntimeBindings = [{ configPath: "env.OPENAI_API_KEY", targetType: "agent", targetId: "agent-1" }];
+    mockSecretService.remove.mockResolvedValue({ ...secret, removedRuntimeBindings });
 
     const res = await request(createApp()).delete(
       "/api/secrets/33333333-3333-4333-8333-333333333333",
@@ -1028,6 +1029,7 @@ describe("secret routes", () => {
     expect(res.body).toEqual({ ok: true });
     expect(mockSecretService.remove).toHaveBeenCalledWith(
       "33333333-3333-4333-8333-333333333333",
+      { authorizeRuntimeRemoval: expect.any(Function) },
     );
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.anything(),
@@ -1035,8 +1037,35 @@ describe("secret routes", () => {
         action: "secret.deleted",
         companyId: "company-1",
         entityId: secret.id,
+        details: { name: secret.name, removedRuntimeBindings },
       }),
     );
+  });
+
+  it.each([
+    ["company admin", "environment", 403],
+    ["company admin", "agent", 200],
+    ["company admin", "project", 200],
+    ["instance admin", "environment", 200],
+  ] as const)("lets a %s delete a secret bound to an %s: %i", async (actorKind, targetType, status) => {
+    const secretId = "33333333-3333-4333-8333-333333333333";
+    mockSecretService.getById.mockResolvedValue({ id: secretId, companyId: "company-1", name: "Token", status: "active" });
+    mockSecretService.remove.mockImplementation(async (_id, options) => {
+      await options.authorizeRuntimeRemoval?.({}, [
+        { targetType, targetId: "44444444-4444-4444-8444-444444444444", configPath: "env.TEST_CREDENTIAL" },
+      ]);
+      return { id: secretId, companyId: "company-1", name: "Token", removedRuntimeBindings: [] };
+    });
+    const actor = {
+      type: "board", userId: "user-1", source: "session", companyIds: ["company-1"],
+      memberships: [{ companyId: "company-1", status: "active", membershipRole: "admin" }],
+      isInstanceAdmin: actorKind === "instance admin",
+    };
+
+    const res = await request(createApp(actor)).delete(`/api/secrets/${secretId}`);
+
+    expect(res.status).toBe(status);
+    if (status === 403) expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
   describe("GET /companies/:companyId/secrets/catalog", () => {

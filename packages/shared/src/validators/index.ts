@@ -746,6 +746,7 @@ export {
   createSecretBindingSchema,
   rotateSecretSchema,
   secretBindingTargetSchema,
+  secretRuntimeBindingPath,
   updateSecretSchema,
   type CreateSecretBinding,
   type CreateSecret,

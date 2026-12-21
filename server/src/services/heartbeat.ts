@@ -690,6 +690,7 @@ import {
   decideBackgroundTaskWake,
 } from "./recovery/background-task-wake.js";
 import { extractSkillMentionIds, isUuidLike } from "@greatstone/shared";
+import { repairPinnedRoutineEnv } from "./routine-pinned-env-repair.js";
 import { isIssueTabledById } from "./issue-tabling.js";
 import { isPracticeIssueById } from "./practice-issues.js";
 import { evaluateCodexCredentialReadiness } from "@greatstone/adapter-codex-local/server";
@@ -11531,7 +11532,7 @@ export function heartbeatService(
       if (snapshot?.version === 1) {
         return {
           routineId: issueContext.originId,
-          env: snapshot.routine.env ?? null,
+          env: await repairPinnedRoutineEnv(executor, companyId, issueContext.originId, snapshot.routine.env ?? null),
           responsibleUserId:
             routineRun?.responsibleUserId ??
             revision?.responsibleUserId ??

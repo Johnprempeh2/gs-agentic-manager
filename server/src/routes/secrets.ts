@@ -1142,7 +1142,17 @@ export function secretRoutes(db: Db, deps: SecretRoutesDeps = {}) {
     if (!existing) return;
     assertSecretDefinitionAdmin(req, existing.companyId);
 
-    const removed = await svc.remove(id);
+    const removed = await svc.remove(id, {
+      // The route already requires company admin access, which covers this
+      // company's agent, project, and routine settings. Environments are
+      // instance-wide, so clearing one needs instance admin access.
+      authorizeRuntimeRemoval: async (_executor, bindings) => {
+        if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return;
+        if (bindings.some((binding) => binding.targetType === "environment")) {
+          throw forbidden("An environment uses this secret. Ask an instance administrator to delete it.");
+        }
+      },
+    });
     if (!removed) {
       res.status(404).json({ error: "Secret not found" });
       return;
@@ -1155,7 +1165,7 @@ export function secretRoutes(db: Db, deps: SecretRoutesDeps = {}) {
       action: "secret.deleted",
       entityType: "secret",
       entityId: removed.id,
-      details: { name: removed.name },
+      details: { name: removed.name, removedRuntimeBindings: removed.removedRuntimeBindings },
     });
 
     res.json({ ok: true });
