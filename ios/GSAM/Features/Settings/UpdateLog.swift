@@ -67,7 +67,10 @@ enum UpdateLog {
                   "A task or project you open no longer shows the picker above its own bar.",
                   "Desk\u{2019}s Decisions and Deliverables use the same picker, and each decision card is lighter: one line for the project, how long it has waited and what it is, then the title, one line of detail and a small Approve.",
                   "Search on Messages stays under the title as you scroll, and the list fades softly under the tab bar instead of stopping at a hard edge.",
-              ], tags: [.tasks, .decisions, .chat, .accessibility], tryIt: .tasks),
+                  "Today opens on what needs you now: the next decision, a focus session your lead is working on, or your briefing. Your team, your tasks and meetings share one card of short rows, and an empty one takes a single line with what to do next.",
+                  "Calendar has the same header as the other tabs: the dates as the title, Day to List in one picker, and Today beside a menu for a new event, your calendars and your agents\u{2019} work. Week has a little more room for each event.",
+                  "Settings, Connectors, Notifications, Security and the Update log line up their headers, margins and rows the same way, and a task, project, agent or chat lines up its cards to match.",
+              ], tags: [.today, .tasks, .decisions, .chat, .settings, .accessibility], tryIt: .tasks),
         Build(builds: 104...104, date: "2026-12-21", headline: "More connectors show their logos",
               changes: [
                   "A connected app without a built-in logo now shows the one from Add a connector on Connectors and its own page. Its initials show until the logo arrives.",

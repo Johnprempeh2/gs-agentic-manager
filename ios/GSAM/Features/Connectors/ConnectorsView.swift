@@ -57,15 +57,15 @@ struct ConnectorsView: View {
     private func summary(_ all: [Connector]) -> some View {
         let counts = Dictionary(grouping: all, by: \.state).mapValues(\.count)
         if !all.isEmpty {
-            GSAdaptiveStack(spacing: 10) {
+            GSAdaptiveStack(spacing: GS.Space.s) {
                 ForEach([Connector.State.connected, .needsAttention, .off], id: \.self) { state in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(counts[state] ?? 0)").font(GS.font(size: 24, .bold, relativeTo: .title2)).foregroundStyle(ConnectorRow.color(state))
                         Text(state.label).font(GS.font(.caption, .medium)).foregroundStyle(GS.mutedForeground)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(12)
-                    .gsGlass(cornerRadius: 18)
+                    .padding(GS.Space.m)
+                    .gsGlass(cornerRadius: GS.Radius.card)
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -349,19 +349,10 @@ struct ConnectorCatalogView: View {
 
     var body: some View {
         SettingsScroll {
-            SettingsSection {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        chip("All", selected: category == nil) { category = nil }
-                        ForEach(all.categories, id: \.self) { key in
-                            chip(ConnectorCatalog.categoryNames[key] ?? key.capitalized, selected: category == key) {
-                                category = category == key ? nil : key
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-            }
+            WSChips(chips: [WSChips.Chip(id: "", label: "All")] + all.categories.map { key in
+                WSChips.Chip(id: key, label: ConnectorCatalog.categoryNames[key] ?? key.capitalized)
+            }, selection: Binding(get: { category ?? "" }, set: { category = $0.isEmpty ? nil : $0 }))
+            .padding(.horizontal, -GS.Space.margin)
             switch catalog {
             case .loading: ProgressView().frame(maxWidth: .infinity)
             case let .failed(message): Text(message).foregroundStyle(GS.mutedForeground)
@@ -400,21 +391,6 @@ struct ConnectorCatalogView: View {
                 catalog = .failed(message: error.localizedDescription)
             }
         }
-    }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(GS.font(.subheadline, .semibold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
-                .background(selected ? AnyShapeStyle(GS.primary) : AnyShapeStyle(GS.card), in: Capsule())
-                .overlay(Capsule().strokeBorder(GS.border))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

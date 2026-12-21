@@ -10,19 +10,15 @@ struct UpdateLogView: View {
     var body: some View {
         let builds = UpdateLog.filtered(query, tag: tag)
         SettingsScroll {
-            VStack(alignment: .leading, spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        chip("All", selected: tag == nil) { tag = nil }
-                        ForEach(UpdateLog.Tag.allCases) { item in
-                            chip(item.rawValue, selected: tag == item) { tag = tag == item ? nil : item }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                // The shared filter chips, edge to edge like Desk's projects.
+                WSChips(chips: [WSChips.Chip(id: "", label: "All")] + UpdateLog.Tag.allCases.map { item in
+                    WSChips.Chip(id: item.rawValue, label: item.rawValue, count: UpdateLog.all.filter { $0.tags.contains(item) }.count)
+                }, selection: Binding(get: { tag?.rawValue ?? "" }, set: { tag = UpdateLog.Tag(rawValue: $0) }))
+                .padding(.horizontal, -GS.Space.margin)
                 Text("\(builds.count) of \(UpdateLog.all.count) updates")
                     .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, GS.Space.l)
             }
 
             if builds.isEmpty {
@@ -40,20 +36,6 @@ struct UpdateLogView: View {
         .searchable(text: $query, prompt: "Search updates")
         .settingsPage("Update log")
     }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(GS.font(.subheadline, .semibold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
-                .background(selected ? AnyShapeStyle(GS.primary) : AnyShapeStyle(GS.card), in: Capsule())
-                .overlay(Capsule().strokeBorder(GS.border))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 }
 
 struct UpdateLogRow: View {
@@ -61,7 +43,7 @@ struct UpdateLogRow: View {
     let onTry: (DeepLink) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: GS.Space.s) {
             HStack(alignment: .firstTextBaseline) {
                 Text(build.label)
                     .font(GS.font(.caption, .bold))
@@ -100,6 +82,6 @@ struct UpdateLogRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, GS.Space.xs)
     }
 }

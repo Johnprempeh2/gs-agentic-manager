@@ -19,9 +19,33 @@ import Testing
 
     @Test func sectionsPutJohnsWorkFirst() {
         #expect(TodaySection.order == [
-            .header, .firstRun, .decideNext, .pickUp, .meetings, .briefing, .team, .tasks, .week, .alerts,
+            .header, .firstRun, .hero, .decideNext, .pickUp, .briefing, .team, .tasks, .meetings, .week, .alerts,
             .unread, .workspace, .spend,
         ])
+    }
+
+    /// Team, tasks and meetings share one card when they sit together, in any order.
+    @Test func groupedRowsShareOneCardWhenAdjacent() {
+        #expect(TodaySection.blocks(TodaySection.order) == [
+            [.header], [.firstRun], [.hero], [.decideNext], [.pickUp], [.briefing], [.team, .tasks, .meetings],
+            [.week], [.alerts], [.unread], [.workspace], [.spend],
+        ])
+        #expect(TodaySection.blocks([.meetings, .hero, .tasks, .team]) == [[.meetings], [.hero], [.tasks, .team]])
+        #expect(TodaySection.blocks([]) == [])
+    }
+
+    /// The hero: a waiting decision, then a session the lead is on, then the briefing.
+    @Test func heroIsWhatNeedsJohnNow() throws {
+        func session(_ id: String, running: Bool, status: String = "in_progress") throws -> FocusSession {
+            FocusSession(task: try GSAMClient.decoder.decode(TaskItem.self, from: Data(FocusAnywhereTests.task(id, status: status, running: running).utf8)))
+        }
+        let idle = try session("s1", running: false)
+        let running = try session("s2", running: true)
+        let finished = try session("s3", running: true, status: "done")
+        #expect(TodayHero.pick(decisions: 2, sessions: [running]) == .decision)
+        #expect(TodayHero.pick(decisions: 0, sessions: [idle, running]) == .session("s2"))
+        #expect(TodayHero.pick(decisions: 0, sessions: [idle, finished]) == .briefing)
+        #expect(TodayHero.pick(decisions: 0, sessions: []) == .briefing)
     }
 
     @Test func teamSummaryCountsWithPluralsAndZeros() {
