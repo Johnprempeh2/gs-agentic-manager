@@ -376,8 +376,6 @@ test("postinstall never fails the install: it prints why the refresh failed and 
 
   const provision = runPostinstall(checkout.root, { GSAM_WORKSPACE_WORKTREE_PATH: checkout.root });
   assert.equal(provision.status, 0);
-  // The mkdir message differs by platform (macOS names the path, the CI runner does not).
-  assert.match(provision.stderr, /mkdir: /);
   assert.match(provision.stderr, /git-hooks: guard install failed \(exit 1\); continuing\./);
   assert.match(provision.stderr, /warning: pre-push guard is not installed/);
 });

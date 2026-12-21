@@ -145,6 +145,11 @@ to it.
   that GitHub run is the release gate (step 3).
   Run the tests your change touches before you open the pull request, and
   name them under "Tests run".
+  Do not match a system tool's stderr text (mkdir, cp, ln, git) in a test.
+  Match our own output lines, or only the exit code. The text differs between
+  the Mac or WSL host and the Linux CI runner: #1634 passed locally and went
+  red on CI because Linux `mkdir` did not print the path the test matched
+  (GRE-9473).
 
 ## Taking upstream code
 
