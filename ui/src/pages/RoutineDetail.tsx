@@ -779,9 +779,13 @@ export function RoutineDetail() {
       </a>
 
       {/* The global shell owns routine navigation. This surface keeps one
-          content scroll owner and a compact action header. */}
-      <div className="-m-4 flex h-full min-h-0 overflow-hidden md:-m-6">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          content scroll owner and a compact action header. On phones the
+          document is the scroll owner (Layout's main is overflow-visible), so
+          these wrappers stay overflow-visible there: a hidden/auto overflow
+          would make the inner main the scrollport for the sticky save bar and
+          park it below the screen (GRE-9407). */}
+      <div className="-m-4 flex h-full min-h-0 overflow-hidden max-md:overflow-visible md:-m-6">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden max-md:overflow-visible">
         <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-2 md:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {section === "overview" && overviewEditing ? (
@@ -871,7 +875,7 @@ export function RoutineDetail() {
         <main
           id="routine-section"
           role="main"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-6 pt-8 md:px-8"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-6 pt-8 max-md:overflow-visible md:px-8"
         >
           <section
             aria-labelledby="routine-section-title"

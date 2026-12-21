@@ -86,6 +86,41 @@ describe("recoverClaudeResultFromOutput", () => {
     expect(result!.sessionId).toBe(SESSION_ID);
   });
 
+  it.each([
+    "Prompt is too long",
+    "API Error: 400 input is too long for requested model",
+    "Compacting failed: Conversation too long",
+  ])("clears the session and reports context_window_exhausted on %s", (providerError) => {
+    const stdout =
+      init +
+      line({ type: "result", subtype: "error", is_error: true, session_id: SESSION_ID, result: providerError });
+    const result = recoverClaudeResultFromOutput({
+      stdout,
+      stderr: "",
+      recoveryContext: recoveryContext as unknown as Record<string, unknown>,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.errorCode).toBe("context_window_exhausted");
+    expect(result!.clearSession).toBe(true);
+    expect(result!.sessionId).toBeNull();
+    expect(result!.sessionParams).toBeNull();
+    expect(result!.resultJson).toMatchObject({ stopReason: "context_window_exhausted" });
+  });
+
+  it("does not treat an unrelated failure as context_window_exhausted", () => {
+    const stdout =
+      init +
+      line({ type: "result", subtype: "error", is_error: true, session_id: SESSION_ID, result: "Tool crashed" });
+    const result = recoverClaudeResultFromOutput({
+      stdout,
+      stderr: "",
+      recoveryContext: recoveryContext as unknown as Record<string, unknown>,
+    });
+    expect(result!.errorCode).not.toBe("context_window_exhausted");
+    expect(result!.clearSession).toBe(false);
+    expect(result!.sessionId).toBe(SESSION_ID);
+  });
+
   it("returns null when there is no terminal result event", () => {
     expect(
       recoverClaudeResultFromOutput({

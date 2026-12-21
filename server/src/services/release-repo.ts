@@ -248,7 +248,13 @@ export async function deleteUnpushedTag(repo: string, tag: string): Promise<void
   const remote = await git(repo, ["ls-remote", "--tags", "origin", `refs/tags/${tag}`], PREFLIGHT_FETCH_TIMEOUT_MS).catch(() => "");
   if (remote) return;
   if (!(await gitOk(repo, ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]))) return;
-  await git(repo, ["tag", "-d", tag]);
+  // GSAM_ALLOW_TAG_DELETE=1: the reference-transaction guard refuses rc-* and live-* deletes without it (GRE-9404).
+  await execFileAsync("git", ["tag", "-d", tag], {
+    cwd: repo,
+    encoding: "utf8",
+    timeout: PREFLIGHT_GIT_TIMEOUT_MS,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GSAM_ALLOW_TAG_DELETE: "1" },
+  });
 }
 
 // Stable (GRE-127, design GRE-124 "Trimmed build"): a stable-* tag is an

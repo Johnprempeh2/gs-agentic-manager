@@ -50,6 +50,8 @@ const VERSION_UNIQUE_INDEX = "issue_work_products_deliverable_version_uq";
 const SEARCH_TEXT_SOURCE_MAX_BYTES = 5 * 1024 * 1024;
 const SEARCH_TEXT_MAX_LENGTH = 20_000;
 const FACET_SCAN_LIMIT = 2_000;
+/** How far up the parent chain a deliverable looks for a project. */
+const MAX_ANCESTOR_DEPTH = 50;
 const TITLE_MAX_LENGTH = 200;
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 
@@ -629,6 +631,27 @@ export function deliverableService(db: Db, storage?: StorageService) {
     },
 
     /**
+     * The project of the nearest ancestor that has one, starting at `parentId`.
+     * Stays in the company, stops at a cycle, and gives up after a bounded depth.
+     */
+    ancestorProjectId: async (companyId: string, parentId: string | null): Promise<string | null> => {
+      const seen = new Set<string>();
+      let currentId = parentId;
+      while (currentId && !seen.has(currentId) && seen.size < MAX_ANCESTOR_DEPTH) {
+        seen.add(currentId);
+        const row = await db
+          .select({ projectId: issues.projectId, parentId: issues.parentId })
+          .from(issues)
+          .where(and(eq(issues.id, currentId), eq(issues.companyId, companyId)))
+          .then((rows) => rows[0] ?? null);
+        if (!row) return null;
+        if (row.projectId) return row.projectId;
+        currentId = row.parentId;
+      }
+      return null;
+    },
+
+    /**
      * Register a deliverable on an issue. The same key on the same issue makes
      * the next version; fields the caller leaves out carry over from the
      * previous version.
@@ -769,7 +792,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
         // or in its projects.
         const { issueIds, projectIds } = options.scope;
         if (issueIds.length === 0 && projectIds.length === 0) {
-          return { deliverables: [], total: 0, nextOffset: null, facets: { brands: [], agents: [], projects: [] } };
+          return { deliverables: [], total: 0, nextOffset: null, facets: { brands: [], agents: [], projects: [], unfiledCount: 0 } };
         }
         const scopeConditions: SQL[] = [];
         if (issueIds.length > 0) scopeConditions.push(inArray(issues.id, issueIds));
@@ -778,10 +801,10 @@ export function deliverableService(db: Db, storage?: StorageService) {
         }
         baseConditions.push(or(...scopeConditions)!);
       }
+      // Every filter but the project one: the per-project counts ignore it.
       const conditions: SQL[] = [...baseConditions];
       if (query.kind) conditions.push(sql`${issueWorkProducts.metadata}->>'kind' = ${query.kind}`);
       if (query.brand) conditions.push(sql`lower(coalesce(${issueWorkProducts.metadata}->>'brand', ${DEFAULT_DELIVERABLE_BRAND})) = lower(${query.brand})`);
-      if (query.projectId) conditions.push(sql`${projectIdExpression} = ${query.projectId}::uuid`);
       if (query.agentId) conditions.push(sql`${issueWorkProducts.metadata}->>'createdByAgentId' = ${query.agentId}`);
       if (query.confidentiality) conditions.push(sql`${confidentialityExpression} = ${query.confidentiality}`);
       if (query.audience) {
@@ -818,6 +841,10 @@ export function deliverableService(db: Db, storage?: StorageService) {
         )`);
       }
 
+      const listConditions: SQL[] = [...conditions];
+      if (query.projectId === "none") listConditions.push(isNull(projects.id));
+      else if (query.projectId) listConditions.push(sql`${projectIdExpression} = ${query.projectId}::uuid`);
+
       const order = query.sort === "title"
         ? [asc(sql`lower(${issueWorkProducts.title})`), desc(issueWorkProducts.createdAt), desc(issueWorkProducts.id)]
         : query.sort === "recently_opened"
@@ -828,9 +855,9 @@ export function deliverableService(db: Db, storage?: StorageService) {
           ]
           : [desc(issueWorkProducts.createdAt), desc(issueWorkProducts.id)];
 
-      const [rows, totalRow, facetRows] = await Promise.all([
+      const [rows, totalRow, facetRows, projectCountRows] = await Promise.all([
         selectListRows()
-          .where(and(...conditions))
+          .where(and(...listConditions))
           .orderBy(...order)
           .limit(query.limit)
           .offset(query.offset),
@@ -840,7 +867,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
           .innerJoin(issues, and(eq(issueWorkProducts.issueId, issues.id), eq(issues.companyId, issueWorkProducts.companyId)))
           .leftJoin(projects, projectJoinCondition)
           .leftJoin(agents, agentJoinCondition)
-          .where(and(...conditions))
+          .where(and(...listConditions))
           .then((result) => result[0]),
         db
           .select({
@@ -856,6 +883,19 @@ export function deliverableService(db: Db, storage?: StorageService) {
           .leftJoin(agents, agentJoinCondition)
           .where(and(...baseConditions))
           .limit(FACET_SCAN_LIMIT),
+        // Per-project counts as one aggregate, so they are exact past FACET_SCAN_LIMIT.
+        db
+          .select({
+            projectId: projects.id,
+            projectName: projects.name,
+            count: sql<number>`count(*)::integer`,
+          })
+          .from(issueWorkProducts)
+          .innerJoin(issues, and(eq(issueWorkProducts.issueId, issues.id), eq(issues.companyId, issueWorkProducts.companyId)))
+          .leftJoin(projects, projectJoinCondition)
+          .leftJoin(agents, agentJoinCondition)
+          .where(and(...conditions))
+          .groupBy(projects.id, projects.name),
       ]);
 
       const total = Number(totalRow?.count ?? 0);
@@ -868,11 +908,25 @@ export function deliverableService(db: Db, storage?: StorageService) {
         if (row.agentId && row.agentName) facetAgents.set(row.agentId, row.agentName);
         if (row.projectId && row.projectName) facetProjects.set(row.projectId, row.projectName);
       }
+      const projectCounts = new Map<string, number>();
+      let unfiledCount = 0;
+      for (const row of projectCountRows) {
+        const count = Number(row.count);
+        if (!row.projectId) {
+          unfiledCount += count;
+          continue;
+        }
+        projectCounts.set(row.projectId, count);
+        if (row.projectName) facetProjects.set(row.projectId, row.projectName);
+      }
       const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
       const facets: DeliverableFacets = {
         brands: [...brands.values()].sort((a, b) => a.localeCompare(b)),
         agents: [...facetAgents].map(([id, name]) => ({ id, name })).sort(byName),
-        projects: [...facetProjects].map(([id, name]) => ({ id, name })).sort(byName),
+        projects: [...facetProjects]
+          .map(([id, name]) => ({ id, name, count: projectCounts.get(id) ?? 0 }))
+          .sort(byName),
+        unfiledCount,
       };
 
       const clientCaseOf = await clientCasesFor(db, companyId, rows);

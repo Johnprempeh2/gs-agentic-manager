@@ -108,3 +108,12 @@ func eventually(_ timeout: Duration = .seconds(60), isolation: isolated (any Act
     let deadline = ContinuousClock.now + timeout
     while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
 }
+
+/// Waits until `condition` holds, however long the runner takes: no deadline
+/// of its own, so a stall cannot fail the test. Use it only in a suite with
+/// a `.timeLimit`, which stops a test whose condition never comes (and
+/// cancels it, which ends this wait). GRE-9516: on CI every test stalled for
+/// about 40 s, longer than `eventually`'s 15 s.
+func waitFor(isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
+    while !condition(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+}

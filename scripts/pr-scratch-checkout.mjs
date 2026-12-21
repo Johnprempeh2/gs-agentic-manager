@@ -11,11 +11,14 @@
 // else $GSAM_SCRATCH_DIR), which is deleted when the run ends. Before running
 // any git command it refuses a <dest> outside that folder, under
 // .gsam/worktrees/ or under ~/GSAM (live), and a <dest> that already holds
-// files. It prints the path, the commit and the command that removes it.
+// files. It writes <dest>/.gsam/.env when missing, so `pnpm dev:once --data-dir
+// ./tmp/sandbox` starts there (GRE-9401). It prints the path, the commit and the
+// command that removes it.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,6 +33,9 @@ pnpm install --frozen-lockfile in it.
                 (or $GSAM_SCRATCH_DIR); never under .gsam/worktrees/ or ~/GSAM
   --no-install  skip pnpm install
   --help        show this text
+
+Writes <dest>/.gsam/.env (an isolated instance kept inside <dest>) when it is
+missing, so pnpm dev:once --data-dir ./tmp/sandbox starts there.
 
 Prints the path and the commit. Remove the checkout before the run ends with
   git worktree remove --force <dest>`;
@@ -99,6 +105,46 @@ export function prNumber(ref) {
   return match ? Number(match[1]) : null;
 }
 
+/**
+ * The instance id a task worktree at `dir` gets from scripts/provision-worktree.sh:
+ * the folder name, cleaned, then the first 12 hex of the sha256 of the path.
+ */
+export function worktreeInstanceId(dir) {
+  const resolved = resolve(dir);
+  const normalized = basename(resolved)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+  const prefix = (normalized || "worktree").slice(0, 48);
+  return `${prefix}-${createHash("sha256").update(resolved).digest("hex").slice(0, 12)}`;
+}
+
+/**
+ * Writes `<dest>/.gsam/.env` the way provision-worktree.sh does for a task
+ * worktree, but with GSAM_HOME inside <dest>, so the instance is never the live
+ * one and goes when the checkout is removed. An existing file is kept as it is.
+ */
+export function writeScratchEnv(dest, { name } = {}) {
+  const envPath = join(dest, ".gsam", ".env");
+  if (existsSync(envPath)) return { envPath, written: false };
+  const home = join(dest, ".gsam", "home");
+  const instanceId = worktreeInstanceId(dest);
+  const lines = [
+    "GSAM_HOME=" + JSON.stringify(home),
+    "GSAM_INSTANCE_ID=" + JSON.stringify(instanceId),
+    "GSAM_CONFIG=" + JSON.stringify(join(home, "instances", instanceId, "config.json")),
+    "GSAM_CONTEXT=" + JSON.stringify(join(home, "context.json")),
+    "GSAM_IN_WORKTREE=true",
+    "GSAM_DB_BACKUP_ENABLED=false",
+    "GSAM_WORKTREE_NAME=" + JSON.stringify(name || basename(dest)),
+  ];
+  mkdirSync(dirname(envPath), { recursive: true });
+  writeFileSync(envPath, `${lines.join("\n")}\n`, { mode: 0o600, flag: "wx" });
+  return { envPath, written: true };
+}
+
 function defaultRun(cmd, args, { cwd = REPO_ROOT, inherit = false } = {}) {
   const res = spawnSync(cmd, args, { cwd, encoding: "utf8", stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
   if (res.error) throw new Error(`${cmd} ${args.join(" ")}: ${res.error.message}`);
@@ -143,12 +189,14 @@ export function main(argv = process.argv.slice(2), { env = process.env, home = h
   const dest = checkDest(args.dest, { env, home });
   const { commit, label } = resolveRef(args.ref, run);
   run("git", ["worktree", "add", "--detach", dest, commit]);
+  const { envPath, written } = writeScratchEnv(dest, { name: `scratch ${label}` });
   if (args.install) run("pnpm", ["install", "--frozen-lockfile"], { cwd: dest, inherit: true });
   log(`scratch checkout of ${label}`);
   log(`  path    ${dest}`);
   log(`  commit  ${commit}`);
+  log(`  env     ${envPath}${written ? "" : " (kept, already there)"}`);
   log(`  remove  git worktree remove --force ${dest}`);
-  return { dest, commit };
+  return { dest, commit, envPath };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

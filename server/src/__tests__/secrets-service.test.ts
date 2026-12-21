@@ -17,17 +17,23 @@ import {
   companySecretVersions,
   companySecrets,
   createDb,
+  environments,
   heartbeatRuns,
+  projects,
+  routineRevisions,
+  routines,
   secretAccessEvents,
   userSecretDeclarations,
   userSecretDefinitions,
 } from "@greatstone/db";
-import { LOW_TRUST_REVIEW_PRESET } from "@greatstone/shared";
+import { LOW_TRUST_REVIEW_PRESET, type AgentEnvConfig, type RoutineRevisionSnapshotV1 } from "@greatstone/shared";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { awsSecretsManagerProvider } from "../secrets/aws-secrets-manager-provider.js";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import { SecretProviderClientError } from "../secrets/types.js";
 import { secretService } from "../services/secrets.js";
+import { syncAgentAdapterEnvBindings } from "../services/agent-secret-bindings.js";
+import { repairPinnedRoutineEnv } from "../services/routine-pinned-env-repair.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -169,6 +175,9 @@ describeEmbeddedPostgres("secretService", () => {
     await db.delete(userSecretDefinitions);
     await db.delete(companySecretProviderConfigs);
     await db.delete(companyMemberships);
+    await db.delete(routines);
+    await db.delete(projects);
+    await db.delete(environments).where(eq(environments.name, "Test secret environment"));
     await db.delete(heartbeatRuns);
     await db.delete(agents);
     await db.delete(companies);
@@ -1548,6 +1557,164 @@ describeEmbeddedPostgres("secretService", () => {
       consumerId: "agent-1",
     });
     expect(afterBinding).toEqual([]);
+  });
+
+  it("deletes an unused secret with no runtime settings to remove", async () => {
+    const companyId = await seedCompany();
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Unused credential", provider: "local_encrypted", value: "synthetic-unused",
+    });
+    await expect(svc.remove(secret.id)).resolves.toMatchObject({ id: secret.id, removedRuntimeBindings: [] });
+    await expect(svc.getById(secret.id)).resolves.toBeNull();
+  });
+
+  it("preserves the credential when the transactional removal authorization rejects", async () => {
+    const companyId = await seedCompany();
+    const { agentId } = await seedAgentRun(companyId);
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Fixture credential", provider: "local_encrypted", value: "synthetic-value",
+    });
+    const env = { TEST_TOKEN: { type: "secret_ref", secretId: secret.id, version: "latest" } };
+    await db.update(agents).set({ adapterConfig: { env } }).where(eq(agents.id, agentId));
+    await svc.syncEnvBindingsForTarget(companyId, { targetType: "agent", targetId: agentId }, env);
+    const denial = new Error("Removal not authorized");
+    const deleteMaterial = vi.spyOn(localEncryptedProvider, "deleteOrArchive");
+
+    await expect(svc.remove(secret.id, {
+      authorizeRuntimeRemoval: async () => { throw denial; },
+    })).rejects.toBe(denial);
+    await expect(svc.getById(secret.id)).resolves.toMatchObject({ key: secret.key, status: "active" });
+    await expect(svc.listBindings(companyId, secret.id)).resolves.toHaveLength(1);
+    expect(deleteMaterial).not.toHaveBeenCalled();
+    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+    expect(agent?.adapterConfig).toEqual({ env });
+  });
+
+  it("retains a company credential used by runtime settings during subsystem cleanup", async () => {
+    const companyId = await seedCompany();
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Shared credential", provider: "local_encrypted", value: "synthetic-value",
+    });
+    const env: AgentEnvConfig = { TEST_TOKEN: { type: "secret_ref", secretId: secret.id, version: "latest" } };
+    const [project] = await db.insert(projects).values({ companyId, name: "Shared project", env }).returning();
+    await svc.syncEnvBindingsForTarget(companyId, { targetType: "project", targetId: project.id }, env);
+
+    await expect(svc.remove(secret.id)).resolves.toBeNull();
+    await expect(svc.getById(secret.id)).resolves.toMatchObject({ status: "active" });
+    await expect(svc.listBindings(companyId, secret.id)).resolves.toHaveLength(1);
+    const [saved] = await db.select().from(projects).where(eq(projects.id, project.id));
+    expect(saved.env).toEqual(env);
+  });
+
+  it("authorizes and clears top-level agent adapter credential settings", async () => {
+    const companyId = await seedCompany();
+    const { agentId } = await seedAgentRun(companyId);
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Adapter credential", provider: "local_encrypted", value: "synthetic-value",
+    });
+    const adapterConfig = { apiKey: { type: "secret_ref", secretId: secret.id, version: "latest" }, model: "fixture" };
+    await db.update(agents).set({ adapterConfig }).where(eq(agents.id, agentId));
+    await syncAgentAdapterEnvBindings({ secretsSvc: svc, companyId, agentId, adapterConfig });
+    const settings = [{ targetType: "agent", targetId: agentId, configPath: "apiKey" }];
+    const authorizeRuntimeRemoval = vi.fn();
+
+    await expect(svc.remove(secret.id, { authorizeRuntimeRemoval })).resolves.toMatchObject({
+      removedRuntimeBindings: settings,
+    });
+    expect(authorizeRuntimeRemoval).toHaveBeenCalledWith(expect.anything(), settings);
+    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+    expect(agent?.adapterConfig).toEqual({ model: "fixture" });
+    await expect(svc.listBindings(companyId, secret.id)).resolves.toEqual([]);
+  });
+
+  it("detaches a deleted secret from agent, environment, project, and routine env", async () => {
+    const companyId = await seedCompany();
+    const { agentId } = await seedAgentRun(companyId);
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Billing API token", provider: "local_encrypted", value: "synthetic-fixture-value",
+    });
+    const env = {
+      BILLING_API_TOKEN: { type: "secret_ref" as const, secretId: secret.id, version: "latest" as const },
+      BILLING_MODE: { type: "plain" as const, value: "sandbox" },
+    };
+    await db.update(agents).set({ adapterConfig: { env, command: "node" } }).where(eq(agents.id, agentId));
+    const [environment] = await db.insert(environments).values({ name: "Test secret environment", driver: "ssh", envVars: env }).returning();
+    const [project] = await db.insert(projects).values({ companyId, name: "Test project", env }).returning();
+    const [routine] = await db.insert(routines).values({ companyId, title: "Test routine", env }).returning();
+    const snapshot = { version: 1, routine: { title: "Test routine", env } } as unknown as RoutineRevisionSnapshotV1;
+    const [revision] = await db.insert(routineRevisions).values({
+      companyId, routineId: routine.id, revisionNumber: 1, title: "Test routine", snapshot,
+    }).returning();
+    await db.update(routines).set({ latestRevisionId: revision.id, latestRevisionNumber: 1 }).where(eq(routines.id, routine.id));
+    const targets = [
+      { targetType: "agent", targetId: agentId },
+      { targetType: "environment", targetId: environment.id },
+      { targetType: "project", targetId: project.id },
+      { targetType: "routine", targetId: routine.id },
+    ] as const;
+    for (const target of targets) await svc.syncEnvBindingsForTarget(companyId, target, env);
+
+    const bindings = targets.map((target) => ({ ...target, configPath: "env.BILLING_API_TOKEN" }));
+    const authorizeRuntimeRemoval = vi.fn();
+    const removed = await svc.remove(secret.id, { authorizeRuntimeRemoval });
+    expect(authorizeRuntimeRemoval.mock.calls.map(([, settings]) => settings)).toEqual([bindings]);
+    expect(removed?.removedRuntimeBindings).toEqual(bindings);
+    await expect(svc.getById(secret.id)).resolves.toBeNull();
+    await expect(svc.listBindings(companyId, secret.id)).resolves.toEqual([]);
+
+    const keptEnv = { BILLING_MODE: env.BILLING_MODE };
+    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+    expect(agent?.adapterConfig).toEqual({ command: "node", env: keptEnv });
+    const [updatedEnvironment] = await db.select().from(environments).where(eq(environments.id, environment.id));
+    expect(updatedEnvironment?.envVars).toEqual(keptEnv);
+    const [updatedProject] = await db.select().from(projects).where(eq(projects.id, project.id));
+    expect(updatedProject?.env).toEqual(keptEnv);
+    const [updatedRoutine] = await db.select().from(routines).where(eq(routines.id, routine.id));
+    expect(updatedRoutine?.env).toEqual(keptEnv);
+    expect(updatedRoutine?.latestRevisionNumber).toBe(2);
+    const [latest] = await db.select().from(routineRevisions)
+      .where(eq(routineRevisions.id, updatedRoutine!.latestRevisionId!));
+    expect(latest?.snapshot.routine.env).toEqual(keptEnv);
+
+    // A run pinned to the old revision no longer carries the deleted reference.
+    await expect(repairPinnedRoutineEnv(db, companyId, routine.id, env)).resolves.toEqual(keptEnv);
+  });
+
+  it("preserves an env replacement even when the old reference is still indexed", async () => {
+    const companyId = await seedCompany();
+    const { agentId } = await seedAgentRun(companyId);
+    const svc = secretService(db);
+    const original = await svc.create(companyId, {
+      name: "Original token", provider: "local_encrypted", value: "synthetic-original",
+    });
+    const env = { BILLING_API_TOKEN: { type: "secret_ref", secretId: original.id, version: "latest" } };
+    const replacement = { BILLING_API_TOKEN: { type: "plain", value: "synthetic-replacement" } };
+    await db.update(agents).set({ adapterConfig: { env } }).where(eq(agents.id, agentId));
+    await svc.syncEnvBindingsForTarget(companyId, { targetType: "agent", targetId: agentId }, env);
+    await db.update(agents).set({ adapterConfig: { env: replacement } }).where(eq(agents.id, agentId));
+    const retired = await svc.remove(original.id, { authorizeRuntimeRemoval: vi.fn() });
+    expect(retired?.removedRuntimeBindings).toEqual([]);
+    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+    expect((agent?.adapterConfig as { env?: unknown }).env).toEqual(replacement);
+    await expect(svc.listBindings(companyId, original.id)).resolves.toEqual([]);
+  });
+
+  it("rejects binding a secret that was deleted", async () => {
+    const companyId = await seedCompany();
+    const svc = secretService(db);
+    const secret = await svc.create(companyId, {
+      name: "Deleted before save", provider: "local_encrypted", value: "synthetic-value",
+    });
+    await svc.remove(secret.id);
+    const env = { TEST_TOKEN: { type: "secret_ref", secretId: secret.id, version: "latest" } };
+    const [project] = await db.insert(projects).values({ companyId, name: "Late project" }).returning();
+    await expect(svc.syncEnvBindingsForTarget(companyId, { targetType: "project", targetId: project.id }, env))
+      .rejects.toThrow("Secret not found");
   });
 
   it("denies runtime secret resolution outside the low-trust binding allowlist", async () => {

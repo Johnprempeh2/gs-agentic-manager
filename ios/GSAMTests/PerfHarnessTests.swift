@@ -64,11 +64,17 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
 @Suite(.serialized) struct PerfHarnessTests {
     static let roundTrip = Duration.milliseconds(150)
 
-    func session(_ transport: HTTPTransport, companies: Int) -> Session {
+    /// Every freshness clock in the session (screens, agents, task titles)
+    /// reads `clock`, which moves only when the test moves it: a runner slow
+    /// enough to spend `Freshness.window` on the tour made Today stale and
+    /// fail the "Back to Today" budget (run 50738468431).
+    func session(_ transport: HTTPTransport, companies: Int, clock: TestClock) -> Session {
         let decoder = GSAMClient.decoder
         let all = (1 ... companies).map { Company(id: "c\($0)", name: "Company \($0)", issuePrefix: "C\($0)") }
+        let now: @Sendable () -> Date = { clock.now }
         return Session(
-            client: GSAMClient(baseURL: Fixtures.baseURL, token: "demo", transport: transport),
+            client: GSAMClient(baseURL: Fixtures.baseURL, token: "demo", transport: transport,
+                               agentsStore: AgentsStore(now: now), taskTitles: TaskTitles(now: now), now: now),
             account: try! decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
             companies: all
         )
@@ -102,9 +108,15 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
         return try #require(find(), "No window scene connected within \(timeout)")
     }
 
-    func run(companies: Int) async throws -> (phases: [Phase], peak: Int, log: [RecordingTransport.Entry]) {
+    static let tour: [(String, DeepLink)] = [("Messages", .messages), ("Decisions", .decisions), ("Inbox", .inbox), ("Tasks", .tasks), ("Back to Today", .today)]
+
+    /// `before` runs ahead of each step (a stall, the clock moved).
+    func run(
+        companies: Int, clock: TestClock = TestClock(), tour: [(String, DeepLink)] = Self.tour,
+        before: (String) async -> Void = { _ in }
+    ) async throws -> (phases: [Phase], peak: Int, log: [RecordingTransport.Entry]) {
         let transport = RecordingTransport(DemoTransport(screen: .today), latency: Self.roundTrip)
-        let session = session(transport, companies: companies)
+        let session = session(transport, companies: companies, clock: clock)
         let store = SessionStore(tokenStore: InMemoryTokenStore(token: "demo"), transport: transport, defaults: .fresh)
         let scene = try await windowScene()
         let window = UIWindow(windowScene: scene)
@@ -121,7 +133,8 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
         await settle(transport)
         // From the first request: the time before it is drawing, not the network.
         measure("Launch → Today", from: 0, startedAt: transport.entries.first?.start ?? 0)
-        for (name, link) in [("Messages", DeepLink.messages), ("Decisions", .decisions), ("Inbox", .inbox), ("Tasks", .tasks), ("Back to Today", .today)] {
+        for (name, link) in tour {
+            await before(name)
             let mark = transport.entries.count
             let at = transport.now
             NotificationRouter.shared.pendingLink = link
@@ -146,6 +159,30 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
             // Coming back to Today within the freshness window asks for nothing it already has.
             #expect(try #require(phases.last).requests <= 2)
         }
+    }
+
+    /// The flake, on purpose: the runner stalls longer than `Freshness.window`
+    /// before Back to Today. The clock has not moved, so Today is still fresh.
+    @Test func aSlowRunnerDoesNotMakeTodayStale() async throws {
+        let short = [("Messages", DeepLink.messages), ("Back to Today", .today)]
+        let stall = Duration.seconds(Freshness.window + 1)
+        let (phases, _, _) = try await run(companies: 1, tour: short) { name in
+            if name == "Back to Today" { try? await Task.sleep(for: stall) }
+        }
+        print("PERF stalled \(stall): Back to Today \(phases.last?.requests ?? -1) requests")
+        #expect(try #require(phases.last).requests <= 2)
+    }
+
+    /// And the budget still bites: once the clock passes the window, Today
+    /// asks again, so a broken Freshness would fail the tour above.
+    @Test func pastTheWindowTodayLoadsAgain() async throws {
+        let short = [("Messages", DeepLink.messages), ("Back to Today", .today)]
+        let clock = TestClock()
+        let (phases, _, _) = try await run(companies: 1, clock: clock, tour: short) { name in
+            if name == "Back to Today" { clock.advance(.seconds(Freshness.window + 1)) }
+        }
+        print("PERF clock moved past the window: Back to Today \(phases.last?.requests ?? -1) requests")
+        #expect(try #require(phases.last).requests > 2)
     }
 }
 

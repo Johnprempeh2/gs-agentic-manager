@@ -206,6 +206,7 @@ import {
 import { llmRoutes } from "./routes/llms.js";
 import { authRoutes } from "./routes/auth.js";
 import { releaseReauthRoutes } from "./routes/release-reauth.js";
+import { releasePauseNoteRoutes } from "./routes/release-pause-notes.js";
 import { assetRoutes } from "./routes/assets.js";
 import { referenceRoutes } from "./routes/references.js";
 import { linkRoutes } from "./routes/links.js";
@@ -870,6 +871,8 @@ export async function createApp(
   // Password re-check for release, rollback and promote (GRE-133). After the
   // mutation guard so a cross-site page cannot post a password.
   api.use(releaseReauthRoutes(db));
+  // The release queue's pause note, as a system note (GRE-9402).
+  api.use(releasePauseNoteRoutes(db));
   api.use(
     "/health",
     healthRoutes(db, {

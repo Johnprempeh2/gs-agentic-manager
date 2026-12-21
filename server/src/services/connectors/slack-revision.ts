@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   chatEndpointResources,
   chatIdentityLinks,
@@ -21,6 +21,23 @@ export async function slackAuthorizationRevision(
   agentId: string,
   userId: string,
 ) {
+  // Scope profile, entry, policy and binding rows to the ones that can affect
+  // this agent and connection, so unrelated bots do not rotate the revision.
+  const bindingAppliesToAgent = sql`(${toolProfileBindings.targetType} <> 'agent' or ${toolProfileBindings.targetId} = ${agentId})`;
+  const profileBoundToAgent = (profileId: typeof toolProfiles.id | typeof toolProfileEntries.profileId) => sql`exists (
+    select 1 from ${toolProfileBindings}
+    where ${toolProfileBindings.companyId} = ${companyId}
+      and ${toolProfileBindings.profileId} = ${profileId}
+      and ${bindingAppliesToAgent}
+  )`;
+  const selectorAppliesTo = (key: "connectionId" | "agentId", expected: string) => {
+    const field = sql.raw(`'${key}'`);
+    return sql`(
+      coalesce(jsonb_typeof(${toolPolicies.selectors}->${field}), '') <> 'string'
+      or ${toolPolicies.selectors}->>${field} = ''
+      or ${toolPolicies.selectors}->>${field} = ${expected}
+    )`;
+  };
   const values = await Promise.all([
     db
       .select({
@@ -85,17 +102,34 @@ export async function slackAuthorizationRevision(
     db
       .select()
       .from(toolPolicies)
-      .where(eq(toolPolicies.companyId, companyId))
+      .where(
+        and(
+          eq(toolPolicies.companyId, companyId),
+          selectorAppliesTo("connectionId", connectionId),
+          selectorAppliesTo("agentId", agentId),
+        ),
+      )
       .orderBy(toolPolicies.id),
     db
       .select()
       .from(toolProfiles)
-      .where(eq(toolProfiles.companyId, companyId))
+      .where(
+        and(
+          eq(toolProfiles.companyId, companyId),
+          profileBoundToAgent(toolProfiles.id),
+        ),
+      )
       .orderBy(toolProfiles.id),
     db
       .select()
       .from(toolProfileEntries)
-      .where(eq(toolProfileEntries.companyId, companyId))
+      .where(
+        and(
+          eq(toolProfileEntries.companyId, companyId),
+          sql`(${toolProfileEntries.selectorType} <> 'connection' or ${toolProfileEntries.connectionId} is null or ${toolProfileEntries.connectionId} = ${connectionId})`,
+          profileBoundToAgent(toolProfileEntries.profileId),
+        ),
+      )
       .orderBy(toolProfileEntries.id),
     db
       .select()
@@ -103,7 +137,7 @@ export async function slackAuthorizationRevision(
       .where(
         and(
           eq(toolProfileBindings.companyId, companyId),
-          eq(toolProfileBindings.targetId, agentId),
+          bindingAppliesToAgent,
         ),
       )
       .orderBy(toolProfileBindings.id),

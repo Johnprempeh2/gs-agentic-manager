@@ -138,7 +138,7 @@ function response(deliverables: Deliverable[]): DeliverablesResponse {
     deliverables,
     total: deliverables.length,
     nextOffset: null,
-    facets: { brands: ["Greatstone"], agents: [{ id: "agent-1", name: "Everest" }], projects: [{ id: "project-1", name: "Board" }] },
+    facets: { brands: ["Greatstone"], agents: [{ id: "agent-1", name: "Everest" }], projects: [{ id: "project-1", name: "Board", count: 1 }], unfiledCount: 0 },
   };
 }
 

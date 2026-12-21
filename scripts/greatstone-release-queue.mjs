@@ -28,8 +28,9 @@
 //              The worker holds the release lock (~/GSAM/locks/release.lock)
 //              from before the drain to the end, so a release by hand never overlaps.
 //              The drain is lifted afterwards, also when the release fails or
-//              is cancelled, and every stopped or held task is woken again
-//              with a comment ("Paused for release live-…; resuming").
+//              is cancelled, and every stopped or held task gets a system note
+//              ("Paused for release live-…; resuming"; no person's name, no
+//              wake) and each stopped run a `release_resumed` wake (GRE-9402).
 //
 // Requests for main that wait next to each other become one release of the
 // newest main. With nothing queued, the worker records what GitHub says about
@@ -106,8 +107,6 @@ const LIVE_TAG_LINE = /^Tagged \S+ as (live-\S+?):/m;
 const STOP_CONFIRM_MS = 60_000;
 /** How many times a paused task is tried before the worker leaves it in the log. */
 const RESUME_ATTEMPTS = 5;
-/** Statuses on which a stopped assignee is woken by a `resume: true` comment; on any other it is woken directly. */
-const COMMENT_RESUME_STATUSES = new Set(["todo", "in_progress"]);
 /** How many times the outcome comment on a request's issue is tried before the worker leaves it in the log. */
 const NOTICE_ATTEMPTS = 3;
 /** An issue identifier (GRE-123) or an issue id (a uuid). */
@@ -756,13 +755,15 @@ function createWorker(cfg) {
   };
 
   /**
-   * The paused runs of one task, woken again: one comment on the task (with
-   * resume: true when a stopped run was its assignee's, which wakes it), and a
-   * wake for each stopped run of another agent (a reviewer) or with no task.
-   * A held run starts on its own once runs are back on; the comment only says
-   * why it waited, so it is posted for a held run only when it is the
-   * assignee's (a comment wakes the assignee; that wake joins the held run).
-   * Returns { ok, note } per run; a retry skips a comment already posted.
+   * The paused runs of one task, woken again: one system note on the task
+   * ("Paused for release …; resuming."), and a `release_resumed` wake for each
+   * stopped run. The note names no person and wakes no one (GRE-9402: as a
+   * board comment it read as John's direction, woke the assignee as a person's
+   * comment, and agents answered it). A held run starts on its own once runs
+   * are back on; the note only says why it waited, so it is posted for a held
+   * run only when it is the assignee's. A live app without the note route
+   * (older than GRE-9402) gets no note; the wakes still go.
+   * Returns { ok, note } per run; a retry skips a note already posted.
    */
   const resumeTask = async (entries, label) => {
     const all = (ok, note) => entries.map(() => ({ ok, note }));
@@ -777,20 +778,17 @@ function createWorker(cfg) {
     }
     const name = issue?.identifier ?? issueId;
     const isAssignee = (p) => issue?.assigneeAgentId === p.agentId;
-    // Live takes `resume: true` only on these statuses and refuses it (409) on
-    // others. On in_review the reviewer is the assignee (GRE-3870, GRE-2518):
-    // that run is woken directly, like a reviewer that is not the assignee.
-    const commentWakes = (p) => isAssignee(p) && COMMENT_RESUME_STATUSES.has(issue.status);
+    let said = `noted on ${name}; `;
     if (issue && entries.some((p) => p.how === "stopped" || isAssignee(p)) && !entries.some((p) => p.commentedAt)) {
-      const wake = entries.some((p) => p.how === "stopped" && commentWakes(p));
-      const c = await liveJson(cfg, "POST", `/api/issues/${encodeURIComponent(issueId)}/comments`, { body: `Paused for release ${label}; resuming.`, ...(wake ? { resume: true } : {}) });
-      if (!c.ok) return all(false, `the comment on ${name} failed (${c.status})`);
+      const c = await liveJson(cfg, "POST", `/api/issues/${encodeURIComponent(issueId)}/release-pause-note`, { label });
+      // The task was just read, so a 404 here is a live app without the route.
+      if (c.status === 404) said = `no note on ${name} (live has no note route); `;
+      else if (!c.ok) return all(false, `the note on ${name} failed (${c.status})`);
       for (const p of entries) p.commentedAt = nowIso();
     }
     const out = [];
     for (const p of entries) {
-      if (p.how === "held") out.push({ ok: true, note: isAssignee(p) ? `commented on ${name}; the held run starts now` : "the held run starts on its own" });
-      else if (commentWakes(p)) out.push({ ok: true, note: `commented on ${name}; ${p.agentName ?? "its agent"} is woken` });
+      if (p.how === "held") out.push({ ok: true, note: isAssignee(p) ? `${said}the held run starts now` : "the held run starts on its own" });
       else {
         const w = await liveJson(cfg, "POST", `/api/agents/${encodeURIComponent(p.agentId)}/wakeup`, {
           source: "automation",
@@ -799,7 +797,7 @@ function createWorker(cfg) {
           payload: p.issueId ? { issueId: p.issueId, taskId: p.issueId, resumeIntent: true, interruptedRunId: p.runId } : { interruptedRunId: p.runId },
           idempotencyKey: `release-resume:${p.runId}`,
         });
-        out.push(w.ok ? { ok: true, note: `${issue ? `commented on ${name}; ` : ""}${p.agentName ?? "its agent"} is woken` } : { ok: false, note: `could not wake ${p.agentName ?? p.agentId} (${w.status})` });
+        out.push(w.ok ? { ok: true, note: `${issue ? said : ""}${p.agentName ?? "its agent"} is woken` } : { ok: false, note: `could not wake ${p.agentName ?? p.agentId} (${w.status})` });
       }
     }
     return out;
@@ -953,7 +951,10 @@ function createWorker(cfg) {
       const status = error instanceof Stop ? error.status : "failed";
       const reason = oneLine(error.message);
       logLine(item.log, `${status}: ${reason}`);
-      if (cutTag && !git(cfg, "ls-remote", "--tags", "origin", `refs/tags/${cutTag}`)) git(cfg, "tag", "-d", cutTag);
+      // GSAM_ALLOW_TAG_DELETE=1: the reference-transaction guard refuses rc-* deletes without it (GRE-9404).
+      if (cutTag && !git(cfg, "ls-remote", "--tags", "origin", `refs/tags/${cutTag}`)) {
+        spawnSync("git", ["tag", "-d", cutTag], { cwd: cfg.repo, encoding: "utf8", env: { ...env, GIT_TERMINAL_PROMPT: "0", GSAM_ALLOW_TAG_DELETE: "1" } });
+      }
       if (["preview", "draining"].includes(load(cfg).items.find((i) => i.id === item.id)?.step)) {
         await run(cfg, "bash", [join(cfg.scripts, "greatstone-preview.sh"), "stop"], { log: item.log, extraEnv: queueEnv(item) });
       }

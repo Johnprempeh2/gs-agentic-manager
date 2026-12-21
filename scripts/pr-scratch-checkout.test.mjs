@@ -3,14 +3,15 @@
 // CLI for the exit code. git and gh are mocked; nothing is fetched or installed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { USAGE, main, prNumber, resolveRef } from "./pr-scratch-checkout.mjs";
+import { USAGE, main, prNumber, resolveRef, worktreeInstanceId, writeScratchEnv } from "./pr-scratch-checkout.mjs";
 
-const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "pr-scratch-checkout.mjs");
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(SCRIPTS, "pr-scratch-checkout.mjs");
 const HEAD = "a".repeat(40);
 const quiet = () => {};
 
@@ -186,3 +187,71 @@ test("an unknown ref reports the fetch error", () => {
   const { run } = recorder({ "git fetch": new Error("couldn't find remote ref nope"), "git rev-parse": new Error("bad") });
   assert.throws(() => resolveRef("nope", run), /couldn't find remote ref nope/);
 });
+
+function readEnv(path) {
+  const entries = {};
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line);
+    if (match) entries[match[1]] = match[2].startsWith('"') ? JSON.parse(match[2]) : match[2];
+  }
+  return entries;
+}
+
+const under = (child, parent) => {
+  const rel = relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+};
+
+test("writes <dest>/.gsam/.env with an isolated instance kept inside <dest> (GRE-9401)", withDirs(({ scratch, home, env }) => {
+  const { run } = recorder({ "gh pr view 1600": HEAD, "git rev-parse FETCH_HEAD": HEAD });
+  const lines = [];
+  const result = main(["1600", join(scratch, "pr-1600"), "--no-install"], { env, home, run, log: (l) => lines.push(l) });
+  assert.equal(result.envPath, join(result.dest, ".gsam", ".env"));
+  assert.equal(statSync(result.envPath).mode & 0o777, 0o600);
+  const written = readEnv(result.envPath);
+  assert.equal(written.GSAM_IN_WORKTREE, "true");
+  assert.equal(written.GSAM_DB_BACKUP_ENABLED, "false");
+  assert.equal(written.GSAM_INSTANCE_ID, worktreeInstanceId(result.dest));
+  assert.notEqual(written.GSAM_INSTANCE_ID, "default");
+  for (const key of ["GSAM_HOME", "GSAM_CONFIG", "GSAM_CONTEXT"]) {
+    assert.ok(under(written[key], result.dest), `${key} ${written[key]} is inside the checkout`);
+    assert.ok(!under(written[key], join(home, "GSAM")), `${key} is not under ~/GSAM`);
+  }
+  assert.ok(under(written.GSAM_CONFIG, join(written.GSAM_HOME, "instances", written.GSAM_INSTANCE_ID)));
+  assert.match(lines.join("\n"), /env +.*\.gsam\/\.env$/m);
+}));
+
+test("keeps an existing <dest>/.gsam/.env as it is", withDirs(({ scratch }) => {
+  const dest = join(scratch, "check");
+  mkdirSync(join(dest, ".gsam"), { recursive: true });
+  writeFileSync(join(dest, ".gsam", ".env"), "GSAM_INSTANCE_ID=mine\n");
+  assert.deepEqual(writeScratchEnv(dest), { envPath: join(dest, ".gsam", ".env"), written: false });
+  assert.equal(readFileSync(join(dest, ".gsam", ".env"), "utf8"), "GSAM_INSTANCE_ID=mine\n");
+}));
+
+test("main keeps an .env the checked-out tree already has and says so", withDirs(({ scratch, home, env }) => {
+  const dest = join(scratch, "check");
+  const { run } = recorder({ "git rev-parse FETCH_HEAD": HEAD });
+  const seeding = (cmd, args, opts) => {
+    if (cmd === "git" && args[0] === "worktree") {
+      mkdirSync(join(dest, ".gsam"), { recursive: true });
+      writeFileSync(join(dest, ".gsam", ".env"), "GSAM_INSTANCE_ID=mine\n");
+    }
+    return run(cmd, args, opts);
+  };
+  const lines = [];
+  main(["main", dest, "--no-install"], { env, home, run: seeding, log: (l) => lines.push(l) });
+  assert.equal(readFileSync(join(dest, ".gsam", ".env"), "utf8"), "GSAM_INSTANCE_ID=mine\n");
+  assert.match(lines.join("\n"), /kept, already there/);
+}));
+
+test("the instance id follows the task worktree rule in provision-worktree.sh", withDirs(({ scratch }) => {
+  const sh = readFileSync(join(SCRIPTS, "provision-worktree.sh"), "utf8");
+  const snippet = /worktree_instance_id="\$\(WORKTREE_CWD="\$worktree_cwd" node <<'EOF'\n([\s\S]*?)\nEOF/.exec(sh)?.[1];
+  assert.ok(snippet, "provision-worktree.sh still derives the instance id inline");
+  for (const dir of [join(scratch, "pr-1600"), join(scratch, "Weird Name!!"), join(scratch, "-_-")]) {
+    const fromSh = spawnSync(process.execPath, ["-e", snippet], { encoding: "utf8", env: { ...process.env, WORKTREE_CWD: dir } });
+    assert.equal(fromSh.status, 0, fromSh.stderr);
+    assert.equal(worktreeInstanceId(dir), fromSh.stdout);
+  }
+}));

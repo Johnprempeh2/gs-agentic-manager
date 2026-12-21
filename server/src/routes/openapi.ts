@@ -3601,6 +3601,26 @@ registry.registerPath({
   },
 });
 
+// The release queue's pause note, as a system note (GRE-9402). Instance admin only.
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/release-pause-note",
+  tags: ["issues"],
+  summary: "Post \"Paused for release <label>; resuming.\" on a task as a system note that names no one and wakes no one",
+  request: {
+    params: z.object({ id: z.string() }),
+    body: jsonBody(z.object({ label: z.string() })),
+  },
+  responses: {
+    200: r.ok(),
+    201: r.ok(),
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    422: r.unprocessable,
+  },
+});
+
 // Releases page (GRE-121). Board only, except the next title (board or the
 // release manager agent) and the run flag (an agent on its own run, or the board).
 const releaseCompanyParams = z.object({ companyId: z.string() });
@@ -5211,6 +5231,11 @@ registry.registerPath({
   path: "/api/issues/{id}/heartbeat-context",
   tags: ["issues"],
   summary: "Get issue heartbeat context",
+  description:
+    "Compact wake context: issue state, ancestors, project, goal, comment cursor, attachments and review context. " +
+    "When the issue is in a project, `projectDeliverables` lists up to 10 of that project's newest deliverables " +
+    "(latest version each, same company only) with `title`, `key`, `kind`, `version`, `stage`, `issueIdentifier`, " +
+    "`contentPath` to open it and `detailPath` for its details and versions. Empty when the issue has no project.",
   request: { params: z.object({ id: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized },
 });
@@ -5619,7 +5644,7 @@ registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/deliverables",
   tags: ["issues"],
-  summary: "List the latest version of each deliverable. q searches title, summary, task, agent, project, client and site url; each item carries appUrl (direct link in the app) and url (the live site, for link deliverables)",
+  summary: "List the latest version of each deliverable. q searches title, summary, task, agent, project, client and site url; each item carries appUrl (direct link in the app) and url (the live site, for link deliverables). projectId=none lists deliverables in no project. facets.projects[].count and facets.unfiledCount count matches under the other filters, ignoring projectId",
   request: {
     params: z.object({ companyId: z.string() }),
     query: deliverablesQuerySchema,

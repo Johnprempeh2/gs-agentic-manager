@@ -466,10 +466,24 @@ const EMPTY_WORKSPACE = {
   "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
 };
 
-// greatstone-release.sh names a new live tag after today's local date.
-const pad2 = (n) => String(n).padStart(2, "0");
-const TODAY_TAG = (() => { const d = new Date(); return `live-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}.1`; })();
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// greatstone-release.sh names a new live tag after the local date when it
+// tags (`date +%Y-%m-%d`). A date read when this file loads is a day behind
+// once a run crosses midnight (GRE-9409), so releaseRun reads the tag the
+// release printed and checks its date against the same clock, read just before
+// and just after the release.
+const shellDay = (env) => execFileSync("date", ["+%Y-%m-%d"], { env, encoding: "utf8" }).trim();
+
+async function releaseRun(args, env) {
+  const days = [shellDay(env)];
+  const run = await runAsync(args, env);
+  days.push(shellDay(env));
+  const tagged = /^Tagged \S+ as (live-(\d{4}-\d{2}-\d{2})\.1):/m.exec(run.stdout);
+  assert.ok(tagged, `the release printed no "Tagged ... as live-<date>.1" line:\n${run.stdout}${run.stderr}`);
+  assert.ok(days.includes(tagged[2]), `${tagged[1]} is dated neither ${days.join(" nor ")}`);
+  return { ...run, liveTag: tagged[1] };
+}
 
 // base: files the old release has; rc: files the rc commit adds on top.
 function releaseSandbox(t, pnpmScript, { base = {}, rc = {} } = {}) {
@@ -542,20 +556,34 @@ fs.mkdirSync(dir, { recursive: true }); const f = dir + "/" + a[a.indexOf("--pre
   return { root, origin, dev, live, env, passGate, bin };
 }
 
-test("a release that fails after tagging pushes no live tag and deletes the local one", (t) => {
+test("a release that fails after tagging pushes no live tag and deletes the local one", async (t) => {
   const { origin, dev, live, env } = releaseSandbox(t, "#!/bin/sh\necho 'pnpm: install failed' >&2\nexit 1\n");
-  const run = spawnSync("bash", [join(dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], {
-    encoding: "utf8",
-    env: env("http://127.0.0.1:9"),
-  });
+  const run = await releaseRun([join(dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], env("http://127.0.0.1:9"));
   assert.notEqual(run.status, 0);
-  assert.match(run.stdout, new RegExp(`^Tagged rc-2026-09-29\\.1 as ${esc(TODAY_TAG)}:`, "m"));
-  assert.match(run.stdout, new RegExp(`^Live checkout is on ${esc(TODAY_TAG)} `, "m"));
-  assert.match(run.stderr, new RegExp(`Deleted the unpushed tag ${esc(TODAY_TAG)}`));
-  assert.equal(git(dev, "tag", "--list", TODAY_TAG), "");
-  assert.equal(git(live, "tag", "--list", TODAY_TAG), "");
+  assert.match(run.stdout, new RegExp(`^Tagged rc-2026-09-29\\.1 as ${esc(run.liveTag)}:`, "m"));
+  assert.match(run.stdout, new RegExp(`^Live checkout is on ${esc(run.liveTag)} `, "m"));
+  assert.match(run.stderr, new RegExp(`Deleted the unpushed tag ${esc(run.liveTag)}`));
+  assert.equal(git(dev, "tag", "--list", run.liveTag), "");
+  assert.equal(git(live, "tag", "--list", run.liveTag), "");
   assert.equal(git(origin, "tag", "--list", "live-*"), "live-2026-09-01.1");
   assert.equal(git(origin, "tag", "--list", "rc-*"), "");
+});
+
+// GRE-9409: CI crossed midnight between loading this file and a release, and
+// each test that expected the load day's tag failed. This fake `date` passes
+// midnight after its first answer, so the release tags on the later day.
+test("a release that tags after midnight is checked against the day it tagged", async (t) => {
+  const { dev, env, bin } = releaseSandbox(t, "#!/bin/sh\necho 'pnpm: install failed' >&2\nexit 1\n");
+  writeFileSync(join(bin, "date"), `#!/bin/sh
+if [ "$*" = "+%Y-%m-%d" ]; then
+  if [ -e "$GSAM_ROOT/past-midnight" ]; then echo 2031-01-02; else : > "$GSAM_ROOT/past-midnight"; echo 2031-01-01; fi
+  exit 0
+fi
+exec /bin/date "$@"
+`, { mode: 0o755 });
+  const run = await releaseRun([join(dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], env("http://127.0.0.1:9"));
+  assert.equal(run.liveTag, "live-2031-01-02.1");
+  assert.match(run.stderr, /Deleted the unpushed tag live-2031-01-02\.1/);
 });
 
 // GRE-839: with several candidates open, releasing one cut before live would
@@ -769,13 +797,13 @@ test("a docs-only release and its rollback end healthy with no restart", async (
   t.after(() => fake.server.close());
   const script = join(box.dev, "scripts", "greatstone-release.sh");
 
-  const release = await runAsync([script, "rc-2026-09-29.1"], box.env(fake.url));
+  const release = await releaseRun([script, "rc-2026-09-29.1"], box.env(fake.url));
   assert.equal(release.status, 0, release.stderr);
-  assert.match(release.stdout, new RegExp(`^The live server needs no restart: ${esc(TODAY_TAG)} changes no file the server runs from`, "m"));
-  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(TODAY_TAG)} `, "m"));
+  assert.match(release.stdout, new RegExp(`^The live server needs no restart: ${esc(release.liveTag)} changes no file the server runs from`, "m"));
+  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(release.liveTag)} `, "m"));
   assert.equal(git(box.live, "rev-parse", "HEAD"), git(box.dev, "rev-parse", "rc-2026-09-29.1^{commit}"));
   // Healthy, so the tags are pushed and History may offer the version.
-  assert.equal(git(box.origin, "tag", "--list", TODAY_TAG), TODAY_TAG);
+  assert.equal(git(box.origin, "tag", "--list", release.liveTag), release.liveTag);
   assert.equal(git(box.origin, "tag", "--list", "rc-*"), "rc-2026-09-29.1");
 
   // Live serves the dev UI here (no ui/dist), so nothing is built.
@@ -849,10 +877,10 @@ test("a release by hand goes ahead when the preview runs the tag and answers, th
   for (let i = 0; i < 100; i++) {
     try { await fetch(`http://127.0.0.1:${port}/api/health`); break; } catch { await new Promise((r) => setTimeout(r, 50)); }
   }
-  const release = await runAsync([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "", GSAM_PREVIEW_PORT: String(port) });
+  const release = await releaseRun([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "", GSAM_PREVIEW_PORT: String(port) });
   assert.equal(release.status, 0, release.stdout + release.stderr);
   assert.match(release.stdout, new RegExp(`^Preview: the preview runs rc-2026-09-29\\.1 \\(${commit}\\) and answers on http://localhost:${port}$`, "m"));
-  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(TODAY_TAG)} `, "m"));
+  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(release.liveTag)} `, "m"));
   assert.match(release.stdout, /^Preview stopped\.$/m);
 });
 
@@ -960,7 +988,7 @@ function startLiveSession(file) {
 
 test("--full-restart stops the runner, the server it leaves and the database, then starts live on the new tag", { skip: process.platform !== "linux" && "reads /proc" }, async (t) => {
   const box = await fullRestartSandbox(t);
-  const release = await runAsync([join(box.dev, "scripts", "greatstone-release.sh"), "--full-restart", "--skip-preview", "sandbox has no preview", "rc-2026-09-29.1"], box.env);
+  const release = await releaseRun([join(box.dev, "scripts", "greatstone-release.sh"), "--full-restart", "--skip-preview", "sandbox has no preview", "rc-2026-09-29.1"], box.env);
   assert.equal(release.status, 0, release.stdout + release.stderr);
   assert.match(release.stdout, /^Preview check SKIPPED for rc-2026-09-29\.1 \([0-9a-f]{40}\): sandbox has no preview\. Logged in .*preview-overrides\.log\. Why: no preview of rc-2026-09-29\.1 is running/m);
   assert.match(readFileSync(join(box.root, "preview-overrides.log"), "utf8"), /^\S+\trc-2026-09-29\.1\t[0-9a-f]{40}\t\S*\tsandbox has no preview\n$/);
@@ -969,7 +997,7 @@ test("--full-restart stops the runner, the server it leaves and the database, th
   assert.match(release.stdout, /^Stopping the live database \(pid \d+\)/m);
   assert.match(release.stdout, /^Live is stopped:/m);
   assert.match(release.stdout, /^Started the live server$/m);
-  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(TODAY_TAG)} `, "m"));
+  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(release.liveTag)} `, "m"));
   assert.match(release.stdout, /^Roll back with: scripts\/greatstone-release\.sh --full-restart live-2026-09-01\.1$/m);
   assert.doesNotMatch(release.stdout, /Asked the live server to restart/);
   // The old server got SIGTERM (so it could write its snapshot); nothing old is left.
@@ -981,7 +1009,7 @@ test("--full-restart stops the runner, the server it leaves and the database, th
   // the release cannot hang up the live server it started (3 Oct 2026).
   const session = startLiveSession(join(box.root, "start-live.session"));
   assert.equal(session.sid, session.pid);
-  assert.equal(git(box.origin, "tag", "--list", TODAY_TAG), TODAY_TAG);
+  assert.equal(git(box.origin, "tag", "--list", release.liveTag), release.liveTag);
 });
 
 test("--full-restart still fails with the rollback hint when start-live.sh fails", { skip: process.platform !== "linux" && "reads /proc" }, async (t) => {
@@ -1105,11 +1133,11 @@ test("a release by hand with no database change skips the preview, logs it and g
   t.after(() => fake.server.close());
   const live = git(box.live, "rev-parse", "HEAD");
   const commit = git(box.dev, "rev-parse", "rc-2026-09-29.1^{commit}");
-  const release = await runAsync([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
+  const release = await releaseRun([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
   assert.equal(release.status, 0, release.stdout + release.stderr);
   const note = `no database changes between ${live.slice(0, 9)} and ${commit.slice(0, 9)}`;
   assert.match(release.stdout, new RegExp(`^Preview skipped: ${note} \\(live-2026-09-01\\.1 to rc-2026-09-29\\.1\\)\\. Logged in .*preview-overrides\\.log\\.`, "m"));
-  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(TODAY_TAG)} `, "m"));
+  assert.match(release.stdout, new RegExp(`^Live app at .* is running ${esc(release.liveTag)} `, "m"));
   const [line, ...more] = readFileSync(join(box.root, "preview-overrides.log"), "utf8").trim().split("\n");
   assert.equal(more.length, 0);
   const cols = line.split("\t");
@@ -1139,11 +1167,11 @@ test("a release with no database change that does not come up healthy rolls back
   const old = git(box.live, "rev-parse", "HEAD");
   const fake = await fakeStuckOnOld(box.live, old);
   t.after(() => fake.server.close());
-  const release = await runAsync([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
+  const release = await releaseRun([join(box.dev, "scripts", "greatstone-release.sh"), "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
   assert.equal(release.status, 1, release.stdout);
   assert.match(release.stdout, /^Preview skipped: no database changes /m);
-  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(TODAY_TAG)} within 3 minutes; check the server log\\. This release changes no database, so live rolls back to live-2026-09-01\\.1 on its own\\.$`, "m"));
-  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(TODAY_TAG)} within 3 minutes; check the server log\\. Rolled back automatically to live-2026-09-01\\.1, which runs healthy; rc-2026-09-29\\.1 is not live\\. Database backup: .*before-rc-2026-09-29\\.1\\.sql\\.gz$`, "m"));
+  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(release.liveTag)} within 3 minutes; check the server log\\. This release changes no database, so live rolls back to live-2026-09-01\\.1 on its own\\.$`, "m"));
+  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(release.liveTag)} within 3 minutes; check the server log\\. Rolled back automatically to live-2026-09-01\\.1, which runs healthy; rc-2026-09-29\\.1 is not live\\. Database backup: .*before-rc-2026-09-29\\.1\\.sql\\.gz$`, "m"));
   // The rollback ran inside this release's lock, and its lines are indented so
   // the queue reads the release's own "Roll back with:" (none here) and not the rollback's.
   assert.match(release.stdout, /^ {2}rollback: Release lock: held by the release queue \(pid \d+\)\.$/m);
@@ -1151,7 +1179,7 @@ test("a release with no database change that does not come up healthy rolls back
   assert.doesNotMatch(release.stdout, /^Roll back with:/m);
   assert.equal(git(box.live, "rev-parse", "HEAD"), old);
   // The version never ran healthy: its live tag is gone and nothing was pushed.
-  assert.equal(git(box.dev, "tag", "--list", TODAY_TAG), "");
+  assert.equal(git(box.dev, "tag", "--list", release.liveTag), "");
   assert.equal(git(box.origin, "tag", "--list", "rc-*"), "");
   assert.equal(existsSync(join(box.root, "locks", "release.lock")), false);
 });
@@ -1160,9 +1188,9 @@ test("a release that changes the database and does not come up healthy keeps liv
   const box = releaseSandbox(t, "#!/bin/sh\nexit 0\n", { base: EMPTY_WORKSPACE, rc: DB_MIGRATION });
   const fake = await fakeStuckOnOld(box.live, git(box.live, "rev-parse", "HEAD"));
   t.after(() => fake.server.close());
-  const release = await runAsync([join(box.dev, "scripts", "greatstone-release.sh"), "--skip-preview", "sandbox has no preview", "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
+  const release = await releaseRun([join(box.dev, "scripts", "greatstone-release.sh"), "--skip-preview", "sandbox has no preview", "rc-2026-09-29.1"], { ...box.env(fake.url), GSAM_RELEASE_FROM_APP: "" });
   assert.equal(release.status, 1, release.stdout);
-  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(TODAY_TAG)} within 3 minutes; check the server log\\. Roll back with: scripts/greatstone-release\\.sh live-2026-09-01\\.1 \\(database backup: .*\\)$`, "m"));
+  assert.match(release.stderr, new RegExp(`^release: the live app did not report ${esc(release.liveTag)} within 3 minutes; check the server log\\. Roll back with: scripts/greatstone-release\\.sh live-2026-09-01\\.1 \\(database backup: .*\\)$`, "m"));
   assert.doesNotMatch(release.stdout + release.stderr, /rolls back to .* on its own|rollback:/);
   assert.equal(git(box.live, "rev-parse", "HEAD"), git(box.dev, "rev-parse", "rc-2026-09-29.1^{commit}"));
 });

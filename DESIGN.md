@@ -153,6 +153,14 @@ action on the left and the primary action on the right. A step owns its whole
 footer: do not render Save & exit in a separate parent block below it. Check this
 alignment in every step and conditional state, not just the first screen.
 
+On phones the bottom nav (`MobileBottomNav`, `fixed bottom-0 z-chrome`) owns
+the bottom edge. A `fixed` or `sticky` bar pinned there sits under it, so lift
+it with the shared offset: `max-md:bottom-(--mobile-nav-bar-offset)` for a bar
+flush on the nav, `max-md:bottom-(--mobile-nav-content-inset)` for a floating
+pill (GRE-7727). `node scripts/check-mobile-bottom-bars.mjs` fails on a
+`fixed`/`sticky` bottom bar without one; real exceptions (the nav, a modal
+sheet) are listed in its `ALLOW` with a reason.
+
 ## Contextual feedback
 
 Do not show a toast for task or run state already visible on the current screen.

@@ -20,6 +20,7 @@ vi.mock("@greatstone/adapter-utils/execution-target", async (importActual) => {
 import { prepareAdapterExecutionTargetRuntime } from "@greatstone/adapter-utils/execution-target";
 import {
   buildClaudeAcpConfig,
+  createClaudeAcpCompactionLoopGuard,
   createClaudeAcpExecutor,
   nodeVersionMeetsClaudeAcpMinimum,
   resolveClaudeAcpBillingIdentity,
@@ -1427,5 +1428,36 @@ describe("resolveClaudeAcpBillingIdentity", () => {
         executionTarget: { kind: "remote", transport: "sandbox", remoteCwd: "/work" },
       } as never).billingType,
     ).toBe("subscription");
+  });
+});
+
+describe("createClaudeAcpCompactionLoopGuard", () => {
+  it("trips on consecutive unproductive compactions and resets on progress or transient provider failures", () => {
+    const guard = createClaudeAcpCompactionLoopGuard();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output", tag: "agent_message_chunk" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "\n\nCompacting failed: API Error: 529 Overloaded", stream: "output", tag: "agent_message_chunk" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output", tag: "agent_message_chunk" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "\n\nCompacting completed.", stream: "output", tag: "agent_message_chunk" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output", tag: "agent_message_chunk" })).toMatchObject({
+      code: "context_window_exhausted",
+    });
+    expect(guard.isExhaustedFailureMessage?.("Prompt is too long")).toBe(true);
+    expect(guard.isExhaustedFailureMessage?.("Rate limit exceeded")).toBe(false);
+  });
+
+  it("resets the count when a tool call or real output arrives between compactions", () => {
+    const guard = createClaudeAcpCompactionLoopGuard();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output" })).toBeNull();
+    expect(guard.observeEvent({ type: "tool_call", text: "Read", toolCallId: "t1" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "Here is the plan.", stream: "output" })).toBeNull();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output" })).toBeNull();
+  });
+
+  it("trips immediately on a non-transient compaction failure", () => {
+    const guard = createClaudeAcpCompactionLoopGuard();
+    expect(guard.observeEvent({ type: "text_delta", text: "Compacting failed: Conversation too long", stream: "output" })).toMatchObject({
+      code: "context_window_exhausted",
+    });
   });
 });

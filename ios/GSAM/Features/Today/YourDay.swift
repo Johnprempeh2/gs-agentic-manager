@@ -82,6 +82,7 @@ final class YourDayModel: FreshLoading {
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
     }
 
     func load(today: String) async {

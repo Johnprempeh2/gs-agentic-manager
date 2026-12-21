@@ -103,6 +103,7 @@ final class TasksModel: FreshLoading {
         self.defaults = defaults
         layout = defaults.string(forKey: Self.layoutKey).flatMap(Layout.init) ?? .list
         showsSubtasks = defaults.bool(forKey: Self.showsSubtasksKey)
+        freshness = Freshness(now: session.client.now)
     }
 
     /// What is loaded: the board shows its columns whatever the filter.
@@ -191,7 +192,7 @@ final class TasksModel: FreshLoading {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            freshness = Freshness()
+            freshness.forget()
             state = .failed(message: error.localizedDescription)
         }
     }

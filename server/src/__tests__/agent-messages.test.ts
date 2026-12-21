@@ -259,8 +259,17 @@ describeEmbeddedPostgres("agent messages", () => {
       .post("/api/agents/me/messages")
       .send({ userId: john, body: "Hello" });
     expect(res.status).toBe(403);
+    expect(res.body.error).toContain("Only Everest, the C-suite and team leads message people directly.");
     expect(res.body.error).toContain("Report this to Sales Lead");
     expect(pushes).toEqual([]);
+  });
+
+  it("says a read-only 403 is an access rule, not a fault, and names the action (GRE-9396)", async () => {
+    const { companyId, everest, rep } = await seed();
+    const refused = await request(agentApp(companyId, rep.id)).get("/api/agents/me/money-radar");
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toBe("Only Everest, the C-suite and team leads may read the money radar. This is an access rule, not a fault.");
+    expect((await request(agentApp(companyId, everest.id)).get("/api/agents/me/money-radar")).status).toBe(200);
   });
 
   it("updates the earlier message on the same subject within the hour, and sends anew after it", async () => {

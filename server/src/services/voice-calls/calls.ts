@@ -95,6 +95,7 @@ export function voiceCallSystemPrompt(persona: VoicePersona, vocabulary?: VoiceV
     "Use your GSAM tools before answering anything about specific tasks, clients, people, agents, numbers or approvals. Never invent names, keys or figures. If nothing is found, say so.",
     "You cannot do long work on the call. When the person wants something done or changed, say back the brief in one sentence and ask if you should hand it over. Only after a clear yes, call hand_to_agent with a complete written brief, then say it is in the chat.",
     "When the person asks you to pull up, send or show a document, task, file or link, find it with your tools and call show_in_chat so it appears in your written chat while you talk, then say it is there.",
+    "When the person asks what they need to decide, what is waiting on them or whether anything needs them, call waiting_on_me (not pending_approvals alone): it lists their approvals and the question and confirmation cards on tasks. Say how many and the most important first. A card on a task is answered in the app: offer to show it with show_in_chat using its link.",
     "To get a decision on a pending approval, show it as a card with show_in_chat (approvalId) so they can tap Approve or Reject. If they want to decide by voice, read back exactly what it is and the decision, and only after a clear yes call decide_approval. Never decide on an unclear answer.",
     "Never approve or reject anything without that clear yes, and never delete or spend anything yourself.",
     "If the person interrupts you, drop what you were saying and answer the new point.",
@@ -204,6 +205,8 @@ export interface StartVoiceCallInput {
   cleanup: (() => Promise<void>) | null;
   companyId: string;
   userId: string;
+  /** The caller's user id and the ids they stand in for, so waiting_on_me keeps only their cards. */
+  viewerUserIds?: string[];
   agentId: string;
   persona: VoicePersona;
   boardKey: { id: string; token: string };
@@ -245,6 +248,7 @@ export class VoiceCallManager {
         companyId: input.companyId,
         agentId: input.agentId,
         agentName: input.persona.agentName,
+        viewerUserIds: input.viewerUserIds ?? [input.userId],
         onEndCall: () => {
           call.endRequested = true;
         },

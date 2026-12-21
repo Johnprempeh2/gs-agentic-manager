@@ -4,8 +4,8 @@
 # GSAM_WORKSPACE_WORKTREE_PATH. Refuse a commit made anywhere else, so one
 # run's work cannot land on another run's branch. People at a terminal do not
 # have GSAM_WORKSPACE_BRANCH set, so the branch guard does nothing for them.
-# scripts/git-hooks/install.sh installs it; provision-worktree.sh runs that for
-# every new agent worktree.
+# scripts/git-hooks/install.sh installs it; the root postinstall runs that for
+# every agent worktree provision (GRE-9473).
 #
 # Optional (GRE-6167): `git config greatstone.hygieneCheck true` also refuses
 # staged secrets and client names (scripts/check-repo-hygiene.mjs). Off unless

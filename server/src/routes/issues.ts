@@ -503,6 +503,8 @@ import {
 } from "../services/issue-queued-comment-queue.js";
 
 const MAX_ISSUE_COMMENT_LIMIT = 500;
+/** How many of the project's newest deliverables a heartbeat context lists. */
+const HEARTBEAT_PROJECT_DELIVERABLES_LIMIT = 10;
 // `.extend` keeps the shared schema strict; `.merge` would let unknown keys through.
 const updateIssueRouteSchema = updateIssueSchema.extend({
   interrupt: z.boolean().optional(),
@@ -4307,6 +4309,7 @@ export function issueRoutes(
   const executionWorkspacesSvc = executionWorkspaceServiceDirect(db);
   const workProductsSvc = workProductService(db);
   const documentsSvc = documentService(db);
+  const projectDeliverablesSvc = deliverableService(db, storage);
   const artifactReviewDocumentsSvc = artifactReviewDocumentService(db, storage);
   const companySkillsSvc = companySkillService(db);
   const documentAnnotationsSvc = documentAnnotationService(db);
@@ -10022,6 +10025,38 @@ export function issueRoutes(
     },
   );
 
+  /**
+   * The project's newest deliverables, so a woken agent builds on them and
+   * bumps a version instead of making a duplicate (John, 20 Dec). Company
+   * scoped; a failure leaves the list empty rather than failing the wake.
+   */
+  async function listProjectDeliverablesForContext(
+    companyId: string,
+    projectId: string | null,
+  ) {
+    if (!projectId) return [];
+    try {
+      const { deliverables } = await projectDeliverablesSvc.list(companyId, {
+        projectId,
+        limit: HEARTBEAT_PROJECT_DELIVERABLES_LIMIT,
+      });
+      return deliverables.map((deliverable) => ({
+        id: deliverable.id,
+        title: deliverable.title,
+        key: deliverable.key,
+        kind: deliverable.kind,
+        version: deliverable.version,
+        stage: deliverable.stage,
+        issueIdentifier: deliverable.issue.identifier,
+        contentPath: deliverable.contentPath,
+        detailPath: `/api/companies/${companyId}/deliverables/${deliverable.id}`,
+      }));
+    } catch (err) {
+      logger.warn({ err, companyId, projectId }, "heartbeat context project deliverables failed");
+      return [];
+    }
+  }
+
   router.get("/issues/:id/heartbeat-context", async (req, res) => {
     const id = req.params.id as string;
     const issue = await getAccessibleResource(
@@ -10119,6 +10154,10 @@ export function issueRoutes(
       issueId: issue.id,
       includeForIssueComment: wakeCommentId !== null,
     });
+    const projectDeliverables = await listProjectDeliverablesForContext(
+      issue.companyId,
+      project?.id ?? null,
+    );
 
     const response = {
       issue: {
@@ -10189,6 +10228,7 @@ export function issueRoutes(
             sourceTrust: safeContinuationSummary.sourceTrust ?? null,
           }
         : null,
+      projectDeliverables,
       planReviewContext,
       documentReviewContext,
       currentExecutionWorkspace: compactIssueExecutionWorkspace(

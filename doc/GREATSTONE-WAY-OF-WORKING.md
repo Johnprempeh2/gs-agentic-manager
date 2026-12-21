@@ -145,6 +145,11 @@ to it.
   that GitHub run is the release gate (step 3).
   Run the tests your change touches before you open the pull request, and
   name them under "Tests run".
+  Do not match a system tool's stderr text (mkdir, cp, ln, git) in a test.
+  Match our own output lines, or only the exit code. The text differs between
+  the Mac or WSL host and the Linux CI runner: #1634 passed locally and went
+  red on CI because Linux `mkdir` did not print the path the test matched
+  (GRE-9473).
 
 ## Taking upstream code
 
@@ -256,6 +261,11 @@ refuses the push when an old product name is left, so Fork CI's guard lane does
 not fail on it; `git push --no-verify` skips it. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on
 `Johnprempeh2/GS-Clip`. You must keep those rules yourself.
+The same install adds a `reference-transaction` guard. It refuses a local delete
+of a `live-*` or `rc-*` tag (`git tag -d`, `git update-ref -d`), because every
+worktree shares those tags. The release scripts set `GSAM_ALLOW_TAG_DELETE=1`
+when they drop an unpushed tag on purpose. Creating, moving and fetching tags,
+and `git gc`, still work (GRE-9404).
 A local agent run with managed GitHub access (the usual case here) also has a
 process guard: `pkill` and `killall` wrappers first on its PATH. They work out
 what the command would signal, leave live's processes alone (anything from
@@ -349,7 +359,8 @@ Merging does not change the live app. A version goes live in these steps.
    Keystone may also run `node scripts/greatstone-flaky-tests.mjs --days 7`
    (read-only, `--json` for machines, about a minute): it lists each test that
    failed Fork CI on `main` and then passed on a later run with no change to
-   its test file, with the failing run ids. A test on that list is flaky: open
+   its test file, with the failing run ids, then the same for the iOS
+   workflow's Swift tests (GRE-9419). A test on that list is flaky: open
    a fix task for it rather than rerunning until green (GRE-7928). Tag it:
 
    ```sh

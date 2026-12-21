@@ -602,3 +602,58 @@ test("patch content changes invalidate an otherwise matching install fingerprint
   assert.equal(runProvision(baseCwd, options).result.status, 0);
   assert.equal(fs.readFileSync(callsPath, "utf8"), "install\ninstall\n");
 });
+
+const hookNames = ["pre-commit", "pre-push", "reference-transaction"];
+
+/** Makes the worktree a git checkout that tracks scripts/git-hooks, like a fresh agent worktree. */
+function setupHookCheckout(worktreeCwd) {
+  const hooksSource = new URL("../git-hooks/", import.meta.url).pathname;
+  const target = path.join(worktreeCwd, "scripts", "git-hooks");
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of [...hookNames, "install.sh"]) fs.copyFileSync(path.join(hooksSource, name), path.join(target, name));
+  const git = (args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    cwd: worktreeCwd,
+    encoding: "utf8",
+    env: { PATH: testPath, HOME: worktreeCwd, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  for (const args of [["init", "-q", "-b", "feature/provision-test"], ["add", "scripts"], ["commit", "-q", "-m", "init"], ["update-ref", "refs/remotes/origin/main", "HEAD"]]) {
+    const result = git(args);
+    assert.equal(result.status, 0, result.stderr);
+  }
+}
+
+test("provisioning leaves every shared git guard equal to the tracked file (GRE-9473)", () => {
+  const baseCwd = makeBaseWorkspace({ helpExit: 0, initExit: 0 });
+  const { result, worktreeCwd } = runProvision(baseCwd, {
+    setupWorktree: (cwd) => {
+      setupHookCheckout(cwd);
+      // A stale guard from an older install, as found in the dev checkout.
+      fs.writeFileSync(path.join(cwd, ".git", "hooks", "pre-push"), "#!/bin/sh\n# Local guard for the Greatstone repo\nexit 0\n");
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of hookNames) {
+    const cmp = spawnSync("cmp", [path.join(worktreeCwd, "scripts", "git-hooks", name), path.join(worktreeCwd, ".git", "hooks", name)], { encoding: "utf8" });
+    assert.equal(cmp.status, 0, `${name}: ${cmp.stdout}`);
+  }
+  assert.doesNotMatch(result.stderr, /git-hooks: warning/);
+  assert.doesNotMatch(result.stderr, /guard install failed/);
+});
+
+test("a failed guard install still provisions the worktree and says why (GRE-9473)", () => {
+  const baseCwd = makeBaseWorkspace({ helpExit: 0, initExit: 0 });
+  const { result, worktreeCwd } = runProvision(baseCwd, {
+    setupWorktree: (cwd) => {
+      setupHookCheckout(cwd);
+      const hooksDir = path.join(cwd, ".git", "hooks");
+      fs.rmSync(hooksDir, { recursive: true, force: true });
+      fs.writeFileSync(hooksDir, "not a directory\n");
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readWorktreeConfig(worktreeCwd).$meta.source, "fake-cli");
+  assert.match(result.stderr, /git-hooks: guard install failed \(exit 1, see the lines above\); continuing\./);
+  assert.match(result.stderr, /git-hooks: warning: pre-push guard is not installed/);
+});

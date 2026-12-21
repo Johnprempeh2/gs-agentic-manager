@@ -13,6 +13,7 @@ import {
 import { conflict, forbidden, notFound } from "../errors.js";
 import { logActivity, publishActivity, type ActivityPublication } from "./activity-log.js";
 import { logger } from "../middleware/logger.js";
+import { retryOnTransientDbConnectionError } from "../middleware/auth.js";
 
 export const BOARD_API_KEY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const CLI_AUTH_CHALLENGE_TTL_MS = 10 * 60 * 1000;
@@ -70,7 +71,7 @@ export function boardAuthService(db: Db) {
     }
   }
   async function resolveBoardAccess(userId: string, authorityDb: Pick<Db, "select"> = db) {
-    const [user, memberships, adminRole] = await Promise.all([
+    const readAccessRows = () => Promise.all([
       authorityDb
         .select({
           id: authUsers.id,
@@ -102,6 +103,12 @@ export function boardAuthService(db: Db) {
         .where(and(eq(instanceUserRoles.userId, userId), eq(instanceUserRoles.role, "instance_admin")))
         .then((rows) => rows[0] ?? null),
     ]);
+    // All three reads are read-only, so a dropped pooled connection can be
+    // replayed. A transaction handle cannot recover its lost connection.
+    const isTransaction = typeof (authorityDb as { rollback?: unknown }).rollback === "function";
+    const [user, memberships, adminRole] = isTransaction
+      ? await readAccessRows()
+      : await retryOnTransientDbConnectionError(readAccessRows);
 
     return {
       user,

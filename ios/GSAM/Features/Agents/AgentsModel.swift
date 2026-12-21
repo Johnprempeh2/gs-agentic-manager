@@ -46,6 +46,7 @@ final class AgentsModel: FreshLoading {
         self.session = session
         companies = session.companies
         self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
     }
 
     var workingCount: Int {
@@ -70,7 +71,7 @@ final class AgentsModel: FreshLoading {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            freshness = Freshness()
+            freshness.forget()
             state = .failed(message: error.localizedDescription)
         }
     }

@@ -29,6 +29,7 @@ import {
   DEFAULT_ACP_ENGINE_WARM_HANDLE_IDLE_MS,
 } from "@greatstone/adapter-utils/acpx-engine/constants";
 import type {
+  AcpxCompactionLoopGuard,
   AcpxEngineExecutorOptions,
   AcpxRemoteManagedHomeContext,
   AcpxRemoteManagedHomeResult,
@@ -55,7 +56,13 @@ import {
 } from "./probe-diagnostics.js";
 import { createWorkspaceRestoreTeardown } from "@greatstone/adapter-utils/workspace-restore-teardown";
 import { buildLocalAdapterTestProbeEnv } from "./probe-env.js";
-import { detectClaudeLoginRequired, extractClaudeRetryNotBefore, isClaudeProviderQuotaError, parseClaudeStreamJson } from "./parse.js";
+import {
+  detectClaudeLoginRequired,
+  extractClaudeRetryNotBefore,
+  isClaudeContextWindowExhaustedText,
+  isClaudeProviderQuotaError,
+  parseClaudeStreamJson,
+} from "./parse.js";
 import { buildClaudeProbePermissionArgs, claudeSandboxPermissionEnv } from "./permissions.js";
 import { ADAPTER_AUTH_MISSING_CHECK_CODE } from "./auth-check.js";
 import { resolveClaudeModel, SANDBOX_INSTALL_COMMAND } from "../index.js";
@@ -366,11 +373,67 @@ export function classifyClaudeTerminalSessionFailure(
   };
 }
 
+const CLAUDE_TRANSIENT_COMPACTION_ABORT_RE =
+  /\b(?:aborted|cancel(?:led|ed)|interrupted|connection|network|timeout|econnreset|overloaded|rate[- ]?limit|too many requests|429|502|503|504|529|service unavailable|temporarily unavailable|try again)\b/i;
+
+// Claude Code can loop on "Compacting..." without freeing context when a
+// 200K-context session is full. Trip after two compactions with no progress
+// between them, or on a non-transient "Compacting failed", so the engine can
+// break the turn and clear the exhausted session.
+export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
+  let compactionsWithoutProgress = 0;
+  return {
+    observeEvent(event) {
+      if (event.type === "tool_call") {
+        compactionsWithoutProgress = 0;
+        return null;
+      }
+      if (event.type !== "text_delta" || event.stream === "thought") return null;
+      // Newer ACPX runtimes tag model text with a message id; status banners
+      // such as "Compacting..." carry none.
+      const rawMessageId = (event as { messageId?: unknown }).messageId;
+      const messageId = typeof rawMessageId === "string" && rawMessageId ? rawMessageId : null;
+      const trimmed = event.text.trim();
+      if (!messageId && trimmed === "Compacting...") {
+        compactionsWithoutProgress += 1;
+        if (compactionsWithoutProgress >= 2) {
+          return {
+            code: "context_window_exhausted",
+            message:
+              "This session's context window is full and repeated compaction could not free enough space. "
+              + "The session has been reset so the next run continues fresh.",
+          };
+        }
+        return null;
+      }
+      if (!messageId && trimmed.startsWith("Compacting failed")) {
+        const detail = trimmed.slice("Compacting failed".length).replace(/^[:.]\s*/, "");
+        if (CLAUDE_TRANSIENT_COMPACTION_ABORT_RE.test(detail)) {
+          compactionsWithoutProgress = Math.max(0, compactionsWithoutProgress - 1);
+          return null;
+        }
+        return {
+          code: "context_window_exhausted",
+          message:
+            "This session's context window is full and compaction could not free enough space. "
+            + "The session has been reset so the next run continues fresh.",
+        };
+      }
+      if (trimmed.length > 0 && (messageId !== null || trimmed !== "Compacting completed.")) {
+        compactionsWithoutProgress = 0;
+      }
+      return null;
+    },
+    isExhaustedFailureMessage: isClaudeContextWindowExhaustedText,
+  };
+}
+
 function withClaudeAcpDefaults(options: ClaudeAcpExecutorOptions): AcpxEngineExecutorOptions {
   return {
     resolveBillingIdentity: resolveClaudeAcpBillingIdentity,
     prepareRemoteManagedHome: prepareClaudeRemoteManagedHome,
     classifyTerminalSessionFailure: classifyClaudeTerminalSessionFailure,
+    createCompactionLoopGuard: createClaudeAcpCompactionLoopGuard,
     ...options,
     adapterType: "claude_local",
     moduleDir,
