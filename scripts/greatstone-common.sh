@@ -267,8 +267,9 @@ drop_unpushed_live_tag() {
   case "$tag" in live-*) ;; *) return 0 ;; esac
   remote="$(git -C "$repo" ls-remote --tags origin "refs/tags/$tag" 2>/dev/null)" || remote=""
   [ -z "$remote" ] || return 0
-  git -C "$repo" tag -d "$tag" >/dev/null 2>&1 && say "Deleted the unpushed tag $tag: that version did not run healthy." >&2
-  git -C "$live" tag -d "$tag" >/dev/null 2>&1 || true
+  # The reference-transaction guard refuses live-* deletes without this (GRE-9404).
+  GSAM_ALLOW_TAG_DELETE=1 git -C "$repo" tag -d "$tag" >/dev/null 2>&1 && say "Deleted the unpushed tag $tag: that version did not run healthy." >&2
+  GSAM_ALLOW_TAG_DELETE=1 git -C "$live" tag -d "$tag" >/dev/null 2>&1 || true
 }
 
 # Fails with the reason when the release scripts in <repo> are not those on

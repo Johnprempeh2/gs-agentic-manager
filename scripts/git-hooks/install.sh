@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Install the Greatstone commit and push guards into the shared hooks dir of the
-# repo that holds the given worktree (default: the current directory). All
-# worktrees share that dir, so one install covers every agent worktree. Safe to
-# run repeatedly and from concurrent provisions. It never replaces a hook that
+# Install the Greatstone commit, push and tag-delete guards into the shared
+# hooks dir of the repo that holds the given worktree (default: the current
+# directory). All worktrees share that dir, so one install covers every agent
+# worktree. Safe to run repeatedly and from concurrent provisions. It never replaces a hook that
 # is not ours, and it does nothing when core.hooksPath points elsewhere.
 set -euo pipefail
 
@@ -18,7 +18,7 @@ fi
 hooks_dir="$(cd "$worktree" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/hooks"
 mkdir -p "$hooks_dir"
 
-for name in pre-commit pre-push; do
+for name in pre-commit pre-push reference-transaction; do
   source_hook="$source_dir/$name"
   target="$hooks_dir/$name"
 

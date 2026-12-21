@@ -256,6 +256,11 @@ refuses the push when an old product name is left, so Fork CI's guard lane does
 not fail on it; `git push --no-verify` skips it. It does not stop edits, installs or git commands under `~/GSAM/`,
 server restarts, force-pushes to other branches, merges, or pull requests on
 `Johnprempeh2/GS-Clip`. You must keep those rules yourself.
+The same install adds a `reference-transaction` guard. It refuses a local delete
+of a `live-*` or `rc-*` tag (`git tag -d`, `git update-ref -d`), because every
+worktree shares those tags. The release scripts set `GSAM_ALLOW_TAG_DELETE=1`
+when they drop an unpushed tag on purpose. Creating, moving and fetching tags,
+and `git gc`, still work (GRE-9404).
 A local agent run with managed GitHub access (the usual case here) also has a
 process guard: `pkill` and `killall` wrappers first on its PATH. They work out
 what the command would signal, leave live's processes alone (anything from

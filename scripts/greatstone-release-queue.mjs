@@ -951,7 +951,10 @@ function createWorker(cfg) {
       const status = error instanceof Stop ? error.status : "failed";
       const reason = oneLine(error.message);
       logLine(item.log, `${status}: ${reason}`);
-      if (cutTag && !git(cfg, "ls-remote", "--tags", "origin", `refs/tags/${cutTag}`)) git(cfg, "tag", "-d", cutTag);
+      // GSAM_ALLOW_TAG_DELETE=1: the reference-transaction guard refuses rc-* deletes without it (GRE-9404).
+      if (cutTag && !git(cfg, "ls-remote", "--tags", "origin", `refs/tags/${cutTag}`)) {
+        spawnSync("git", ["tag", "-d", cutTag], { cwd: cfg.repo, encoding: "utf8", env: { ...env, GIT_TERMINAL_PROMPT: "0", GSAM_ALLOW_TAG_DELETE: "1" } });
+      }
       if (["preview", "draining"].includes(load(cfg).items.find((i) => i.id === item.id)?.step)) {
         await run(cfg, "bash", [join(cfg.scripts, "greatstone-preview.sh"), "stop"], { log: item.log, extraEnv: queueEnv(item) });
       }
