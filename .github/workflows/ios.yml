@@ -84,6 +84,29 @@ jobs:
           grep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300
           exit $status
 
+      # TEMPORARY (GRE-9426): 10 runs of the suites in the flake; reverted before merge.
+      - name: Repeat the flaky suites 10 times
+        env:
+          TEST_RUNNER_GSAM_NO_REAL_MODEL: "1"
+        run: |
+          set +e
+          xcodebuild test-without-building \
+            -project GSAM.xcodeproj \
+            -scheme GSAM \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            -only-testing:GSAMTests/WorkspaceTests \
+            -only-testing:GSAMTests/CatchUpTests \
+            -only-testing:GSAMTests/PhoneCallAudioTests \
+            -only-testing:GSAMTests/VoiceNotePlaybackTests \
+            -test-iterations 10 \
+            -resultBundlePath build/Repeat.xcresult \
+            > build/repeat.log 2>&1
+          status=$?
+          grep -cE "^✔ Test .* passed" build/repeat.log
+          grep -E "✘|Restarting after|Apparently deadlocked|Test run with|\*\* " build/repeat.log | tail -60
+          exit $status
+
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v4
