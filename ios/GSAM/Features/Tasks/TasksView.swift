@@ -383,7 +383,7 @@ struct TaskDetailView: View {
             ChatView(
                 model: chat,
                 showsCompany: session.companies.count > 1,
-                header: AnyView(VStack(spacing: 12) {
+                header: AnyView(VStack(spacing: GS.Space.section) {
                     TaskCard(
                         row: current,
                         agents: agents,
@@ -512,7 +512,7 @@ struct TaskCard: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GS.Space.m) {
             Text(row.task.title)
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
@@ -625,11 +625,11 @@ struct TaskCard: View {
                 }
             }
         }
-        .padding(16)
+        .padding(GS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
-        .padding(.top, 8)
+        .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+        .padding(.top, GS.Space.s)
     }
 
     private var chevron: some View {

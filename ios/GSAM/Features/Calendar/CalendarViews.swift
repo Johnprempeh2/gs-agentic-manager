@@ -43,7 +43,9 @@ struct TimelineGrid: View {
     let open: (CalendarEntry) -> Void
     /// Text scaling for the hour height (the grid stops at xxxLarge).
     @ScaledMetric(relativeTo: .body) private var typeScale: CGFloat = 1
-    @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 50
+    @ScaledMetric(relativeTo: .caption) private var baseGutter: CGFloat = 50
+    /// The hour labels' column; narrower in Week, so seven columns get the room.
+    private var gutter: CGFloat { isDense ? baseGutter * 0.8 : baseGutter }
     @ScaledMetric(relativeTo: .subheadline) private var dayCircle: CGFloat = 30
     @State private var position = ScrollPosition(edge: .top)
     /// The scroll offset, kept in a plain box: writing it redraws nothing.
@@ -94,11 +96,12 @@ struct TimelineGrid: View {
                 .frame(height: 24 * hourHeight)
                 .padding(.top, Self.topInset)
                 .padding(.trailing, 8)
-                .padding(.bottom, 24)
+                .padding(.bottom, GS.Space.xl)
                 .contentShape(Rectangle())
                 .simultaneousGesture(zoom)
             }
             .scrollPosition($position)
+            .gsScrollEdgeFade()
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in scrolled.y = y }
             .scrollIndicators(.hidden)
             // After the first layout: a scroll asked for in onAppear lands before the content has a height.
@@ -263,7 +266,7 @@ struct TimelineGrid: View {
                     let top = max(0, offset(entry.start, from: start, hour: height))
                     let bottom = min(24 * height, offset(entry.end, from: start, hour: height))
                     Button { open(entry) } label: {
-                        EventBlock(entry: entry, model: model, dense: isDense, showsTime: width >= 36)
+                        EventBlock(entry: entry, model: model, dense: isDense, showsTime: width >= 36, narrow: width < 40)
                     }
                     .buttonStyle(.plain)
                     .frame(width: max(0, width - 2), height: max(18, bottom - top - 2))
@@ -326,18 +329,20 @@ private struct EventBlock: View {
     let model: CalendarModel
     let dense: Bool
     let showsTime: Bool
+    /// Side by side with another in a Week column: one line, cut, never broken mid-word.
+    var narrow = false
 
     var body: some View {
         let color = EntryStyle.color(entry, model: model)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         HStack(spacing: 0) {
-            Rectangle().fill(color).frame(width: 3)
+            Rectangle().fill(color).frame(width: dense ? 2 : GS.Size.accent)
             ViewThatFits(in: .vertical) {
                 lines(time: showsTime, place: !dense)
                 lines(time: showsTime, place: false)
                 lines(time: false, place: false)
             }
-            .padding(.horizontal, dense ? 3 : 6)
+            .padding(.horizontal, dense ? 2 : 6)
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -364,7 +369,7 @@ private struct EventBlock: View {
                 }
                 .font(GS.font(dense ? .caption2 : .caption, .semibold))
                 .strikethrough(entry.item?.closed == true)
-                .lineLimit(dense ? 4 : 3)
+                .lineLimit(narrow ? 1 : dense ? 4 : 3)
                 // Narrow week columns: shrink a little before breaking a word.
                 .minimumScaleFactor(dense ? 0.8 : 1)
             }
@@ -457,10 +462,11 @@ struct MonthView: View {
             }
             // Seven columns cannot hold the accessibility sizes; the Day view and List keep growing.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 24)
+            .padding(.horizontal, GS.Space.s)
+            .padding(.bottom, GS.Space.xl)
         }
         .scrollIndicators(.hidden)
+        .gsScrollEdgeFade()
     }
 }
 
@@ -680,9 +686,10 @@ struct AgendaList: View {
                     DayList(day: day, model: model, open: open, showsEmpty: false)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .padding(.horizontal, GS.Space.margin)
+            .padding(.bottom, GS.Space.xl)
         }
         .scrollIndicators(.hidden)
+        .gsScrollEdgeFade()
     }
 }

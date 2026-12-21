@@ -329,7 +329,6 @@ struct DecisionsView: View {
             feed: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
             emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
         )
-        .padding(.top, 120)
     }
 
     /// A file or a live site opens on the review screen; anything else as its task.
