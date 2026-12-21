@@ -70,14 +70,19 @@ export function ServiceHoldBanner({ service }: { service: ServiceHoldStatus }) {
       : service.state === "ended"
         ? "Your GSAM subscription has ended. You can export your data here."
         : "Service stopped by Greatstone. You can export your data here.";
+  // The soft warning tint is translucent in dark mode (it is made for cards on
+  // the page background), so a solid page layer sits under it: a fixed bar
+  // must not show the content scrolling behind it.
   return (
     <div
       role="status"
-      className="fixed inset-x-0 bottom-0 z-chrome flex items-center justify-center gap-2 border-t border-status-warning/30 bg-status-warning-soft px-4 py-2 text-sm text-status-warning-foreground max-md:bottom-(--mobile-nav-bar-offset)"
+      className="fixed inset-x-0 bottom-0 z-chrome border-t border-status-warning/30 bg-background max-md:bottom-(--mobile-nav-bar-offset)"
       data-testid="service-hold-banner"
     >
-      <PauseCircle className="size-4 shrink-0" aria-hidden />
-      {text}
+      <div className="flex items-center justify-center gap-2 bg-status-warning-soft px-4 py-2 text-sm text-status-warning-foreground">
+        <PauseCircle className="size-4 shrink-0" aria-hidden />
+        {text}
+      </div>
     </div>
   );
 }
