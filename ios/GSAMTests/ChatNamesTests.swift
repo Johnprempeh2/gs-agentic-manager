@@ -77,7 +77,11 @@ import Testing
          {"id":"i3","companyId":"c1","identifier":"GRE-3","title":"Third","description":null,"status":"in_review","updatedAt":"2026-12-15T10:00:00.000Z","lastActivityAt":null,"executionRunId":null,"isUnreadForMe":false}]
         """)
         transport.on("GET /api/issues/GRE-9", json: #"{"id":"i9","companyId":"c1","identifier":"GRE-9","title":"Ninth","description":null,"status":"done","updatedAt":"2026-12-15T10:00:00.000Z","lastActivityAt":null,"executionRunId":null,"isUnreadForMe":false}"#)
-        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport)
+        // The titles' clock moves only when the test moves it: a simulator that
+        // stalls past `Freshness.window` mid-test made the list stale and asked
+        // for it again (3 calls, run 50648299387).
+        let clock = TestClock()
+        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport, taskTitles: TaskTitles(now: { clock.now }))
         client.taskTitles.know([Self.company])
 
         // Many rows at once (as link cards ask): one request between them.
@@ -96,6 +100,12 @@ import Testing
         #expect(await client.taskTitles(["GRE-9"])["GRE-9"]?.title == "Ninth")
         #expect(transport.sent.count == 2)
         #expect(transport.sent.last?.url?.path() == "/api/issues/GRE-9")
+
+        // Once the window has passed, a miss asks for the list again.
+        clock.advance(.seconds(Freshness.window))
+        transport.on("GET /api/issues/GRE-10", json: #"{"id":"i10","companyId":"c1","identifier":"GRE-10","title":"Tenth","description":null,"status":"done","updatedAt":"2026-12-15T10:00:00.000Z","lastActivityAt":null,"executionRunId":null,"isUnreadForMe":false}"#)
+        #expect(await client.taskTitles(["GRE-10"])["GRE-10"]?.title == "Tenth")
+        #expect(transport.sent.map { $0.url?.path() } == ["/api/companies/c1/issues", "/api/issues/GRE-9", "/api/companies/c1/issues", "/api/issues/GRE-10"])
     }
 
     @MainActor
@@ -112,8 +122,10 @@ import Testing
          {"id":"i2","companyId":"c1","identifier":"GRE-2","title":"Second","description":null,"status":"todo","updatedAt":"2026-12-15T10:00:00.000Z","lastActivityAt":null,"executionRunId":null,"isUnreadForMe":false}]
         """)
         let decoder = GSAMClient.decoder
+        // A clock that does not move, so a slow runner cannot make the list stale between loads.
+        let start = Date.now
         let session = Session(
-            client: GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport),
+            client: GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport, taskTitles: TaskTitles(now: { start })),
             account: try! decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
             companies: [Self.company]
         )

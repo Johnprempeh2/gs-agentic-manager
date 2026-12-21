@@ -142,8 +142,10 @@ import UIKit
 /// redrawing. In the serialized perf suite so no other hosted Home counts.
 extension PerfHarnessTests {
     /// A real loop starves the main thread, so this then hangs rather than
-    /// fails; the time limit names it.
-    @Test(.timeLimit(.minutes(1))) func launchSettles() async throws {
+    /// fails; the time limit names it. The waits below have no deadline of
+    /// their own: a CI simulator stalled every test for about 35 s (run
+    /// 50648299387), longer than the old 15 s wait for sign-in.
+    @Test(.timeLimit(.minutes(2))) func launchSettles() async throws {
         let defaults = UserDefaults.fresh
         defaults.set(Fixtures.baseURL.absoluteString, forKey: SessionStore.serverAddressKey)
         let store = SessionStore(tokenStore: InMemoryTokenStore(token: "demo"), transport: DemoTransport(screen: .today), defaults: defaults)
@@ -153,16 +155,16 @@ extension PerfHarnessTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil }
 
-        let deadline = ContinuousClock.now + .seconds(15)
-        while ContinuousClock.now < deadline {
+        while true {
             if case .signedIn = store.state { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard case .signedIn = store.state else {
-            Issue.record("Still \(store.state) after 15 s: stuck on Signing in")
-            return
+        while LaunchProbe.homeBodies == 0 {
+            try await Task.sleep(for: .milliseconds(50))
         }
         // About 2 s of run loop for the loads to land and layout to finish.
+        // A stalled runner draws less, not more, so the redraw counts below
+        // only fail on a real loop.
         try await Task.sleep(for: .seconds(2))
         let settled = LaunchProbe.homeBodies
         let today = LaunchProbe.todayBodies

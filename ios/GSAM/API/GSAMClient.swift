@@ -148,14 +148,15 @@ struct GSAMClient: Sendable {
     let inFlight = InFlightGETs()
     let agentsStore: AgentsStore
     /// Task titles for chats and link cards that name a task.
-    let taskTitles = TaskTitles()
+    let taskTitles: TaskTitles
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore()) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore(), taskTitles: TaskTitles = TaskTitles()) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
         self.cache = cache
         self.agentsStore = agentsStore
+        self.taskTitles = taskTitles
     }
 
     func withToken(_ token: String) -> GSAMClient {
