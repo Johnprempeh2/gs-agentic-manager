@@ -156,6 +156,11 @@ jobs:
       - name: Token gate script tests
         run: node --test scripts/check-token-gates.test.mjs
 
+      # GRE-9403: the phone bottom-bar guard's own tests (a fixed/sticky bottom
+      # bar without the nav offset fails, with it passes). About 3 seconds.
+      - name: Phone bottom-bar guard tests
+        run: node --test scripts/check-mobile-bottom-bars.test.mjs
+
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
 
