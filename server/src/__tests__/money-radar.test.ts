@@ -275,4 +275,37 @@ describeEmbeddedPostgres("money radar scan", () => {
     expect(radar.findings.map((f) => [f.organisationId, f.quietDays])).toEqual([[real!.id, 200]]);
     expect(radar.findings.some((f) => f.organisationId === empty!.id)).toBe(false);
   });
+
+  it("does not count the import's own events on an imported won deal as a touch (GRE-9429)", async () => {
+    const { companyId } = await seedCompanyWithBoardAccess(ctx.db, "Radar");
+    const imported = new Date(Date.now() - 63 * 86_400_000);
+    const [pipeline] = await ctx.db.insert(pipelines).values({ companyId, key: "pipeline", name: "Pipeline" }).returning();
+    const [won] = await ctx.db.insert(pipelineStages).values({ pipelineId: pipeline!.id, key: "won", name: "Won", kind: "done", position: 2 }).returning();
+    const [shell, real, edited] = await ctx.db.insert(organisations).values([
+      { companyId, name: "Just Retirement", status: "client", source: "pipedrive", externalId: "1", updatedAt: imported },
+      { companyId, name: "Imported Real", status: "client", source: "pipedrive", externalId: "2", updatedAt: imported },
+      { companyId, name: "Moved By Us", status: "client", source: "pipedrive", externalId: "3", updatedAt: imported },
+    ]).returning();
+    // 0 people, 0 activities, 1 imported won deal: the import wrote its events as the person who ran it.
+    const deal = (key: string, organisationId: string) => ({
+      companyId, pipelineId: pipeline!.id, stageId: won!.id, caseKey: key, title: `${key} deal`, organisationId,
+      terminalKind: "done", fields: { pipedriveDealId: key, dealStatus: "Won" }, createdAt: imported, updatedAt: imported,
+    });
+    const [shellDeal, , editedDeal] = await ctx.db.insert(pipelineCases).values([
+      deal("pipedrive-4250", shell!.id),
+      deal("pipedrive-4251", real!.id),
+      deal("pipedrive-4252", edited!.id),
+    ]).returning();
+    await ctx.db.insert(pipelineCaseEvents).values([
+      { companyId, caseId: shellDeal!.id, type: "ingested", actorType: "user", actorUserId: "john", createdAt: imported },
+      { companyId, caseId: shellDeal!.id, type: "transitioned", actorType: "user", actorUserId: "john", payload: { reason: "Moved in Pipedrive" }, createdAt: imported },
+      // A person really acting on an imported deal still counts.
+      { companyId, caseId: editedDeal!.id, type: "transitioned", actorType: "user", actorUserId: "john", payload: { reason: null }, createdAt: new Date(Date.now() - 50 * 86_400_000) },
+    ]);
+    await ctx.db.insert(organisationContacts).values({ companyId, organisationId: real!.id, name: "Ama", source: "pipedrive", externalId: "p1" });
+    await ctx.db.insert(crmTimelineEntries).values({ companyId, source: "pipedrive", externalId: "a1", kind: "activity", organisationId: real!.id, occurredAt: new Date(Date.now() - 200 * 86_400_000) });
+
+    const radar = await moneyRadarService(ctx.db).scan(companyId);
+    expect(radar.findings.map((f) => [f.organisationId, f.quietDays])).toEqual([[real!.id, 200], [edited!.id, 50]]);
+  });
 });

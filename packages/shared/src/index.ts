@@ -2616,6 +2616,7 @@ export {
   createSecretBindingSchema,
   rotateSecretSchema,
   secretBindingTargetSchema,
+  secretRuntimeBindingPath,
   updateSecretSchema,
   createToolActionRequestSchema,
   toolApplicationTypeSchema,

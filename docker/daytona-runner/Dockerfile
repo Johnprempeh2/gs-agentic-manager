@@ -18,6 +18,7 @@ WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json ./
 COPY patches ./patches
 COPY scripts/link-plugin-dev-sdk.mjs ./scripts/link-plugin-dev-sdk.mjs
+COPY scripts/git-hooks/postinstall.mjs ./scripts/git-hooks/postinstall.mjs
 # CI owns pnpm-lock.yaml and regenerates it for manifest-only PRs. Include the
 # complete workspace manifest graph so all source-owned patches apply, then
 # resolve before the frozen install. This happens only during image creation.

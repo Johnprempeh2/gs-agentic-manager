@@ -111,7 +111,8 @@ async function sandbox(t, { running = () => 0, liveRuns = null, issues = {} } = 
 
   // `calls` records what the worker asked of live, with whether runs were held at the time.
   // `failComments`: issues whose comment posts fail (503).
-  const fake = { draining: false, events: [], running, issues, cancelled: new Set(), calls: [], failComments: new Set() };
+  // `noNoteRoute`: live is older than GRE-9402 and has no release-pause-note route (404).
+  const fake = { draining: false, events: [], running, issues, cancelled: new Set(), calls: [], failComments: new Set(), noNoteRoute: false };
   const defaultRuns = () => Array.from({ length: fake.running() }, (_, i) => ({ id: `r${i}`, status: "running", agentId: "a1", agentName: "Ann", issueId: null }));
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -156,6 +157,12 @@ async function sandbox(t, { running = () => 0, liveRuns = null, issues = {} } = 
       }
       record("comment", { issueId: m[1], body });
       return send({ id: `comment-${fake.calls.length}` }, 201);
+    }
+    // The pause note (GRE-9402): live posts it as a system note, with no user and no wake.
+    if ((m = /^\/api\/issues\/([^/]+)\/release-pause-note$/.exec(req.url)) && req.method === "POST") {
+      if (fake.noNoteRoute) return send({ error: "API route not found" }, 404);
+      record("note", { issueId: m[1], body });
+      return send({ id: `comment-${fake.calls.length}`, authorType: "system", authorUserId: null, authorAgentId: null }, 201);
     }
     if ((m = /^\/api\/agents\/([^/]+)\/wakeup$/.exec(req.url)) && req.method === "POST") {
       record("wake", { agentId: m[1], body });
@@ -394,7 +401,7 @@ test("drain: new runs are held while running runs finish, the release runs drain
 // GRE-2274 (24 Oct): the drain lifted between tries, new runs started in the
 // gap, and four releases stalled. Now runs stay held for the whole window; a run
 // that does not finish is asked to stop, then cancelled; and every stopped or
-// held task is woken again with a comment once runs are back on.
+// held task gets a system note, and every stopped run a wake, once runs are back on.
 test("drain: with runs that keep arriving and runs that never finish, it still releases, and wakes every paused task", async (t) => {
   let arrivals = 0;
   const arrived = [];
@@ -450,24 +457,26 @@ test("drain: with runs that keep arriving and runs that never finish, it still r
   const paused = Object.fromEntries(item.paused.map((p) => [p.runId, p]));
   assert.deepEqual([paused.stuck.how, paused.stuck.issueId, paused.review.how, paused.review.issueId], ["stopped", "i1", "stopped", "i2"]);
 
-  // After the switch, with runs back on, every paused task is woken, once.
+  // After the switch, with runs back on, every paused task gets one system note
+  // (GRE-9402: never a comment with the board key, which showed as John's).
   const after = calls.filter((c) => !c.draining);
-  const resumed = (issueId) => after.filter((c) => c.what === "comment" && c.issueId === issueId);
-  assert.equal(resumed("i1").length, 1);
-  assert.deepEqual(resumed("i1")[0].body, { body: "Paused for release live-2026-10-18.9; resuming.", resume: true });
-  // The reviewer: a comment on the task, and a wake for the reviewer itself.
-  assert.deepEqual(resumed("i2").map((c) => c.body), [{ body: "Paused for release live-2026-10-18.9; resuming." }]);
-  const wake = after.find((c) => c.what === "wake");
-  assert.equal(wake.agentId, "flint");
-  assert.deepEqual(wake.body.payload, { issueId: "i2", taskId: "i2", resumeIntent: true, interruptedRunId: "review" });
-  assert.equal(wake.body.idempotencyKey, "release-resume:review");
-  // The held wakes on GRE-3 (its assignee's): one comment for the task, not one per wake.
-  assert.equal(resumed("i3").length, 1);
-  assert.equal(resumed("i3")[0].body.resume, undefined);
+  assert.deepEqual(after.filter((c) => c.what === "comment"), [], "no comment as the board user after the release");
+  const notes = (issueId) => after.filter((c) => c.what === "note" && c.issueId === issueId);
+  assert.deepEqual(notes("i1").map((c) => c.body), [{ label: "live-2026-10-18.9" }]);
+  assert.deepEqual(notes("i2").map((c) => c.body), [{ label: "live-2026-10-18.9" }]);
+  // Each stopped run, the assignee's and the reviewer's, gets one release_resumed wake.
+  const wakes = after.filter((c) => c.what === "wake");
+  assert.deepEqual(wakes.map((w) => [w.agentId, w.body.reason, w.body.payload, w.body.idempotencyKey]).sort(), [
+    ["flint", "release_resumed", { issueId: "i2", taskId: "i2", resumeIntent: true, interruptedRunId: "review" }, "release-resume:review"],
+    ["keystone", "release_resumed", { issueId: "i1", taskId: "i1", resumeIntent: true, interruptedRunId: "stuck" }, "release-resume:stuck"],
+  ]);
+  // The held wakes on GRE-3 (its assignee's): one note for the task, not one per wake, and no wake (they start on their own).
+  assert.equal(notes("i3").length, 1);
+  assert.ok(!wakes.some((w) => w.agentId === "summit"));
   // A held run on a finished task: nothing to say.
-  assert.equal(resumed("i4").length, 0);
+  assert.equal(notes("i4").length, 0);
   assert.ok(item.paused.every((p) => p.resumedAt), JSON.stringify(item.paused));
-  assert.ok(calls.filter((c) => c.what === "comment" || c.what === "wake").length === 5, JSON.stringify(calls));
+  assert.equal(calls.filter((c) => c.what === "note" || c.what === "wake").length, 5, JSON.stringify(calls));
 });
 
 // GRE-3870 (3 Nov) and GRE-2518 (25 Oct): a review stage makes the reviewer the
@@ -484,7 +493,8 @@ test("drain: a stopped review run whose reviewer is the assignee is woken again 
   assert.equal(code, 0, out);
   const after = box.fake.calls.filter((c) => !c.draining);
   assert.deepEqual(after.filter((c) => c.what === "comment-refused"), [], "no comment the live app refuses");
-  assert.deepEqual(after.filter((c) => c.what === "comment" && c.issueId === "i1").map((c) => c.body), [{ body: "Paused for release live-2026-10-18.9; resuming." }]);
+  assert.deepEqual(after.filter((c) => c.what === "comment"), []);
+  assert.deepEqual(after.filter((c) => c.what === "note" && c.issueId === "i1").map((c) => c.body), [{ label: "live-2026-10-18.9" }]);
   const wakes = after.filter((c) => c.what === "wake");
   assert.deepEqual(wakes.map((w) => [w.agentId, w.body.payload, w.body.idempotencyKey]), [
     ["keystone", { issueId: "i1", taskId: "i1", resumeIntent: true, interruptedRunId: "review" }, "release-resume:review"],
@@ -510,9 +520,70 @@ test("drain: a request cancelled while it drains lifts the pause and still wakes
   assert.equal(item.status, "cancelled", JSON.stringify(item));
   assert.deepEqual(box.fake.events, ["drain", "lift"]);
   assert.ok(!box.callLines().some((c) => c.startsWith("release ")));
-  const resumed = box.fake.calls.filter((c) => c.what === "comment" && !c.draining);
-  assert.equal(resumed.length, 1);
-  assert.match(resumed[0].body.body, /^Paused for release rc-\S+; resuming\.$/);
+  assert.deepEqual(box.fake.calls.filter((c) => c.what === "comment" && !c.draining), []);
+  const notes = box.fake.calls.filter((c) => c.what === "note" && !c.draining);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].body.label, /^rc-\S+$/);
+  assert.equal(box.fake.calls.filter((c) => c.what === "wake").length, 1);
+});
+
+// GRE-9402 (register row 389): the pause note was a comment with the board key,
+// so it showed as John's direction and woke the assignee as a person's comment;
+// agents then answered it (GRE-7659, GRE-7660, GRE-9139). Now it is a system
+// note, and a stopped assignee is woken once, by a release_resumed wake.
+test("the pause note is a system note, not a person's comment; a stopped assignee gets exactly one release_resumed wake (GRE-9402)", async (t) => {
+  const box = await sandbox(t, {
+    issues: {
+      i1: { identifier: "GRE-7659", status: "in_progress", assigneeAgentId: "keystone" },
+      i2: { identifier: "GRE-7660", status: "todo", assigneeAgentId: "summit" },
+    },
+    liveRuns: () => [
+      { id: "k1", status: "running", agentId: "keystone", agentName: "Keystone", issueId: "i1" },
+      { id: "s1", status: "running", agentId: "summit", agentName: "Summit", issueId: "i2" },
+    ],
+  });
+  box.merge("change");
+  enqueue(box, "main", "Change");
+  const { code, out } = await box.worker({ GSAM_RELEASE_DRAIN_GRACE_SECONDS: "0", GSAM_RELEASE_DRAIN_STOP_SECONDS: "0" }).done;
+  assert.equal(code, 0, out);
+  const after = box.fake.calls.filter((c) => !c.draining);
+  // Nothing goes through the comments route, which signs with the board user.
+  assert.deepEqual(after.filter((c) => c.what.startsWith("comment")), []);
+  for (const issueId of ["i1", "i2"]) {
+    const notes = after.filter((c) => c.what === "note" && c.issueId === issueId);
+    assert.equal(notes.length, 1, issueId);
+    // The caller sends only the label: no body, no author, no resume flag.
+    assert.deepEqual(Object.keys(notes[0].body), ["label"]);
+    const wakes = after.filter((c) => c.what === "wake" && c.body.payload?.issueId === issueId);
+    assert.equal(wakes.length, 1, issueId);
+    assert.equal(wakes[0].body.reason, "release_resumed");
+    assert.notEqual(wakes[0].body.reason, "issue_commented");
+    assert.equal(wakes[0].body.source, "automation");
+    assert.equal(wakes[0].body.triggerDetail, "system");
+  }
+  assert.ok(box.state().items[0].paused.every((p) => p.resumedAt && p.attempts === 1));
+  // A second worker posts nothing more.
+  const before = box.fake.calls.length;
+  assert.equal((await box.worker().done).code, 0);
+  assert.equal(box.fake.calls.filter((c, i) => i >= before && (c.what === "note" || c.what === "wake")).length, 0);
+});
+
+test("a live app without the note route still wakes the stopped run, with no comment as the board user (GRE-9402)", async (t) => {
+  const box = await sandbox(t, {
+    issues: { i1: { identifier: "GRE-1", status: "in_progress", assigneeAgentId: "keystone" } },
+    liveRuns: () => [{ id: "k1", status: "running", agentId: "keystone", agentName: "Keystone", issueId: "i1" }],
+  });
+  box.fake.noNoteRoute = true;
+  box.merge("change");
+  enqueue(box, "main", "Change");
+  const { code, out } = await box.worker({ GSAM_RELEASE_DRAIN_GRACE_SECONDS: "0", GSAM_RELEASE_DRAIN_STOP_SECONDS: "0" }).done;
+  assert.equal(code, 0, out);
+  const after = box.fake.calls.filter((c) => !c.draining);
+  assert.deepEqual(after.filter((c) => c.what.startsWith("comment")), []);
+  assert.deepEqual(after.filter((c) => c.what === "wake").map((w) => [w.agentId, w.body.reason]), [["keystone", "release_resumed"]]);
+  const [paused] = box.state().items[0].paused;
+  assert.ok(paused.resumedAt, JSON.stringify(paused));
+  assert.match(paused.note, /no note on GRE-1 \(live has no note route\); Keystone is woken/);
 });
 
 test("a failed switch test stops the request before any run is held, and the cut tag is deleted", async (t) => {

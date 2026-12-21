@@ -12,6 +12,22 @@ const secretKeySchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9_.-]
 const secretVersionSelectorSchema = z.union([z.literal("latest"), z.number().int().positive()]);
 const creatableSecretStatusSchema = z.enum(["active", "disabled", "archived"]);
 
+const RUNTIME_ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** JSON path for a secret reference stored in editable runtime settings. */
+export function secretRuntimeBindingPath(targetType: string, configPath: string): string[] | null {
+  if (configPath.startsWith("env.")) {
+    const key = configPath.slice("env.".length);
+    if (RUNTIME_ENV_VAR_NAME_RE.test(key)) {
+      if (targetType === "agent") return ["env", key];
+      if (["environment", "project", "routine"].includes(targetType)) return [key];
+    }
+  } else if (targetType === "agent" && configPath && configPath !== "env" && !configPath.startsWith("access.")) {
+    return [configPath];
+  }
+  return null;
+}
+
 export const envBindingPlainSchema = z.object({
   type: z.literal("plain"),
   value: z.string(),

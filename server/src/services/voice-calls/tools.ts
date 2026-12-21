@@ -13,6 +13,8 @@ export interface VoiceToolContext {
   companyId: string;
   agentId: string;
   agentName: string;
+  /** The caller's user id and the ids they stand in for (an owner also answers `local-board` cards). */
+  viewerUserIds?: string[];
   fetchImpl?: FetchLike;
   /** Called by end_call. */
   onEndCall?: () => void;
@@ -61,6 +63,41 @@ async function listAgents(ctx: VoiceToolContext) {
 
 function agentNameMap(agents: AgentRow[]) {
   return new Map(agents.map((agent) => [agent.id, agent.name]));
+}
+
+/** Issue-thread cards, in the words the agent says them. */
+const CARD_KINDS: Record<string, string> = {
+  ask_user_questions: "questions",
+  request_confirmation: "confirmation",
+  suggest_tasks: "suggested tasks",
+  request_steps: "steps to do",
+};
+
+/**
+ * A pending approval or card that waits on the caller: not one routed to
+ * someone else, not one already answered or withdrawn, and not one addressed
+ * to another person.
+ */
+function isWaitingOnCaller(item: Record<string, any>, viewerUserIds: string[] | undefined): boolean {
+  if (item.routedTo) return false;
+  if (item.subject?.status !== "pending") return false;
+  if (item.sourceKind === "approval") return true;
+  if (item.sourceKind !== "issue_thread_interaction") return false;
+  if (item.subject.metadata?.kind === "ask_agent") return false;
+  const audience = item.resolverAudience;
+  if (!audience || !viewerUserIds?.length) return true;
+  const resolvers: string[] = Array.isArray(audience.resolverUserIds) ? audience.resolverUserIds : [];
+  if (resolvers.length) return resolvers.some((id) => viewerUserIds.includes(id));
+  return !audience.addresseeUserId || viewerUserIds.includes(audience.addresseeUserId);
+}
+
+function ageText(ms: number): string | undefined {
+  if (!Number.isFinite(ms)) return undefined;
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  if (minutes < 60) return minutes <= 1 ? "just now" : `${minutes} minutes`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return hours === 1 ? "1 hour" : `${hours} hours`;
+  return `${Math.round(hours / 24)} days`;
 }
 
 const STATUS_FILTERS: Record<string, string> = {
@@ -221,6 +258,39 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
     },
   },
   {
+    name: "waiting_on_me",
+    description:
+      "Everything waiting for the person on this call to decide, newest first: approvals and question or confirmation cards on tasks. Use for \"what do I need to decide\", \"what is waiting on me\" or \"anything for me\".",
+    inputSchema: { type: "object", properties: {} },
+    async run(_input, ctx) {
+      // The same feed as the person's Decisions page: already limited to what they may see.
+      const [feed, agents] = await Promise.all([
+        gsam<{ items: Array<Record<string, any>> }>(ctx, `/companies/${ctx.companyId}/attention?all=true`),
+        listAgents(ctx),
+      ]);
+      const names = agentNameMap(agents);
+      const now = Date.now();
+      return feed.items
+        .filter((item) => isWaitingOnCaller(item, ctx.viewerUserIds))
+        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+        .slice(0, 15)
+        .map((item) => {
+          const approval = item.sourceKind === "approval";
+          const fromAgentId = approval ? item.subject.metadata?.requestedByAgentId : item.subject.metadata?.createdByAgentId;
+          return {
+            kind: approval ? "approval" : CARD_KINDS[item.subject.metadata?.kind] ?? "card",
+            task: item.relatedIssue?.identifier ?? undefined,
+            taskTitle: item.relatedIssue?.title ?? undefined,
+            about: str(item.subject.title)?.slice(0, 200),
+            from: fromAgentId ? names.get(fromAgentId) ?? "an agent" : undefined,
+            age: ageText(now - Date.parse(item.createdAt)),
+            approvalId: approval ? item.subject.id : undefined,
+            link: typeof item.subject.href === "string" ? item.subject.href : undefined,
+          };
+        });
+    },
+  },
+  {
     name: "hand_to_agent",
     description:
       "Hand a piece of work to the agent's written chat, where the full agent does it with all its tools and reports back. Use for anything that needs real work or changes something: drafting, research, creating or changing tasks, messaging people, CRM updates. Only call after the person has clearly said yes to the brief you read back.",
@@ -246,7 +316,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
   {
     name: "show_in_chat",
     description:
-      "Put something in front of the person in your written chat with them while you talk: links to tasks, documents, files or web pages, a short written note, or an approval card they can tap to approve or reject. Use whenever they ask you to pull something up, send them a link or show them something. Get links from search_gsam (link) or list_tasks, and approval ids from pending_approvals.",
+      "Put something in front of the person in your written chat with them while you talk: links to tasks, documents, files or web pages, a short written note, or an approval card they can tap to approve or reject. Use whenever they ask you to pull something up, send them a link or show them something. Get links from search_gsam (link) or list_tasks, and approval ids from waiting_on_me or pending_approvals.",
     inputSchema: {
       type: "object",
       properties: {

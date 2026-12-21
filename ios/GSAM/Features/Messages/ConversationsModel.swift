@@ -92,6 +92,7 @@ final class ConversationsModel: FreshLoading {
         self.defaults = defaults
         self.onSessionEnded = onSessionEnded
         pins.leadUnpinned = ChatPins.loadLeadUnpinned(defaults)
+        freshness = Freshness(now: session.client.now)
     }
 
     /// A company changed here (its lead); reloads so chats and Ask follow it.
@@ -164,7 +165,7 @@ final class ConversationsModel: FreshLoading {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            freshness = Freshness()
+            freshness.forget()
             state = .failed(message: error.localizedDescription)
         }
     }

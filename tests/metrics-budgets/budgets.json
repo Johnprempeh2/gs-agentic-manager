@@ -229,11 +229,11 @@
       "path": "s1.medianMs",
       "samplesPath": "s1.sampleSize",
       "minSamples": 20,
-      "baseline": 36414,
-      "baselineSamples": 190,
-      "baselineWindow": "week to 2026-09-28 (GRE-69)",
-      "margin": "+51% (36 414 -> 55 000 ms), accepted by John on GRE-69. The median of 190 wakes is stable week to week; the margin allows ordinary load variation while catching a sustained slowdown.",
-      "max": 55000
+      "baseline": 17897,
+      "baselineSamples": 6369,
+      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-23 (06-01-45 rerun), 11-30, 12-07, 12-14 and 12-21 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-21 after the 21 Dec weekly run marked the row LOOSE (GRE-9436, GRE-9431). Baseline is the median weekly median.",
+      "margin": "Limit 55 000 -> 27 000 ms (+51%, the same margin John accepted on GRE-69). Weekly medians: 9 894, 13 437, 18 382, 18 368, 17 897 ms; worst week 1.03x baseline, 0.68x the limit. The slowest week since October (20 676 ms, 20 Oct) is 0.77x the limit. The lowest week is 0.55x baseline, so a normal week does not mark the row LOOSE again. Previous baseline 36 414 ms (week to 2026-09-28, 190 wakes), limit 55 000 ms (GRE-69).",
+      "max": 27000
     },
     {
       "id": "s1-wake-to-action-p95",

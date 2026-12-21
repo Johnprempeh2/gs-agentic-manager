@@ -12,6 +12,7 @@ import {
   describeClaudeFailure,
   detectClaudeLoginRequired,
   extractClaudeRetryNotBefore,
+  isClaudeContextWindowExhaustedError,
   isClaudeMaxTurnsResult,
   isClaudeModelNotFoundError,
   isClaudePoisonedPreviousMessageIdError,
@@ -212,6 +213,7 @@ const {
     (asString(parsed.session_id, opts.fallbackSessionId ?? "") || opts.fallbackSessionId);
   const clearSessionForMaxTurns = isClaudeMaxTurnsResult(parsed);
   const poisonedPreviousMessageId = isClaudePoisonedPreviousMessageIdError(parsed);
+  const contextWindowExhausted = isClaudeContextWindowExhaustedError(parsed);
   // Fable 5 policy refusals exit cleanly (exitCode=0, is_error=false), so this
   // is intentionally independent of `failed` — otherwise a refusal looks like a
   // successful run to GS Agentic Manager and the heartbeat stalls silently. See RY-604.
@@ -227,7 +229,9 @@ const {
   // /v1/messages and the issue is permanently unrecoverable until the
   // sessionId is dropped server-side. Drop here so resolveNextSessionState
   // calls clearTaskSessions on the next heartbeat. See RED-978 / RED-976.
-  const shouldDropSessionForPoison = poisonedPreviousMessageId;
+  // An exhausted context window is the same kind of dead session: resuming it
+  // only repeats the overflow, so drop it and let the next run start fresh.
+  const shouldDropSessionForPoison = poisonedPreviousMessageId || (failed && contextWindowExhausted);
   const resolvedSessionId = shouldDropSessionForPoison ? null : rawResolvedSessionId;
   const resolvedSessionParams = resolvedSessionId
     ? ({
@@ -286,7 +290,7 @@ const {
     ? proc.errorCode
     : loginMeta.requiresLogin
     ? "claude_auth_required"
-    : failed && isClaudeModelNotFoundError({
+    : failed && !contextWindowExhausted && isClaudeModelNotFoundError({
       parsed,
       stdout: proc.stdout,
       stderr: proc.stderr,
@@ -297,6 +301,8 @@ const {
     ? "max_turns_exhausted"
     : failed && poisonedPreviousMessageId
     ? "claude_poisoned_previous_message_id"
+    : failed && contextWindowExhausted
+    ? "context_window_exhausted"
     : providerQuota
     ? "provider_quota"
     : transientUpstream
@@ -315,6 +321,7 @@ const {
     ...parsed,
     ...(failed && clearSessionForMaxTurns ? { stopReason: "max_turns_exhausted" } : {}),
     ...(failed && poisonedPreviousMessageId ? { stopReason: "claude_poisoned_previous_message_id" } : {}),
+    ...(failed && contextWindowExhausted ? { stopReason: "context_window_exhausted" } : {}),
     ...(claudeRefusal ? { stopReason: "refusal", errorFamily: "model_refusal" } : {}),
     ...(errorFamily ? { errorFamily } : {}),
     ...(transientRetryNotBefore ? { retryNotBefore: transientRetryNotBefore.toISOString() } : {}),
@@ -350,6 +357,7 @@ const {
       // state error. Force the server to drop persisted session state for
       // this issue so the next continuation starts from a clean slate.
       poisonedPreviousMessageId ||
+      (failed && contextWindowExhausted) ||
       Boolean(opts.clearSessionOnMissingSession && !resolvedSessionId),
   };
 }

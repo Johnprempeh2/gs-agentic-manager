@@ -84,8 +84,11 @@ import Testing
     }
 }
 
+/// The calls wait for what they expect with `waitFor`, however slow the
+/// runner; the time limit (about three times the slowest test seen on a
+/// stalled CI run, 104 s in run 50823277415) only stops a hang (GRE-9516).
 @MainActor
-@Suite struct VoiceCallRequestTests {
+@Suite(.timeLimit(.minutes(5))) struct VoiceCallRequestTests {
     let transport = FakeTransport()
     var client: GSAMClient { GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport) }
 
@@ -199,7 +202,7 @@ import Testing
             {"type":"heard","text":"Can you hear me?"}
             {"type":"say","seq":0,"text":"Yes, I can.","audio":"AAEC","contentType":"audio/wav","answerId":"a2"}
             {"type":"done"}
-            """, delay: .milliseconds(300)))
+            """))
         transport.on("/played", .init(status: 204, body: ""))
         transport.on("DELETE /api/voice-calls/call1", .init(status: 204, body: ""))
         let audio = FakeCallAudio()
@@ -222,7 +225,7 @@ import Testing
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        await eventually { condition() }
+        await waitFor { condition() }
         #expect(condition())
     }
 }
@@ -370,7 +373,8 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
     /// The real engine on the simulator: two clips back to back both play to
     /// the end, and the engine is still running after them. Before the fix the
     /// player was reconnected per clip, which stopped the voice-processing engine.
-    @Test(.timeLimit(.minutes(1))) func realEnginePlaysClipsAndKeepsRunning() async throws {
+    /// The limit only stops a hang: a stalled CI run took over 60 s here (GRE-9516).
+    @Test(.timeLimit(.minutes(5)), .realAudio) func realEnginePlaysClipsAndKeepsRunning() async throws {
         let audio = PhoneCallAudio()
         try audio.start(onSpeechStart: { _ in }, onUtterance: { _ in })
         defer { audio.stop() }
@@ -382,13 +386,48 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
     }
 }
 
+/// GRE-9426 (21 Dec 2026): the simulator has one audio session for the whole
+/// test run. On main, the real voice-processing engine above started while
+/// VoiceNotePlaybackTests set the session to playback; AudioToolbox logged
+/// "Start: RPC timeout. Apparently deadlocked. Aborting now." and the abort
+/// failed every test that was running. Tests that use the real audio session
+/// now take turns, one test case at a time.
+struct RealAudio: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    func scopeProvider(for test: Test, testCase: Test.Case?) -> RealAudio? {
+        testCase == nil ? nil : self
+    }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await Self.turns.run(function)
+    }
+
+    private static let turns = Turns()
+
+    private actor Turns {
+        private var busy = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func run(_ body: @Sendable () async throws -> Void) async throws {
+            // A waiter is handed the turn directly, so busy stays true for it.
+            if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
+            defer { if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() } }
+            try await body()
+        }
+    }
+}
+
+extension Trait where Self == RealAudio {
+    static var realAudio: Self { Self() }
+}
 
 /// GRE-9362 (20 Dec 2026): Everest's long morning summary showed "Could not
 /// load the recording" over its words, a length of "-:--", and play did
 /// nothing. Its recording would not decode; now the words are read aloud in
 /// pieces, and a failure gets its own "Couldn't play · Retry" row.
 @MainActor
-@Suite struct VoiceNotePlaybackTests {
+@Suite(.realAudio) struct VoiceNotePlaybackTests {
     let transport = FakeTransport()
     var client: GSAMClient { GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport) }
 
@@ -506,7 +545,7 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
         #expect(!failed.isPlaying)
         // The failure takes its own row: the bubble grows rather than
         // something being drawn over its text.
-        let message = ChatModel.Message(id: "m1", body: Self.summary, createdAt: Date(), fromMe: false, author: "Everest", voiceNote: attachment)
+        let message = ChatModel.Message(id: "m1", body: Self.summary, createdAt: ISO8601.parse("2026-12-15T12:00:00Z")!, fromMe: false, author: "Everest", voiceNote: attachment)
         func height(_ player: VoiceNotePlayer) -> CGFloat {
             let bubble = MessageBubble(message: message, showsAuthor: true, endsRun: true, maxWidth: 320, onRetry: {}, voice: player)
             return UIHostingController(rootView: bubble).sizeThatFits(in: CGSize(width: 390, height: 10_000)).height

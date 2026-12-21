@@ -22,6 +22,7 @@ export const DAYTONA_IMAGE_INPUT_PATHS = [
   "patches",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  "scripts/git-hooks/postinstall.mjs",
   "scripts/link-plugin-dev-sdk.mjs",
   "tsconfig.base.json",
   "packages/paperclip-eval-kernel/package.json",
