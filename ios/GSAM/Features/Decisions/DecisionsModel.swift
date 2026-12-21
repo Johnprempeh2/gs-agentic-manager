@@ -30,6 +30,7 @@ final class DecisionsModel: FreshLoading {
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
     }
 
     /// A decision taken but not sent yet, so a mis-tap can be undone.
@@ -90,7 +91,7 @@ final class DecisionsModel: FreshLoading {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            freshness = Freshness()
+            freshness.forget()
             state = .failed(message: error.localizedDescription)
         }
     }
