@@ -46,7 +46,7 @@ describe("issue-reference", () => {
 
   it("treats malformed percent-encoding in issue paths as a non-reference instead of throwing", () => {
     expect(parseIssuePathIdFromPath("/issues/%E0%A4%A")).toBeNull();
-    expect(parseIssuePathIdFromPath("${PAPERCLIP_API_URL%/}/api/issues/${ISSUE_ID%/}")).toBeNull();
+    expect(parseIssuePathIdFromPath("${GSAM_API_URL%/}/api/issues/${ISSUE_ID%/}")).toBeNull();
     expect(parseIssueReferenceFromHref("/PAP/issues/100%")).toBeNull();
     expect(parseIssueReferenceFromHref("issue://PAP-1%")).toBeNull();
   });
