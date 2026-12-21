@@ -20,6 +20,10 @@ final class DeliverablesFeed {
     private(set) var isOff = false
     /// Every project with a deliverable, from the server's facets, by name.
     private(set) var facetProjects: [DeskProject] = []
+    /// Each project's deliverable count and the number in no project, from
+    /// the facets; nil when a server leaves them out (before `projectId=none`).
+    private(set) var facetCounts: [String: Int]?
+    private(set) var unfiledCount: Int?
     private(set) var loadingMore = false
     /// Why the last Load more failed; the loaded rows stay.
     var moreProblem: String?
@@ -90,6 +94,13 @@ final class DeliverablesFeed {
                 .filter { seen.insert($0.id).inserted }
                 .map { DeskProject(id: $0.id, name: $0.name ?? "Project") }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            let facets = results.compactMap { $0.2 }.map(\.facets)
+            if !facets.isEmpty, facets.allSatisfy({ $0?.unfiledCount != nil }) {
+                unfiledCount = facets.reduce(0) { $0 + ($1?.unfiledCount ?? 0) }
+                facetCounts = Dictionary(facets.flatMap { $0?.projects ?? [] }.map { ($0.id, $0.count ?? 0) }, uniquingKeysWith: +)
+            } else {
+                (unfiledCount, facetCounts) = (nil, nil)
+            }
             state = .loaded(results.compactMap { _, company, page in
                 page.map { Page(company: company, items: $0.deliverables, total: $0.total ?? $0.deliverables.count, nextOffset: $0.nextOffset) }
             })
