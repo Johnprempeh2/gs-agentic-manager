@@ -81,6 +81,8 @@ jobs:
             -resultBundlePath build/TestResults.xcresult \
             > build/xcodebuild.log 2>&1
           status=$?
+          # The tail below can cut off the failures of a long run (GRE-9427).
+          bash scripts/ci-failing-tests.sh build/xcodebuild.log
           grep -E "error:|warning:|Test |passed|failed|\*\* " build/xcodebuild.log | tail -300
           exit $status
 
