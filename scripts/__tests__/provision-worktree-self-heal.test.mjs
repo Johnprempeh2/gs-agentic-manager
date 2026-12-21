@@ -654,7 +654,8 @@ test("a failed guard install still provisions the worktree and says why (GRE-947
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readWorktreeConfig(worktreeCwd).$meta.source, "fake-cli");
-  assert.match(result.stderr, /mkdir: .*hooks/);
+  // The mkdir message differs by platform (macOS names the path, the CI runner does not).
+  assert.match(result.stderr, /mkdir: /);
   assert.match(result.stderr, /git-hooks: guard install failed \(exit 1, see the lines above\); continuing\./);
   assert.match(result.stderr, /git-hooks: warning: pre-push guard is not installed/);
 });
