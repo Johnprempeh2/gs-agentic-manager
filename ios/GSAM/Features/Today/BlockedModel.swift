@@ -20,6 +20,7 @@ final class BlockedModel: FreshLoading {
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
     }
 
     func load() async {
@@ -43,7 +44,7 @@ final class BlockedModel: FreshLoading {
             onSessionEnded()
         } catch {
             // Today still shows the rest; the Tasks tab shows the error.
-            freshness = Freshness()
+            freshness.forget()
             loaded = true
         }
     }

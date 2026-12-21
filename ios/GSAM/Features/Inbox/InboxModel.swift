@@ -70,6 +70,7 @@ final class InboxModel: FreshLoading {
         self.onSessionEnded = onSessionEnded
         // Read only: Tasks owns the setting.
         showsSubtasks = defaults.bool(forKey: TasksModel.showsSubtasksKey)
+        freshness = Freshness(now: session.client.now)
     }
 
     var unreadCount: Int { unreadRows.count }
@@ -182,7 +183,7 @@ final class InboxModel: FreshLoading {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            freshness = Freshness()
+            freshness.forget()
             state = .failed(message: error.localizedDescription)
         }
     }

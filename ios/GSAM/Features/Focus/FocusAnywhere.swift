@@ -53,6 +53,7 @@ final class PickUpModel: FreshLoading {
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
     }
 
     /// The card's rows: open ones only, newest first, three at most.

@@ -5,19 +5,29 @@ import Foundation
 /// pull to refresh, the minute's refresh and every change still load at once.
 struct Freshness {
     static let window: TimeInterval = 20
+    /// The clock: the session client's (`GSAMClient.now`), so a test can
+    /// stop it and a slow machine cannot make a screen stale.
+    var now: @Sendable () -> Date = { .now }
     var loadedAt: Date?
     var key = ""
     /// The `loadIfStale()` on its way, so a second one waits for it.
     var pending: (key: String, task: Task<Void, Never>)?
 
-    func isFresh(for key: String = "", now: Date = .now) -> Bool {
+    func isFresh(for key: String = "", now date: Date? = nil) -> Bool {
         guard let loadedAt, key == self.key else { return false }
-        return now.timeIntervalSince(loadedAt) < Self.window
+        return (date ?? now()).timeIntervalSince(loadedAt) < Self.window
     }
 
-    mutating func mark(_ key: String = "", now: Date = .now) {
-        loadedAt = now
+    mutating func mark(_ key: String = "", now date: Date? = nil) {
+        loadedAt = date ?? now()
         self.key = key
+    }
+
+    /// Forgets the last load (a failed one is never fresh); keeps the clock.
+    mutating func forget() {
+        loadedAt = nil
+        key = ""
+        pending = nil
     }
 }
 

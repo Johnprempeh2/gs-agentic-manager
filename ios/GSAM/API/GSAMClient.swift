@@ -149,18 +149,21 @@ struct GSAMClient: Sendable {
     let agentsStore: AgentsStore
     /// Task titles for chats and link cards that name a task.
     let taskTitles: TaskTitles
+    /// The clock screens judge freshness by (`Freshness`); tests stop it.
+    let now: @Sendable () -> Date
 
-    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore(), taskTitles: TaskTitles = TaskTitles()) {
+    init(baseURL: URL, token: String? = nil, transport: HTTPTransport = URLSession.shared, cache: ResponseCache? = nil, agentsStore: AgentsStore = AgentsStore(), taskTitles: TaskTitles = TaskTitles(), now: @escaping @Sendable () -> Date = { .now }) {
         self.baseURL = baseURL
         self.token = token
         self.transport = transport
         self.cache = cache
         self.agentsStore = agentsStore
         self.taskTitles = taskTitles
+        self.now = now
     }
 
     func withToken(_ token: String) -> GSAMClient {
-        GSAMClient(baseURL: baseURL, token: token, transport: transport, cache: cache)
+        GSAMClient(baseURL: baseURL, token: token, transport: transport, cache: cache, now: now)
     }
 
     // MARK: Sign-in (the same challenge flow the gsam CLI uses)

@@ -81,6 +81,7 @@ final class ChatModel {
         // The storage, not the setter: its didSet sends "typing" to the server,
         // and a view's init (which SwiftUI calls on every redraw) builds this.
         _draft = draft
+        agentFreshness = Freshness(now: session.client.now)
     }
 
     var canSend: Bool {
