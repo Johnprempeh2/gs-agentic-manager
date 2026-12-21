@@ -329,6 +329,91 @@ import UIKit
         #expect(ConnectorLogo.resolve(name: "Acme", logoUrl: "ftp://example.com/a.png") == .initials)
     }
 
+    // MARK: Gallery logos for connected apps outside the bundle
+
+    static let galleryWithAcme = """
+    {"apps":[
+      {"slug":"acme-crm","name":"Acme CRM","description":"","categories":[],"methods":[],"branding":{"logoUrl":"https://cdn.example/acme.png","darkLogoUrl":"https://cdn.example/acme-dark.png"}},
+      {"slug":"other","name":"Fernway","description":"","categories":[],"methods":[],"logoUrl":"https://cdn.example/fernway.png"}
+    ]}
+    """
+
+    @Test func aConnectedAppOutsideTheBundleGetsItsGalleryLogo() async {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: """
+        {"connections":[
+          {"id":"a","name":"Gmail","enabled":true,"config":{"sourceTemplateKey":"gmail"}},
+          {"id":"b","name":"Sales","enabled":true,"config":{"sourceTemplateKey":"acme-crm"}},
+          {"id":"c","name":"Fernway","enabled":true},
+          {"id":"d","name":"Homemade","enabled":true}
+        ]}
+        """)
+        transport.on("GET /api/companies/c1/tools/gallery", json: Self.galleryWithAcme)
+        let model = ConnectorsModel(client: Self.client(transport), companyId: "c1", gallery: ConnectorGallery())
+        await model.load()
+        let byName = Dictionary(uniqueKeysWithValues: model.shown.map { ($0.name, model.logo($0)) })
+        #expect(byName["Gmail"] == .bundled(asset: "brand-gmail"))
+        // By template slug, then by name.
+        #expect(byName["Sales"] == .remote(light: "https://cdn.example/acme.png", dark: "https://cdn.example/acme-dark.png"))
+        #expect(byName["Fernway"] == .remote(light: "https://cdn.example/fernway.png", dark: nil))
+        #expect(byName["Homemade"] == .initials)
+
+        // The detail screen finds it too, from the same kept gallery.
+        let gallery = ConnectorGallery()
+        let detail = ConnectorDetailModel(connector: Connector(id: "b", name: "Sales", config: .init(sourceTemplateKey: "acme-crm")),
+                                          client: Self.client(transport), companyId: "c1", gallery: gallery)
+        #expect(detail.logo == .initials)
+        await detail.load()
+        #expect(detail.logo == .remote(light: "https://cdn.example/acme.png", dark: "https://cdn.example/acme-dark.png"))
+    }
+
+    static func galleryRequests(_ transport: FakeTransport) -> Int {
+        transport.sent.filter { $0.url?.path().hasSuffix("/tools/gallery") == true }.count
+    }
+
+    @Test func theGalleryIsFetchedAtMostOnceAndOnlyWhenNeeded() async throws {
+        let bundledOnly = FakeTransport()
+        bundledOnly.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[{"id":"a","name":"Gmail","enabled":true},{"id":"b","name":"Slack","enabled":true}]}"#)
+        bundledOnly.on("GET /api/companies/c1/tools/gallery", json: Self.galleryWithAcme)
+        let quiet = ConnectorsModel(client: Self.client(bundledOnly), companyId: "c1", gallery: ConnectorGallery())
+        await quiet.load()
+        await quiet.load()
+        #expect(Self.galleryRequests(bundledOnly) == 0)
+
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[{"id":"b","name":"Sales","enabled":true,"config":{"sourceTemplateKey":"acme-crm"}}]}"#)
+        transport.on("GET /api/companies/c1/tools/gallery", json: Self.galleryWithAcme)
+        let gallery = ConnectorGallery()
+        let model = ConnectorsModel(client: Self.client(transport), companyId: "c1", gallery: gallery)
+        await model.load()
+        await model.load()
+        let detail = ConnectorDetailModel(connector: Connector(id: "b", name: "Sales"), client: Self.client(transport), companyId: "c1", gallery: gallery)
+        await detail.load()
+        #expect(Self.galleryRequests(transport) == 1)
+
+        // What Add a connector already loaded is reused: no fetch at all.
+        let reused = FakeTransport()
+        reused.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[{"id":"b","name":"Sales","enabled":true,"config":{"sourceTemplateKey":"acme-crm"}}]}"#)
+        let kept = ConnectorGallery()
+        let client = Self.client(reused)
+        kept.keep(try GSAMClient.decoder.decode(ConnectorCatalog.self, from: Data(Self.galleryWithAcme.utf8)), client: client, companyId: "c1")
+        let fromCatalog = ConnectorsModel(client: client, companyId: "c1", gallery: kept)
+        await fromCatalog.load()
+        #expect(Self.galleryRequests(reused) == 0)
+        #expect(fromCatalog.logo(fromCatalog.shown[0]) == .remote(light: "https://cdn.example/acme.png", dark: "https://cdn.example/acme-dark.png"))
+    }
+
+    @Test func aFailedGalleryFetchKeepsTheInitialsWithNoError() async {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[{"id":"b","name":"Sales","enabled":true,"config":{"sourceTemplateKey":"acme-crm"}}]}"#)
+        transport.on("GET /api/companies/c1/tools/gallery", json: #"{"error":"boom"}"#, status: 500)
+        let model = ConnectorsModel(client: Self.client(transport), companyId: "c1", gallery: ConnectorGallery())
+        await model.load()
+        guard case let .loaded(all) = model.connectors else { Issue.record("The list should still load"); return }
+        #expect(all.count == 1)
+        #expect(model.logo(all[0]) == .initials)
+    }
+
     @Test func aConnectorFindsItsLogoByItsGallerySlug() throws {
         let json = """
         {"connections":[

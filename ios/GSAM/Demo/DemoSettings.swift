@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// Settings and Connectors with no server: John is the owner, seven
 /// connectors in mixed states, a short catalog, two website sign-ins.
@@ -71,6 +72,8 @@ enum DemoSettings {
         ("cn-slack", #""name":"Slack","authKind":"oauth","status":"active","healthStatus":"ok","enabled":true,"lastUsedAt":"\#(ago(240))""#),
         ("cn-github", #""name":"GitHub","authKind":"oauth","status":"active","healthStatus":"ok","enabled":true,"lastUsedAt":"\#(ago(86_400))""#),
         ("cn-agentmail", #""name":"AgentMail","authKind":"api_key","status":"active","healthStatus":"missing_secret","enabled":true,"lastError":"The API key was removed.""#),
+        // Made up and not bundled: its logo comes from the gallery below.
+        ("cn-fernway", #""name":"Fernway","authKind":"api_key","status":"active","healthStatus":"ok","enabled":true,"lastUsedAt":"\#(ago(10_800))""#),
         ("cn-netlify", #""name":"Netlify","authKind":"api_key","status":"disabled","healthStatus":"ok","enabled":false,"healthCheckedAt":"\#(ago(604_800))""#),
     ]
 
@@ -81,6 +84,22 @@ enum DemoSettings {
 
     private static func connector(_ id: String) -> String? {
         connectors.first { $0.contains(#""id":"\#(id)""#) }
+    }
+
+    /// Served by `DemoTransport`: a made-up brand mark, a lime leaf on green.
+    static let fernwayLogoPath = "/api/demo/brand/fernway.png"
+
+    static var fernwayLogo: Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).pngData { _ in
+            UIColor(rgb: 0x1B5039).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 96, height: 96), cornerRadius: 22).fill()
+            let leaf = UIBezierPath()
+            leaf.move(to: CGPoint(x: 26, y: 72))
+            leaf.addQuadCurve(to: CGPoint(x: 72, y: 24), controlPoint: CGPoint(x: 22, y: 26))
+            leaf.addQuadCurve(to: CGPoint(x: 26, y: 72), controlPoint: CGPoint(x: 70, y: 70))
+            UIColor(rgb: 0xC8FF00).setFill()
+            leaf.fill()
+        }
     }
 
     private static let gallery = """
@@ -105,6 +124,10 @@ enum DemoSettings {
        "methods":[{"key":"oauth","auth":"oauth","transport":"remote_mcp","whenToUse":"Sign in with HubSpot."}]},
       {"slug":"linear","name":"Linear","description":"Issues and projects.","categories":["developer","productivity"],
        "methods":[{"key":"oauth","auth":"oauth","transport":"remote_mcp","whenToUse":"Sign in with Linear."}]},
+      {"slug":"fernway","name":"Fernway","description":"Field notes and site visits.","categories":["productivity"],
+       "branding":{"logoUrl":"\(fernwayLogoPath)"},
+       "methods":[{"key":"api_key","label":"API key","auth":"api_key","transport":"remote_mcp","whenToUse":"Paste a key from Fernway.",
+         "credentialFields":[{"key":"apiKey","label":"API key","type":"password","required":true,"secret":true}]}]},
       {"slug":"stripe","name":"Stripe","description":"Payments, customers and invoices.","categories":["commerce"],
        "methods":[{"key":"api_key","label":"Restricted key","auth":"api_key","transport":"remote_mcp","whenToUse":"Use a restricted key.",
          "credentialFields":[{"key":"apiKey","label":"Restricted key","type":"password","required":true,"secret":true}]}]}

@@ -333,6 +333,9 @@ struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        if path == DemoSettings.fernwayLogoPath {
+            return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
