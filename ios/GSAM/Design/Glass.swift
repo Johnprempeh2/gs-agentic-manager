@@ -3,9 +3,13 @@ import SwiftUI
 /// Liquid Glass on iOS 26 and later; a frosted material before. Glass is for
 /// floating controls and hero tiles only, never list rows or chat bubbles.
 extension View {
-    @ViewBuilder
     func gsGlass(cornerRadius: CGFloat = 22, tint: Color? = nil, interactive: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        gsGlass(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), tint: tint, interactive: interactive)
+    }
+
+    /// Glass in any shape: `.gsGlass(Capsule())` for pickers and pills.
+    @ViewBuilder
+    func gsGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)

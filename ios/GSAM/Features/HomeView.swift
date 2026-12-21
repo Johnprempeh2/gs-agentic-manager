@@ -170,7 +170,7 @@ struct HomeView: View {
         case .calendar:
             CalendarTab(session: session, agents: agents)
         case .projects:
-            ProjectsHome(segment: $projectsSegment, tasksSection: tasksSection, tasksToken: tasksToken,
+            ProjectsHome(segment: $projectsSegment, tasksSection: $tasksSection, tasksToken: tasksToken,
                          tasks: tasks, inbox: inbox, session: session, onSessionEnded: { store.sessionEnded() })
         }
     }

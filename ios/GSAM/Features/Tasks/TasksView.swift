@@ -9,7 +9,10 @@ struct TasksView: View {
     let onSessionEnded: @MainActor () -> Void
     /// Updates (what was the Inbox tab), as a second segment; nil hides it.
     var inbox: InboxModel? = nil
-    @State var section: TasksSection = .tasks
+    @Binding var section: TasksSection
+    /// The Projects tab's segment: when set, the screen is that tab's root,
+    /// titled Projects, with its Projects | Tasks | Updates picker.
+    var segment: Binding<ProjectsHome.Segment>? = nil
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
@@ -34,30 +37,21 @@ struct TasksView: View {
                     try? await Task.sleep(for: .seconds(5))
                     if !Task.isCancelled { model.lastMove = nil }
                 }
-                .background(GS.background)
-                .navigationTitle("Tasks")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
-                    if inbox != nil {
-                        ToolbarItem(placement: .principal) {
-                            Picker("Show", selection: $section) {
-                                ForEach(TasksSection.allCases) { Text($0.label).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .fixedSize()
-                        }
-                    }
+                .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
                     // New task is the button by the thumb; no second one up here.
-                    if section == .tasks { ToolbarItem(placement: .topBarTrailing) {
+                    if section == .tasks {
                         layoutMenu
                             #if DEBUG
                             .onAppear {
                                 if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
                             }
                             #endif
-                    } }
-                }
+                    }
+                }, controls: {
+                    if let segment, inbox != nil {
+                        ProjectsPicker(segment: segment, section: $section)
+                    }
+                })
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
                 }
@@ -99,20 +93,16 @@ struct TasksView: View {
         // Worked out once per render, not once per row.
         let threads = model.threads
         return List {
-            VStack(spacing: 10) {
+            // Search, then the status filter as chips: one tap, and the
+            // chosen one always in sight (a menu would hide it).
+            VStack(spacing: GS.Space.s) {
                 SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
-                Picker("Show", selection: $model.filter) {
-                    ForEach(TasksModel.Filter.allCases) { filter in
-                        Text(filter.label).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: model.filter)
-                .controlSize(.large)
+                    .padding(.horizontal, GS.Space.margin)
+                WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
+                        selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
+                    .sensoryFeedback(.selection, trigger: model.filter)
             }
-            .listRowBackground(GS.background)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+            .wsHeaderRow()
 
             ForEach(threads.rows) { row in
                 NavigationLink(value: row) {
@@ -141,6 +131,7 @@ struct TasksView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .gsScrollEdgeFade()
         .refreshable { await model.load() }
         .overlay { stateOverlay }
     }
