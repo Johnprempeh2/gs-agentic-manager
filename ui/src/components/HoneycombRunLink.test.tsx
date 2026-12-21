@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HoneycombRunLink } from "./HoneycombRunLink";
 import { HONEYCOMB_RUN_HASH_ATTRIBUTE } from "@/lib/honeycomb-run-link";
 
-async function flushReact() {
-  for (let index = 0; index < 5; index += 1) {
-    await Promise.resolve();
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
-  }
-  flushSync(() => {});
+// The link appears only after crypto.subtle hashes the run id, so wait on the
+// rendered anchor itself: a fixed tick count races that hash under CI load.
+async function waitForLink(container: HTMLElement) {
+  return vi.waitFor(() => {
+    const link = container.querySelector<HTMLAnchorElement>("a");
+    expect(link?.textContent).toContain("View in Honeycomb");
+    return link!;
+  });
 }
 
 describe("HoneycombRunLink", () => {
@@ -33,10 +35,16 @@ describe("HoneycombRunLink", () => {
   });
 
   it("stays hidden when GS Agentic Manager developer mode is off", async () => {
+    // Turn it on first so "hidden" is proven against a link that did render,
+    // not against a render that had not finished yet.
+    flushSync(() => {
+      root.render(<HoneycombRunLink runId="run-123" enabled />);
+    });
+    await waitForLink(container);
+
     flushSync(() => {
       root.render(<HoneycombRunLink runId="run-123" enabled={false} />);
     });
-    await flushReact();
 
     expect(container.textContent).not.toContain("View in Honeycomb");
   });
@@ -45,13 +53,10 @@ describe("HoneycombRunLink", () => {
     flushSync(() => {
       root.render(<HoneycombRunLink runId="abc" enabled />);
     });
-    await flushReact();
-
-    const link = container.querySelector<HTMLAnchorElement>("a");
-    expect(link?.textContent).toContain("View in Honeycomb");
-    expect(link?.target).toBe("_blank");
+    const link = await waitForLink(container);
+    expect(link.target).toBe("_blank");
     const query = JSON.parse(
-      new URL(link?.href ?? "about:blank").searchParams.get("query") ?? "null",
+      new URL(link.href).searchParams.get("query") ?? "null",
     ) as { filters: Array<{ column: string; value: string }> };
     expect(
       query.filters.find(
