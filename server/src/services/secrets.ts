@@ -50,6 +50,10 @@ import {
   updateSecretProviderConfigSchema,
 } from "@greatstone/shared";
 import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
+import {
+  listSecretRuntimeBindings, lockSecretRuntimeTargets, removeSecretRuntimeBindings,
+  secretRuntimeTargetKey, type SecretRuntimeBindings,
+} from "./secret-runtime-binding-removal.js";
 import { logger } from "../middleware/logger.js";
 import {
   checkSecretProviders,
@@ -1001,6 +1005,15 @@ function assertSelectableProviderConfig(config: {
   }
 }
 
+export type RemoveSecretOptions = {
+  /**
+   * Check access to the settings that still use the secret, inside the removal
+   * transaction. Omit during subsystem cleanup to keep secrets that runtime
+   * settings still use.
+   */
+  authorizeRuntimeRemoval?: (db: Db | DbTransaction, bindings: SecretRuntimeBindings) => Promise<void>;
+};
+
 export function secretService(db: Db | DbTransaction) {
   const authorization = authorizationService(db);
 
@@ -1014,12 +1027,13 @@ export function secretService(db: Db | DbTransaction) {
     actor?: { userId?: string | null; agentId?: string | null };
   };
 
-  async function getById(id: string, source: Pick<Db | DbTransaction, "select"> = db) {
-    return source
+  async function getById(id: string, source: Pick<Db | DbTransaction, "select"> = db, lock?: "key share") {
+    const query = source
       .select()
       .from(companySecrets)
-      .where(eq(companySecrets.id, id))
-      .then((rows) => rows[0] ?? null);
+      .where(eq(companySecrets.id, id));
+    const [secret] = await (lock ? query.for(lock) : query);
+    return secret ?? null;
   }
 
   async function getByName(companyId: string, name: string) {
@@ -1255,6 +1269,16 @@ export function secretService(db: Db | DbTransaction) {
     if (secret.scope !== "company") throw unprocessable("Secret references require company-scoped secrets");
     if (targetType !== "tool_connection") await assertNoConnectionOAuthTokens(companyId, [secretId], source);
     return secret;
+  }
+
+  // Settings saves lock their target, then take a key-share lock on each
+  // secret they bind. Secret removal locks the targets first and the secret
+  // second, so a save that commits during removal is seen by its recheck.
+  async function lockCompanySecretsForBindings(executor: SecretBindingDb, companyId: string, refs: Array<{ secretId: string }>) {
+    for (const secretId of [...new Set(refs.map((ref) => ref.secretId))].sort()) {
+      const secret = await getById(secretId, executor, "key share");
+      if (!secret || secret.status === "deleted" || secret.companyId !== companyId) throw notFound("Secret not found");
+    }
   }
 
   async function assertNoConnectionOAuthTokens(
@@ -3455,35 +3479,83 @@ export function secretService(db: Db | DbTransaction) {
   // `removeSecretUnlocked` re-reads the secret under the lock, so a delete
   // that lost a race between the pre-check and the lock still sees current
   // state, not the pre-check's stale read.
-  async function removeSecretInternal(secretId: string) {
+  async function removeSecretInternal(secretId: string, options: RemoveSecretOptions = {}) {
     const preCheckSecret = await getById(secretId);
     if (!preCheckSecret) return null;
     return withAccountHomeSecretMutationLock(undefined, preCheckSecret.companyId, () =>
-      removeSecretUnlocked(secretId),
+      removeSecretUnlocked(secretId, options),
     );
   }
 
-  // The body of `removeSecretInternal` above, unchanged. Extracted to a named
-  // function so that wrapper can hold the lock across this whole delete
-  // sequence without duplicating it.
-  async function removeSecretUnlocked(secretId: string) {
-    const secret = await getById(secretId);
-    if (!secret) return null;
+  const runtimeTargetsChanged = new Error("Secret runtime targets changed during removal");
+
+  async function withSecretRemovalRetry<T>(apply: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await apply();
+      } catch (error) {
+        const failure = error as { code?: string; cause?: { code?: string } };
+        const code = failure?.cause?.code ?? failure?.code;
+        if (error !== runtimeTargetsChanged && code !== "55P03" && code !== "40P01") throw error;
+        if (attempt >= 2) throw conflict("Secret changed during removal. Retry removal.", { retryable: true });
+      }
+    }
+  }
+
+  // Remove the secret from every saved runtime setting (agent, environment,
+  // project, routine) and mark it deleted in one transaction, so no setting is
+  // left holding a reference to a deleted secret (upstream #24142).
+  async function claimSecretRemoval(secretId: string, options: RemoveSecretOptions) {
+    return withSecretRemovalRetry(() => db.transaction(async (tx) => {
+      const [preCheck] = await tx.select().from(companySecrets).where(eq(companySecrets.id, secretId));
+      if (!preCheck) return null;
+      const { companyId, scope } = preCheck;
+      const knownTargets = new Set<string>();
+      if (scope === "company") {
+        // Settings saves lock the target before taking a key-share lock on the secret.
+        // Follow that order and restart if a new target commits during discovery.
+        const initial = await listSecretRuntimeBindings(tx, companyId, secretId);
+        await tx.select({ id: agents.id }).from(agents)
+          .where(eq(agents.companyId, companyId)).orderBy(agents.id).for("no key update");
+        await lockSecretRuntimeTargets(tx, companyId, initial);
+        for (const binding of initial) knownTargets.add(secretRuntimeTargetKey(binding));
+      }
+      const [secret] = await tx.select().from(companySecrets)
+        .where(eq(companySecrets.id, secretId)).for("update", { noWait: true });
+      if (!secret) return null;
+
+      const bindings = scope === "company" ? await listSecretRuntimeBindings(tx, companyId, secretId) : [];
+      if (bindings.length) {
+        // Subsystem cleanup passes no authorizer: keep a secret that settings still use.
+        if (!options.authorizeRuntimeRemoval) return null;
+        if (bindings.some((binding) => !knownTargets.has(secretRuntimeTargetKey(binding)))) throw runtimeTargetsChanged;
+        await options.authorizeRuntimeRemoval(tx, bindings.map(({ id: _id, ...binding }) => binding));
+      }
+      const removedRuntimeBindings = await removeSecretRuntimeBindings(tx, companyId, secretId, bindings);
+      if (secret.status !== "deleted") {
+        const now = new Date();
+        await tx.update(companySecrets).set({
+          key: `${secret.key}__deleted__${secretId}`,
+          name: `${secret.name}__deleted__${secretId}`,
+          status: "deleted",
+          deletedAt: secret.deletedAt ?? now,
+          updatedAt: now,
+        }).where(eq(companySecrets.id, secretId));
+      }
+      return { secret, removedRuntimeBindings };
+    }));
+  }
+
+  // The body of `removeSecretInternal` above. Extracted to a named function so
+  // that wrapper can hold the lock across this whole delete sequence without
+  // duplicating it.
+  async function removeSecretUnlocked(secretId: string, options: RemoveSecretOptions = {}) {
+    const claimed = await claimSecretRemoval(secretId, options);
+    if (!claimed) return null;
+    const { secret, removedRuntimeBindings } = claimed;
     const versionRow = await getSecretVersion(secret.id, secret.latestVersion);
     const providerId = secret.provider as SecretProvider;
     const provider = getSecretProvider(providerId);
-    if (secret.status !== "deleted") {
-      await db
-        .update(companySecrets)
-        .set({
-          key: `${secret.key}__deleted__${secret.id}`,
-          name: `${secret.name}__deleted__${secret.id}`,
-          status: "deleted",
-          deletedAt: secret.deletedAt ?? new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(companySecrets.id, secretId));
-    }
     const providerConfig = secret.providerConfigId
       ? await getProviderConfigById(secret.providerConfigId)
       : null;
@@ -3512,7 +3584,7 @@ export function secretService(db: Db | DbTransaction) {
       }
     }
     await db.delete(companySecrets).where(eq(companySecrets.id, secretId));
-    return secret;
+    return { ...secret, removedRuntimeBindings };
   }
 
   async function assertNoConnectionSignsInWith(
@@ -5188,6 +5260,7 @@ export function secretService(db: Db | DbTransaction) {
       }
 
       const writeBindings = async (targetDb: SecretBindingDb) => {
+        await lockCompanySecretsForBindings(targetDb, companyId, refs);
         await targetDb
           .delete(companySecretBindings)
           .where(

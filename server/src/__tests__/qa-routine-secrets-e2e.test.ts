@@ -17,7 +17,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { eq, and } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents,
   companies,
@@ -29,8 +29,9 @@ import {
   documents,
   projects,
   routineDocuments,
+  routineRevisions,
   routineRuns,
-  routines,
+  routines as routinesTable,
   secretAccessEvents,
 } from "@greatstone/db";
 import {
@@ -40,6 +41,7 @@ import {
 import { routineService } from "../services/routines.ts";
 import { secretService } from "../services/secrets.ts";
 import { resolveExecutionRunAdapterConfig } from "../services/heartbeat.ts";
+import { repairPinnedRoutineEnv } from "../services/routine-pinned-env-repair.ts";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEmbedded = support.supported ? describe : describe.skip;
@@ -65,7 +67,7 @@ describeEmbedded("PAP-9522 QA: routine secrets end-to-end", () => {
     await db.delete(companySecretBindings);
     await db.delete(routineRuns);
     await db.delete(routineDocuments);
-    await db.delete(routines);
+    await db.delete(routinesTable);
     await db.delete(documents);
     await db.delete(documentRevisions);
     await db.delete(companySecretVersions);
@@ -234,7 +236,7 @@ describeEmbedded("PAP-9522 QA: routine secrets end-to-end", () => {
     ).rejects.toThrow(/same company/i);
   });
 
-  it("surfaces a clear, value-free error when a routine secret is missing/deleted at resolution time", async () => {
+  it("publishes a clean routine revision and retires deleted secrets from pinned execution", async () => {
     const { companyId, executorAgentId } = await seed();
     const secrets = secretService(db);
     const routines = routineService(db, { heartbeat: { wakeup: async () => null } });
@@ -265,30 +267,31 @@ describeEmbedded("PAP-9522 QA: routine secrets end-to-end", () => {
       {},
     );
 
-    // Hard delete the secret out from under the routine; the routine env now
-    // points at a vanished id.
-    await secrets.remove(secret.id);
+    await secrets.remove(secret.id, { authorizeRuntimeRemoval: vi.fn() });
+    const [updated] = await db.select().from(routinesTable).where(eq(routinesTable.id, routine.id));
+    expect(updated?.env).toEqual({});
+    expect(updated?.latestRevisionNumber).toBe(routine.latestRevisionNumber + 1);
+    const [latest] = await db.select().from(routineRevisions).where(eq(routineRevisions.id, updated!.latestRevisionId!));
+    expect(latest.snapshot.routine.env).toEqual({});
+    const [previous] = await db.select().from(routineRevisions).where(eq(routineRevisions.id, routine.latestRevisionId!));
+    expect(previous.snapshot.routine.env).toEqual(routine.env);
 
-    let caught: unknown = null;
-    try {
-      await resolveExecutionRunAdapterConfig({
-        companyId,
-        agentId: executorAgentId,
-        issueId: null,
-        heartbeatRunId: null,
-        projectId: null,
-        routineId: routine.id,
-        executionRunConfig: { env: {} },
-        projectEnv: null,
-        routineEnv: routine.env,
-        secretsSvc: secrets,
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeTruthy();
-    const message = String((caught as Error)?.message ?? caught);
-    expect(message).not.toContain("doomed-secret-value");
+    // A run pinned to the earlier revision drops the deleted reference.
+    await expect(repairPinnedRoutineEnv(db, companyId, routine.id, previous.snapshot.routine.env)).resolves.toEqual({});
+
+    // After an operator repairs the routine, the pinned run uses the repair.
+    const replacement = await secrets.create(companyId, {
+      name: "Replacement credential", provider: "local_encrypted", value: "synthetic-replacement",
+    });
+    await routines.update(routine.id, {
+      env: { DOOMED: { type: "secret_ref", secretId: replacement.id, version: "latest" } },
+    }, {});
+    const retryEnv = await repairPinnedRoutineEnv(db, companyId, routine.id, previous.snapshot.routine.env);
+    const runtime = await resolveExecutionRunAdapterConfig({
+      companyId, agentId: executorAgentId, issueId: null, heartbeatRunId: null, projectId: null,
+      routineId: routine.id, routineEnv: retryEnv, executionRunConfig: { env: {} }, projectEnv: null, secretsSvc: secrets,
+    });
+    expect(runtime.resolvedConfig.env).toEqual({ DOOMED: "synthetic-replacement" });
   });
 
   it("restoring an older revision re-syncs company_secret_bindings to the snapshot env", async () => {

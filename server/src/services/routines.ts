@@ -1,3 +1,4 @@
+import { persistRoutineRevision } from "./routine-revision-writes.js";
 import { verifyAppWebhook } from "./app-webhook.js";
 import { LEGACY_BOARD_USER_ID, bindLegacyBoardUserId, boardIdentityDeploymentMode } from "./board-identity.js";
 import crypto from "node:crypto";
@@ -993,43 +994,13 @@ export function routineService(
     } = {},
   ) {
     const snapshot = await buildRoutineRevisionSnapshot(executor, routine);
-    const nextRevisionNumber = routine.latestRevisionId ? routine.latestRevisionNumber + 1 : 1;
-    const now = new Date();
-    const [revision] = await executor
-      .insert(routineRevisions)
-      .values({
-        companyId: routine.companyId,
-        routineId: routine.id,
-        revisionNumber: nextRevisionNumber,
-        title: snapshot.routine.title,
-        description: snapshot.routine.description,
-        snapshot,
-        changeSummary: options.changeSummary ?? null,
-        restoredFromRevisionId: options.restoredFromRevisionId ?? null,
-        createdByAgentId: actor.agentId ?? null,
-        createdByUserId: actor.userId ?? null,
-        createdByRunId: actor.runId ?? null,
-        responsibleUserId: snapshot.routine.responsibleUserId ?? null,
-        createdAt: now,
-      })
-      .returning();
-
-    const [updatedRoutine] = await executor
-      .update(routines)
-      .set({
-        latestRevisionId: revision.id,
-        latestRevisionNumber: nextRevisionNumber,
-        updatedAt: now,
-      })
-      .where(eq(routines.id, routine.id))
-      .returning();
-
-    const routineForDocument = updatedRoutine ?? {
-      ...routine,
-      latestRevisionId: revision.id,
-      latestRevisionNumber: nextRevisionNumber,
-      updatedAt: now,
-    };
+    const { revision, routine: routineForDocument } = await persistRoutineRevision(executor, routine, snapshot, {
+      changeSummary: options.changeSummary ?? null,
+      restoredFromRevisionId: options.restoredFromRevisionId ?? null,
+      createdByAgentId: actor.agentId ?? null,
+      createdByUserId: actor.userId ?? null,
+      createdByRunId: actor.runId ?? null,
+    });
     await upsertRoutineDescriptionDocument(executor, routineForDocument, actor, {
       changeSummary: options.changeSummary ?? null,
     });
@@ -2508,7 +2479,7 @@ export function routineService(
       const nextTitle = patch.title ?? existing.title;
       const nextDescription = patch.description === undefined ? existing.description : patch.description;
       const nextEnv = patch.env === undefined
-        ? existing.env
+        ? undefined
         : patch.env === null
           ? null
           : await secretsSvc.normalizeEnvBindingsForPersistence(existing.companyId, patch.env, {
@@ -2598,7 +2569,7 @@ export function routineService(
           activityGatePolicy: patch.activityGatePolicy ?? locked.activityGatePolicy,
           activityGateScope: patch.activityGateScope ?? locked.activityGateScope,
           variables: nextVariables,
-          env: nextEnv,
+          env: nextEnv === undefined ? locked.env : nextEnv,
           responsibleUserId: requestedResponsibleUserId ?? locked.responsibleUserId ?? responsibleUserId,
           updatedByAgentId: actor.agentId ?? null,
           updatedByUserId: actor.userId ?? null,
