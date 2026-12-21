@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 105...105, date: "2026-12-21", headline: "Cleaner screens, one row of controls",
+              changes: [
+                  "Projects has one picker under the title: Projects, Tasks and Updates. The filters sit just below as chips, and search stays at the top of Projects and Tasks.",
+                  "A task or project you open no longer shows the picker above its own bar.",
+                  "Desk\u{2019}s Decisions and Deliverables use the same picker, and each decision card is lighter: one line for the project, how long it has waited and what it is, then the title, one line of detail and a small Approve.",
+                  "Search on Messages stays under the title as you scroll, and the list fades softly under the tab bar instead of stopping at a hard edge.",
+              ], tags: [.tasks, .decisions, .chat, .accessibility], tryIt: .tasks),
         Build(builds: 104...104, date: "2026-12-21", headline: "More connectors show their logos",
               changes: [
                   "A connected app without a built-in logo now shows the one from Add a connector on Connectors and its own page. Its initials show until the logo arrives.",

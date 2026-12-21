@@ -1,0 +1,335 @@
+import SwiftUI
+
+// The layout pieces every screen shares (design direction, 21 Dec 2026):
+// spacing tokens, one section header, one picker and one tab-root scaffold.
+
+extension GS {
+    /// Spacing. Screens use these, never raw numbers.
+    enum Space {
+        static let xs: CGFloat = 4
+        static let s: CGFloat = 8
+        static let m: CGFloat = 12
+        static let l: CGFloat = 16
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+        /// Left and right edge of every screen.
+        static let margin: CGFloat = l
+        /// Between two sections of a screen.
+        static let section: CGFloat = xl
+    }
+
+    enum Radius {
+        /// Cards; their content sits `Space.l` in.
+        static let card: CGFloat = 20
+    }
+
+    enum Size {
+        /// A search field or picker: one row of controls.
+        static let control: CGFloat = 44
+        /// The shortest row inside a card.
+        static let row: CGFloat = 56
+        /// The leading accent inside a card (Desk's severity).
+        static let accent: CGFloat = 3
+    }
+}
+
+// MARK: Section header
+
+/// A section's name: footnote semibold, muted, sentence case, with an
+/// optional count ("Deliverables · 6") and a trailing action.
+struct GSSectionHeader: View {
+    let title: String
+    var count: Int?
+    var symbol: String?
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    init(_ title: String, count: Int? = nil, symbol: String? = nil, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        self.title = title
+        self.count = count
+        self.symbol = symbol
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    /// "Deliverables · 6", or the title alone.
+    static func text(_ title: String, count: Int?) -> String {
+        count.map { "\(title) · \($0)" } ?? title
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
+            HStack(spacing: GS.Space.xs) {
+                if let symbol { Image(systemName: symbol).imageScale(.small) }
+                Text(Self.text(title, count: count))
+            }
+            .font(GS.font(.footnote, .semibold))
+            .foregroundStyle(GS.mutedForeground)
+            .textCase(nil)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(GS.font(.footnote, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: Picker
+
+/// One glass capsule of segments, the chosen one filled in the brand colour.
+/// It replaces the system segmented control and the custom scope pills.
+/// The segments share the width while they fit; at large text sizes each
+/// takes its own width and the row scrolls sideways. VoiceOver reads each as
+/// a button, the chosen one "selected"; a change ticks the selection haptic.
+///
+///     GSPicker("Show", selection: $segment, options: [
+///         .init(.decisions, "Decisions"), .init(.deliverables, "Deliverables"),
+///     ])
+struct GSPicker<Value: Hashable>: View {
+    struct Option: Identifiable {
+        let value: Value
+        let label: String
+        var symbol: String?
+        var count: Int?
+        var id: Value { value }
+
+        init(_ value: Value, _ label: String, symbol: String? = nil, count: Int? = nil) {
+            self.value = value
+            self.label = label
+            self.symbol = symbol
+            self.count = count
+        }
+    }
+
+    let title: String
+    @Binding var selection: Value
+    let options: [Option]
+    @Namespace private var namespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ title: String, selection: Binding<Value>, options: [Option]) {
+        self.title = title
+        _selection = selection
+        self.options = options
+    }
+
+    /// "Updates, 3": what VoiceOver reads for a segment, before "selected".
+    static func spokenLabel(_ option: Option) -> String {
+        option.count.map { "\(option.label), \($0)" } ?? option.label
+    }
+
+    static func traits(selected: Bool) -> AccessibilityTraits {
+        selected ? [.isButton, .isSelected] : .isButton
+    }
+
+    /// Picks `value`; picking the chosen one again changes nothing.
+    func select(_ value: Value) {
+        guard value != selection else { return }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { selection = value }
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            // Roomy and shared out; then tighter; then a row that scrolls.
+            ViewThatFits(in: .horizontal) {
+                segments(fill: true, inset: GS.Space.l)
+                segments(fill: true, inset: GS.Space.s)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    segments(fill: false, inset: GS.Space.m)
+                }
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
+            }
+            .onChange(of: selection) { _, value in
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(value, anchor: .center) }
+            }
+        }
+        .padding(GS.Space.xs)
+        .frame(minHeight: GS.Size.control)
+        .gsGlass(Capsule())
+        .sensoryFeedback(.selection, trigger: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func segments(fill: Bool, inset: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(options) { option in
+                segment(option, fill: fill, inset: inset)
+            }
+        }
+    }
+
+    private func segment(_ option: Option, fill: Bool, inset: CGFloat) -> some View {
+        let selected = option.value == selection
+        return Button { select(option.value) } label: {
+            HStack(spacing: GS.Space.xs) {
+                if let symbol = option.symbol { Image(systemName: symbol).imageScale(.small) }
+                Text(option.label)
+                if let count = option.count {
+                    Text("\(count)")
+                        .font(GS.font(.caption, .bold))
+                        .monospacedDigit()
+                        .opacity(0.75)
+                }
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
+            .padding(.horizontal, inset)
+            .frame(maxWidth: fill ? .infinity : nil, minHeight: GS.Size.control - 2 * GS.Space.xs)
+            .background {
+                if selected {
+                    Capsule().fill(GS.primary)
+                        .matchedGeometryEffect(id: "selected", in: namespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .id(option.value)
+        .accessibilityLabel(Self.spokenLabel(option))
+        .accessibilityAddTraits(Self.traits(selected: selected))
+    }
+}
+
+// MARK: Screen scaffold
+
+extension View {
+    /// The header every tab root shares: the large title (and an optional
+    /// subtitle), the Greatstone mark top left (Settings), at most two
+    /// trailing toolbar buttons, and at most one control row under the title
+    /// (one `GSPicker` or one `SearchField`), pinned while the content
+    /// scrolls. Apply it to the root view inside the tab's NavigationStack,
+    /// so pushed screens keep their own inline bar and none of this.
+    ///
+    ///     List { … }
+    ///         .gsScreen("Desk", subtitle: "3 need you") {
+    ///             Button("One at a time", systemImage: "rectangle.stack") { … }
+    ///         } controls: {
+    ///             GSPicker("Show", selection: $segment, options: …)
+    ///         }
+    func gsScreen<Trailing: View, Controls: View>(
+        _ title: String,
+        subtitle: String? = nil,
+        account: Bool = true,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+        @ViewBuilder controls: () -> Controls = { EmptyView() }
+    ) -> some View {
+        modifier(GSScreen(title: title, subtitle: subtitle, account: account, trailing: trailing(), controls: controls()))
+    }
+
+    /// A soft fade into the background along the bottom edge, so content
+    /// slides under the floating tab bar, a composer or a bottom search bar
+    /// instead of stopping at a hard line. Put it on the scroll view itself,
+    /// inside any bottom `safeAreaInset`, so the fade sits above the bar.
+    func gsScrollEdgeFade() -> some View { modifier(ScrollEdgeFade()) }
+}
+
+/// The scroll view's own bottom inset says how much sits over it (the
+/// floating tab bar, a composer). On iOS 26 and later this fade replaces the
+/// system's bottom scroll-edge effect, which draws the content again inside
+/// the bar, over any fade.
+private struct ScrollEdgeFade: ViewModifier {
+    @State private var inset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        hidingSystemEdge(content)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { _, new in inset = new }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    stops: [
+                        .init(color: GS.background.opacity(0), location: 0),
+                        .init(color: GS.background.opacity(0.85), location: 0.45),
+                        .init(color: GS.background, location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: inset + GS.Space.xl)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+    }
+
+    @ViewBuilder
+    private func hidingSystemEdge(_ content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .bottom)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
+    let title: String
+    let subtitle: String?
+    let account: Bool
+    let trailing: Trailing
+    let controls: Controls
+
+    func body(content: Content) -> some View {
+        controlRow(content)
+            .background(GS.background)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+            .modifier(Subtitle(text: subtitle))
+            .toolbar {
+                if account {
+                    ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                }
+                if Trailing.self != EmptyView.self {
+                    ToolbarItemGroup(placement: .topBarTrailing) { trailing }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func controlRow(_ content: Content) -> some View {
+        if Controls.self == EmptyView.self {
+            content
+        } else {
+            let row = controls
+                .padding(.horizontal, GS.Space.margin)
+                .padding(.top, GS.Space.xs)
+                .padding(.bottom, GS.Space.s)
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                // Rides the bar's scroll-edge effect, so rows blur under it.
+                content.safeAreaBar(edge: .top) { row }
+            } else {
+                content.safeAreaInset(edge: .top, spacing: 0) { row.background(GS.background) }
+            }
+            #else
+            content.safeAreaInset(edge: .top, spacing: 0) { row.background(GS.background) }
+            #endif
+        }
+    }
+}
+
+/// The line under the large title (iOS 26 and later; earlier, none).
+private struct Subtitle: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), let text {
+            content.navigationSubtitle(text)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}

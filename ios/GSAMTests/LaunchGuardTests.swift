@@ -81,7 +81,7 @@ import UIKit
             _ = TodayView(decisions: decisions, agents: agents, tasks: tasks, messages: messages, blocked: blocked, inbox: inbox,
                           session: session, onSessionEnded: {}, go: { _ in })
             _ = MeetingsCard(session: session, agents: agents)
-            _ = ProjectsHome(segment: .constant(.projects), tasksSection: .tasks, tasksToken: 0, tasks: tasks, inbox: inbox,
+            _ = ProjectsHome(segment: .constant(.projects), tasksSection: .constant(.tasks), tasksToken: 0, tasks: tasks, inbox: inbox,
                              session: session, onSessionEnded: {})
             _ = ProjectsListView(session: session)
             _ = CalendarTab(session: session, agents: agents)

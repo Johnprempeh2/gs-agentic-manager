@@ -60,9 +60,9 @@ struct ProjectsListView: View {
 
     var body: some View {
         List {
-            VStack(spacing: 10) {
+            VStack(spacing: GS.Space.s) {
                 SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, GS.Space.margin)
                 WSChips(chips: ProjectFilter.allCases.map { filter in
                     WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
                 }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
@@ -85,6 +85,7 @@ struct ProjectsListView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .gsScrollEdgeFade()
         .background(GS.background)
         .animation(.snappy, value: model.visible.map(\.id))
         .animation(.snappy, value: model.pinned.map(\.id))
