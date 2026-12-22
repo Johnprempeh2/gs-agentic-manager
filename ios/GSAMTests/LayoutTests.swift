@@ -106,13 +106,49 @@ import Testing
             == "Greatstone · Waiting 1 hr · Budget")
     }
 
-    /// APP-53: the fade is solid from the top of the bars (Ask Everest, the
-    /// tab bar, a composer) to the bottom, ramping in over the 24 pt above.
-    @Test func scrollEdgeFadeIsSolidFromTheTopOfTheBars() {
-        // 165 pt of bars under a 189 pt gradient: solid from 24 pt down.
-        #expect(abs(ScrollEdgeFade.solidFrom(bars: 165) * (165 + GS.Space.xl) - GS.Space.xl) < 0.001)
-        // No bars (a sheet with no home indicator): the ramp alone, solid only at the edge.
-        #expect(ScrollEdgeFade.solidFrom(bars: 0) == 1)
-        #expect(ScrollEdgeFade.solidFrom(bars: 0, ramp: 0) == 1)
+    /// APP-53 and APP-54, checked on the pixels: what scrolls is readable right
+    /// down to the ramp above the bars and hidden behind them to the bottom of
+    /// the screen, also after the bars grow (reply chips over a message box).
+    @Test func scrollEdgeFadeHidesOnlyWhatIsBehindTheBars() async throws {
+        struct Screen: View {
+            let bars: CGFloat
+            var body: some View {
+                ScrollView { Color(red: 1, green: 0, blue: 0).frame(height: 4000) }
+                    .gsScrollEdgeFade()
+                    .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bars) }
+            }
+        }
+        let host = UIHostingController(rootView: Screen(bars: 60))
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        /// Whether the scrolled red shows at full strength, `y` points down.
+        func showsContent(_ y: CGFloat) -> Bool {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+            let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            guard let context, let point = image.cgImage?.cropping(to: CGRect(x: 100 * image.scale, y: y * image.scale, width: 1, height: 1)) else { return false }
+            context.draw(point, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
+        }
+
+        for height: CGFloat in [60, 154] {
+            host.rootView = Screen(bars: height)
+            let bottom = window.bounds.height
+            let top = bottom - window.safeAreaInsets.bottom - height
+            await eventually { showsContent(top - GS.Space.xl - 4) && !showsContent(top + 2) && !showsContent(bottom - 4) }
+            #expect(showsContent(top - 120), "covered well above \(height) pt bars")
+            #expect(showsContent(top - GS.Space.xl - 4), "covered above the ramp, \(height) pt bars")
+            #expect(!showsContent(top + 2), "shows at the top of \(height) pt bars")
+            #expect(!showsContent(top + height / 2), "shows behind \(height) pt bars")
+            #expect(!showsContent(bottom - 4), "shows at the bottom of the screen, \(height) pt bars")
+        }
     }
 }
