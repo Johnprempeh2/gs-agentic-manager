@@ -854,7 +854,13 @@ export function builtInAgentService(db: Db) {
       agent.status !== "pending_approval"
     );
     if (rootRows.length !== 1) return 0;
-    return ensureAgentDefaultGrants(companyId, rootRows[0]!.id, ROOT_AGENT_DEFAULT_CHANGE_GRANTS);
+    const root = rootRows[0]!;
+    // A root agent the board stopped from creating skills does not get
+    // skills:create back on the next ensure (upstream #26277).
+    const grantKeys = (root.permissions as Record<string, unknown> | null | undefined)?.canCreateSkills === false
+      ? ROOT_AGENT_DEFAULT_CHANGE_GRANTS.filter((key) => key !== "skills:create")
+      : ROOT_AGENT_DEFAULT_CHANGE_GRANTS;
+    return ensureAgentDefaultGrants(companyId, root.id, grantKeys);
   }
 
   async function ensureCompanyDefaultAgentGrants(companyId: string) {

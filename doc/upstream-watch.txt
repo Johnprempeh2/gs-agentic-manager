@@ -39,6 +39,7 @@
 #24300 2026-12-10 server Langfuse credentials reach agent processes (no LANGFUSE use in our tree)
 #25049 2026-12-14 issue create dedup returns an issue the actor cannot read (our route returns the sibling with no issue:read check)
 #25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
+#26277 2026-12-20 agent canAssignTasks=false not enforced; skills:create kept on permission update
 decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler not in our tree
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
@@ -66,3 +67,4 @@ decided #23931 2026-12-14 port GRE-8130 http-log-policy.ts SECRET_SENSITIVE_HTTP
 decided #25049 2026-12-14 port GRE-8577 ported in PR #1499 (merged 14 Dec as 3947cc83d0); remove with the #25049 line when upstream merges
 decided #25854 2026-12-18 port GRE-9163 remote-http-endpoint-guard.ts matched only the compressed ::ffff: form; ported in this PR
 decided #24300 2026-12-18 not-ours GRE-9164 no Langfuse observability code in server/ or packages/ (grep -ril langfuse finds nothing)
+decided #26277 2026-12-20 port GRE-9336 ported in this PR
