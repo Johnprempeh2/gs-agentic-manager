@@ -329,7 +329,11 @@ private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
         controlRow(content)
             .background(GS.background)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
+            // With a pinned row under it, the title keeps one size on the
+            // bar's own row. A large title that collapses changes the row's
+            // place, which moves the list, which changes the title again: on
+            // iOS 26 the screen shook at the top (APP-55).
+            .toolbarTitleDisplayMode(Controls.self == EmptyView.self ? .large : .inlineLarge)
             .modifier(Subtitle(text: subtitle))
             .toolbar {
                 if account {

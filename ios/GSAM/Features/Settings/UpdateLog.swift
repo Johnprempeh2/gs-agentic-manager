@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 109...109, date: "2026-12-22", headline: "Lists stop still at the top",
+              changes: [
+                  "Projects, Tasks, Updates, Messages, Desk and Calendar no longer shake when you scroll back to the top. The title now stays on the top row beside the buttons at one height, which also leaves more room for your list.",
+              ], tags: [.tasks, .chat, .decisions, .fixes]),
         Build(builds: 108...108, date: "2026-12-22", headline: "Chats show the whole reply again",
               changes: [
                   "In a chat, a dark block could cover the newest messages above the reply suggestions, while text showed through behind them. The fade now stays behind the suggestions and the message box, and the same fix covers every screen with a bar at the bottom.",

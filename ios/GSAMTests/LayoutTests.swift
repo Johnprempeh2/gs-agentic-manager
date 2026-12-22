@@ -151,4 +151,39 @@ import Testing
             #expect(!showsContent(bottom - 4), "shows at the bottom of the screen, \(height) pt bars")
         }
     }
+
+    /// APP-55: with a pinned row, the header is one height wherever the list
+    /// is, so nothing at the top can move the list back and forth.
+    @Test func aPinnedRowsHeaderKeepsOneHeightWhileScrolling() async throws {
+        struct Screen: View {
+            var body: some View {
+                NavigationStack {
+                    List(0 ..< 40, id: \.self) { Text("Row \($0)").frame(height: 60) }
+                        .listStyle(.plain)
+                        .gsScrollEdgeFade()
+                        .gsScreen("Projects", subtitle: "3 unread", controls: {
+                            GSPicker("Show", selection: .constant(0), options: [.init(0, "One"), .init(1, "Two")])
+                        })
+                }
+            }
+        }
+        func list(in view: UIView) -> UICollectionView? {
+            (view as? UICollectionView) ?? view.subviews.lazy.compactMap { list(in: $0) }.first
+        }
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        window.rootViewController = UIHostingController(rootView: Screen())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await eventually { list(in: window).map { $0.adjustedContentInset.top > 60 && $0.contentSize.height > 1000 } ?? false }
+        let scroll = try #require(list(in: window))
+        try await Task.sleep(for: .milliseconds(300))
+        let atRest = scroll.adjustedContentInset.top
+        for y in [400.0, 60, 0, -atRest / 2, -atRest, 200, -atRest] {
+            scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            // Long enough for a title to collapse or grow, if it could.
+            try await Task.sleep(for: .milliseconds(120))
+            #expect(scroll.adjustedContentInset.top == atRest, "the header changed height with the list at \(y)")
+            #expect(abs(scroll.contentOffset.y - y) < 1, "the list moved by itself at \(y)")
+        }
+    }
 }
