@@ -1012,7 +1012,10 @@ export function pipelineRoutes(
         openCaseCount: sql<number>`count(distinct ${pipelineCases.id}) filter (where ${pipelineCases.terminalKind} is null)::int`,
         attentionCount: sql<number>`count(distinct ${pipelineCases.id}) filter (where ${pipelineCases.terminalKind} is null and (${pipelineCases.pendingSuggestion} is not null or (${pipelineCases.stageId} = ${pipelineStages.id} and ${pipelineStages.kind} = 'review')))::int`,
         inMotionCount: sql<number>`count(distinct ${pipelineCases.id}) filter (where ${pipelineCases.terminalKind} is null and ${pipelineCases.stageId} = ${pipelineStages.id} and ${pipelineStages.kind} = 'working')::int`,
-        lastActivityAt: sql<string | null>`max(${pipelineCases.updatedAt})`,
+        // A raw aggregate skips Drizzle's timestamp mapping; without mapWith the
+        // driver's Postgres text ("2026-12-15 14:29:47.19+00") reaches the
+        // client, which the iPhone app cannot decode (GRE-9585).
+        lastActivityAt: sql<Date | null>`max(${pipelineCases.updatedAt})`.mapWith(pipelineCases.updatedAt),
       })
       .from(pipelines)
       .leftJoin(pipelineStages, eq(pipelineStages.pipelineId, pipelines.id))
