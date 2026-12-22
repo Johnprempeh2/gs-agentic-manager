@@ -4,17 +4,27 @@ import Testing
 
 /// The performance pass: shared GETs, loads that run together, and screens
 /// that do not reload what they just loaded.
+///
+/// Every session reads `clock`, which moves only when a test moves it: on a
+/// stalled CI runner more than `Freshness.window` passed between a load and
+/// the next `loadIfStale()`, so a fresh load looked stale (GRE-9530, run
+/// 50823277415). The waits have no deadline of their own (`waitFor`); the
+/// time limit only stops a hang.
 @MainActor
-@Suite struct PerfTests {
+@Suite(.timeLimit(.minutes(5))) struct PerfTests {
     let fake = FakeTransport()
+    let clock = TestClock()
 
     func client(_ transport: HTTPTransport) -> GSAMClient {
-        GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport)
+        let clock = clock
+        let now: @Sendable () -> Date = { clock.now }
+        return GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport,
+                          agentsStore: AgentsStore(now: now), taskTitles: TaskTitles(now: now), now: now)
     }
 
-    func session(_ transport: HTTPTransport, companies: Int = 1, agentsStore: AgentsStore = AgentsStore()) -> Session {
+    func session(_ transport: HTTPTransport, companies: Int = 1) -> Session {
         Session(
-            client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport, agentsStore: agentsStore),
+            client: client(transport),
             account: try! GSAMClient.decoder.decode(Account.self, from: Data(Fixtures.account.utf8)),
             companies: (1 ... companies).map { Company(id: "c\($0)", name: "Company \($0)", issuePrefix: "C\($0)") }
         )
@@ -22,9 +32,9 @@ import Testing
 
     // MARK: In-flight GETs
 
-    /// Waits (briefly) until `condition` holds; the full suite runs in parallel and slowly.
+    /// Waits until `condition` holds, however slow the runner (`waitFor`).
     func until(_ condition: () -> Bool) async {
-        for _ in 0 ..< 1000 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        await waitFor { condition() }
     }
 
     func agentsURL(_ company: String) -> URL {
@@ -154,7 +164,7 @@ import Testing
     // MARK: Freshness
 
     @Test func freshnessLastsTheWindowForTheSameKey() {
-        let now = Date()
+        let now = clock.now
         var freshness = Freshness()
         #expect(!freshness.isFresh(now: now))
         freshness.mark(now: now)
@@ -174,7 +184,7 @@ import Testing
         // Pull to refresh, a decision taken, the minute's refresh: always load.
         await model.load()
         #expect(fake.sent.count == 2)
-        model.freshness.loadedAt = Date().addingTimeInterval(-Freshness.window - 1)
+        clock.advance(.seconds(Freshness.window + 1))
         await model.loadIfStale()
         #expect(fake.sent.count == 3)
     }
@@ -185,7 +195,7 @@ import Testing
         let model = DecisionsModel(session: session(recorder))
         let first = Task { await model.loadIfStale() }
         // The second asks while the first is on its way: it waits for that one.
-        while recorder.entries.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        await until { !recorder.entries.isEmpty }
         await model.loadIfStale()
         await first.value
         #expect(recorder.entries.count == 1)
@@ -206,16 +216,11 @@ import Testing
     @Test func anotherFilterAlwaysLoads() async {
         fake.on("/agents", json: "[]")
         fake.on("/issues", json: "[]")
-        // Freshness is wall-clock (20 s); a loaded Mac can take longer than
-        // that between steps. Pin the agents' clock and re-mark the inbox as
-        // just loaded so the test checks the rule, not the machine's speed.
-        let start = Date()
-        let model = InboxModel(session: session(fake, agentsStore: AgentsStore(now: { start })))
+        let model = InboxModel(session: session(fake))
         func count(_ suffix: String) -> Int { fake.sent.filter { $0.url?.path().hasSuffix(suffix) == true }.count }
         await model.loadIfStale()
         #expect(count("/agents") == 1)
         #expect(count("/issues") == 1)
-        model.freshness.mark(model.freshnessKey)
         await model.loadIfStale()
         #expect(fake.sent.count == 2)
         model.filter = .unread
