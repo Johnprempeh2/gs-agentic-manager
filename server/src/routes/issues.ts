@@ -46,6 +46,10 @@ import { deliverConversationComments, isConversation } from "../services/agent-c
 import { isBoardQuestionChat, strategyBoardChatService } from "../services/strategy-board-chat.js";
 import { chatStats, isTeamChat, teamChatService } from "../services/team-chats.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
+import {
+  pageIssueReferenceSummary,
+  previewIssueReferenceSummary,
+} from "../services/issue-references.js";
 import { getExecutionBlocker, getRecoveryHoldSummary } from "../services/execution-blocker.js";
 import {
   assertEntitled,
@@ -133,6 +137,8 @@ import {
   updateIssueLabelSchema,
   createAcceptedPlanDecompositionSchema,
   checkoutIssueSchema,
+  listIssueRelatedWorkQuerySchema,
+  type IssueRelatedWorkSummary,
   createDocumentAnnotationCommentSchema,
   createDocumentAnnotationThreadSchema,
   documentEvidenceBulletIdSchema,
@@ -504,6 +510,20 @@ import {
 } from "../services/issue-queued-comment-queue.js";
 
 const MAX_ISSUE_COMMENT_LIMIT = 500;
+
+/**
+ * Issue responses carry a capped related-work preview with totals; the panel
+ * pages the rest from GET /issues/:id/related-work (GRE-9593).
+ */
+function relatedWorkResponseFields(summary: IssueRelatedWorkSummary) {
+  const relatedWork = previewIssueReferenceSummary(summary);
+  return {
+    relatedWork,
+    referencedIssueIdentifiers: relatedWork.outbound.map(
+      (item) => item.issue.identifier ?? item.issue.id,
+    ),
+  };
+}
 /** How many of the project's newest deliverables a heartbeat context lists. */
 const HEARTBEAT_PROJECT_DELIVERABLES_LIMIT = 10;
 // `.extend` keeps the shared schema strict; `.merge` would let unknown keys through.
@@ -10485,10 +10505,7 @@ export function issueRoutes(
       activeRecoveryAction: revalidatedActiveRecoveryAction,
       blockedBy: relationsWithRecoveryActions.blockedBy,
       blocks: relationsWithRecoveryActions.blocks,
-      relatedWork: referenceSummary,
-      referencedIssueIdentifiers: referenceSummary.outbound.map(
-        (item) => item.issue.identifier ?? item.issue.id,
-      ),
+      ...relatedWorkResponseFields(referenceSummary),
       ...documentPayload,
       project: compactIssueProject(project),
       goal: goal ?? null,
@@ -10500,6 +10517,30 @@ export function issueRoutes(
       linkedCases,
       externalChannelBinding,
     });
+  });
+
+  router.get("/issues/:id/related-work", async (req, res) => {
+    const id = req.params.id as string;
+    const issue = await getAccessibleResource(
+      req,
+      res,
+      getIssueById(req, id),
+      "Issue not found",
+    );
+    if (!issue) return;
+    if (!(await assertIssueReadAllowed(req, res, issue))) return;
+    const parsedQuery = listIssueRelatedWorkQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        error:
+          parsedQuery.error.issues[0]?.message ?? "Invalid related work query",
+      });
+      return;
+    }
+    const summary = await issueReferencesSvc.listIssueReferenceSummary(
+      issue.id,
+    );
+    res.json(pageIssueReferenceSummary(summary, parsedQuery.data));
   });
 
   router.get("/issues/:id/watchdog", async (req, res) => {
@@ -14063,10 +14104,7 @@ export function issueRoutes(
           ...issue,
           deduplicated: true,
           deduplicationReason,
-          relatedWork: referenceSummary,
-          referencedIssueIdentifiers: referenceSummary.outbound.map(
-            (item) => item.issue.identifier ?? item.issue.id,
-          ),
+          ...relatedWorkResponseFields(referenceSummary),
         });
         return;
       }
@@ -14256,10 +14294,7 @@ export function issueRoutes(
 
       res.status(201).json({
         ...issue,
-        relatedWork: referenceSummary,
-        referencedIssueIdentifiers: referenceSummary.outbound.map(
-          (item) => item.issue.identifier ?? item.issue.id,
-        ),
+        ...relatedWorkResponseFields(referenceSummary),
       });
     },
   );
@@ -16968,10 +17003,7 @@ export function issueRoutes(
           );
         issueResponse = {
           ...issueResponse,
-          relatedWork: commentReferenceSummaryAfter,
-          referencedIssueIdentifiers: commentReferenceSummaryAfter.outbound.map(
-            (item) => item.issue.identifier ?? item.issue.id,
-          ),
+          ...relatedWorkResponseFields(commentReferenceSummaryAfter),
         };
 
         await logActivity(db, {
@@ -17059,10 +17091,7 @@ export function issueRoutes(
       } else if (updateReferenceSummaryAfter) {
         issueResponse = {
           ...issueResponse,
-          relatedWork: updateReferenceSummaryAfter,
-          referencedIssueIdentifiers: updateReferenceSummaryAfter.outbound.map(
-            (item) => item.issue.identifier ?? item.issue.id,
-          ),
+          ...relatedWorkResponseFields(updateReferenceSummaryAfter),
         };
       }
 

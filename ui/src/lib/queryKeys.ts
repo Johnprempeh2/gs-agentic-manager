@@ -368,6 +368,8 @@ export const queryKeys = {
       ] as const,
     detail: (id: string) => ["issues", "detail", id] as const,
     comments: (issueId: string) => ["issues", "comments", issueId] as const,
+    relatedWork: (issueId: string, direction: "outbound" | "inbound", total: number) =>
+      ["issues", "related-work", issueId, direction, total] as const,
     commentsList: (issueId: string) =>
       ["issues", "comments", issueId, "list"] as const,
     queuedComments: (issueId: string) =>

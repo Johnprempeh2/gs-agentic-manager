@@ -24,6 +24,8 @@ import {
   ISSUE_REVIEW_POLICIES,
   ISSUE_UNBLOCK_WAITING_ON,
   ISSUE_WORK_MODES,
+  ISSUE_RELATED_WORK_DIRECTIONS,
+  ISSUE_RELATED_WORK_PAGE_MAX_LIMIT,
   clampIssueRequestDepth,
   ISSUE_STATUSES,
   ISSUE_THREAD_INTERACTION_CONTINUATION_POLICIES,
@@ -1063,6 +1065,14 @@ export const checkoutIssueSchema = z.object({
 });
 
 export type CheckoutIssue = z.infer<typeof checkoutIssueSchema>;
+
+export const listIssueRelatedWorkQuerySchema = z.object({
+  direction: z.enum(ISSUE_RELATED_WORK_DIRECTIONS),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(ISSUE_RELATED_WORK_PAGE_MAX_LIMIT).default(50),
+});
+
+export type ListIssueRelatedWorkQuery = z.infer<typeof listIssueRelatedWorkQuerySchema>;
 
 const commentMetadataLabelSchema = z.string().trim().min(1).max(120);
 const commentMetadataTextSchema = z.string().trim().min(1).max(2000);

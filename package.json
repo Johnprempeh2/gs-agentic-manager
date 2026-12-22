@@ -128,6 +128,7 @@
     "metrics:s2-needed": "node tests/metrics-budgets/s2-paths.mjs",
     "test:sandbox-env": "node --test tests/fixtures/sandbox-env.test.mjs",
     "perf:issue-detail": "playwright test --config tests/perf/issue-detail/playwright.config.ts issue-detail.perf.spec.ts",
+    "perf:issue-detail:payload": "playwright test --config tests/perf/issue-detail/playwright.config.ts issue-payload.perf.spec.ts",
     "perf:task-chat": "playwright test --config tests/perf/task-chat/playwright.config.ts",
     "ux:baseline": "playwright test --config tests/ux-baseline/playwright.config.ts"
   },
