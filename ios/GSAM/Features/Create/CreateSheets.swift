@@ -256,6 +256,53 @@ struct NewClientSheet: View {
 
 // MARK: Deal
 
+/// Search one company's organisations and pick one; there can be thousands.
+struct ClientPickerSheet: View {
+    let onPick: (WSOrganisation) -> Void
+    @State private var model: ClientsModel
+    @FocusState private var searchFocused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(session: Session, company: Company, onPick: @escaping (WSOrganisation) -> Void) {
+        self.onPick = onPick
+        _model = State(initialValue: ClientsModel(session: session, companies: [company]))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                SearchField(text: $model.search, prompt: "Search clients", focused: $searchFocused)
+                    .padding(.horizontal, 16)
+                    .wsHeaderRow()
+                ForEach(model.sections.flatMap(\.items)) { org in
+                    Button { onPick(org); dismiss() } label: { WSClientRow(org: org) }
+                        .wsRow()
+                }
+                if model.hasMore {
+                    Button("Load more") { Task { await model.loadMore() } }.wsRow()
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
+            .overlay {
+                WSListOverlay(model: model, noun: "clients", isEmpty: model.sections.isEmpty,
+                              emptySymbol: "building.2", emptyMessage: "Add one in Clients first.")
+            }
+            .navigationTitle("Choose a client")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task(id: model.search) {
+                if !model.search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+                guard !Task.isCancelled else { return }
+                // Any organisation can have a deal, so a search looks past clients.
+                model.status = model.search.isEmpty ? "client" : ""
+                await model.load()
+            }
+        }
+    }
+}
+
 /// A deal on one pipeline's board. Its company is the pipeline's, so there is
 /// no company picker; every deal needs a client.
 struct NewDealSheet: View {
@@ -263,9 +310,9 @@ struct NewDealSheet: View {
     let onCreated: (WSCase) -> Void
     @State private var title = ""
     @State private var summary = ""
-    @State private var organisationId = ""
     @State private var stageKey = ""
-    @State private var clients: LoadState<[WSOrganisation]> = .loading
+    @State private var client: WSOrganisation?
+    @State private var choosing = false
     @State private var saving = false
     @State private var failure: String?
     @FocusState private var focused: Bool
@@ -274,7 +321,7 @@ struct NewDealSheet: View {
     private var stages: [WSStage] { model.stages.filter { !["done", "cancelled"].contains($0.kind ?? "") } }
 
     private var problem: String? {
-        CreateCheck.problem([("a title", title), ("a client", organisationId)])
+        CreateCheck.problem([("a title", title), ("a client", client?.id ?? "")])
     }
 
     var body: some View {
@@ -288,20 +335,10 @@ struct NewDealSheet: View {
                     .lineLimit(3 ... 8)
             } footer: { MissingHint(problem: problem) }
             SettingsSection {
-                switch clients {
-                case .loading:
-                    LabeledContent("Client") { ProgressView() }
-                case let .failed(message):
-                    Label(message, systemImage: "wifi.exclamationmark").foregroundStyle(GS.destructive)
-                case let .loaded(orgs) where orgs.isEmpty:
-                    Text("This company has no clients yet. Add one in Clients first.")
-                        .foregroundStyle(GS.mutedForeground)
-                case let .loaded(orgs):
-                    SettingsPicker("Client", selection: $organisationId) {
-                        Text("Choose").tag("")
-                        ForEach(orgs) { Text($0.name).tag($0.id) }
-                    }
+                Button { choosing = true } label: {
+                    LabeledContent("Client") { Text(client?.name ?? "Choose") }
                 }
+                .foregroundStyle(GS.foreground)
                 if !stages.isEmpty {
                     SettingsPicker("Stage", selection: $stageKey) {
                         ForEach(stages) { Text($0.name).tag($0.key) }
@@ -315,16 +352,10 @@ struct NewDealSheet: View {
             focused = true
             if stageKey.isEmpty { stageKey = stages.first?.key ?? "" }
         }
-        .task { await loadClients() }
-    }
-
-    private func loadClients() async {
-        guard let company = model.company else { return }
-        do {
-            let orgs = try await model.session.client.wsOrganisations(companyId: company.id)
-            clients = .loaded(orgs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
-        } catch {
-            clients = .failed(message: error.localizedDescription)
+        .sheet(isPresented: $choosing) {
+            if let company = model.company {
+                ClientPickerSheet(session: model.session, company: company) { client = $0 }
+            }
         }
     }
 
@@ -332,7 +363,7 @@ struct NewDealSheet: View {
         let deal = await attempt($saving, $failure) {
             try await model.session.client.createDeal(
                 pipelineId: model.pipeline.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                organisationId: organisationId, stageKey: stageKey.isEmpty ? nil : stageKey,
+                organisationId: client?.id ?? "", stageKey: stageKey.isEmpty ? nil : stageKey,
                 summary: CreateCheck.optional(summary)
             )
         }
