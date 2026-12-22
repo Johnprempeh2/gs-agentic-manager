@@ -11,6 +11,7 @@ import {
   importNotionSchema,
   importPipedriveExportSchema,
   listOrganisationsQuerySchema,
+  organisationCountsQuerySchema,
   setOrganisationWebsiteLinkSchema,
   updateOrganisationContactSchema,
   updateOrganisationSchema,
@@ -149,7 +150,22 @@ export function organisationRoutes(db: Db, deps: OrganisationRouteDeps = {}) {
     assertCompanyAccess(req, companyId);
     const parsed = listOrganisationsQuerySchema.safeParse(req.query);
     if (!parsed.success) throw badRequest("Invalid query", parsed.error.flatten());
-    res.json(await svc.list(companyId, parsed.data));
+    const query = parsed.data;
+    // With limit, one page of { items, nextCursor }; without it, the full array as before (GRE-9587).
+    if (query.limit !== undefined) {
+      res.json(await svc.listPage(companyId, { ...query, limit: query.limit }));
+      return;
+    }
+    res.json(await svc.list(companyId, query));
+  });
+
+  /** Counts for the status chips: the list filters except status (GRE-9587). Reads need company access only. */
+  router.get(`${ORGANISATION_ROUTE_PREFIX}/counts`, async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const parsed = organisationCountsQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw badRequest("Invalid query", parsed.error.flatten());
+    res.json(await svc.counts(companyId, parsed.data));
   });
 
   router.post(ORGANISATION_ROUTE_PREFIX, validate(createOrganisationSchema), async (req, res) => {

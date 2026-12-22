@@ -533,6 +533,7 @@ import {
   listCrmSyncConflictsQuerySchema,
   listCrmSyncEventsQuerySchema,
   listOrganisationsQuerySchema,
+  organisationCountsQuerySchema,
   listPipelineFieldsQuerySchema,
   mailboxAgentsSchema,
   mailboxConnectSchema,
@@ -16572,8 +16573,17 @@ registerCurrentRoute({
   method: "get",
   path: "/api/companies/{companyId}/organisations",
   tags: ["organisations"],
-  summary: "List the company's organisations, with a search and status filter",
+  summary: "List the company's organisations, with a search and status filter; with limit, one page of { items, nextCursor }; view=summary keeps only the list fields",
   query: listOrganisationsQuerySchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/organisations/counts",
+  tags: ["organisations"],
+  summary: "How many organisations match the list filters (not status), in all and by status",
+  query: organisationCountsQuerySchema,
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
