@@ -318,6 +318,7 @@ import {
 import {
   assertBoard,
   assertCompanyAccess,
+  assertCredentialPresent,
   getAccessibleResource,
   getActorInfo,
   assertOwnerOrAdminForPerson,
@@ -8982,6 +8983,7 @@ export function issueRoutes(
   // Resolve issue identifiers (e.g. "PAP-39") to UUIDs for all /issues/:id routes
   router.param("id", async (req, res, next, rawId) => {
     try {
+      assertCredentialPresent(req);
       req.params.id = await resolveIssueRouteId(rawId);
       await teamChatAccessGuard(req, req.params.id);
       next();
@@ -8993,6 +8995,7 @@ export function issueRoutes(
   // Resolve issue identifiers (e.g. "PAP-39") to UUIDs for company-scoped attachment routes.
   router.param("issueId", async (req, res, next, rawId) => {
     try {
+      assertCredentialPresent(req);
       req.params.issueId = await resolveIssueRouteId(rawId);
       await teamChatAccessGuard(req, req.params.issueId);
       next();

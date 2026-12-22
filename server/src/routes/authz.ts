@@ -36,6 +36,16 @@ export function assertAuthenticated(req: Request) {
   }
 }
 
+// A caller with no credential gets 401 before any lookup, not the masked
+// "not found": agents read that as a wrong issue key and retry (GRE-9589).
+export const MISSING_CREDENTIAL_MESSAGE = "missing or invalid bearer token";
+
+export function assertCredentialPresent(req: Request) {
+  if (req.actor.type === "none") {
+    throw unauthorized(MISSING_CREDENTIAL_MESSAGE);
+  }
+}
+
 export const BOARD_ACCESS_REQUIRED_CODE = "board_access_required";
 
 // Agent API subresources whose controls live on their own profile tab.
@@ -450,6 +460,12 @@ export async function getAccessibleResource<T extends { companyId: string }>(
   notFoundMessage: string,
   opts: { boardChatWrite?: boolean } = {},
 ): Promise<T | null> {
+  if (req.actor.type === "none") {
+    // The lookup may already be running; its result is not needed.
+    Promise.resolve(resource).catch(() => undefined);
+    res.status(401).json({ error: MISSING_CREDENTIAL_MESSAGE });
+    return null;
+  }
   const resolved = await resource;
   if (!resolved || !hasCompanyAccess(req, resolved.companyId)) {
     res.status(404).json({ error: notFoundMessage });
