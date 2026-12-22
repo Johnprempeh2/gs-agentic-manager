@@ -6,7 +6,7 @@ import {
   resolvePaperclipInstanceId,
 } from "../packages/shared/src/home-paths.ts";
 import { toLegacyEnvKey } from "../packages/shared/src/legacy-env.ts";
-import { keptAgentRunEnvNames } from "../packages/shared/src/agent-run-env.ts";
+import { DEV_DATA_DIR_ENV_KEY, keptAgentRunEnvNames } from "../packages/shared/src/agent-run-env.ts";
 
 // Legacy names are listed too: the server re-adopts them as GSAM_*.
 const PARENT_SERVER_ENV_KEYS = ["GSAM_API_URL", "GSAM_API_KEY"];
@@ -65,6 +65,8 @@ export function applyDevRunnerOptions(
   const hasExplicitContext = Boolean(env.GSAM_CONTEXT?.trim());
 
   env.GSAM_HOME = dataDir;
+  // Marks a throwaway sandbox (see DEV_DATA_DIR_ENV_KEY).
+  env[DEV_DATA_DIR_ENV_KEY] = dataDir;
   if (!hasExplicitConfig) {
     const instanceId = resolvePaperclipInstanceId(
       env.GSAM_INSTANCE_ID ?? DEFAULT_GSAM_INSTANCE_ID,
