@@ -26,6 +26,8 @@ import type {
   IssueAttachment,
   IssueCostSummary,
   IssueComment,
+  IssueRelatedWorkDirection,
+  IssueRelatedWorkPage,
   IssueQueuedCommentQueue,
   IssueDocument,
   IssueDocumentLink,
@@ -410,6 +412,17 @@ export const issuesApi = {
     return api.get<IssueComment[]>(
       `/issues/${id}/comments${qs ? `?${qs}` : ""}`,
     );
+  },
+  listRelatedWork: (
+    id: string,
+    query: { direction: IssueRelatedWorkDirection; offset: number; limit?: number },
+  ) => {
+    const params = new URLSearchParams({
+      direction: query.direction,
+      offset: String(query.offset),
+    });
+    if (query.limit) params.set("limit", String(query.limit));
+    return api.get<IssueRelatedWorkPage>(`/issues/${id}/related-work?${params}`);
   },
   getQueuedComments: (id: string) =>
     api.get<IssueQueuedCommentQueue>(`/issues/${id}/queued-comments`),
