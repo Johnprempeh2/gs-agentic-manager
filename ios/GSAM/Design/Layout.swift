@@ -278,28 +278,27 @@ extension View {
 struct ScrollEdgeFade: ViewModifier {
     @State private var bars: CGFloat = 0
 
-    /// Where the gradient turns solid, from its top: the top of the bars.
-    static func solidFrom(bars: CGFloat, ramp: CGFloat = GS.Space.xl) -> CGFloat {
-        let height = bars + ramp
-        return height > 0 ? ramp / height : 1
-    }
-
     func body(content: Content) -> some View {
         hidingSystemEdge(content)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bars = $0 }
+            // The overlay ends at the top of the bars. The ramp sits there and
+            // the solid part is moved down behind them by its own height.
+            // `ignoresSafeArea` did that move before, and on iOS 26 it left
+            // the solid part above the bars, over the newest messages
+            // (APP-54). Only the ramp can cover content now, whatever `bars` is.
             .overlay(alignment: .bottom) {
-                let solid = Self.solidFrom(bars: bars)
                 LinearGradient(
                     stops: [
                         .init(color: GS.background.opacity(0), location: 0),
-                        .init(color: GS.background.opacity(0.6), location: solid * 0.5),
-                        .init(color: GS.background, location: solid),
+                        .init(color: GS.background.opacity(0.6), location: 0.5),
                         .init(color: GS.background, location: 1),
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: bars + GS.Space.xl)
-                .ignoresSafeArea(edges: .bottom)
+                .frame(height: GS.Space.xl)
+                .overlay(alignment: .bottom) {
+                    GS.background.frame(height: bars).offset(y: bars)
+                }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
