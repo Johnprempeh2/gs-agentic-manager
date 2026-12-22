@@ -399,6 +399,21 @@ describeEmbeddedPostgres("pipeline routes", () => {
     ]);
   });
 
+  it("sends lastActivityAt as ISO 8601 or null in the pipeline list (GRE-9585)", async () => {
+    const company = await seedCompany();
+    const http = request(app(boardActor));
+    const busy = await http.post(`/api/companies/${company.id}/pipelines`).send({ key: "busy", name: "Busy" }).expect(201);
+    await http.post(`/api/companies/${company.id}/pipelines`).send({ key: "quiet", name: "Quiet" }).expect(201);
+    await http.post(`/api/pipelines/${busy.body.id}/cases`).send({ caseKey: "a", title: "a" }).expect(201);
+    const updatedAt = new Date("2026-12-15T14:29:47.190Z");
+    await db.update(pipelineCases).set({ updatedAt }).where(eq(pipelineCases.pipelineId, busy.body.id));
+
+    const list = await http.get(`/api/companies/${company.id}/pipelines`).expect(200);
+    const byKey = new Map((list.body as Array<{ key: string; lastActivityAt: string | null }>).map((row) => [row.key, row]));
+    expect(byKey.get("busy")?.lastActivityAt).toBe("2026-12-15T14:29:47.190Z");
+    expect(byKey.get("quiet")?.lastActivityAt).toBeNull();
+  });
+
   it("leaves the Greatstone Test Client out of pipeline and stage counts (GRE-2646)", async () => {
     const company = await seedCompany();
     const http = request(app(boardActor));
