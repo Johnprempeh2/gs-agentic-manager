@@ -163,7 +163,9 @@ describeEmbeddedPostgres("GRE-7401: a self-blocked task is woken once per done b
   // The woken run (here `runId`) picks the task up: the wake is delivered.
   const deliverWakes = async (agentId: string, issueId: string, runId: string) => {
     // Let the real run the wake started finish first, so it cannot rewrite the
-    // wake's status after this.
+    // wake's status after this. The run is marked failed before its wake is, in
+    // a second write (GRE-9599), so wait for the wake to leave queued/claimed
+    // too, or that write lands after ours and the re-block earns a new wake.
     await vi.waitFor(async () => {
       const live = await db
         .select({ id: heartbeatRuns.id })
@@ -176,6 +178,17 @@ describeEmbeddedPostgres("GRE-7401: a self-blocked task is woken once per done b
           ),
         );
       expect(live).toHaveLength(0);
+      const unsettled = await db
+        .select({ id: agentWakeupRequests.id })
+        .from(agentWakeupRequests)
+        .where(
+          and(
+            eq(agentWakeupRequests.agentId, agentId),
+            sql`${agentWakeupRequests.payload} ->> 'issueId' = ${issueId}`,
+            inArray(agentWakeupRequests.status, ["queued", "claimed"]),
+          ),
+        );
+      expect(unsettled).toHaveLength(0);
     }, { timeout: 10_000, interval: 50 });
     await db
       .update(agentWakeupRequests)
