@@ -38,14 +38,6 @@ function relatedItem(index: number): IssueRelatedWorkItem {
   };
 }
 
-async function flush() {
-  for (let index = 0; index < 6; index += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-}
-
 describe("IssueRelatedWorkPanel", () => {
   it("renders outbound and inbound related work with source labels", () => {
     const html = renderToStaticMarkup(
@@ -183,14 +175,12 @@ describe("IssueRelatedWorkPanel", () => {
       expect(mockListRelatedWork).not.toHaveBeenCalled();
 
       await act(async () => buttonByText("Show more (55 left)")!.click());
-      await flush();
+      await vi.waitFor(() => expect(container.textContent).toContain("Showing 70 of 75"));
       expect(mockListRelatedWork).toHaveBeenCalledWith("issue-root", { direction: "outbound", offset: 20, limit: 50 });
-      expect(container.textContent).toContain("Showing 70 of 75");
 
       await act(async () => buttonByText("Show more (5 left)")!.click());
-      await flush();
+      await vi.waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(75));
       expect(mockListRelatedWork).toHaveBeenLastCalledWith("issue-root", { direction: "outbound", offset: 70, limit: 50 });
-      expect(container.querySelectorAll("li")).toHaveLength(75);
       expect(container.textContent).not.toContain("Show more");
     });
 
@@ -226,16 +216,14 @@ describe("IssueRelatedWorkPanel", () => {
       });
 
       await act(async () => buttonByText("Show more (20 left)")!.click());
-      await flush();
-      expect(container.textContent).toContain("Showing 30 of 40");
+      await vi.waitFor(() => expect(container.textContent).toContain("Showing 30 of 40"));
 
       const latest = observers.at(-1)!;
       await act(async () => {
         latest.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
       });
-      await flush();
+      await vi.waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(40));
       expect(mockListRelatedWork).toHaveBeenLastCalledWith("issue-root", { direction: "inbound", offset: 30, limit: 50 });
-      expect(container.querySelectorAll("li")).toHaveLength(40);
       vi.unstubAllGlobals();
     });
   });
