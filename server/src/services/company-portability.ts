@@ -111,6 +111,7 @@ import {
 } from "./native-runtime/provider-profile.js";
 import { managedAgentProfileService } from "./managed-agent-profiles.js";
 import { remoteAgentProfileService } from "./remote-agent-profiles.js";
+import { hasExplicitTaskAssignDenial } from "./agent-permissions.js";
 
 const EXPORT_READ_CONCURRENCY = 8;
 const EXPORT_ISSUE_READ_CONCURRENCY = 2;
@@ -5656,14 +5657,17 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
             status: pauseAutomations ? "paused" : "idle",
           });
           await access.ensureMembership(targetCompany.id, "agent", created.id, "member", "active");
-          await access.setPrincipalPermission(
-            targetCompany.id,
-            "agent",
-            created.id,
-            "tasks:assign",
-            true,
-            actorUserId ?? null,
-          );
+          // An imported canAssignTasks: false keeps the agent without the grant (upstream #26277).
+          if (!hasExplicitTaskAssignDenial(created.permissions)) {
+            await access.setPrincipalPermission(
+              targetCompany.id,
+              "agent",
+              created.id,
+              "tasks:assign",
+              true,
+              actorUserId ?? null,
+            );
+          }
           try {
             const materialized = await instructions.materializeManagedBundle(created, bundleFiles, {
               clearLegacyPromptTemplate: true,

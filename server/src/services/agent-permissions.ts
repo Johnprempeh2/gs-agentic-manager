@@ -67,6 +67,15 @@ export function ceoHiringDenial(permissions: unknown): CeoHiringDenial | null {
     : null;
 }
 
+/**
+ * A saved canAssignTasks: false is the board's choice to stop this agent
+ * assigning tasks. The simple company default and hire-time grants must not
+ * override it (upstream #26277).
+ */
+export function hasExplicitTaskAssignDenial(permissions: unknown): boolean {
+  return asRecord(permissions)?.canAssignTasks === false;
+}
+
 /** Create and configuration inputs never supply the record; only the permissions control writes it. */
 export function withoutCeoHiringDenial(permissions: unknown): unknown {
   const record = asRecord(permissions);

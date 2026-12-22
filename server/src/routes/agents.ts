@@ -118,7 +118,12 @@ import { getDisabledAdapterTypes } from "../services/adapter-plugin-store.js";
 import { skillVersionSelectionMap } from "../services/runtime-skill-selections.js";
 import { isFixedClaudeOAuthBinding, secretService } from "../services/secrets.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
-import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial, normalizeAgentPermissions } from "../services/agent-permissions.js";
+import {
+  CEO_HIRING_DENIAL_KEY,
+  ceoHiringDenial,
+  hasExplicitTaskAssignDenial,
+  normalizeAgentPermissions,
+} from "../services/agent-permissions.js";
 import { providerTraceStore } from "../services/provider-trace-store.js";
 import {
   persistReprojectedWorkspaceDiffs,
@@ -1669,7 +1674,7 @@ export function agentRoutes(
       };
     }
 
-    if (membership?.status === "active") {
+    if (membership?.status === "active" && !hasExplicitTaskAssignDenial(agent.permissions)) {
       return {
         canAssignTasks: true,
         taskAssignSource: "simple_default" as const,
@@ -1773,8 +1778,10 @@ export function agentRoutes(
     companyId: string,
     agentId: string,
     grantedByUserId: string | null,
+    options?: { permissions?: unknown },
   ) {
     await access.ensureMembership(companyId, "agent", agentId, "member", "active");
+    if (hasExplicitTaskAssignDenial(options?.permissions)) return;
     await access.setPrincipalPermission(
       companyId,
       "agent",
@@ -5046,6 +5053,7 @@ export function agentRoutes(
         companyId,
         agent.id,
         actor.actorType === "user" ? actor.actorId : null,
+        { permissions: agent.permissions },
       );
 
       if (approval) {
@@ -5226,6 +5234,7 @@ export function agentRoutes(
       companyId,
       agent.id,
       req.actor.type === "board" ? (req.actor.userId ?? null) : null,
+      { permissions: agent.permissions },
     );
     await builtInAgentService(db).ensureCompanyDefaultAgentGrants(companyId);
 
@@ -5252,6 +5261,11 @@ export function agentRoutes(
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
     if (!existing) return;
 
+    const savedPermissions = normalizeAgentPermissions(existing.permissions, { role: existing.role });
+    // canCreateSkills turned on again restores skills:create; canChangeSkills
+    // sets it directly (upstream #26277).
+    const enablesSkillsCreate =
+      req.body.canChangeSkills === true || (req.body.canCreateSkills === true && !savedPermissions.canCreateSkills);
     if (req.actor.type === "agent") {
       const actorAgent = req.actor.agentId ? await svc.getById(req.actor.agentId) : null;
       if (!actorAgent || actorAgent.companyId !== existing.companyId) {
@@ -5270,9 +5284,19 @@ export function agentRoutes(
       // Hiring authority is granted only by an actor that holds it. A CEO the
       // board denied hiring must not restore it for itself or pass it to
       // another agent to hire through (upstream c0fc7608e).
-      const savedCanCreateAgents = normalizeAgentPermissions(existing.permissions, { role: existing.role }).canCreateAgents;
-      if (typeof req.body.canCreateAgents === "boolean" && req.body.canCreateAgents !== savedCanCreateAgents) {
+      if (typeof req.body.canCreateAgents === "boolean" && req.body.canCreateAgents !== savedPermissions.canCreateAgents) {
         await assertCanCreateAgentsForCompany(req, existing.companyId);
+      }
+      // Skill-creation authority is granted only by an actor that holds it
+      // (upstream #26277).
+      if (enablesSkillsCreate) {
+        const actorCanCreateSkills =
+          normalizeAgentPermissions(actorAgent.permissions, { role: actorAgent.role }).canCreateSkills &&
+          (await access.hasPermission(existing.companyId, "agent", actorAgent.id, "skills:create"));
+        if (!actorCanCreateSkills) {
+          res.status(403).json({ error: "Only an actor with skill creation authority can enable skill creation" });
+          return;
+        }
       }
     } else {
       await assertBoardCanManageAgentsForCompany(req, existing.companyId);
@@ -5366,14 +5390,26 @@ export function agentRoutes(
       if (typeof enabled !== "boolean") continue;
       await access.setPrincipalPermission(agent.companyId, "agent", agent.id, permissionKey, enabled, grantedByUserId);
     }
+    // canCreateSkills follows skills:create when it changes, unless
+    // canChangeSkills sets the grant in the same save (upstream #26277).
+    if (typeof canChangeSkills !== "boolean" && typeof req.body.canCreateSkills === "boolean" &&
+        req.body.canCreateSkills !== savedPermissions.canCreateSkills) {
+      await access.setPrincipalPermission(
+        agent.companyId, "agent", agent.id, "skills:create", req.body.canCreateSkills, grantedByUserId,
+      );
+    }
     await access.setPrincipalPermission(
       agent.companyId,
       "agent",
       agent.id,
       "tasks:assign",
       effectiveCanAssignTasks,
-      req.actor.type === "board" ? (req.actor.userId ?? null) : null,
+      grantedByUserId,
     );
+    // A scoped assignment grant must not keep allowing what the toggle turned off.
+    if (!effectiveCanAssignTasks) {
+      await access.setPrincipalPermission(agent.companyId, "agent", agent.id, "tasks:assign_scope", false, grantedByUserId);
+    }
     const pipelineAccessChange = pipelineAccess
       ? await setAgentPipelineAccess(db, {
           companyId: agent.companyId,
