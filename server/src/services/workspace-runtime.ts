@@ -65,6 +65,7 @@ import {
 } from "./local-service-supervisor.js";
 import { workspaceOperationService, type WorkspaceOperationRecorder } from "./workspace-operations.js";
 import { resolveGitIndexLockPath, waitForGitIndexLock } from "./git-index-lock.js";
+import { withWorktreePrepareLock } from "./worktree-prepare-lock.js";
 import { removeLoopingNodeModulesLinks } from "./node-modules-link-loops.js";
 import { executionWorkspaceService, readExecutionWorkspaceConfig } from "./execution-workspaces.js";
 import { isRecordOnlyExecutionWorkspace, isRuntimeOwnedGitBranch } from "./execution-workspace-branch-ownership.js";
@@ -3430,6 +3431,29 @@ export async function realizeExecutionWorkspace(input: {
       },
     );
   }
+  return await withWorktreePrepareLock(worktreePath, () => prepareGitWorktreeExecutionWorkspace({
+    input,
+    rawStrategy,
+    requestedExistingBranch,
+    repoRoot,
+    branchName,
+    worktreeParentDir,
+    worktreePath,
+  }));
+}
+
+// Runs under the per-worktree prepare lock (GRE-9588).
+async function prepareGitWorktreeExecutionWorkspace(locals: {
+  input: Parameters<typeof realizeExecutionWorkspace>[0];
+  rawStrategy: Record<string, unknown>;
+  requestedExistingBranch: string;
+  repoRoot: string;
+  branchName: string;
+  worktreeParentDir: string;
+  worktreePath: string;
+}): Promise<RealizedExecutionWorkspace> {
+  const { input, rawStrategy, requestedExistingBranch, repoRoot, worktreeParentDir, worktreePath } = locals;
+  let { branchName } = locals;
   let pendingForwardBranchReconcile: PendingForwardBranchReconcile | null = null;
   const configuredBaseRef = typeof rawStrategy.baseRef === "string" && rawStrategy.baseRef.length > 0
     ? rawStrategy.baseRef
@@ -3830,6 +3854,22 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
     }
     return realized;
   }
+  return await withWorktreePrepareLock(realized.worktreePath ?? cwd, () => preparePersistedGitWorktree({
+    input,
+    cwd,
+    realized,
+    provisionCommand,
+  }));
+}
+
+// Runs under the per-worktree prepare lock (GRE-9588).
+async function preparePersistedGitWorktree(locals: {
+  input: Parameters<typeof ensurePersistedExecutionWorkspaceAvailable>[0];
+  cwd: string;
+  realized: RealizedExecutionWorkspace;
+  provisionCommand: string;
+}): Promise<RealizedExecutionWorkspace> {
+  const { input, cwd, realized, provisionCommand } = locals;
   // Validate the base checkout before the git spawn. A missing or empty base
   // path makes the "git" spawn fail with a raw "spawn git ENOENT" error. That
   // error hides the real cause: the base project checkout is not on disk.

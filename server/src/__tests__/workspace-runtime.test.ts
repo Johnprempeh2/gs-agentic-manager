@@ -77,6 +77,11 @@ import { resolvePaperclipConfigPath } from "../paths.ts";
 import type { WorkspaceOperation } from "@greatstone/shared";
 import type { WorkspaceOperationRecorder } from "../services/workspace-operations.ts";
 import { deriveWorktreeInstanceId } from "../services/workspace-instance-cleanup.ts";
+import {
+  setWorktreePrepareLockWaitTimeoutForTests,
+  withWorktreePrepareLock,
+  WorktreePrepareLockTimeoutError,
+} from "../services/worktree-prepare-lock.ts";
 import { applySharedRunnerBuildDir } from "../runner-build-dir.ts";
 import {
   getEmbeddedPostgresTestSupport,
@@ -1361,6 +1366,158 @@ describe("realizeExecutionWorkspace", () => {
       ),
     ).rejects.toThrow("simulated reset failure");
     expect(operations.some((op) => op.metadata?.reason === "git_index_locked")).toBe(false);
+  });
+
+  // GRE-9588: two runs that started on one worktree 100 ms apart both ran the
+  // prepare step; one took index.lock and the other failed setup. Prepare now
+  // holds a lock keyed by the worktree path. These recorders log, per run, when
+  // each recorded prepare operation (base reset, reuse, provision) starts and ends.
+  function createOrderedRecorder(label: string, events: string[]): WorkspaceOperationRecorder {
+    const { recorder } = createWorkspaceOperationRecorderDouble();
+    return {
+      ...recorder,
+      recordOperation: async (input) => {
+        events.push(`${label}:start:${input.phase}`);
+        try {
+          return await recorder.recordOperation(input);
+        } finally {
+          events.push(`${label}:end:${input.phase}`);
+        }
+      },
+    };
+  }
+
+  function realizeProvisionedWorktreeForTest(input: {
+    repoRoot: string;
+    identifier: string;
+    recorder: WorkspaceOperationRecorder;
+  }) {
+    return realizeExecutionWorkspace({
+      recorder: input.recorder,
+      base: {
+        baseCwd: input.repoRoot,
+        source: "project_primary",
+        projectId: "project-1",
+        workspaceId: "workspace-1",
+        repoUrl: null,
+        repoRef: null,
+      },
+      config: {
+        workspaceStrategy: {
+          type: "git_worktree",
+          branchTemplate: "{{issue.identifier}}-{{slug}}",
+          provisionCommand: "sleep 0.4",
+        },
+      },
+      issue: { id: `issue-${input.identifier}`, identifier: input.identifier, title: "Add Worktree Support" },
+      agent: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
+    });
+  }
+
+  it("runs two prepares on one worktree one after the other, and both succeed", async () => {
+    const { sourceRepo, remotePath, repoRoot } = await createClonedRepoWithRemote();
+    const initial = await realizeWorktreeForTest(repoRoot, null);
+    const newBaseSha = await advanceRemoteMaster(sourceRepo, remotePath, "auth-fix.txt");
+
+    // Run a realizes the task's worktree; run b (a child task on the same
+    // worktree) restores the persisted one. Both entry points share the lock.
+    const events: string[] = [];
+    const markDone = (label: string) => <T>(value: T) => {
+      events.push(`${label}:done`);
+      return value;
+    };
+    const [realized, restored] = await Promise.all([
+      realizeProvisionedWorktreeForTest({
+        repoRoot,
+        identifier: "PAP-447",
+        recorder: createOrderedRecorder("a", events),
+      }).then(markDone("a")),
+      ensurePersistedExecutionWorkspaceAvailable({
+        recorder: createOrderedRecorder("b", events),
+        base: {
+          baseCwd: repoRoot,
+          source: "project_primary",
+          projectId: "project-1",
+          workspaceId: "workspace-1",
+          repoUrl: null,
+          repoRef: null,
+        },
+        workspace: {
+          id: "execution-workspace-1",
+          mode: "isolated_workspace",
+          strategyType: "git_worktree",
+          cwd: initial.cwd,
+          providerRef: initial.cwd,
+          projectId: "project-1",
+          projectWorkspaceId: "workspace-1",
+          repoUrl: null,
+          baseRef: "origin/master",
+          branchName: initial.branchName,
+          metadata: RUNTIME_OWNED_GIT_BRANCH_METADATA,
+          config: { provisionCommand: "sleep 0.4" },
+        },
+        issue: { id: "issue-child", identifier: "PAP-449", title: "Child task on the same worktree" },
+        agent: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
+      }).then(markDone("b")),
+    ]);
+
+    expect(realized.cwd).toBe(initial.cwd);
+    expect(restored?.cwd).toBe(initial.cwd);
+    expect(await readGit(initial.cwd, ["rev-parse", "HEAD"])).toBe(newBaseSha);
+
+    const first = events[0]!.split(":")[0];
+    const second = first === "a" ? "b" : "a";
+    const firstDone = events.indexOf(`${first}:done`);
+    expect(events.slice(0, firstDone).every((event) => event.startsWith(`${first}:`))).toBe(true);
+    expect(events.slice(firstDone + 1).every((event) => event.startsWith(`${second}:`))).toBe(true);
+    expect(events.slice(firstDone + 1)).toContain(`${second}:start:workspace_provision`);
+  });
+
+  it("prepares two different worktrees in parallel", async () => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    const events: string[] = [];
+    const markDone = (label: string) => <T>(value: T) => {
+      events.push(`${label}:done`);
+      return value;
+    };
+
+    const [a, b] = await Promise.all([
+      realizeProvisionedWorktreeForTest({ repoRoot, identifier: "PAP-501", recorder: createOrderedRecorder("a", events) })
+        .then(markDone("a")),
+      realizeProvisionedWorktreeForTest({ repoRoot, identifier: "PAP-502", recorder: createOrderedRecorder("b", events) })
+        .then(markDone("b")),
+    ]);
+
+    expect(a.cwd).not.toBe(b.cwd);
+    // Both provisions were running at the same time: neither waited for the other.
+    const firstDone = Math.min(events.indexOf("a:done"), events.indexOf("b:done"));
+    expect(events.indexOf("a:start:workspace_provision")).toBeLessThan(firstDone);
+    expect(events.indexOf("b:start:workspace_provision")).toBeLessThan(firstDone);
+  });
+
+  it("fails with a message that names the worktree when another prepare holds it past the time limit", async () => {
+    const { repoRoot } = await createClonedRepoWithRemote();
+    const initial = await realizeWorktreeForTest(repoRoot, null);
+
+    let releaseHolder!: () => void;
+    const holder = withWorktreePrepareLock(initial.cwd, () => new Promise<void>((resolve) => {
+      releaseHolder = resolve;
+    }));
+    setWorktreePrepareLockWaitTimeoutForTests(50);
+    try {
+      const { recorder, operations } = createWorkspaceOperationRecorderDouble();
+      const error = await realizeWorktreeForTest(repoRoot, null, recorder).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(WorktreePrepareLockTimeoutError);
+      expect((error as Error).message).toContain(`git worktree at "${initial.cwd}"`);
+      expect((error as Error).message).not.toMatch(/fatal:|index\.lock/);
+      // The waiting run touched nothing in the worktree.
+      expect(operations).toEqual([]);
+    } finally {
+      setWorktreePrepareLockWaitTimeoutForTests(null);
+      releaseHolder();
+      await holder;
+    }
   });
 
   it("bases a fresh worktree on a remote-only branch supplied as fix/foo", async () => {
