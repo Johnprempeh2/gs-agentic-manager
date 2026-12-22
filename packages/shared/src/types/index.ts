@@ -789,6 +789,8 @@ export type {
   IssueReferenceSource,
   IssueRelatedWorkItem,
   IssueRelatedWorkSummary,
+  IssueRelatedWorkDirection,
+  IssueRelatedWorkPage,
   IssueRelation,
   IssueRelationIssueSummary,
   IssueExecutionMonitorPolicy,
