@@ -14,6 +14,10 @@ import type {
   OrganisationPerson,
   ListOrganisationsQuery,
   Organisation,
+  OrganisationCountsQuery,
+  OrganisationListPage,
+  OrganisationStatusCounts,
+  OrganisationSummaryItem,
   OrganisationContact,
   OrganisationDetail,
   OrganisationListItem,
@@ -23,7 +27,8 @@ import type {
   OrganisationSource,
   OrganisationStatus,
 } from "@greatstone/shared";
-import { conflict, unprocessable } from "../errors.js";
+import { ORGANISATION_STATUSES } from "@greatstone/shared";
+import { badRequest, conflict, unprocessable } from "../errors.js";
 
 type OrganisationRow = typeof organisations.$inferSelect;
 type ContactRow = typeof organisationContacts.$inferSelect;
@@ -163,6 +168,29 @@ function toContact(row: ContactRow): OrganisationContact {
 /** Escapes LIKE wildcards so a search for "100%" matches the text. */
 function likePattern(text: string) {
   return `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}
+
+/** The last row of a page, as an opaque string the caller sends back to get the next one (GRE-9587). */
+function encodeListCursor(row: { name: string; id: string }) {
+  return Buffer.from(JSON.stringify([row.name, row.id]), "utf8").toString("base64url");
+}
+
+function decodeListCursor(cursor: string): { name: string; id: string } {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as unknown;
+    if (
+      Array.isArray(value)
+      && value.length === 2
+      && typeof value[0] === "string"
+      && typeof value[1] === "string"
+      && /^[0-9a-f-]{36}$/i.test(value[1])
+    ) {
+      return { name: value[0], id: value[1] };
+    }
+  } catch {
+    // Falls through to the same answer as a well-formed but wrong cursor.
+  }
+  throw badRequest("Invalid cursor: send the nextCursor of the page before", { code: "invalid_cursor" });
 }
 
 /** Drizzle wraps driver errors, so look at the cause too. */
@@ -324,82 +352,203 @@ export function organisationService(db: Db) {
     return byOrganisation;
   }
 
+  /** The list filters, always scoped to the company. Status is left to the caller so counts can group by it. */
+  function filterConditions(companyId: string, query: OrganisationCountsQuery): SQL[] {
+    const conditions: SQL[] = [eq(organisations.companyId, companyId)];
+    if (!query.includeArchived) conditions.push(isNull(organisations.archivedAt));
+    if (query.pipelineId || query.stageId) {
+      // A live case (not retired, pipeline not archived) in the chosen pipeline and stage.
+      conditions.push(
+        sql`exists (select 1 from ${pipelineCases}
+          inner join ${pipelines} on ${pipelines.id} = ${pipelineCases.pipelineId}
+          where ${pipelineCases.organisationId} = ${organisations.id}
+            and ${pipelineCases.companyId} = ${companyId}
+            and ${pipelineCases.retiredAt} is null
+            and ${pipelines.archivedAt} is null
+            ${query.pipelineId ? sql`and ${pipelineCases.pipelineId} = ${query.pipelineId}` : sql``}
+            ${query.stageId ? sql`and ${pipelineCases.stageId} = ${query.stageId}` : sql``})`,
+      );
+    }
+    if (query.q) {
+      const pattern = likePattern(query.q);
+      // Search the organisation's own fields and the names of its live contacts.
+      conditions.push(
+        or(
+          ilike(organisations.name, pattern),
+          ilike(organisations.industry, pattern),
+          ilike(organisations.country, pattern),
+          ilike(organisations.countryOwner, pattern),
+          ilike(organisations.legalName, pattern),
+          ilike(organisations.domain, pattern),
+          ilike(organisations.segment, pattern),
+          sql`array_to_string(${organisations.tags}, ' ') ilike ${pattern}`,
+          sql`exists (select 1 from ${organisationContacts}
+            where ${organisationContacts.organisationId} = ${organisations.id}
+              and ${organisationContacts.archivedAt} is null
+              and ${organisationContacts.name} ilike ${pattern})`,
+        )!,
+      );
+    }
+    return conditions;
+  }
+
+  function listConditions(companyId: string, query: ListOrganisationsQuery): SQL[] {
+    const conditions = filterConditions(companyId, query);
+    if (query.status) conditions.push(eq(organisations.status, query.status));
+    return conditions;
+  }
+
+  const listOrder = [asc(sql`lower(${organisations.name})`), asc(organisations.id)];
+
+  /**
+   * Live contacts of the organisation, counted in the same query as the row. Drizzle writes select-list
+   * columns without their table, so the outer row is named in full here.
+   */
+  const contactCountColumn = sql<number>`(select count(*)::int from ${organisationContacts} oc
+    where oc.organisation_id = ${sql.identifier("organisations")}.${sql.identifier("id")}
+      and oc.company_id = ${sql.identifier("organisations")}.${sql.identifier("company_id")}
+      and oc.archived_at is null)`;
+
+  /** Only the columns the list screen shows, so crmFields, notes and description are never read (GRE-9587). */
+  const summaryColumns = {
+    id: organisations.id,
+    name: organisations.name,
+    status: organisations.status,
+    domain: organisations.domain,
+    website: organisations.website,
+    industry: organisations.industry,
+    country: organisations.country,
+    accountOwnerUserId: organisations.accountOwnerUserId,
+    accountOwnerAgentId: organisations.accountOwnerAgentId,
+    tags: organisations.tags,
+    updatedAt: organisations.updatedAt,
+    contactCount: contactCountColumn,
+  };
+
+  type SummaryRow = { [K in keyof typeof summaryColumns]: K extends "contactCount" ? number : OrganisationRow[Exclude<K, "contactCount">] };
+
+  function toSummary(row: SummaryRow): OrganisationSummaryItem {
+    return {
+      id: row.id,
+      name: row.name,
+      status: row.status as OrganisationStatus,
+      domain: row.domain,
+      website: row.website,
+      industry: row.industry,
+      country: row.country,
+      accountOwnerUserId: row.accountOwnerUserId,
+      accountOwnerAgentId: row.accountOwnerAgentId,
+      tags: row.tags,
+      updatedAt: row.updatedAt.toISOString(),
+      contactCount: Number(row.contactCount),
+    };
+  }
+
+  /** Full list rows: key contacts, contact count and pipeline stages for each organisation. */
+  async function toListItems(companyId: string, rows: OrganisationRow[]): Promise<OrganisationListItem[]> {
+    if (rows.length === 0) return [];
+
+    const contacts = await db
+      .select()
+      .from(organisationContacts)
+      .where(
+        and(
+          eq(organisationContacts.companyId, companyId),
+          inArray(organisationContacts.organisationId, rows.map((row) => row.id)),
+          isNull(organisationContacts.archivedAt),
+        ),
+      )
+      .orderBy(desc(organisationContacts.isKeyContact), asc(organisationContacts.name));
+    const stages = await pipelineStagesFor(companyId, rows.map((row) => row.id));
+    const byOrganisation = new Map<string, ContactRow[]>();
+    for (const contact of contacts) {
+      if (!contact.organisationId) continue;
+      const list = byOrganisation.get(contact.organisationId) ?? [];
+      list.push(contact);
+      byOrganisation.set(contact.organisationId, list);
+    }
+
+    return rows.map((row) => {
+      const own = byOrganisation.get(row.id) ?? [];
+      return {
+        ...toOrganisation(row),
+        keyContacts: own
+          .filter((contact) => contact.isKeyContact)
+          .map(({ id, name, role, email, phone }) => ({ id, name, role, email, phone })),
+        contactCount: own.length,
+        pipelines: stages.get(row.id) ?? [],
+      };
+    });
+  }
+
   return {
-    async list(companyId: string, query: ListOrganisationsQuery): Promise<OrganisationListItem[]> {
-      const conditions: SQL[] = [eq(organisations.companyId, companyId)];
-      if (!query.includeArchived) conditions.push(isNull(organisations.archivedAt));
-      if (query.status) conditions.push(eq(organisations.status, query.status));
-      if (query.pipelineId || query.stageId) {
-        // A live case (not retired, pipeline not archived) in the chosen pipeline and stage.
+    /** Every matching organisation, full shape, as one array. The answer with no paging params, kept for the web UI. */
+    async list(companyId: string, query: ListOrganisationsQuery): Promise<OrganisationListItem[] | OrganisationSummaryItem[]> {
+      const conditions = listConditions(companyId, query);
+      if (query.view === "summary") {
+        const rows = await db.select(summaryColumns).from(organisations).where(and(...conditions)).orderBy(...listOrder);
+        return rows.map(toSummary);
+      }
+      const rows = await db.select().from(organisations).where(and(...conditions)).orderBy(...listOrder);
+      return toListItems(companyId, rows);
+    },
+
+    /**
+     * One page by name then id, after the cursor (GRE-9587). Keyset paging on the
+     * same order as list, so following nextCursor visits every row once.
+     */
+    async listPage(
+      companyId: string,
+      query: ListOrganisationsQuery & { limit: number },
+    ): Promise<OrganisationListPage> {
+      const conditions = listConditions(companyId, query);
+      if (query.cursor) {
+        const after = decodeListCursor(query.cursor);
         conditions.push(
-          sql`exists (select 1 from ${pipelineCases}
-            inner join ${pipelines} on ${pipelines.id} = ${pipelineCases.pipelineId}
-            where ${pipelineCases.organisationId} = ${organisations.id}
-              and ${pipelineCases.companyId} = ${companyId}
-              and ${pipelineCases.retiredAt} is null
-              and ${pipelines.archivedAt} is null
-              ${query.pipelineId ? sql`and ${pipelineCases.pipelineId} = ${query.pipelineId}` : sql``}
-              ${query.stageId ? sql`and ${pipelineCases.stageId} = ${query.stageId}` : sql``})`,
+          sql`(lower(${organisations.name}), ${organisations.id}) > (lower(${after.name}), ${after.id}::uuid)`,
         );
       }
-      if (query.q) {
-        const pattern = likePattern(query.q);
-        // Search the organisation's own fields and the names of its live contacts.
-        conditions.push(
-          or(
-            ilike(organisations.name, pattern),
-            ilike(organisations.industry, pattern),
-            ilike(organisations.country, pattern),
-            ilike(organisations.countryOwner, pattern),
-            ilike(organisations.legalName, pattern),
-            ilike(organisations.domain, pattern),
-            ilike(organisations.segment, pattern),
-            sql`array_to_string(${organisations.tags}, ' ') ilike ${pattern}`,
-            sql`exists (select 1 from ${organisationContacts}
-              where ${organisationContacts.organisationId} = ${organisations.id}
-                and ${organisationContacts.archivedAt} is null
-                and ${organisationContacts.name} ilike ${pattern})`,
-          )!,
-        );
+      // One extra row says whether there is a next page.
+      if (query.view === "summary") {
+        const rows = await db
+          .select(summaryColumns)
+          .from(organisations)
+          .where(and(...conditions))
+          .orderBy(...listOrder)
+          .limit(query.limit + 1);
+        const page = rows.slice(0, query.limit);
+        const last = page[page.length - 1];
+        return { items: page.map(toSummary), nextCursor: rows.length > query.limit && last ? encodeListCursor(last) : null };
       }
       const rows = await db
         .select()
         .from(organisations)
         .where(and(...conditions))
-        .orderBy(asc(sql`lower(${organisations.name})`), asc(organisations.id));
-      if (rows.length === 0) return [];
+        .orderBy(...listOrder)
+        .limit(query.limit + 1);
+      const page = rows.slice(0, query.limit);
+      const last = page[page.length - 1];
+      return {
+        items: await toListItems(companyId, page),
+        nextCursor: rows.length > query.limit && last ? encodeListCursor(last) : null,
+      };
+    },
 
-      const contacts = await db
-        .select()
-        .from(organisationContacts)
-        .where(
-          and(
-            eq(organisationContacts.companyId, companyId),
-            inArray(organisationContacts.organisationId, rows.map((row) => row.id)),
-            isNull(organisationContacts.archivedAt),
-          ),
-        )
-        .orderBy(desc(organisationContacts.isKeyContact), asc(organisationContacts.name));
-      const stages = await pipelineStagesFor(companyId, rows.map((row) => row.id));
-      const byOrganisation = new Map<string, ContactRow[]>();
-      for (const contact of contacts) {
-        if (!contact.organisationId) continue;
-        const list = byOrganisation.get(contact.organisationId) ?? [];
-        list.push(contact);
-        byOrganisation.set(contact.organisationId, list);
+    /** How many organisations match the filters, in all and by status, for the list chips (GRE-9587). */
+    async counts(companyId: string, query: OrganisationCountsQuery): Promise<OrganisationStatusCounts> {
+      const rows = await db
+        .select({ status: organisations.status, count: sql<number>`count(*)::int` })
+        .from(organisations)
+        .where(and(...filterConditions(companyId, query)))
+        .groupBy(organisations.status);
+      const counts = Object.fromEntries(ORGANISATION_STATUSES.map((status) => [status, 0])) as Record<OrganisationStatus, number>;
+      let all = 0;
+      for (const row of rows) {
+        const count = Number(row.count);
+        all += count;
+        if (row.status in counts) counts[row.status as OrganisationStatus] = count;
       }
-
-      return rows.map((row) => {
-        const own = byOrganisation.get(row.id) ?? [];
-        return {
-          ...toOrganisation(row),
-          keyContacts: own
-            .filter((contact) => contact.isKeyContact)
-            .map(({ id, name, role, email, phone }) => ({ id, name, role, email, phone })),
-          contactCount: own.length,
-          pipelines: stages.get(row.id) ?? [],
-        };
-      });
+      return { all, ...counts };
     },
 
     /** Live people across every organisation matching a search on name, role, email, phone or organisation, by name. */
