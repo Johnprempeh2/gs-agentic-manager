@@ -361,6 +361,186 @@ describeEmbeddedPostgres("organisation routes (GRE-1477)", () => {
     expect(dup.status).toBe(409);
   });
 
+  describe("paging, summary view and counts (GRE-9587)", () => {
+    const SUMMARY_KEYS = [
+      "accountOwnerAgentId",
+      "accountOwnerUserId",
+      "contactCount",
+      "country",
+      "domain",
+      "id",
+      "industry",
+      "name",
+      "status",
+      "tags",
+      "updatedAt",
+      "website",
+    ];
+
+    async function seedList(companyId: string) {
+      // Mixed case and repeated names, so the order needs lower(name) then id.
+      const rows: Array<Record<string, unknown>> = [
+        { name: "acme", status: "client", notes: "Long notes", description: "About acme", tags: ["gold"] },
+        { name: "Acme", status: "client", domain: "acme.example" },
+        { name: "Acme", status: "target" },
+        { name: "Blue Bank", status: "prospect", country: "Kenya" },
+        { name: "cedar", status: "target" },
+        { name: "Delta", status: "former" },
+        { name: "Echo", status: "client", industry: "Mining" },
+      ];
+      const ids: string[] = [];
+      for (const row of rows) ids.push((await createOrganisation(companyId, row)).id);
+      await request(app()).post(`/api/companies/${companyId}/organisations/${ids[0]}/contacts`).send({ name: "Kofi", isKeyContact: true }).expect(201);
+      await request(app()).post(`/api/companies/${companyId}/organisations/${ids[0]}/contacts`).send({ name: "Esi" }).expect(201);
+      const archived = await createOrganisation(companyId, { name: "Zulu", status: "client" });
+      await request(app()).post(`/api/companies/${companyId}/organisations/${archived.id}/archive`).expect(200);
+      return ids;
+    }
+
+    async function followPages(companyId: string, params: Record<string, string>) {
+      const seen: Array<Record<string, unknown>> = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const res = await request(app())
+          .get(`/api/companies/${companyId}/organisations`)
+          .query({ ...params, ...(cursor ? { cursor } : {}) });
+        expect(res.status).toBe(200);
+        expect(Object.keys(res.body).sort()).toEqual(["items", "nextCursor"]);
+        seen.push(...res.body.items);
+        cursor = res.body.nextCursor;
+        pages += 1;
+        expect(pages).toBeLessThan(20);
+      } while (cursor);
+      return { seen, pages };
+    }
+
+    it("keeps the answer with no new params the same full array", async () => {
+      const companyId = await seedCompany();
+      await seedList(companyId);
+      const plain = await request(app()).get(`/api/companies/${companyId}/organisations`).expect(200);
+      expect(Array.isArray(plain.body)).toBe(true);
+      expect(plain.body).toHaveLength(7);
+      const acme = plain.body.find((row: { notes: string | null }) => row.notes === "Long notes");
+      expect(acme).toEqual(expect.objectContaining({
+        crmFields: expect.any(Array),
+        keyContacts: [expect.objectContaining({ name: "Kofi" })],
+        pipelines: [],
+        description: "About acme",
+        contactCount: 2,
+      }));
+      // The full page with room for every row holds exactly the same rows.
+      const page = await request(app()).get(`/api/companies/${companyId}/organisations`).query({ limit: 200 }).expect(200);
+      expect(page.body.nextCursor).toBeNull();
+      expect(page.body.items).toEqual(plain.body);
+    });
+
+    it("follows nextCursor through every row once, in list order", async () => {
+      const companyId = await seedCompany();
+      await seedList(companyId);
+      const all = await request(app()).get(`/api/companies/${companyId}/organisations`).expect(200);
+      const expected = all.body.map((row: { id: string }) => row.id);
+
+      for (const view of ["full", "summary"]) {
+        const { seen, pages } = await followPages(companyId, { limit: "3", view });
+        expect(pages).toBe(3);
+        const ids = seen.map((row) => row.id);
+        expect(ids).toEqual(expected);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+
+      // A page size that divides the rows exactly still ends with null, not an empty page.
+      const { seen, pages } = await followPages(companyId, { limit: "7" });
+      expect(seen).toHaveLength(7);
+      expect(pages).toBe(1);
+    });
+
+    it("answers only the list fields in the summary view, with the filters still working", async () => {
+      const companyId = await seedCompany();
+      await seedList(companyId);
+      const res = await request(app())
+        .get(`/api/companies/${companyId}/organisations`)
+        .query({ view: "summary", status: "client", limit: 50 })
+        .expect(200);
+      expect(res.body.nextCursor).toBeNull();
+      // The two "acme" rows tie on lower(name), so their order is by id.
+      expect(res.body.items.map((row: { name: string }) => row.name.toLowerCase())).toEqual(["acme", "acme", "echo"]);
+      for (const item of res.body.items) expect(Object.keys(item).sort()).toEqual(SUMMARY_KEYS);
+      expect(res.body.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "acme", contactCount: 2, tags: ["gold"], status: "client" }),
+        expect.objectContaining({ name: "Acme", contactCount: 0, domain: "acme.example" }),
+      ]));
+
+      const search = await request(app())
+        .get(`/api/companies/${companyId}/organisations`)
+        .query({ view: "summary", q: "kofi", limit: 10 })
+        .expect(200);
+      expect(search.body.items.map((row: { name: string }) => row.name)).toEqual(["acme"]);
+
+      const withArchived = await request(app())
+        .get(`/api/companies/${companyId}/organisations`)
+        .query({ view: "summary", status: "client", includeArchived: "true", limit: 10 })
+        .expect(200);
+      expect(withArchived.body.items.map((row: { name: string }) => row.name.toLowerCase())).toEqual(["acme", "acme", "echo", "zulu"]);
+
+      // Summary without limit is the slim array.
+      const slim = await request(app()).get(`/api/companies/${companyId}/organisations`).query({ view: "summary" }).expect(200);
+      expect(slim.body).toHaveLength(7);
+      expect(Object.keys(slim.body[0]).sort()).toEqual(SUMMARY_KEYS);
+    });
+
+    it("counts organisations in all and by status, with the other filters", async () => {
+      const companyId = await seedCompany();
+      await seedList(companyId);
+      const other = await seedCompany("Other");
+      await createOrganisation(other, { name: "Not ours", status: "client" });
+
+      const counts = await request(app()).get(`/api/companies/${companyId}/organisations/counts`).expect(200);
+      expect(counts.body).toEqual({ all: 7, target: 2, prospect: 1, client: 3, former: 1 });
+
+      const archived = await request(app())
+        .get(`/api/companies/${companyId}/organisations/counts`)
+        .query({ includeArchived: "true" })
+        .expect(200);
+      expect(archived.body).toEqual({ all: 8, target: 2, prospect: 1, client: 4, former: 1 });
+
+      const search = await request(app()).get(`/api/companies/${companyId}/organisations/counts`).query({ q: "acme" }).expect(200);
+      expect(search.body).toEqual({ all: 3, target: 1, prospect: 0, client: 2, former: 0 });
+
+      // Status is what the chips split by, so it is not a counts filter.
+      expect((await request(app()).get(`/api/companies/${companyId}/organisations/counts`).query({ status: "client" })).status).toBe(400);
+    });
+
+    it("rejects bad paging params", async () => {
+      const companyId = await seedCompany();
+      const base = `/api/companies/${companyId}/organisations`;
+      expect((await request(app()).get(base).query({ limit: 0 })).status).toBe(400);
+      expect((await request(app()).get(base).query({ limit: 201 })).status).toBe(400);
+      expect((await request(app()).get(base).query({ view: "tiny" })).status).toBe(400);
+      expect((await request(app()).get(base).query({ cursor: "abc" })).status).toBe(400);
+      const bad = await request(app()).get(base).query({ limit: 10, cursor: "not-a-cursor" });
+      expect(bad.status).toBe(400);
+    });
+
+    it("keeps pages and counts to the caller's company", async () => {
+      const companyA = await seedCompany("Company A");
+      const companyB = await seedCompany("Company B");
+      await createOrganisation(companyA, { name: "Acme Mining", status: "client" });
+      const memberOfB = await seedMember(companyB, "viewer");
+
+      const page = await request(app(memberOfB))
+        .get(`/api/companies/${companyA}/organisations`)
+        .query({ view: "summary", limit: 50 });
+      expect(page.status).toBe(403);
+      expect((await request(app(memberOfB)).get(`/api/companies/${companyA}/organisations/counts`)).status).toBe(403);
+
+      const own = await request(app(memberOfB)).get(`/api/companies/${companyB}/organisations`).query({ limit: 50 }).expect(200);
+      expect(own.body).toEqual({ items: [], nextCursor: null });
+      const ownCounts = await request(app(memberOfB)).get(`/api/companies/${companyB}/organisations/counts`).expect(200);
+      expect(ownCounts.body).toEqual({ all: 0, target: 0, prospect: 0, client: 0, former: 0 });
+    });
+  });
+
   it("answers not entitled while pipelines are off", async () => {
     const companyId = await seedCompany();
     await instanceSettingsService(db).updateExperimental({ enablePipelines: false });
