@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 108...108, date: "2026-12-22", headline: "Chats show the whole reply again",
+              changes: [
+                  "In a chat, a dark block could cover the newest messages above the reply suggestions, while text showed through behind them. The fade now stays behind the suggestions and the message box, and the same fix covers every screen with a bar at the bottom.",
+              ], tags: [.chat, .today, .fixes]),
         Build(builds: 107...107, date: "2026-12-21", headline: "Nothing shows through the bottom bars",
               changes: [
                   "On Today, Messages, Desk, Calendar, Projects and in a chat, what you scroll now fades out just above Ask Everest, the tab bar or the message box, and stays hidden behind them all the way to the bottom of the screen. No card text shows through Ask Everest any more, and nothing is at full brightness around the tab bar.",
