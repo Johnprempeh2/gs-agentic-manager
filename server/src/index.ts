@@ -79,6 +79,7 @@ import { getInstallLimits } from "./services/install-limits.js";
 import { setupEnvironmentCustomImageTerminalWebSocketServer } from "./realtime/environment-custom-image-terminal-ws.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
 import { localOperatorCredential } from "./middleware/local-operator-credential.js";
+import { initSandboxRunCredential } from "./middleware/sandbox-run-credential.js";
 import { setupRunnerPrpWebSocketServer } from "./realtime/runner-prp-ws.js";
 import { cloudActorHeaderSourceFromHeaders, resolveCloudTenantActor } from "./middleware/auth.js";
 import { budgetTopUpService } from "./services/budget-top-ups.js";
@@ -1192,6 +1193,8 @@ async function startServerWithDatabaseTeardown(
   });
 
   setStartupRecoveryPhase("recovering");
+  if (config.deploymentMode === "local_trusted") initSandboxRunCredential(resolvePaperclipInstanceRoot());
+
   // Bind the shared HTTP/PRP listener before native startup recovery. A
   // runnerd process that survived a controller crash is already reconnecting
   // to this address; delaying listen until after orphan reconciliation makes
