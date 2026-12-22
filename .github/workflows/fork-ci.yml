@@ -12,7 +12,8 @@
 #              every test file is run by CI or allowed (check-test-reach.mjs),
 #              the .github/scripts helper tests (GRE-7892) and the upstream
 #              check tests (pnpm test:upstream-pending, GRE-8445) and, on a pull
-#              request, its Upstream trailer words (GRE-9008)
+#              request, its Upstream trailer words (GRE-9008), and no ui test
+#              file gains fixed-tick waits (check-fixed-tick-waits.mjs, GRE-9591)
 #   typecheck  pnpm typecheck: every workspace, including the runner's
 #              cargo fmt --check and cargo check
 #   build      pnpm build: every workspace, including the runner's release
@@ -160,6 +161,14 @@ jobs:
       # bar without the nav offset fails, with it passes). About 3 seconds.
       - name: Phone bottom-bar guard tests
         run: node --test scripts/check-mobile-bottom-bars.test.mjs
+
+      # GRE-9591 (register row 839): no ui test file gains fixed-tick waits
+      # (`setTimeout(resolve, n)` or a local flushReact()/flush() helper) over
+      # its saved count in scripts/check-fixed-tick-waits.baseline.json; new
+      # tests use findBy... or vi.waitFor. Then the check's own tests (a count
+      # that goes up fails, the same or lower passes). Under a second.
+      - name: No new fixed-tick waits in ui tests
+        run: node scripts/check-fixed-tick-waits.mjs && node --test scripts/check-fixed-tick-waits.test.mjs
 
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
