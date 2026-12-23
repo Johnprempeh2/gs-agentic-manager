@@ -37,6 +37,11 @@ jobs:
   # only the tests. The Release build and screenshots run on main and when
   # started by hand (Actions > iOS > Run workflow); every TestFlight upload
   # also makes a full Release archive first.
+  # GRE-9641: on main, asking for 3 Macs at once often left one job waiting
+  # 15 minutes and then cancelled ("not acquired by Runner"), so main showed
+  # red with no failure. Screenshots now wait for the tests, so main asks for
+  # at most 2 Macs at once (test + release, then screenshots). When the tests
+  # fail, screenshots are skipped: the run is red anyway.
   test:
     name: Build and test (iPhone simulator)
     # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
@@ -127,6 +132,7 @@ jobs:
 
   screenshots:
     name: Screenshots (light and dark)
+    needs: test
     if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
