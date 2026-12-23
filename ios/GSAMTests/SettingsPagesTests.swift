@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import GSAM
 
@@ -319,5 +320,47 @@ import Testing
         flow.password = "right"
         await flow.next()
         #expect(transport.sent.isEmpty)
+    }
+
+    /// Every step of two-step sign-in, on and off. `TEST_RUNNER_GSAM_SHOTS=<folder>` also
+    /// saves each page as a picture: the demo app stops at the phone's own passcode.
+    @MainActor
+    @Test func twoStepGoesThroughItsSteps() async throws {
+        transport.on("POST /api/auth/sign-in/email", json: #"{"twoFactorRedirect":true}"#)
+        transport.on("POST /api/auth/two-factor/enable", json: #"{"totpURI":"otpauth://totp/GSAM:jo?secret=MADEUPKEY234567&issuer=GSAM","backupCodes":["demo1-aaaaa","demo2-bbbbb","demo3-ccccc"]}"#)
+        ok("POST /api/auth/")
+        let flow = flow(.turnOnTwoStep, FakeAuthenticator(.approved))
+        flow.password = "right"
+        await flow.next()
+        #expect(flow.step == .code)
+        try await shoot(flow, "two-code")
+        flow.usesBackupCode = true
+        try await shoot(flow, "two-backup-code")
+        flow.usesBackupCode = false
+        flow.code = "123 456"
+        await flow.next()
+        guard case let .setUp(key) = flow.step else { Issue.record("no key step"); return }
+        #expect(key.secret == "MADEUPKEY234567" && flow.password.isEmpty)
+        try await shoot(flow, "two-key")
+        flow.code = "123456"
+        await flow.next()
+        #expect(flow.step == .done && flow.backupCodes == key.backupCodes)
+        try await shoot(flow, "two-backup-codes")
+        flow.leave()
+        #expect(flow.backupCodes.isEmpty)
+    }
+
+    @MainActor
+    private func shoot(_ flow: PasswordFlow, _ name: String) async throws {
+        guard let folder = ProcessInfo.processInfo.environment["GSAM_SHOTS"] else { return }
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        // Only the drawing: the page's own `onDisappear` would end the flow.
+        let page = NavigationStack { SettingsScroll { PasswordFlowForm(flow: flow).steps }.settingsPage("Two-step sign-in") }
+        window.rootViewController = UIHostingController(rootView: page)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(for: .seconds(1))
+        let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        try #require(image.jpegData(compressionQuality: 0.9)).write(to: URL(filePath: folder).appending(path: "\(name).jpg"))
     }
 }

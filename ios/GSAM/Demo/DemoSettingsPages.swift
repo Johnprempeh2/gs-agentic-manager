@@ -24,7 +24,10 @@ enum DemoSettingsPages {
             case "/api/companies/c1/invites": return #"{"inviteUrl":"https://gsam.example/invite/demo","expiresAt":"2099-01-01T00:00:00.000Z"}"#
             case "/api/companies/c1/agent-hires": return #"{"agent":{"id":"ag2","name":"Sage","status":"idle"},"approval":null}"#
             case "/api/companies/c1/client-support/tickets": return ticket
-            case "/api/companies/c1/adapters/claude_local/test-environment", "/api/companies/c1/adapters/codex_local/test-environment":
+            // Codex is the account that does not pass its test.
+            case "/api/companies/c1/adapters/codex_local/test-environment":
+                return #"{"status":"fail","checks":[{"code":"codex_hello_probe_auth_required","level":"error","message":"Codex is not signed in on this server."}]}"#
+            case "/api/companies/c1/adapters/claude_local/test-environment":
                 return #"{"status":"pass","checks":[{"code":"demo_hello_probe_passed","level":"info"}]}"#
             // Turning two-step on needs only the password; turning it off also asks for a code.
             case "/api/auth/sign-in/email": return UserDefaults.standard.string(forKey: "GSAMSettingsPage") == "twoStepOff" ? #"{"twoFactorRedirect":true}"# : "{}"

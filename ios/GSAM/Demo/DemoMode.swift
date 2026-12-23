@@ -215,7 +215,7 @@ struct DemoMode {
             case "member": [.members, .member("m2")]
             case "agentSetup": [.agents, .agentSetup("ag2")]
             case "agentInstructions": [.agentInstructions("ag2")]
-            case "agentFile": [.agentFile("ag2", "AGENTS.md", editable: true)]
+            case "agentFile": [.agentFile("ag2", "AGENTS.md", editable: DemoSettingsPages.role == "owner")]
             case "skill": [.skills, .skill("sk1")]
             case "twoStep": [.password(.turnOnTwoStep)]
             case "twoStepOff": [.password(.turnOffTwoStep)]

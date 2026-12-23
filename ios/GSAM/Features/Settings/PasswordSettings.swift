@@ -272,6 +272,10 @@ struct PasswordFlowForm: View {
     init(flow: PasswordFlow) { _flow = State(initialValue: flow) }
 
     var body: some View {
+        steps.onDisappear { flow.leave() }
+    }
+
+    var steps: some View {
         Group {
             switch flow.step {
             case .password: passwordStep
@@ -280,7 +284,6 @@ struct PasswordFlowForm: View {
             case .done: doneStep
             }
         }
-        .onDisappear { flow.leave() }
     }
 
     @ViewBuilder
