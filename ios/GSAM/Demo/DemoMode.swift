@@ -145,6 +145,8 @@ struct DemoMode {
     /// Today's account button opens Settings, once, on these pages.
     nonisolated(unsafe) static var opensSettings = false
     nonisolated(unsafe) static var settingsPage: [SettingsRoute]?
+    /// The page asked for on the command line, for a page that opens part-way through.
+    static var pageId: String? { opensSettings ? UserDefaults.standard.string(forKey: "GSAMSettingsPage") : nil }
     /// A Workspace list opens its New sheet, once.
     nonisolated(unsafe) static var opensNewItem = false
     /// Pipelines opens the first board on this deal, once.
@@ -230,6 +232,8 @@ struct DemoMode {
             case "instancePerson": [.instancePerson("u2")]
             case "environment": [.environment("en2")]
             case "plugin": [.plugin("pl1")]
+            case "exportPreview": [.exportCompany]
+            case "importPreview", "importReplace": [.importCompany]
             case "twoStep": [.password(.turnOnTwoStep)]
             case "twoStepOff": [.password(.turnOffTwoStep)]
             case let id: SettingsView.path(forSection: id)

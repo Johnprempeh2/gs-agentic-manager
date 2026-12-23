@@ -5,6 +5,8 @@ import SwiftUI
 struct CompanySkill: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
+    var key: String? = nil
+    var slug: String? = nil
     var description: String? = nil
     var editable: Bool? = nil
     var editableReason: String? = nil

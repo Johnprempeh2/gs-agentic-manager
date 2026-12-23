@@ -45,6 +45,9 @@ struct SettingsAccess: Decodable, Equatable, Sendable {
         instanceAdmin || ["owner", "admin"].contains(role(in: companyId) ?? "")
     }
 
+    /// Deleting the company: its owners and the instance's operators (`assertCompanyOwner`).
+    func owns(_ companyId: String) -> Bool { instanceAdmin || role(in: companyId) == "owner" }
+
     /// Viewers only read: the server refuses every write they send.
     func canWrite(_ companyId: String) -> Bool {
         instanceAdmin || (role(in: companyId).map { $0 != "viewer" } ?? false)
@@ -56,6 +59,16 @@ struct ServerHealth: Decodable, Sendable {
     var hiddenSettings: [String]? = nil
     var deploymentMode: String? = nil
     var deploymentExposure: String? = nil
+    var features: [String: JSONValue]? = nil
+    /// Set on a server the hosting company runs, which refuses imports.
+    var cloud: JSONValue? = nil
+
+    var hides: Set<String> {
+        var hidden = Set(hiddenSettings ?? [])
+        if cloud != nil, cloud != .null { hidden.insert("company.import") }
+        if features?["companyDeletionEnabled"]?.bool != true { hidden.insert("feature.companyDeletion") }
+        return hidden
+    }
 }
 
 extension GSAMClient {
@@ -66,7 +79,7 @@ extension GSAMClient {
     func hiddenSettings() async -> Set<String> {
         async let health: ServerHealth? = try? await send("GET", "/api/health")
         async let pipelines = pipelinesAreOn()
-        return await Set(health?.hiddenSettings ?? []).union(pipelines ? [] : ["feature.pipelines"])
+        return await (health ?? ServerHealth()).hides.union(pipelines ? [] : ["feature.pipelines"])
     }
 
     /// Pipelines are part of the server's plan; every page of theirs is refused without it.

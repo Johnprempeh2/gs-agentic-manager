@@ -3,7 +3,7 @@ import Foundation
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
     case profile, notifications, appearance, problems, whatsNew
-    case company, stopCompany, members, member(String), invites, secrets, integrations
+    case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
     case budgets, costs, billing
@@ -44,6 +44,8 @@ struct SettingsItem: Identifiable, Hashable {
         case write
         /// Owner, admin or the instance's operator.
         case manager
+        /// An owner of the company, or the instance's operator.
+        case owner
         case instanceAdmin
     }
 
@@ -94,6 +96,7 @@ enum SettingsCatalog {
             case .anyone: return true
             case .write: return companyId.map(access.canWrite) ?? false
             case .manager: return companyId.map(access.canManageCompany) ?? false
+            case .owner: return companyId.map(access.owns) ?? false
             case .instanceAdmin: return access.instanceAdmin
             }
         }
@@ -147,14 +150,17 @@ enum SettingsCatalog {
         SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
                      keywords: ["skill studio", "instructions", "versions", "restore", "sharing"], destination: .page(.skills)),
         SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
-                     keywords: ["danger", "stop everything", "archive", "delete", "resume"], needs: .manager,
+                     keywords: ["danger", "stop everything", "archive", "resume"], needs: .manager,
                      destination: .page(.stopCompany)),
         SettingsItem(id: "export", group: .company, title: "Export the company", symbol: "square.and.arrow.up.on.square",
-                     keywords: ["backup", "package", "download"], needs: .manager, hiddenKey: "company.export",
-                     destination: .web("/{p}/company/export")),
+                     keywords: ["backup", "package", "download", "zip", "share"], needs: .manager, hiddenKey: "company.export",
+                     destination: .page(.exportCompany)),
         SettingsItem(id: "import", group: .company, title: "Import a company", symbol: "square.and.arrow.down.on.square",
-                     keywords: ["package", "upload", "restore"], needs: .manager, hiddenKey: "company.import",
-                     destination: .web("/{p}/company/import")),
+                     keywords: ["package", "upload", "restore", "zip"], needs: .manager, hiddenKey: "company.import",
+                     destination: .page(.importCompany)),
+        SettingsItem(id: "deleteCompany", group: .company, title: "Delete the company", symbol: "trash",
+                     keywords: ["remove", "erase", "danger", "forever"], needs: .owner, hiddenKey: "feature.companyDeletion",
+                     destination: .page(.deleteCompany)),
 
         // Agents
         SettingsItem(id: "agents", group: .agents, title: "Agents", symbol: "person.3.sequence",

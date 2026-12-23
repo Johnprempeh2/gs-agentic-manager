@@ -30,7 +30,7 @@ import Testing
         transport.on("GET /api/health", json: #"{"hiddenSettings":["company.export"]}"#)
         transport.on("GET /api/instance/settings/experimental", json: #"{"enablePipelines":false}"#)
         let hidden = await client.hiddenSettings()
-        #expect(hidden == ["company.export", "feature.pipelines"])
+        #expect(hidden == ["company.export", "feature.pipelines", "feature.companyDeletion"])
         #expect(!SettingsCatalog.visible(access: owner, companyId: "c1", hidden: hidden).contains { $0.id == "pipelineAccess" })
         #expect(SettingsCatalog.visible(access: owner, companyId: "c1").contains { $0.id == "pipelineAccess" })
     }
